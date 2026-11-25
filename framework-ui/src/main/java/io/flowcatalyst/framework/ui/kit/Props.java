@@ -2412,6 +2412,9 @@ public final class Props {
     /** Focuses the search box when the disclosure opens. */
     public static final String TOGGLE_EXPR = "el.open && el.querySelector('.fc-multiselect-search').focus()";
 
+    /** Opens the list when a required field is refused on submit (form mode). */
+    public static final String INVALID_EXPR = "el.open = true";
+
     /** Runs when a radio changes (form mode): the trigger shows the choice; a pointer choice closes the list. */
     public static final String FORM_CHANGE_EXPR =
         "if (evt.target.matches('input[type=radio]')) { const r = el.querySelector('.fc-multiselect-options input:checked'); el.querySelector('.fc-multiselect-summary').textContent = r && r.value ? r.nextElementSibling.textContent : el.dataset.placeholder; if (!evt.target.matches(':focus-visible')) el.open = false }";
@@ -2524,6 +2527,9 @@ public final class Props {
       if (form()) {
         a.put("data-placeholder", placeholder == null ? "" : placeholder);
         a.put("data-on:change", FORM_CHANGE_EXPR);
+        if (required) {
+          a.put("data-on:invalid__capture", INVALID_EXPR);
+        }
       }
       return a;
     }

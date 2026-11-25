@@ -134,6 +134,7 @@ That is `data-on:click` on every option. Without further attributes the browser 
 
   `if (evt.target.matches('input[type=radio]')) { const r = el.querySelector('.fc-multiselect-options input:checked'); el.querySelector('.fc-multiselect-summary').textContent = r && r.value ? r.nextElementSibling.textContent : el.dataset.placeholder; if (!evt.target.matches(':focus-visible')) el.open = false }`
 
+- With `required`, `<details>` also carries `data-on:invalid__capture="el.open = true"`: the radios' `invalid` event (which does not bubble, hence the capture) opens the list when the browser refuses the empty submission, since it can only point at a control that is shown; otherwise the refusal is silent (Chrome: "An invalid form control is not focusable").
 - The search box has no `name`: it is never submitted.
 
 ## Notes for a template author

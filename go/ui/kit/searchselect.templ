@@ -72,6 +72,10 @@ const toggleExpr = "el.open && el.querySelector('.fc-multiselect-search').focus(
 // closes the list while arrow keys leave it open.
 const formChangeExpr = "if (evt.target.matches('input[type=radio]')) { const r = el.querySelector('.fc-multiselect-options input:checked'); el.querySelector('.fc-multiselect-summary').textContent = r && r.value ? r.nextElementSibling.textContent : el.dataset.placeholder; if (!evt.target.matches(':focus-visible')) el.open = false }"
 
+// invalidExpr opens the list when a required field is refused on submit:
+// the browser can only point at a radio that is shown.
+const invalidExpr = "el.open = true"
+
 // emptyExpr shows the "no matches" message while the search text is set and
 // no option's filter text contains it.
 func (p SearchSelectProps) emptyExpr() string {
@@ -100,6 +104,9 @@ func (p SearchSelectProps) detailsAttrs() templ.Attributes {
 	if p.form() {
 		a["data-placeholder"] = p.Placeholder
 		a["data-on:change"] = formChangeExpr
+		if p.Required {
+			a["data-on:invalid__capture"] = invalidExpr
+		}
 	}
 	return a
 }
