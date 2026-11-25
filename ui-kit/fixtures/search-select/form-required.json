@@ -1,0 +1,12 @@
+{
+  "props": {
+    "id": "app",
+    "name": "applicationId",
+    "label": "Application",
+    "options": [{"value": "a", "label": "Alpha"}, {"value": "b", "label": "Beta"}],
+    "placeholder": "Choose",
+    "required": true,
+    "signal": "appSearch"
+  },
+  "source": "search-select.md form mode, required: no none-radio; the placeholder is only the summary text"
+}

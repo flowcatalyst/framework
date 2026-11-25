@@ -1,0 +1,11 @@
+{
+  "props": {
+    "id": "app",
+    "name": "applicationId",
+    "label": "Application",
+    "options": [{"value": "billing", "label": "billing"}, {"value": "orders", "label": "orders"}],
+    "placeholder": "All Applications",
+    "signal": "appSearch"
+  },
+  "source": "search-select.md form mode, placeholder: an optional field leads with the none-radio, checked when nothing is chosen"
+}

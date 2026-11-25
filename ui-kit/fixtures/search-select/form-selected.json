@@ -1,0 +1,12 @@
+{
+  "props": {
+    "id": "app",
+    "name": "applicationId",
+    "label": "Application",
+    "options": [{"value": "a", "label": "Alpha"}, {"value": "b", "label": "Beta"}],
+    "selected": "b",
+    "placeholder": "Choose",
+    "signal": "appSearch"
+  },
+  "source": "search-select.md Structure, form mode: one option chosen; label and value differ so data-filter-text has both; the none-radio is unchecked"
+}

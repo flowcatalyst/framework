@@ -447,3 +447,24 @@ func TestNoPlatformPathsInTheKit(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchSelectFormModeEscapes(t *testing.T) {
+	out := render(t, SearchSelect(SearchSelectProps{
+		ID: "s", Name: xss, Label: xss, Selected: xss, Placeholder: xss, Signal: "q", DescribedBy: xss,
+		Options: []Option{{Value: xss, Label: xss}},
+	}), nil)
+	if strings.Contains(out, "<script>") || strings.Contains(out, "<img") {
+		t.Errorf("live markup in:\n%s", out)
+	}
+	doc := parse(t, out)
+	radios := find(doc, "input")
+	var got []string
+	for _, r := range radios {
+		if attr(r, "type") == "radio" {
+			got = append(got, attr(r, "name")+"|"+attr(r, "value"))
+		}
+	}
+	if len(got) != 2 || got[0] != xss+"|" || got[1] != xss+"|"+xss {
+		t.Errorf("radios = %q", got)
+	}
+}

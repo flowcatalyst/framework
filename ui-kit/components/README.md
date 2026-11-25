@@ -47,7 +47,7 @@ Read `_conventions.md` first. One file per component; each has purpose, exact HT
 | [Local money](local-money.md) | new | (b) Datastar `data-init` |
 | [Local quantity](local-quantity.md) | new | (b) Datastar `data-init` |
 | [Multi-select (checklist with search)](multi-select.md) | new (Go platform port) | (a) `<details>` + checkboxes; (b) search; (c) summary/options patched |
-| [Search select (single choice with search; options are links)](search-select.md) | new (Go platform port) | (a) `<details>` + links; (b) search; (c) live link |
+| [Search select (single choice with search; options are links, or radios in form mode)](search-select.md) | new (Go platform port) | (a) `<details>` + links; (b) search; (c) live link; (d) form mode |
 | [Markdown (sanitised)](markdown.md) | new (Go platform port) | (a) server-rendered |
 | [Page header](page-header.md) | hand-built | (a) native |
 | [Pagination](pagination.md) | fc-web themed copy | (a) native (links) |
