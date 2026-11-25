@@ -423,7 +423,7 @@ func ToolbarStateID(formID string) string { return ID(formID) + "-state" }
 // "data-on:click__prevent"): it empties the search box and the fields in the
 // filters popover (by class, not id), focuses the search box and submits
 // the form, whose own handler makes the live request.
-const ClearFilters = "const f = el.closest('form'); f.querySelectorAll('.fc-toolbar-search [name], .fc-filter-popover [name]').forEach(c => c.type === 'checkbox' || c.type === 'radio' ? c.checked = false : c.value = ''); f.querySelector('.fc-toolbar-search input')?.focus(); f.requestSubmit()"
+const ClearFilters = "const f = el.closest('form'); f.querySelectorAll('.fc-toolbar-search [name], .fc-filter-popover [name]').forEach(c => c.type === 'checkbox' || c.type === 'radio' ? c.checked = false : c.value = ''); f.querySelectorAll('.fc-filter-popover details[data-placeholder]').forEach(d => d.querySelector('.fc-multiselect-summary').textContent = d.dataset.placeholder); f.querySelector('.fc-toolbar-search input')?.focus(); f.requestSubmit()"
 
 // TableToolbarStateProps mirrors table-toolbar.md's state part
 // (table-toolbar-state): everything the server renders from the list state.
