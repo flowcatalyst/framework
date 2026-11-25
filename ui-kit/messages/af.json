@@ -75,6 +75,7 @@
   "kit.search_select.search": "Soek",
   "kit.search_select.search_for": "Soek {label}",
   "kit.search_select.no_options": "Geen opsies nie",
+  "kit.search_select.no_matches": "Geen passings nie",
 
   "kit.picklist.select_shown": "Kies almal wat gewys word",
   "kit.picklist.clear": "Maak skoon",

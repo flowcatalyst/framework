@@ -621,6 +621,36 @@
     font-size: 13px;
     color: var(--muted-foreground);
   }
+  /* form-mode search select (search-select.md): radios in the checkbox options' look */
+  .fc-multiselect-option:has(.fc-multiselect-radio) { position: relative; }
+  .fc-multiselect-option .fc-multiselect-radio {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  .fc-multiselect-option:has(.fc-multiselect-radio:checked) {
+    background: var(--fc-primary-tint);
+    font-weight: 500;
+  }
+  .fc-multiselect-option:has(.fc-multiselect-radio:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  .fc-multiselect-option:has(.fc-multiselect-radio:disabled) {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+  .fc-multiselect-disabled > summary {
+    pointer-events: none;
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
 
   /* ------------------------------------ multi-select chips (multi-select.md) */
   .fc-multiselect-chips {

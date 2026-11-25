@@ -50,3 +50,50 @@ func TestSearchSelect(t *testing.T) {
 		t.Errorf("nothing chosen should show the placeholder:\n%s", got)
 	}
 }
+
+func TestSearchSelectFormMode(t *testing.T) {
+	p := SearchSelectProps{
+		ID: "app", Name: "applicationId", Label: "Application", Selected: "b",
+		Options:     []Option{{Value: "a", Label: "Alpha"}, {Value: "b", Label: "Beta"}},
+		Placeholder: "Choose", Signal: "appSearch",
+		OptionAttrs: templ.Attributes{"data-on:change": "el.form.requestSubmit()"},
+	}
+	out := renderSearchSelect(t, p)
+	for _, want := range []string{
+		`role="radiogroup"`,
+		`<input type="radio" class="fc-multiselect-radio" name="applicationId" value="" data-on:change=`,
+		`value="b" checked`,
+		`data-on:change="el.form.requestSubmit()"`,
+		`data-placeholder="Choose"`,
+		`No matches`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, `value="" checked`) || strings.Contains(out, "<a ") || strings.Contains(out, "required") {
+		t.Errorf("unexpected markup:\n%s", out)
+	}
+
+	// Required: no none-radio, required on every radio.
+	p.Required = true
+	out = renderSearchSelect(t, p)
+	if strings.Contains(out, `value=""`) || strings.Count(out, "required") != 2 {
+		t.Errorf("required form mode:\n%s", out)
+	}
+
+	// Unknown selected, optional: the none-radio is checked.
+	p.Required, p.Selected = false, "zzz"
+	if out = renderSearchSelect(t, p); !strings.Contains(out, `value="" checked`) {
+		t.Errorf("none-radio should be checked:\n%s", out)
+	}
+
+	// Disabled and invalid.
+	p.Disabled, p.Invalid, p.DescribedBy = true, true, "app-err"
+	out = renderSearchSelect(t, p)
+	for _, want := range []string{`fc-multiselect fc-multiselect-disabled`, `aria-disabled="true"`, `tabindex="-1"`, `aria-invalid="true"`, `aria-describedby="app-err"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}

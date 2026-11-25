@@ -1,0 +1,13 @@
+{
+  "props": {
+    "id": "filter-app",
+    "name": "app",
+    "label": "Application",
+    "options": [{"value": "a", "label": "Alpha"}, {"value": "b", "label": "Beta"}],
+    "selected": "a",
+    "placeholder": "All Applications",
+    "signal": "filterAppQ",
+    "optionAttrs": {"data-on:change": "el.form.requestSubmit()"}
+  },
+  "source": "search-select.md form mode: a filter popover field, optionAttrs on every radio (auto-submit)"
+}

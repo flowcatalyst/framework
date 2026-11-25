@@ -75,6 +75,7 @@
   "kit.search_select.search": "Search",
   "kit.search_select.search_for": "Search {label}",
   "kit.search_select.no_options": "No options",
+  "kit.search_select.no_matches": "No matches",
 
   "kit.picklist.select_shown": "Select shown",
   "kit.picklist.clear": "Clear",

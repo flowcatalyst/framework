@@ -1,0 +1,15 @@
+{
+  "props": {
+    "id": "app",
+    "name": "applicationId",
+    "label": "Application",
+    "options": [{"value": "a", "label": "Alpha"}, {"value": "b", "label": "Beta"}],
+    "selected": "a",
+    "placeholder": "Choose",
+    "disabled": true,
+    "invalid": true,
+    "describedBy": "app-error",
+    "signal": "appSearch"
+  },
+  "source": "search-select.md form mode: disabled radios, disabled class and aria-disabled summary, aria-invalid, aria-describedby"
+}

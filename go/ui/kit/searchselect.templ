@@ -10,22 +10,32 @@ import (
 // SearchSelectProps is a single-choice select with a search box: a
 // disclosure like MultiSelect's whose options are links, so choosing one
 // navigates (or, with OptionAttrs, fetches the link live) and the list works
-// as plain links without script. Options are shown in the order given; the
-// caller sorts them.
+// as plain links without script. With Name set it is a form field instead:
+// the options are radios that post the chosen value. Options are shown in the
+// order given; the caller sorts them.
 type SearchSelectProps struct {
 	// ID derives the parts: {id}-field, {id}-label, {id}-summary, {id}-options.
 	ID       string   `json:"id"`
 	Label    string   `json:"label"`
 	Options  []Option `json:"options"`
 	Selected string   `json:"selected"`
-	// Href is the address an option links to, from its value.
+	// Href is the address an option links to, from its value (link mode;
+	// unused in form mode).
 	Href func(value string) string `json:"-"`
+	// Name selects form mode: the options are radios of this name.
+	Name string `json:"name"`
+	// Required, Disabled, Invalid and DescribedBy are form mode only.
+	Required    bool   `json:"required"`
+	Disabled    bool   `json:"disabled"`
+	Invalid     bool   `json:"invalid"`
+	DescribedBy string `json:"describedBy"`
 	// Placeholder is the trigger's text when nothing is chosen.
 	Placeholder string `json:"placeholder"`
 	// Signal holds the search text.
 	Signal    string `json:"signal"`
 	EmptyText string `json:"emptyText"`
-	// OptionAttrs go on every option link (a live link's @get on click).
+	// OptionAttrs go on every option link (a live link's @get on click), or
+	// in form mode on every radio (a filter's auto-submit).
 	OptionAttrs templ.Attributes `json:"-"`
 	Class       string           `json:"class"`
 }
@@ -51,6 +61,68 @@ func (p SearchSelectProps) filterExpr() string {
 // the list closes, since a live fetch leaves this part of the page in place.
 const chooseExpr = "const d = el.closest('details'); d.querySelector('.fc-multiselect-summary').textContent = el.textContent; d.querySelectorAll('[role=option]').forEach(o => o.setAttribute('aria-selected', o === el)); d.open = false"
 
+// toggleExpr focuses the search box when the disclosure opens.
+const toggleExpr = "el.open && el.querySelector('.fc-multiselect-search').focus()"
+
+// formChangeExpr runs when a radio changes (form mode): the trigger shows the
+// chosen label (the placeholder for the none-radio), and a pointer choice
+// closes the list while arrow keys leave it open.
+const formChangeExpr = "if (evt.target.matches('input[type=radio]')) { const r = el.querySelector('.fc-multiselect-options input:checked'); el.querySelector('.fc-multiselect-summary').textContent = r && r.value ? r.nextElementSibling.textContent : el.dataset.placeholder; if (!evt.target.matches(':focus-visible')) el.open = false }"
+
+// emptyExpr shows the "no matches" message while the search text is set and
+// no option's filter text contains it.
+func (p SearchSelectProps) emptyExpr() string {
+	s := "$" + Signal(p.Signal)
+	return s + ".trim() && ![...el.parentElement.querySelectorAll('[data-filter-text]')].some(o => o.dataset.filterText.includes(" + s + ".trim().toLowerCase()))"
+}
+
+func (p SearchSelectProps) form() bool { return p.Name != "" }
+
+func (p SearchSelectProps) hasSelected() bool {
+	return slices.ContainsFunc(p.Options, func(o Option) bool { return o.Value == p.Selected })
+}
+
+// showNone reports whether form mode leads with the none-radio.
+func (p SearchSelectProps) showNone() bool { return p.form() && p.Placeholder != "" && !p.Required }
+
+func (p SearchSelectProps) detailsAttrs() templ.Attributes {
+	a := templ.Attributes{"data-on:toggle": toggleExpr}
+	if p.form() {
+		a["data-placeholder"] = p.Placeholder
+		a["data-on:change"] = formChangeExpr
+	}
+	return a
+}
+
+func (p SearchSelectProps) detailsClass() string {
+	if p.form() && p.Disabled {
+		return "fc-multiselect fc-multiselect-disabled"
+	}
+	return "fc-multiselect"
+}
+
+func (p SearchSelectProps) summaryAttrs() templ.Attributes {
+	if !p.form() {
+		return nil
+	}
+	a := templ.Attributes{}
+	if p.Disabled {
+		a["aria-disabled"] = "true"
+		a["tabindex"] = "-1"
+	}
+	if p.Invalid {
+		a["aria-invalid"] = "true"
+	}
+	if p.DescribedBy != "" {
+		a["aria-describedby"] = p.DescribedBy
+	}
+	return a
+}
+
+// radioAttrs are the OptionAttrs of a form-mode radio (the control sets
+// nothing of its own that could collide).
+func (p SearchSelectProps) radioAttrs() templ.Attributes { return p.OptionAttrs }
+
 func (p SearchSelectProps) optionAttrs(o Option) templ.Attributes {
 	attrs := templ.Attributes{
 		"data-filter-text": multiSelectFilterText(o),
@@ -73,26 +145,46 @@ func (p SearchSelectProps) optionAttrs(o Option) templ.Attributes {
 templ SearchSelect(p SearchSelectProps) {
 	<div id={ ID(p.ID) + "-field" } class={ cx("fc-form-field", p.Class) }>
 		<span id={ p.ID + "-label" } class="fc-field-label">{ p.Label }</span>
-		<details class="fc-multiselect">
-			<summary class="fc-select fc-multiselect-trigger" aria-labelledby={ p.ID + "-label " + p.ID + "-summary" }>
+		<details class={ p.detailsClass() } { Attrs(p.detailsAttrs())... }>
+			<summary class="fc-select fc-multiselect-trigger" aria-labelledby={ p.ID + "-label " + p.ID + "-summary" } { Attrs(p.summaryAttrs())... }>
 				<span id={ SearchSelectSummaryID(p.ID) } class="fc-multiselect-summary">{ p.Summary() }</span>
 			</summary>
 			<div class="fc-multiselect-panel" { templ.Attributes{"data-signals:" + SignalAttr(p.Signal): "''"}... }>
 				<input type="search" class="fc-input fc-multiselect-search" placeholder={ i18n.T(ctx, "kit.search_select.search") } aria-label={ i18n.T(ctx, "kit.search_select.search_for", i18n.Args{"label": p.Label}) } autocomplete="off" { templ.Attributes{"data-bind:" + SignalAttr(p.Signal): true}... }/>
-				<div id={ ID(p.ID) + "-options" } class="fc-multiselect-options" role="listbox" aria-labelledby={ p.ID + "-label" }>
-					if len(p.Options) == 0 {
-						<p class="fc-multiselect-empty">{ orDefault(p.EmptyText, i18n.T(ctx, "kit.search_select.no_options")) }</p>
-					}
-					for _, o := range p.Options {
-						<a
-							class="fc-multiselect-option"
-							role="option"
-							href={ SafeURL(p.Href(o.Value)) }
-							aria-selected={ strconv.FormatBool(o.Value == p.Selected) }
-							{ Attrs(p.optionAttrs(o))... }
-						>{ o.Label }</a>
-					}
-				</div>
+				if p.form() {
+					<div id={ ID(p.ID) + "-options" } class="fc-multiselect-options" role="radiogroup" aria-labelledby={ p.ID + "-label" }>
+						if p.showNone() {
+							<label class="fc-multiselect-option"><input type="radio" class="fc-multiselect-radio" name={ p.Name } value="" checked?={ !p.hasSelected() } disabled?={ p.Disabled } { Attrs(p.radioAttrs())... }/><span>{ p.Placeholder }</span></label>
+						}
+						if len(p.Options) == 0 {
+							<p class="fc-multiselect-empty">{ orDefault(p.EmptyText, i18n.T(ctx, "kit.search_select.no_options")) }</p>
+						}
+						for _, o := range p.Options {
+							<label class="fc-multiselect-option" data-filter-text={ multiSelectFilterText(o) } data-show={ p.filterExpr() }><input type="radio" class="fc-multiselect-radio" name={ p.Name } value={ o.Value } checked?={ o.Value == p.Selected } required?={ p.Required } disabled?={ p.Disabled } { Attrs(p.radioAttrs())... }/><span>{ o.Label }</span></label>
+						}
+						if len(p.Options) > 0 {
+							<p class="fc-multiselect-empty" style="display: none" data-show={ p.emptyExpr() }>{ i18n.T(ctx, "kit.search_select.no_matches") }</p>
+						}
+					</div>
+				} else {
+					<div id={ ID(p.ID) + "-options" } class="fc-multiselect-options" role="listbox" aria-labelledby={ p.ID + "-label" }>
+						if len(p.Options) == 0 {
+							<p class="fc-multiselect-empty">{ orDefault(p.EmptyText, i18n.T(ctx, "kit.search_select.no_options")) }</p>
+						}
+						for _, o := range p.Options {
+							<a
+								class="fc-multiselect-option"
+								role="option"
+								href={ SafeURL(p.Href(o.Value)) }
+								aria-selected={ strconv.FormatBool(o.Value == p.Selected) }
+								{ Attrs(p.optionAttrs(o))... }
+							>{ o.Label }</a>
+						}
+						if len(p.Options) > 0 {
+							<p class="fc-multiselect-empty" style="display: none" data-show={ p.emptyExpr() }>{ i18n.T(ctx, "kit.search_select.no_matches") }</p>
+						}
+					</div>
+				}
 			</div>
 		</details>
 	</div>

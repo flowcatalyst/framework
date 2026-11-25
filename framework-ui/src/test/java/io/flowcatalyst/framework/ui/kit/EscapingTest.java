@@ -394,12 +394,45 @@ class EscapingTest {
                     "appSearch",
                     XSS,
                     null,
+                    null,
+                    false,
+                    false,
+                    false,
+                    null,
                     null)));
     assertNoLiveMarkup(select);
     org.jsoup.nodes.Document doc = org.jsoup.Jsoup.parseBodyFragment(select);
     assertThat(doc.select("a[role=option]").attr("href")).isEqualTo(Markup.BLOCKED_URL);
     assertThat(doc.select("a[role=option]").text()).isEqualTo(XSS);
     assertThat(doc.select("a[role=option]").attr("data-filter-text")).isEqualTo(XSS.toLowerCase());
+
+    String form =
+        html(
+            Kit.searchSelect(
+                new Props.SearchSelect(
+                    "app",
+                    XSS,
+                    java.util.List.of(new Props.Option(XSS, XSS)),
+                    XSS,
+                    null,
+                    XSS,
+                    "appSearch",
+                    XSS,
+                    null,
+                    XSS,
+                    false,
+                    false,
+                    true,
+                    XSS,
+                    null)));
+    assertNoLiveMarkup(form);
+    org.jsoup.nodes.Document fdoc = org.jsoup.Jsoup.parseBodyFragment(form);
+    assertThat(fdoc.select("input[type=radio]")).hasSize(2);
+    assertThat(fdoc.select("input[type=radio]").last().attr("value")).isEqualTo(XSS);
+    assertThat(fdoc.select("input[type=radio]").last().attr("name")).isEqualTo(XSS);
+    assertThat(fdoc.select("label.fc-multiselect-option").last().text()).isEqualTo(XSS);
+    assertThat(fdoc.select("label.fc-multiselect-option").last().attr("data-filter-text")).isEqualTo(XSS.toLowerCase());
+    assertThat(fdoc.select("summary").attr("aria-describedby")).isEqualTo(XSS);
   }
 
   /** A render refused by a validator: JTE wraps it, the cause is the IllegalArgumentException. */

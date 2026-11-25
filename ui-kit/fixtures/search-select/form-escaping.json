@@ -1,0 +1,12 @@
+{
+  "props": {
+    "id": "app",
+    "name": "a\"b",
+    "label": "L <b>x</b>",
+    "options": [{"value": "v<1>&\"q\"", "label": "<i>One</i> & \"two\""}, {"value": "x", "label": "Plain"}],
+    "selected": "v<1>&\"q\"",
+    "placeholder": "P <p>",
+    "signal": "appSearch"
+  },
+  "source": "search-select.md form mode: label, value, name and placeholder with markup characters are escaped as text and attribute values"
+}

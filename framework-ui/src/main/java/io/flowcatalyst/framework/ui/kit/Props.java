@@ -2368,17 +2368,25 @@ public final class Props {
   public record CodeBlock(@Nullable String id, @Nullable String label, @Nullable String cls) {}
 
   /**
-   * search-select.md: a single choice from a searchable list whose options are links.
+   * search-select.md: a single choice from a searchable list whose options are links, or with
+   * {@code name} a form field whose options are radios.
    *
    * @param id derives the parts: -field, -label, -summary, -options; required
    * @param label the label text
    * @param options the options, shown in the order given
    * @param selected the chosen value; one that is not among the options is the same as none
-   * @param href the address an option links to, from its value; required
+   * @param href the address an option links to, from its value; required in link mode, unused in
+   *     form mode
    * @param placeholder the summary when nothing is chosen
    * @param signal the search text's signal, required
    * @param emptyText shown without options, default {@code No options}
-   * @param optionAttrs attributes for every option link (a live link's {@code @get} on click)
+   * @param optionAttrs attributes for every option link (a live link's {@code @get} on click), or
+   *     in form mode for every radio
+   * @param name selects form mode: the options are radios of this name
+   * @param required form mode: {@code required} on every radio
+   * @param disabled form mode: the radios and the trigger are disabled
+   * @param invalid form mode: {@code aria-invalid} on the trigger
+   * @param describedBy form mode: {@code aria-describedby} on the trigger
    * @param cls extra classes on the root
    */
   public record SearchSelect(
@@ -2391,7 +2399,19 @@ public final class Props {
       String signal,
       @Nullable String emptyText,
       @Nullable Map<String, Object> optionAttrs,
+      @Nullable String name,
+      boolean required,
+      boolean disabled,
+      boolean invalid,
+      @Nullable String describedBy,
       @Nullable String cls) {
+
+    /** Focuses the search box when the disclosure opens. */
+    public static final String TOGGLE_EXPR = "el.open && el.querySelector('.fc-multiselect-search').focus()";
+
+    /** Runs when a radio changes (form mode): the trigger shows the choice; a pointer choice closes the list. */
+    public static final String FORM_CHANGE_EXPR =
+        "if (evt.target.matches('input[type=radio]')) { const r = el.querySelector('.fc-multiselect-options input:checked'); el.querySelector('.fc-multiselect-summary').textContent = r && r.value ? r.nextElementSibling.textContent : el.dataset.placeholder; if (!evt.target.matches(':focus-visible')) el.open = false }";
 
     /** Runs on an option's click: the trigger shows the choice and the list closes. */
     public static final String CHOOSE_EXPR =
@@ -2428,6 +2448,109 @@ public final class Props {
     public String filterExpr() {
       String s = "$" + Markup.signal(signal);
       return "!" + s + ".trim() || el.dataset.filterText.includes(" + s + ".trim().toLowerCase())";
+    }
+
+    /**
+     * The expression that shows the "no matches" message: search text is set and no option's filter
+     * text contains it.
+     *
+     * @return the expression
+     */
+    public String emptyExpr() {
+      String s = "$" + Markup.signal(signal);
+      return s
+          + ".trim() && ![...el.parentElement.querySelectorAll('[data-filter-text]')].some(o => o.dataset.filterText.includes("
+          + s
+          + ".trim().toLowerCase()))";
+    }
+
+    /**
+     * Whether this is a form field (radios) rather than links.
+     *
+     * @return true when {@code name} is set
+     */
+    public boolean form() {
+      return name != null && !name.isEmpty();
+    }
+
+    /**
+     * Whether the selected value is among the options.
+     *
+     * @return true when one option is chosen
+     */
+    public boolean hasSelected() {
+      return opts().stream().anyMatch(o -> o.value().equals(selected));
+    }
+
+    /**
+     * Whether form mode leads with the none-radio (a placeholder on an optional field).
+     *
+     * @return true when the none-radio is rendered
+     */
+    public boolean showNone() {
+      return form() && placeholder != null && !placeholder.isEmpty() && !required;
+    }
+
+    /**
+     * The class of the disclosure.
+     *
+     * @return the class
+     */
+    public String detailsClass() {
+      return form() && disabled ? "fc-multiselect fc-multiselect-disabled" : "fc-multiselect";
+    }
+
+    /**
+     * The attributes of the disclosure besides its class.
+     *
+     * @return attributes for {@code Markup.attrs}
+     */
+    public Map<String, Object> detailsAttributes() {
+      Map<String, Object> a = new java.util.LinkedHashMap<>();
+      a.put("data-on:toggle", TOGGLE_EXPR);
+      if (form()) {
+        a.put("data-placeholder", placeholder == null ? "" : placeholder);
+        a.put("data-on:change", FORM_CHANGE_EXPR);
+      }
+      return a;
+    }
+
+    /**
+     * The attributes of the trigger besides its class and aria-labelledby (form mode).
+     *
+     * @return attributes for {@code Markup.attrs}
+     */
+    public Map<String, Object> summaryAttributes() {
+      Map<String, Object> a = new java.util.LinkedHashMap<>();
+      if (form()) {
+        if (disabled) {
+          a.put("aria-disabled", "true");
+          a.put("tabindex", "-1");
+        }
+        if (invalid) {
+          a.put("aria-invalid", "true");
+        }
+        if (describedBy != null && !describedBy.isEmpty()) {
+          a.put("aria-describedby", describedBy);
+        }
+      }
+      return a;
+    }
+
+    /**
+     * The filter attributes of one form-mode option label.
+     *
+     * @param o the option
+     * @return attributes for {@code Markup.attrs}
+     */
+    public Map<String, Object> optionLabelAttributes(Option o) {
+      String label = o.label();
+      Map<String, Object> a = new java.util.LinkedHashMap<>();
+      a.put(
+          "data-filter-text",
+          (label.equals(o.value()) ? label : label + " " + o.value()).toLowerCase(java.util.Locale.ROOT));
+      a.put("data-show", filterExpr());
+      return a;
     }
 
     /**

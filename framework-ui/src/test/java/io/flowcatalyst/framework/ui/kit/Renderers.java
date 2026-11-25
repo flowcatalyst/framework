@@ -52,6 +52,11 @@ final class Renderers {
       String signal,
       @Nullable String emptyText,
       @Nullable Map<String, Object> optionAttrs,
+      @Nullable String name,
+      boolean required,
+      boolean disabled,
+      boolean invalid,
+      @Nullable String describedBy,
       @Nullable String cls) {}
 
   static {
@@ -65,11 +70,16 @@ final class Renderers {
                     f.label(),
                     f.options(),
                     f.selected(),
-                    v -> f.href().replace("{value}", v),
+                    v -> f.href() == null ? "" : f.href().replace("{value}", v),
                     f.placeholder(),
                     f.signal(),
                     f.emptyText(),
                     f.optionAttrs(),
+                    f.name(),
+                    f.required(),
+                    f.disabled(),
+                    f.invalid(),
+                    f.describedBy(),
                     f.cls())));
     r("badge", Props.Badge.class, (p, s) -> Kit.badge(p, nn(s.get("default"))));
     r("tag", Props.Tag.class, (p, s) -> Kit.tag(p));
