@@ -114,9 +114,9 @@ It never patches the search box (the user may still be typing; a morph would res
 
 **Live Clear All (b + c):** Clear All empties the user-editable fields itself and submits the form, so the server sees an ordinary request with no search or filters and answers as above (the state part loses Clear All and the badge; the rows and URL follow). With Datastar, `clearAttrs` is
 
-`data-on:click__prevent="const f = el.closest('form'); f.querySelectorAll('.fc-toolbar-search [name], .fc-filter-popover [name]').forEach(c => c.type === 'checkbox' || c.type === 'radio' ? c.checked = false : c.value = ''); f.querySelector('.fc-toolbar-search input')?.focus(); f.requestSubmit()"`
+`data-on:click__prevent="const f = el.closest('form'); f.querySelectorAll('.fc-toolbar-search [name], .fc-filter-popover [name]').forEach(c => c.type === 'checkbox' || c.type === 'radio' ? c.checked = false : c.value = ''); f.querySelectorAll('.fc-filter-popover details[data-placeholder]').forEach(d => d.querySelector('.fc-multiselect-summary').textContent = d.dataset.placeholder); f.querySelector('.fc-toolbar-search input')?.focus(); f.requestSubmit()"`
 
-It clears only the search box and the fields inside the filters popover (not the result size or the hidden sort), by class, so it needs no ids. Without Datastar the link navigates to `clearHref`. A list whose fields are bound to signals (`data-bind`) resets those signals in its handler or the server sends `datastar-patch-signals`; the form-driven pattern above has no filter signals.
+It clears only the search box and the fields inside the filters popover (not the result size or the hidden sort), by class, so it needs no ids. Since the popover is never patched, it also resets the trigger text of each disclosure select in it (a multi-select or a form-mode search select, the `<details>` that carry `data-placeholder`) to its placeholder. Without Datastar the link navigates to `clearHref`. A list whose fields are bound to signals (`data-bind`) resets those signals in its handler or the server sends `datastar-patch-signals`; the form-driven pattern above has no filter signals.
 
 ## Notes for a template author
 
