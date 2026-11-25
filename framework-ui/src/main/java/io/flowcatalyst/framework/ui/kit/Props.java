@@ -2387,6 +2387,8 @@ public final class Props {
    * @param disabled form mode: the radios and the trigger are disabled
    * @param invalid form mode: {@code aria-invalid} on the trigger
    * @param describedBy form mode: {@code aria-describedby} on the trigger
+   * @param embedded no root and no visible label (a Field supplies them); the label stays visually
+   *     hidden and {@code cls} goes on the details
    * @param cls extra classes on the root
    */
   public record SearchSelect(
@@ -2404,6 +2406,7 @@ public final class Props {
       boolean disabled,
       boolean invalid,
       @Nullable String describedBy,
+      boolean embedded,
       @Nullable String cls) {
 
     /** Focuses the search box when the disclosure opens. */
@@ -2497,7 +2500,17 @@ public final class Props {
      * @return the class
      */
     public String detailsClass() {
-      return form() && disabled ? "fc-multiselect fc-multiselect-disabled" : "fc-multiselect";
+      String c = form() && disabled ? "fc-multiselect fc-multiselect-disabled" : "fc-multiselect";
+      return embedded ? Markup.cx(c, cls) : c;
+    }
+
+    /**
+     * The class of the label span.
+     *
+     * @return the class
+     */
+    public String labelClass() {
+      return embedded ? "fc-sr-only" : "fc-field-label";
     }
 
     /**

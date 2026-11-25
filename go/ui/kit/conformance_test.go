@@ -291,6 +291,7 @@ type searchSelectFixture struct {
 	Disabled    bool           `json:"disabled"`
 	Invalid     bool           `json:"invalid"`
 	DescribedBy string         `json:"describedBy"`
+	Embedded    bool           `json:"embedded"`
 	Class       string         `json:"class"`
 }
 
@@ -301,7 +302,7 @@ func searchSelect(f *fixture) (templ.Component, error) {
 		Href:        func(value string) string { return strings.ReplaceAll(fp.Href, "{value}", value) },
 		Placeholder: fp.Placeholder, Signal: fp.Signal, EmptyText: fp.EmptyText,
 		OptionAttrs: templ.Attributes(fp.OptionAttrs), Class: fp.Class,
-		Name: fp.Name, Required: fp.Required, Disabled: fp.Disabled, Invalid: fp.Invalid, DescribedBy: fp.DescribedBy,
+		Name: fp.Name, Required: fp.Required, Disabled: fp.Disabled, Invalid: fp.Invalid, DescribedBy: fp.DescribedBy, Embedded: fp.Embedded,
 	}), err
 }
 

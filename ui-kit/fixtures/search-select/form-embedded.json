@@ -1,0 +1,17 @@
+{
+  "props": {
+    "id": "app",
+    "name": "applicationId",
+    "label": "Application",
+    "options": [{"value": "a", "label": "Alpha"}, {"value": "b", "label": "Beta"}],
+    "selected": "b",
+    "placeholder": "Choose",
+    "required": true,
+    "invalid": true,
+    "describedBy": "app-error",
+    "embedded": true,
+    "class": "max-w-xs",
+    "signal": "appSearch"
+  },
+  "source": "search-select.md embedded: inside a Field, no root and no visible label; class on the details"
+}

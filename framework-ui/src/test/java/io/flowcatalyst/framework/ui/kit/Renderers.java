@@ -57,6 +57,7 @@ final class Renderers {
       boolean disabled,
       boolean invalid,
       @Nullable String describedBy,
+      boolean embedded,
       @Nullable String cls) {}
 
   static {
@@ -80,6 +81,7 @@ final class Renderers {
                     f.disabled(),
                     f.invalid(),
                     f.describedBy(),
+                    f.embedded(),
                     f.cls())));
     r("badge", Props.Badge.class, (p, s) -> Kit.badge(p, nn(s.get("default"))));
     r("tag", Props.Tag.class, (p, s) -> Kit.tag(p));

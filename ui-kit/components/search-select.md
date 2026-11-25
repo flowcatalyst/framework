@@ -48,6 +48,18 @@ Form mode (`name` set), optional field with a placeholder, `optionAttrs` auto-su
 </div>
 ```
 
+Embedded (inside a Field; the Field draws the visible label, description and error):
+
+```html
+<span id="app-label" class="fc-sr-only">Application</span>
+<details class="fc-multiselect max-w-xs" data-on:toggle="...">
+<summary class="fc-select fc-multiselect-trigger" aria-labelledby="app-label app-summary">...</summary>
+...
+</details>
+```
+
+The Field's visible label is the visual label; the hidden span is the accessible name, because a `<label for>` cannot name a `<summary>`. The control no longer draws `{id}-field`, so the Field may use that id.
+
 ## Parts
 
 | Part | Element | Classes / attributes | Role |
@@ -86,6 +98,7 @@ Language-neutral parameters (see `_conventions.md`, Props). Fixtures, from the u
 | `disabled` | boolean | false | form mode only: `disabled` on every radio, `aria-disabled="true"` and `tabindex="-1"` on the summary, class `fc-multiselect-disabled` on the `<details>` (CSS: no pointer events, muted) |
 | `invalid` | boolean | false | form mode only: `aria-invalid="true"` on the summary |
 | `describedBy` | string | - | form mode only: `aria-describedby` on the summary (help or error text) |
+| `embedded` | boolean | false | inside `field.md`'s Field: no root `<div>` (so no `{id}-field`), the label span stays as `<span id="{id}-label" class="fc-sr-only">` (visually hidden), and `class` goes on the `<details>`; everything else is unchanged, in both modes |
 | `class` | string | - | appended to the root's `fc-form-field` |
 
 ## Accessibility

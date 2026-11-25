@@ -399,6 +399,7 @@ class EscapingTest {
                     false,
                     false,
                     null,
+                    false,
                     null)));
     assertNoLiveMarkup(select);
     org.jsoup.nodes.Document doc = org.jsoup.Jsoup.parseBodyFragment(select);
@@ -424,6 +425,7 @@ class EscapingTest {
                     false,
                     true,
                     XSS,
+                    false,
                     null)));
     assertNoLiveMarkup(form);
     org.jsoup.nodes.Document fdoc = org.jsoup.Jsoup.parseBodyFragment(form);

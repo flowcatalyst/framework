@@ -623,6 +623,7 @@
   }
   /* form-mode search select (search-select.md): radios in the checkbox options' look */
   .fc-multiselect-option:has(.fc-multiselect-radio) { position: relative; }
+  .fc-sr-only,
   .fc-multiselect-option .fc-multiselect-radio {
     position: absolute;
     width: 1px;
