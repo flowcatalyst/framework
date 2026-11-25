@@ -1,0 +1,13 @@
+{
+  "props": {
+    "id": "app",
+    "label": "Application",
+    "options": [{"value": "a", "label": "Alpha"}, {"value": "b", "label": "Beta"}],
+    "selected": "b",
+    "href": "/x?app={value}",
+    "embedded": true,
+    "class": "max-w-xs",
+    "signal": "appSearch"
+  },
+  "source": "search-select.md embedded, link mode"
+}

@@ -1,8 +1,8 @@
 @import io.flowcatalyst.framework.ui.kit.*
 @import static io.flowcatalyst.framework.ui.kit.Markup.*
 @param Props.SearchSelect p
-<div id="${id(p.id()) + "-field"}" class="${cx("fc-form-field", p.cls())}">
-<span id="${p.id() + "-label"}" class="fc-field-label">${p.label()}</span>
+@if(!p.embedded())<div id="${id(p.id()) + "-field"}" class="${cx("fc-form-field", p.cls())}">@endif
+<span id="${p.id() + "-label"}" class="${p.labelClass()}">${p.label()}</span>
 <details class="${p.detailsClass()}"$unsafe{attrs(p.detailsAttributes())}>
 <summary class="fc-select fc-multiselect-trigger" aria-labelledby="${p.id() + "-label " + p.id() + "-summary"}"$unsafe{attrs(p.summaryAttributes())}><span id="${p.id() + "-summary"}" class="fc-multiselect-summary">${p.summary()}</span></summary>
 <div class="fc-multiselect-panel"$unsafe{attrs(java.util.Map.<String, Object>of("data-signals:" + signalAttr(p.signal()), "''"))}>
@@ -25,4 +25,4 @@
 @endif
 </div>
 </details>
-</div>
+@if(!p.embedded())</div>@endif
