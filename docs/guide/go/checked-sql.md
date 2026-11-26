@@ -50,7 +50,10 @@ longer builds.
   sqlc code (`sqlc diff`) or the jet code is stale, or when a query does not prepare against the
   migrated database (`sqlc vet` with the `sqlc/db-prepare` rule; sqlc's own analysis already
   catches an unknown column, prepare catches what it misses, such as `lower(bigint)`). The database
-  is an embedded PostgreSQL 18, or the empty one at `FW_SQL_DATABASE_URL`. `sqlc` v1.31.1 must be on
+  is an embedded PostgreSQL 18, or the empty one at `FW_SQL_DATABASE_URL`. To check the migrations
+  and queries on an older version, set `FW_EMBEDDED_POSTGRES_VERSION=17` (accepted: `17`, `18`;
+  unset is `18`; another value is refused; no effect with `FW_SQL_DATABASE_URL`). Do it
+  occasionally, before a release or on a schedule, not on every run. `sqlc` v1.31.1 must be on
   `PATH`.
 
 **sqlc's nullability, answered (design section 8).** Columns of an outer-joined table are

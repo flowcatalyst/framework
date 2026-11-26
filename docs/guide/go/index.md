@@ -88,6 +88,14 @@ a, b := NewDatabase(t), NewDatabase(t)
   starts one embedded PostgreSQL 18 per test binary on a free port, in a temporary directory removed
   at the end. With `FW_TEST_DATABASE_URL` set (a role that may `CREATE DATABASE`), that server is
   used instead; CI sets it to its service container.
+- `FW_EMBEDDED_POSTGRES_VERSION` chooses the major version of the embedded server, for `fwtest` and
+  for `fwsql check`: `17` or `18`. Unset is `18`, exactly as before; any other value fails at start
+  with a message naming the variable, the value and the accepted values, and never falls back to
+  the default. It has no effect with `FW_TEST_DATABASE_URL` set, as that server is not started
+  here. 17 is the oldest version the framework claims. An application checks that its migrations
+  and tests also work on its floor version occasionally (before a release, or on a schedule), not
+  on every run: `FW_EMBEDDED_POSTGRES_VERSION=17 go test ./...`. Each version's binaries are
+  unpacked once into their own directory of the user cache, so versions never collide.
 - `fwtest.NewRedis` returns a `Redis` with the server's URL and a key prefix of the test's own. The
   server is `redis-server` (or `valkey-server`) from `PATH`, started once per test binary, or the
   one at `FW_TEST_REDIS_URL`. Without either, the test **fails** with the instruction to install
