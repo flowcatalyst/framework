@@ -49,7 +49,7 @@ The toolbar above a list: quick search (left); result-size select, refresh, Clea
 | Hidden fields | `<input type="hidden">` (first children of the state) |  | e.g. the sort and direction, so a live request keeps them |
 | Clear All | `<a class="fc-btn fc-btn-text">` |  | Only when a search or filter is active; links to the list without them |
 | Filters button | `<button type="button" class="fc-btn fc-btn-primary-outline" popovertarget="{form_id}-filters">` |  | Last child of the state; contains the `.fc-badge` count when > 0 |
-| Popover | `<div id="{form_id}-filters" popover class="fc-filter-popover">` | `position: fixed; width: min(360px, 100vw - 32px); padding 16px; border; shadow` | Immediately after the state (its positioning reads `previousElementSibling`); slot: the filter fields (`.fc-filter-popover-body` flex column, 14px gap) |
+| Popover | `<div id="{form_id}-filters" popover class="fc-filter-popover">` | `position: fixed; width: min(360px, 100vw - 32px); bottom: 16px; max-height: stretch (scrolls inside when the filters outgrow the viewport); padding 16px; border; shadow` | Immediately after the state (its positioning reads `previousElementSibling`); slot: the filter fields (`.fc-filter-popover-body` flex column, 14px gap) |
 
 ## Options
 

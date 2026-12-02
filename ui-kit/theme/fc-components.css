@@ -388,6 +388,15 @@
   .fc-filter-popover {
     position: fixed;
     inset: auto;
+    /* The toggle expression sets top (under the trigger) and left. The bottom
+       is pinned 16px above the viewport's edge and the height capped to the
+       space between, so a long list of filters scrolls inside the panel
+       instead of running off the screen (the UA's popover style already
+       gives overflow: auto). */
+    bottom: 16px;
+    max-height: -webkit-fill-available;
+    max-height: stretch;
+    overscroll-behavior: contain;
     margin: 0;
     width: min(360px, calc(100vw - 32px));
     padding: 16px;
