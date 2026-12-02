@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.http;
 
 import io.flowcatalyst.framework.core.MonotonicClock;
+import io.flowcatalyst.framework.core.Unavailability;
 import io.flowcatalyst.framework.metrics.Counter;
 import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.Timer;
@@ -31,7 +32,7 @@ final class FrameworkMiddleware {
   }
 
   /** Turns exceptions into the error envelope. */
-  static Middleware<Request, Response> errorMapping() {
+  static Middleware<Request, Response> errorMapping(Unavailability unavailability) {
     return (request, next) -> {
       try {
         return next.handle(request);
@@ -41,10 +42,24 @@ final class FrameworkMiddleware {
         LOG.debug("client disconnected (correlation id {})", request.correlationId());
         return Response.noContent();
       } catch (Exception e) {
+        Unavailability.Result unavailable = unavailability.find(e);
+        if (unavailable != null) {
+          // a service the request needs is unavailable (resilience contract, section 1.8)
+          LOG.warn("service unavailable (correlation id {})", request.correlationId(), e);
+          return unavailableResponse(unavailable);
+        }
         LOG.error("unhandled exception (correlation id {})", request.correlationId(), e);
         return HttpErrors.error(500, "INTERNAL", "internal error");
       }
     };
+  }
+
+  /** 503 UNAVAILABLE with Retry-After in whole seconds, rounded up, at least 1 (1 when unknown). */
+  static Response unavailableResponse(Unavailability.Result unavailable) {
+    java.time.Duration wait = unavailable.retryAfter();
+    long seconds = wait == null || wait.isNegative() || wait.isZero() ? 1 : Math.max(1, (wait.toNanos() + 999_999_999L) / 1_000_000_000L);
+    return HttpErrors.error(503, "UNAVAILABLE", "a service this request needs is unavailable")
+        .header("Retry-After", Long.toString(seconds));
   }
 
   /**
@@ -52,7 +67,8 @@ final class FrameworkMiddleware {
    * metrics with the same labels. Never query or body; the route label is the matched pattern or
    * {@code <unmatched>}, so request paths never become label values.
    */
-  static Middleware<Request, Response> accessLog(MonotonicClock clock, Metrics metrics) {
+  static Middleware<Request, Response> accessLog(
+      MonotonicClock clock, Metrics metrics, Unavailability unavailability) {
     Counter requests =
         metrics.counter(
             "fw_http_server_requests_total",
@@ -75,6 +91,10 @@ final class FrameworkMiddleware {
         return response;
       } catch (HttpException e) {
         status = e.status();
+        throw e;
+      } catch (Exception e) {
+        // the error mapping outside this one answers 503 for an unavailable service, 500 otherwise
+        status = unavailability.find(e) != null ? 503 : 500;
         throw e;
       } finally {
         String template = request.routePattern();

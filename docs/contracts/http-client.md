@@ -192,3 +192,8 @@ once, a failing token endpoint whose message holds no secret), `UnexpectedStatus
 the body, the adapter's configuration, `Context` propagation and metrics. TLS is not exercised by a
 test (no certificate fixture); `https` base URLs use Vert.x's TLS with host verification and the
 JDK's default trust store.
+
+## 7. Circuit breaker (approved 2026-12-02)
+
+A breaker per client, with a new failure kind `CIRCUIT_OPEN`, is specified in
+[circuit breakers and concurrency limits](resilience.md), section 1.

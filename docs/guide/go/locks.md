@@ -56,6 +56,27 @@ was. Keys are `locks.ServiceKey(name)` (stored `svc:<name>`) and `locks.ClientKe
 (`client:<id>:<name>`). Lease 100 ms to 24 h, wait 0 to 24 h; anything else is
 `ErrInvalidArgument`; an infrastructure failure wraps `ErrStoreUnavailable`.
 
+### Funnels
+
+A funnel lets at most `slots` holders of one key run at once **across every replica** (Laravel's
+`Redis::funnel`), on any driver ([resilience contract](../../contracts/resilience.md), section 2a).
+From `funnel_test.go`:
+
+```go
+res, err := locks.WithFunnel(t.Context(), l, k, slots, 5*time.Second, 30*time.Second,
+	func(context.Context, locks.Lease) (int, error) {
+		// at most slots of these run at once, on every replica together
+	})
+```
+
+Slot `n` of key `K` is the lock `K:slot:<n>` (same scope; `:slot:<n>` is reserved). `TryAcquireFunnel`
+tries the slots once from a random one; `AcquireFunnel` repeats with the lock backoff until
+`maxWait`; `WithFunnel` then runs the action exactly as `With` does. `slots` is 1 to 100
+(`locks.MinFunnelSlots`, `MaxFunnelSlots`), every holder must use the same number, and the longest
+slot name must fit the 200-character limit. Waiters poll, with no queue and no fairness, and a try
+costs up to `slots` round trips. A slot's fencing token protects the slot, not a resource: a funnel
+limits load, use a plain lock for exclusion.
+
 `locks.NewGate` / `locks.ServiceGate` gate a background loop: a run happens only on the holder of
 the lock (no wait), with the fencing token in its tick.
 

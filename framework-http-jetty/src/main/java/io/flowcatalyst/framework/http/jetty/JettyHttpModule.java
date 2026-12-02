@@ -12,6 +12,7 @@ import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.core.Unavailability;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.CorsPolicy;
 import io.flowcatalyst.framework.http.Dispatcher;
@@ -198,7 +199,9 @@ public final class JettyHttpModule implements Module {
   public void boot(App app) {
     Routes routes = app.get(Routes.class);
     HttpServer server = app.get(HttpServer.class);
-    Routes own = routes.forModule(ID);
+    // the server's own routes bypass the application's global middleware (contract section 2.5)
+    Routes own = routes.forServer(ID);
+    routes.unavailability(app.get(Unavailability.class));
     // open event streams end when shutdown begins, so they do not hold the drain for its grace
     server.beforeDrain(app.get(EventStreams.class)::closeAll);
     own.get("/health/live", r -> Response.json(200, Map.of("status", "UP")));
@@ -243,6 +246,8 @@ public final class JettyHttpModule implements Module {
     for (String line : dispatcher.describeRoutes()) {
       LOG.info("route {}", line);
     }
+    // queued requests (a concurrency limiter's) stop waiting when shutdown begins
+    server.beforeDrain(dispatcher.drain()::begin);
     server.start(dispatcher, app.shutdownDrain());
   }
 

@@ -8,6 +8,7 @@ import java.util.OptionalLong;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -99,9 +100,23 @@ public final class LockStore {
   public AcquireResult acquire(LockKey key, Duration lease, Duration maxWait)
       throws InterruptedException {
     leaseMillis(lease);
+    checkMaxWait(maxWait);
+    return retryTry(maxWait, () -> tryAcquire(key, lease));
+  }
+
+  private static void checkMaxWait(Duration maxWait) {
     if (maxWait.isNegative() || maxWait.compareTo(MAX_WAIT) > 0) {
       throw new IllegalArgumentException("maxWait must be from zero to 24h: " + maxWait);
     }
+  }
+
+  /**
+   * Repeats a try with the locks backoff (10 ms doubling to 250 ms, with jitter) until it
+   * acquires or the wait is used up (then the last {@link AcquireResult.Busy}). Shared by
+   * {@link #acquire} and {@link #acquireFunnel}.
+   */
+  private AcquireResult retryTry(Duration maxWait, Supplier<AcquireResult> attempt)
+      throws InterruptedException {
     long startedAt = clock.nanos();
     long waitNanos = maxWait.toNanos();
     long backoffMs = BACKOFF_START_MS;
@@ -111,7 +126,7 @@ public final class LockStore {
       }
       AcquireResult result;
       try {
-        result = tryAcquire(key, lease);
+        result = attempt.get();
       } catch (LockStoreUnavailableException e) {
         // An interrupt that lands inside the driver (a JDBC or socket call) surfaces there as a
         // failure with the flag still set; for a waiting acquire it is the interrupt that counts.
@@ -132,6 +147,96 @@ public final class LockStore {
       Thread.sleep(Math.max(1L, Math.min(jittered, leftMs)));
       backoffMs = Math.min(BACKOFF_MAX_MS, backoffMs * 2);
     }
+  }
+
+  // ---- funnel ------------------------------------------------------------------------------
+
+  /** The fewest slots of a funnel. */
+  public static final int MIN_FUNNEL_SLOTS = 1;
+
+  /** The most slots of a funnel. */
+  public static final int MAX_FUNNEL_SLOTS = 100;
+
+  private static void checkFunnel(LockKey key, int slots) {
+    if (slots < MIN_FUNNEL_SLOTS || slots > MAX_FUNNEL_SLOTS) {
+      throw new IllegalArgumentException("funnel slots must be from 1 to 100: " + slots);
+    }
+    key.funnelSlot(slots - 1); // the longest slot name must fit
+  }
+
+  /**
+   * Takes one of a funnel's slots once, without waiting: the slots of the key (see
+   * {@link LockKey#funnelSlot}) are tried in turn from a random start, wrapping, and the first
+   * acquired wins. The lease's key is the slot's key. A store failure ends the try.
+   *
+   * @param key the funnel's key
+   * @param slots how many holders at most, 1 to 100; every holder must use the same number
+   * @param lease how long to hold the slot, 100 ms to 24 h
+   * @return {@link AcquireResult.Acquired} with the slot's lease, or {@link AcquireResult.Busy}
+   *     when every slot is held
+   * @throws IllegalArgumentException when the lease length or slots is out of range, or the
+   *     longest slot name does not fit the 200-character limit
+   * @throws LockStoreUnavailableException on infrastructure failure
+   */
+  public AcquireResult tryAcquireFunnel(LockKey key, int slots, Duration lease) {
+    leaseMillis(lease);
+    checkFunnel(key, slots);
+    int start = ThreadLocalRandom.current().nextInt(slots);
+    for (int i = 0; i < slots; i++) {
+      AcquireResult result = tryAcquire(key.funnelSlot((start + i) % slots), lease);
+      if (result instanceof AcquireResult.Acquired) {
+        return result;
+      }
+    }
+    return new AcquireResult.Busy();
+  }
+
+  /**
+   * Takes a funnel slot, repeating {@link #tryAcquireFunnel} with {@link #acquire}'s backoff until
+   * one is acquired or the wait is used up. Waiters poll: no queue, no fairness.
+   *
+   * @param key the funnel's key
+   * @param slots how many holders at most, 1 to 100
+   * @param lease how long to hold the slot, 100 ms to 24 h
+   * @param maxWait how long to keep trying, zero to 24 h
+   * @return {@link AcquireResult.Acquired} or {@link AcquireResult.Busy}
+   * @throws InterruptedException when the calling thread is interrupted
+   * @throws IllegalArgumentException when an argument is out of range
+   * @throws LockStoreUnavailableException on infrastructure failure
+   */
+  public AcquireResult acquireFunnel(LockKey key, int slots, Duration lease, Duration maxWait)
+      throws InterruptedException {
+    leaseMillis(lease);
+    checkMaxWait(maxWait);
+    checkFunnel(key, slots);
+    return retryTry(maxWait, () -> tryAcquireFunnel(key, slots, lease));
+  }
+
+  /**
+   * Runs an action while holding one slot of the funnel, exactly as {@link #withLock} does for a
+   * lock (refresh every third of the lease, loss interrupts the caller, release afterwards). The
+   * lease passed to the action is the slot's.
+   *
+   * @param <T> the type the action returns
+   * @param key the funnel's key
+   * @param slots how many holders at most, 1 to 100
+   * @param lease the lease length, 100 ms to 24 h
+   * @param maxWait how long to wait for a slot, zero to 24 h
+   * @param action the work
+   * @return {@link WithLockResult.Completed}, {@link WithLockResult.NotAcquired} or
+   *     {@link WithLockResult.Lost}
+   * @throws InterruptedException when interrupted while waiting for a slot
+   * @throws IllegalArgumentException when an argument is out of range
+   * @throws LockStoreUnavailableException on infrastructure failure while acquiring
+   */
+  public <T extends @Nullable Object> WithLockResult<T> withFunnel(
+      LockKey key, int slots, Duration lease, Duration maxWait, LockedAction<T> action)
+      throws InterruptedException {
+    AcquireResult acquired = acquireFunnel(key, slots, lease, maxWait);
+    if (!(acquired instanceof AcquireResult.Acquired a)) {
+      return new WithLockResult.NotAcquired<>();
+    }
+    return runHeld(a.lease(), lease, action);
   }
 
   // ---- refresh and release -----------------------------------------------------------------

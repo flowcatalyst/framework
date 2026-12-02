@@ -1,5 +1,6 @@
 package io.flowcatalyst.framework.httpclient.module;
 
+import io.flowcatalyst.framework.httpclient.CircuitBreakerPolicy;
 import io.flowcatalyst.framework.httpclient.RetryPolicy;
 import java.time.Duration;
 
@@ -21,13 +22,31 @@ import java.time.Duration;
  * @param maxResponseBytes the largest response body accepted, 1 B to 1 GiB
  * @param retry when requests are sent again
  * @param auth how requests authenticate; the credentials come from configuration
+ * @param circuitBreaker when the client's circuit breaker opens and closes ({@link
+ *     CircuitBreakerPolicy#defaults()} unless set: the adapter turns breakers on, {@link
+ *     CircuitBreakerPolicy#none()} opts out)
  */
 public record HttpClientOptions(
     Duration connectTimeout,
     Duration requestTimeout,
     long maxResponseBytes,
     RetryPolicy retry,
-    ClientAuth auth) {
+    ClientAuth auth,
+    CircuitBreakerPolicy circuitBreaker) {
+
+  /**
+   * The options of before the circuit breaker existed, with the default breaker.
+   *
+   * @param connectTimeout how long a connection may take
+   * @param requestTimeout how long one attempt may take
+   * @param maxResponseBytes the largest response body accepted
+   * @param retry when requests are sent again
+   * @param auth how requests authenticate
+   */
+  public HttpClientOptions(
+      Duration connectTimeout, Duration requestTimeout, long maxResponseBytes, RetryPolicy retry, ClientAuth auth) {
+    this(connectTimeout, requestTimeout, maxResponseBytes, retry, auth, CircuitBreakerPolicy.defaults());
+  }
 
   /** The longest timeout accepted. */
   public static final Duration MAX_TIMEOUT = Duration.ofHours(1);
@@ -52,13 +71,14 @@ public record HttpClientOptions(
   }
 
   /**
-   * Connect 5 s, request 30 s, 10 MiB, {@link RetryPolicy#defaults()}, no authentication.
+   * Connect 5 s, request 30 s, 10 MiB, {@link RetryPolicy#defaults()}, no authentication, {@link
+   * CircuitBreakerPolicy#defaults()}.
    *
    * @return the defaults
    */
   public static HttpClientOptions defaults() {
     return new HttpClientOptions(
-        Duration.ofSeconds(5), Duration.ofSeconds(30), 10L * 1024 * 1024, RetryPolicy.defaults(), ClientAuth.none());
+        Duration.ofSeconds(5), Duration.ofSeconds(30), 10L * 1024 * 1024, RetryPolicy.defaults(), ClientAuth.none(), CircuitBreakerPolicy.defaults());
   }
 
   /**
@@ -68,7 +88,7 @@ public record HttpClientOptions(
    * @return the copy
    */
   public HttpClientOptions withConnectTimeout(Duration value) {
-    return new HttpClientOptions(value, requestTimeout, maxResponseBytes, retry, auth);
+    return new HttpClientOptions(value, requestTimeout, maxResponseBytes, retry, auth, circuitBreaker);
   }
 
   /**
@@ -78,7 +98,7 @@ public record HttpClientOptions(
    * @return the copy
    */
   public HttpClientOptions withRequestTimeout(Duration value) {
-    return new HttpClientOptions(connectTimeout, value, maxResponseBytes, retry, auth);
+    return new HttpClientOptions(connectTimeout, value, maxResponseBytes, retry, auth, circuitBreaker);
   }
 
   /**
@@ -88,7 +108,7 @@ public record HttpClientOptions(
    * @return the copy
    */
   public HttpClientOptions withMaxResponseBytes(long value) {
-    return new HttpClientOptions(connectTimeout, requestTimeout, value, retry, auth);
+    return new HttpClientOptions(connectTimeout, requestTimeout, value, retry, auth, circuitBreaker);
   }
 
   /**
@@ -98,7 +118,7 @@ public record HttpClientOptions(
    * @return the copy
    */
   public HttpClientOptions withRetry(RetryPolicy value) {
-    return new HttpClientOptions(connectTimeout, requestTimeout, maxResponseBytes, value, auth);
+    return new HttpClientOptions(connectTimeout, requestTimeout, maxResponseBytes, value, auth, circuitBreaker);
   }
 
   /**
@@ -108,6 +128,16 @@ public record HttpClientOptions(
    * @return the copy
    */
   public HttpClientOptions withAuth(ClientAuth value) {
-    return new HttpClientOptions(connectTimeout, requestTimeout, maxResponseBytes, retry, value);
+    return new HttpClientOptions(connectTimeout, requestTimeout, maxResponseBytes, retry, value, circuitBreaker);
+  }
+
+  /**
+   * A copy with another circuit breaker policy.
+   *
+   * @param value the policy ({@link CircuitBreakerPolicy#none()} turns the breaker off)
+   * @return the copy
+   */
+  public HttpClientOptions withCircuitBreaker(CircuitBreakerPolicy value) {
+    return new HttpClientOptions(connectTimeout, requestTimeout, maxResponseBytes, retry, auth, value);
   }
 }

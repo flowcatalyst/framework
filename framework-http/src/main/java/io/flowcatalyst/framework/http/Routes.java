@@ -3,6 +3,7 @@ package io.flowcatalyst.framework.http;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.core.Unavailability;
 import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.pipeline.Middleware;
 import io.flowcatalyst.framework.pipeline.Pipeline;
@@ -30,7 +31,12 @@ import org.jspecify.annotations.Nullable;
 public final class Routes {
 
   private record Registration(
-      Method method, RoutePattern pattern, String registrant, Handler handler, RouteOptions options) {}
+      Method method,
+      RoutePattern pattern,
+      String registrant,
+      Handler handler,
+      RouteOptions options,
+      boolean serverOwn) {}
 
   private record SpaMount(String registrant, Spa spa) {}
 
@@ -47,6 +53,7 @@ public final class Routes {
     boolean declarationsKnown;
     boolean sealed;
     @Nullable CorsPolicy cors;
+    @Nullable Unavailability unavailability;
 
     State(@Nullable String environment) {
       this.environment = environment;
@@ -55,13 +62,14 @@ public final class Routes {
 
   private final State state;
   private final String registrant;
+  private final boolean serverOwn;
 
   /**
    * Creates an empty route table that knows no environment: an {@link Spa} mounted on it must have
    * its {@code index.html} (a missing one is a start-up problem, as in a deployed environment).
    */
   public Routes() {
-    this(new State(null), "(unattributed)");
+    this(new State(null), "(unattributed)", false);
   }
 
   /**
@@ -72,12 +80,13 @@ public final class Routes {
    * @param environment {@code APP_ENV}, for example {@code test}
    */
   public Routes(String environment) {
-    this(new State(environment), "(unattributed)");
+    this(new State(environment), "(unattributed)", false);
   }
 
-  private Routes(State state, String registrant) {
+  private Routes(State state, String registrant, boolean serverOwn) {
     this.state = state;
     this.registrant = registrant;
+    this.serverOwn = serverOwn;
   }
 
   /**
@@ -87,7 +96,21 @@ public final class Routes {
    * @return the view
    */
   public Routes forModule(String moduleId) {
-    return new Routes(state, moduleId);
+    return new Routes(state, moduleId, false);
+  }
+
+  /**
+   * A view for the HTTP server's own routes (health, metrics): their literal paths are answered
+   * <em>without</em> the application's global middleware ({@link #use}), so a limiter or any other
+   * global refusal can never turn a probe away (resilience contract, section 2.5). The framework's
+   * correlation id, CORS, error mapping and access log still apply. For the HTTP server module
+   * only; an application's routes belong on {@link #forModule}.
+   *
+   * @param moduleId the server module's id
+   * @return the view
+   */
+  public Routes forServer(String moduleId) {
+    return new Routes(state, moduleId, true);
   }
 
   /**
@@ -220,7 +243,7 @@ public final class Routes {
     RoutePattern parsed = RoutePattern.parse(pattern);
     synchronized (state) {
       requireOpen();
-      state.registrations.add(new Registration(method, parsed, registrant, handler, options));
+      state.registrations.add(new Registration(method, parsed, registrant, handler, options, serverOwn));
     }
   }
 
@@ -255,6 +278,22 @@ public final class Routes {
         throw new IllegalStateException("CORS is already turned on; an application has one policy");
       }
       state.cors = policy;
+    }
+  }
+
+  /**
+   * Sets who recognises a handler's uncaught failure that means "a service this request needs is
+   * unavailable" (resilience contract, section 1.8): such a failure is answered {@code 503
+   * UNAVAILABLE} with {@code Retry-After} instead of {@code 500 INTERNAL}. The HTTP module passes
+   * the application's {@code Unavailability}; without one every uncaught failure is a 500.
+   *
+   * @param unavailability the registry of detectors
+   * @throws IllegalStateException when the server is already listening
+   */
+  public void unavailability(Unavailability unavailability) {
+    synchronized (state) {
+      requireOpen();
+      state.unavailability = unavailability;
     }
   }
 
@@ -350,7 +389,8 @@ public final class Routes {
               RoutePattern.parse(operation.pattern()),
               registrant,
               OperationRoute.handler(operation, handler),
-              route));
+              route,
+              serverOwn));
     }
   }
 
@@ -393,6 +433,7 @@ public final class Routes {
     List<Operation<?, ?>> declared;
     boolean declarationsKnown;
     @Nullable CorsPolicy cors;
+    @Nullable Unavailability unavailability;
     synchronized (state) {
       state.sealed = true;
       registrations = List.copyOf(state.registrations);
@@ -402,6 +443,7 @@ public final class Routes {
       declared = List.copyOf(state.declared);
       declarationsKnown = state.declarationsKnown;
       cors = state.cors;
+      unavailability = state.unavailability;
     }
     List<Router.Compiled> compiled = new ArrayList<>();
     List<Problem> problems = new ArrayList<>();
@@ -409,6 +451,7 @@ public final class Routes {
     Map<String, Registration> seen = new LinkedHashMap<>();
     Router router = new Router();
     List<String> lines = new ArrayList<>();
+    java.util.Set<String> serverOwn = new java.util.HashSet<>();
     for (Registration r : registrations) {
       String key = r.method() + " " + r.pattern().shape();
       Registration first = seen.putIfAbsent(key, r);
@@ -456,6 +499,12 @@ public final class Routes {
               pipeline);
       router.add(route);
       compiled.add(route);
+      if (r.serverOwn() && !r.pattern().text().contains("{")) {
+        serverOwn.add(r.method() + " " + r.pattern().text());
+        if (r.method() == Method.GET) {
+          serverOwn.add(Method.HEAD + " " + r.pattern().text());
+        }
+      }
       lines.add(r.method() + " " + r.pattern().text() + " (" + r.registrant() + ")");
     }
     SpaHandler spa = null;
@@ -481,7 +530,7 @@ public final class Routes {
     if (!problems.isEmpty()) {
       throw new StartupException(problems);
     }
-    return new Dispatcher(router, global, resolver, clock, metrics, lines, spa, cors);
+    return new Dispatcher(router, global, resolver, clock, metrics, lines, spa, cors, unavailability, serverOwn);
   }
 
   /** The operation rules of OpenAPI contract section 3. */

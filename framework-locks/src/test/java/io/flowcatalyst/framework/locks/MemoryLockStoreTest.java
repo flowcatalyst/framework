@@ -1,8 +1,14 @@
 package io.flowcatalyst.framework.locks;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /** The memory driver against the shared contract suite, plus its own clock behaviour. */
@@ -58,5 +64,95 @@ class MemoryLockStoreTest extends LockStoreContract {
     return ((AcquireResult.Acquired) s.tryAcquire(LockKey.service(name), Duration.ofSeconds(5)))
         .lease()
         .fencingToken();
+  }
+
+  @Test
+  void funnelRandomStartSpreadsAcrossSlots() {
+    LockStore s = new LockStore(new MemoryLockDriver(System::nanoTime), System::nanoTime);
+    LockKey key = LockKey.service("spread");
+    Set<String> seen = new HashSet<>();
+    for (int i = 0; i < 200; i++) {
+      Lease lease = ((AcquireResult.Acquired) s.tryAcquireFunnel(key, 10, Duration.ofSeconds(1))).lease();
+      seen.add(lease.key().stored());
+      s.release(lease);
+    }
+    // a fixed start would always be one slot; 200 draws over 10 leave a vanishing chance of < 5
+    assertThat(seen.size()).isGreaterThanOrEqualTo(5);
+  }
+
+  @Test
+  void manyVirtualThreadsNeverExceedTheSlotsAndReachMoreThanOne() throws Exception {
+    LockStore s = new LockStore(new MemoryLockDriver(System::nanoTime), System::nanoTime);
+    LockKey key = LockKey.service("cap");
+    int slots = 4;
+    AtomicInteger inside = new AtomicInteger();
+    AtomicInteger peak = new AtomicInteger();
+    AtomicInteger completed = new AtomicInteger();
+    List<Thread> threads = new ArrayList<>();
+    for (int i = 0; i < 40; i++) {
+      threads.add(
+          Thread.ofVirtual()
+              .start(
+                  () -> {
+                    try {
+                      WithLockResult<Integer> r =
+                          s.withFunnel(
+                              key,
+                              slots,
+                              Duration.ofSeconds(5),
+                              Duration.ofSeconds(30),
+                              lease -> {
+                                peak.accumulateAndGet(inside.incrementAndGet(), Math::max);
+                                Thread.sleep(10);
+                                inside.decrementAndGet();
+                                return 0;
+                              });
+                      if (r instanceof WithLockResult.Completed<Integer>) {
+                        completed.incrementAndGet();
+                      }
+                    } catch (InterruptedException e) {
+                      Thread.currentThread().interrupt();
+                    }
+                  }));
+    }
+    for (Thread t : threads) {
+      t.join();
+    }
+    assertThat(completed).hasValue(40);
+    assertThat(peak.get()).isBetween(2, slots);
+    assertThat(s.activeRefreshers()).isZero();
+  }
+
+  @Test
+  void slotKeyAndSlotLimits() {
+    LockKey k = LockKey.service("x");
+    assertThat(k.funnelSlot(7).stored()).isEqualTo("svc:x:slot:7");
+    assertThatIllegalArgumentException().isThrownBy(() -> LockKey.service("a".repeat(194)).funnelSlot(0));
+    assertThat(LockKey.service("a".repeat(193)).funnelSlot(0).name()).hasSize(200);
+    assertThat(LockStore.MIN_FUNNEL_SLOTS).isEqualTo(1);
+    assertThat(LockStore.MAX_FUNNEL_SLOTS).isEqualTo(100);
+  }
+
+  @Test
+  void withFunnelReportsLostLikeWithLock() throws Exception {
+    MemoryLockDriver d = new MemoryLockDriver(System::nanoTime);
+    LockStore s = new LockStore(d, System::nanoTime);
+    LockKey key = LockKey.service("lost");
+    long t0 = System.nanoTime();
+    WithLockResult<String> r =
+        s.withFunnel(
+            key,
+            1,
+            Duration.ofMillis(300),
+            Duration.ZERO,
+            lease -> {
+              d.expireNow(lease.key().stored());
+              Thread.sleep(30_000);
+              return "never";
+            });
+    assertThat(r).isInstanceOf(WithLockResult.Lost.class);
+    assertThat((System.nanoTime() - t0) / 1_000_000).isLessThan(5_000);
+    assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    assertThat(s.activeRefreshers()).isZero();
   }
 }

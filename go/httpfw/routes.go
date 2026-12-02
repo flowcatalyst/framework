@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/flowcatalyst/framework/go/config"
@@ -105,6 +106,10 @@ type Routes struct {
 	spas   []spaMount
 	binds  []binding
 	issues []string
+	// ownPaths marks the server's own table (health, metrics): its literal paths bypass the
+	// application's global middleware, so a limiter can never refuse a probe (resilience contract
+	// section 2.5).
+	ownPaths bool
 }
 
 // NewRoutes returns an empty table whose registrations are attributed to a module id (named in
@@ -240,6 +245,7 @@ func Compile(tables []*Routes, opts ...Option) (*Dispatcher, error) {
 		spas     []spaMount
 		binds    []binding
 		problems []fw.Problem
+		bypass   = map[string]bool{}
 	)
 	for _, t := range tables {
 		t.mu.Lock()
@@ -248,6 +254,16 @@ func Compile(tables []*Routes, opts ...Option) (*Dispatcher, error) {
 		global = append(global, t.global...)
 		spas = append(spas, t.spas...)
 		binds = append(binds, t.binds...)
+		if t.ownPaths {
+			for _, r := range t.regs {
+				if !strings.Contains(r.pattern.text, "{") {
+					bypass[r.pattern.method+" "+r.pattern.text] = true
+					if r.pattern.method == http.MethodGet {
+						bypass[http.MethodHead+" "+r.pattern.text] = true
+					}
+				}
+			}
+		}
 		for _, msg := range t.issues {
 			problems = append(problems, config.Problem{Module: t.module, Message: msg})
 		}
@@ -319,7 +335,7 @@ func Compile(tables []*Routes, opts ...Option) (*Dispatcher, error) {
 	if len(problems) > 0 {
 		return nil, &fw.StartupError{Problems: problems}
 	}
-	d := &Dispatcher{router: rt, global: global, spa: spaHandler, lines: lines, opts: o}
+	d := &Dispatcher{router: rt, global: global, bypass: bypass, spa: spaHandler, lines: lines, opts: o}
 	if o.metrics != nil {
 		var err error
 		d.requests, err = o.metrics.Counter("fw_http_server_requests_total", "HTTP requests by method, route pattern and status.", "method", "route", "status")

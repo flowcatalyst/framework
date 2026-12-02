@@ -668,4 +668,159 @@ public abstract class LockStoreContract {
       assertThat(store.activeRefreshers()).isZero();
     }
   }
+
+  // ---- funnel (resilience contract section 2a) ---------------------------------------------
+
+  private Lease acquireSlot(LockKey key, int slots) {
+    AcquireResult r = store.tryAcquireFunnel(key, slots, LONG);
+    assertThat(r).isInstanceOf(AcquireResult.Acquired.class);
+    return ((AcquireResult.Acquired) r).lease();
+  }
+
+  @Test
+  void funnelAdmitsSlotsHoldersAndThenReportsBusy() {
+    LockKey key = key();
+    Set<String> seen = new HashSet<>();
+    for (int i = 0; i < 3; i++) {
+      seen.add(acquireSlot(key, 3).key().stored());
+    }
+    assertThat(seen).as("3 holders use 3 distinct slots").hasSize(3);
+    assertThat(store.tryAcquireFunnel(key, 3, LONG)).isInstanceOf(AcquireResult.Busy.class);
+  }
+
+  @Test
+  void aFunnelSlotFreedByAReleaseIsTakenByAWaiter() throws Exception {
+    LockKey key = key();
+    Lease a = acquireSlot(key, 2);
+    acquireSlot(key, 2);
+    Thread releaser =
+        Thread.ofVirtual()
+            .start(
+                () -> {
+                  try {
+                    Thread.sleep(150);
+                  } catch (InterruptedException e) {
+                    return;
+                  }
+                  store.release(a);
+                });
+    AcquireResult r = store.acquireFunnel(key, 2, LONG, Duration.ofSeconds(5));
+    releaser.join();
+    assertThat(r).isInstanceOf(AcquireResult.Acquired.class);
+    assertThat(((AcquireResult.Acquired) r).lease().key()).isEqualTo(a.key());
+    assertThat(store.acquireFunnel(key, 2, Duration.ofSeconds(1), Duration.ofMillis(100)))
+        .isInstanceOf(AcquireResult.Busy.class);
+  }
+
+  @Test
+  void aFunnelNeverExceedsItsSlotsOfConcurrentHolders() throws Exception {
+    LockKey key = key();
+    int slots = 3;
+    int workers = 12;
+    AtomicInteger inside = new AtomicInteger();
+    AtomicInteger peak = new AtomicInteger();
+    AtomicInteger ran = new AtomicInteger();
+    List<Thread> threads = new ArrayList<>();
+    for (int i = 0; i < workers; i++) {
+      threads.add(
+          Thread.ofVirtual()
+              .start(
+                  () -> {
+                    try {
+                      WithLockResult<String> r =
+                          store.withFunnel(
+                              key,
+                              slots,
+                              Duration.ofSeconds(10),
+                              Duration.ofSeconds(30),
+                              lease -> {
+                                int n = inside.incrementAndGet();
+                                peak.accumulateAndGet(n, Math::max);
+                                Thread.sleep(60);
+                                inside.decrementAndGet();
+                                ran.incrementAndGet();
+                                return "ok";
+                              });
+                      assertThat(r).isInstanceOf(WithLockResult.Completed.class);
+                    } catch (InterruptedException e) {
+                      Thread.currentThread().interrupt();
+                    }
+                  }));
+    }
+    for (Thread t : threads) {
+      t.join();
+    }
+    assertThat(ran).hasValue(workers);
+    assertThat(peak.get()).isLessThanOrEqualTo(slots);
+  }
+
+  @Test
+  void funnelSlotKeysCarryTheScopeAndSuffix() {
+    String name = "funnel-keys-" + UUID.randomUUID();
+    LockKey svc = LockKey.service(name);
+    LockKey cl = LockKey.client(new ClientId("client-a"), name);
+    Lease s = acquireSlot(svc, 1);
+    assertThat(s.key().stored()).isEqualTo("svc:" + name + ":slot:0");
+    Lease c = acquireSlot(cl, 1);
+    assertThat(c.key().stored()).isEqualTo("client:client-a:" + name + ":slot:0");
+    assertThat(c.key().client()).isNotNull();
+    // the slot is an ordinary lock of that name
+    assertThat(store.tryAcquire(s.key(), LONG)).isInstanceOf(AcquireResult.Busy.class);
+    assertThat(store.release(s)).isInstanceOf(ReleaseResult.Released.class);
+    assertThat(store.tryAcquire(s.key(), LONG)).isInstanceOf(AcquireResult.Acquired.class);
+  }
+
+  @Test
+  void withFunnelRefreshesReleasesAndReportsNotAcquired() throws Exception {
+    LockKey key = key();
+    WithLockResult<Long> r =
+        store.withFunnel(
+            key,
+            1,
+            Duration.ofMillis(300),
+            Duration.ZERO,
+            lease -> {
+              Thread.sleep(900);
+              assertThat(store.tryAcquireFunnel(key, 1, LONG))
+                  .as("the slot is still held after three lease lengths: it was refreshed")
+                  .isInstanceOf(AcquireResult.Busy.class);
+              return lease.fencingToken();
+            });
+    assertThat(r).isInstanceOf(WithLockResult.Completed.class);
+    assertThat(((WithLockResult.Completed<Long>) r).value()).isPositive();
+    acquireSlot(key, 1); // released afterwards
+
+    AtomicInteger ran = new AtomicInteger();
+    WithLockResult<Integer> full =
+        store.withFunnel(key, 1, Duration.ofSeconds(1), Duration.ZERO, l -> ran.incrementAndGet());
+    assertThat(full).isInstanceOf(WithLockResult.NotAcquired.class);
+    assertThat(ran).hasValue(0);
+    assertThat(store.activeRefreshers()).isZero();
+  }
+
+  @Test
+  void funnelArgumentLimitsThrowIllegalArgumentException() throws Exception {
+    LockKey key = key();
+    for (int slots : new int[] {0, -1, 101}) {
+      assertThatIllegalArgumentException()
+          .as("slots %d", slots)
+          .isThrownBy(() -> store.tryAcquireFunnel(key, slots, Duration.ofSeconds(1)));
+    }
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> store.tryAcquireFunnel(key, 1, Duration.ofMillis(99)));
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> store.acquireFunnel(key, 1, LONG, Duration.ofMillis(-1)));
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> store.withFunnel(key, 101, LONG, Duration.ZERO, l -> "x"));
+    // ":slot:0" is 7 characters: a 193-character name fits, 194 does not
+    assertThat(store.tryAcquireFunnel(LockKey.service("a".repeat(193)), 1, LONG))
+        .isInstanceOf(AcquireResult.Acquired.class);
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> store.tryAcquireFunnel(LockKey.service("a".repeat(194)), 1, LONG));
+    // with 11 slots the longest suffix is ":slot:10": 192 fits, 193 does not
+    assertThat(store.tryAcquireFunnel(LockKey.service("b".repeat(192)), 11, LONG))
+        .isInstanceOf(AcquireResult.Acquired.class);
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> store.tryAcquireFunnel(LockKey.service("b".repeat(193)), 11, LONG));
+  }
 }

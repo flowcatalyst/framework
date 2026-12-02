@@ -1,5 +1,7 @@
 package io.flowcatalyst.framework.httpclient;
 
+import java.time.Duration;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -25,10 +27,16 @@ public final class HttpClientException extends RuntimeException {
     /** The auth strategy could not get credentials (for example the token endpoint failed). */
     AUTH,
     /** The calling thread was interrupted; its interrupt flag is set again. */
-    INTERRUPTED
+    INTERRUPTED,
+    /**
+     * The service's circuit breaker refused the attempt without contacting the service (resilience
+     * contract, section 1.5). Never retried.
+     */
+    CIRCUIT_OPEN
   }
 
   private final Kind kind;
+  private final @Nullable Duration retryAfter;
 
   /**
    * Creates the exception.
@@ -38,8 +46,22 @@ public final class HttpClientException extends RuntimeException {
    * @param cause the underlying failure, or null
    */
   public HttpClientException(Kind kind, String message, @Nullable Throwable cause) {
+    this(kind, message, cause, null);
+  }
+
+  /**
+   * Creates the exception with the wait until the circuit breaker's next probe.
+   *
+   * @param kind what went wrong
+   * @param message what was being done; never values, bodies or tokens
+   * @param cause the underlying failure, or null
+   * @param retryAfter for {@link Kind#CIRCUIT_OPEN} while the breaker is open, the wait until the
+   *     next probe; null when not known
+   */
+  public HttpClientException(Kind kind, String message, @Nullable Throwable cause, @Nullable Duration retryAfter) {
     super(message, cause);
     this.kind = kind;
+    this.retryAfter = retryAfter;
   }
 
   /**
@@ -49,5 +71,16 @@ public final class HttpClientException extends RuntimeException {
    */
   public Kind kind() {
     return kind;
+  }
+
+  /**
+   * For a {@link Kind#CIRCUIT_OPEN} failure raised while the breaker was open, the wait until its
+   * next probe. Empty for every other failure, and for a refusal while half-open with every probe
+   * slot taken.
+   *
+   * @return the wait, when known
+   */
+  public Optional<Duration> retryAfter() {
+    return Optional.ofNullable(retryAfter);
   }
 }

@@ -76,7 +76,8 @@ public final class HttpClients implements AutoCloseable {
   }
 
   /**
-   * A client for one service. A client-credentials auth gets its own token cache.
+   * A client for one service. A client-credentials auth gets its own token cache; a circuit breaker policy gets its own
+   * breaker.
    *
    * @param options the service
    * @return the client
@@ -86,7 +87,12 @@ public final class HttpClients implements AutoCloseable {
         options.auth() instanceof Auth.OAuthClientCredentials c
             ? new TokenCache(c.credentials(), transport, options, settings.nanoClock())
             : null;
-    return new ServiceClient(options, transport, settings.nanoClock(), settings.wallClock(), tokens, Map.of());
+    CircuitBreakerPolicy policy = options.circuitBreaker();
+    CircuitBreaker breaker =
+        policy.enabled()
+            ? new CircuitBreaker(options.name(), policy, settings.nanoClock(), options.circuitObserver())
+            : null;
+    return new ServiceClient(options, transport, settings.nanoClock(), settings.wallClock(), tokens, breaker, Map.of());
   }
 
   /** Closes connections and the engine. */

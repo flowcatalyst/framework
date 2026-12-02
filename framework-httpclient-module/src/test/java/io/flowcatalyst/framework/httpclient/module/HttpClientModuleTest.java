@@ -476,6 +476,17 @@ class HttpClientModuleTest {
   static java.util.Set<String> measuredServices(App app) {
     java.util.Set<String> out = new java.util.TreeSet<>();
     for (MetricsSnapshot.Family f : app.get(Metrics.class).snapshot().families()) {
+      if (f.name().equals("fw_http_client_requests_total") || f.name().equals("fw_http_client_request_duration_seconds")) {
+        f.samples().forEach(s -> out.add(s.labelValues().get(0)));
+      }
+    }
+    return out;
+  }
+
+  /** The service label values that have a series in any client metric, circuit breaker included. */
+  static java.util.Set<String> everySeries(App app) {
+    java.util.Set<String> out = new java.util.TreeSet<>();
+    for (MetricsSnapshot.Family f : app.get(Metrics.class).snapshot().families()) {
       if (f.name().startsWith("fw_http_client_")) {
         f.samples().forEach(s -> out.add(s.labelValues().get(0)));
       }
@@ -603,6 +614,7 @@ class HttpClientModuleTest {
       clients.unregister("route-1");
       assertThat(clients.names()).isEmpty();
       assertThat(measuredServices(app)).isEmpty();
+      assertThat(everySeries(app)).as("circuit series go too").isEmpty();
     }
   }
 

@@ -142,16 +142,29 @@ func (l *Lock) Acquire(ctx context.Context, k Key, lease, maxWait time.Duration)
 	if _, err := leaseMillis(lease); err != nil {
 		return nil, err
 	}
-	if maxWait < 0 || maxWait > MaxWait {
-		return nil, fmt.Errorf("%w: maxWait must be from zero to 24h: %v", ErrInvalidArgument, maxWait)
+	if err := checkMaxWait(maxWait); err != nil {
+		return nil, err
 	}
+	return l.retryTry(ctx, maxWait, func() (Acquisition, error) { return l.TryAcquire(ctx, k, lease) })
+}
+
+func checkMaxWait(maxWait time.Duration) error {
+	if maxWait < 0 || maxWait > MaxWait {
+		return fmt.Errorf("%w: maxWait must be from zero to 24h: %v", ErrInvalidArgument, maxWait)
+	}
+	return nil
+}
+
+// retryTry repeats try with the locks backoff (10ms doubling to 250ms, with jitter) until it
+// acquires or maxWait has passed (then it returns the last Busy). A cancelled ctx stops it.
+func (l *Lock) retryTry(ctx context.Context, maxWait time.Duration, try func() (Acquisition, error)) (Acquisition, error) {
 	start := l.clock.Now()
 	backoff := 10 * time.Millisecond
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		res, err := l.TryAcquire(ctx, k, lease)
+		res, err := try()
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr // a cancellation surfacing in the driver is the cancellation

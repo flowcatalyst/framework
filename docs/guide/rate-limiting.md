@@ -1,4 +1,4 @@
-<!-- types: RateLimit, RateLimiter, RateLimitPolicy, PolicyResolver, Decision, KeyResolver, KeyResolvers, MemoryRateLimiter, RateLimitStoreException, RedisRateLimiter, RedisConnections, Setting, Request -->
+<!-- types: RateLimit, RateLimiter, RateLimitPolicy, PolicyResolver, Decision, KeyResolver, KeyResolvers, MemoryRateLimiter, RateLimitStoreException, RedisRateLimiter, RedisConnections, Setting, Request, ConcurrencyLimiter, ConcurrencyPolicy, ConcurrencyLimit -->
 # Rate limiting
 
 A middleware that answers `429 Too Many Requests` with `Retry-After` when a caller goes over its
@@ -163,6 +163,30 @@ bucket**, never no limit: a caller cannot escape the limit by leaving the key ou
 
 Use `forwardedFor(n)` only when you know `n`: trusting one proxy too many lets a caller choose its
 own key. Behind no proxy, use `clientAddress()`.
+
+## Concurrency limits
+
+`ConcurrencyLimit` caps the requests running at once, with a short first-in, first-out queue
+([resilience contract](../contracts/resilience.md), section 2). From `ResilienceOverJettyTest`:
+
+```java
+ConcurrencyLimiter limiter = ConcurrencyLimiter.create("api", new ConcurrencyPolicy(1, 2, Duration.ofSeconds(30)));
+r.use(ConcurrencyLimit.by(limiter).build());
+```
+
+- `ConcurrencyPolicy(maxConcurrent, maxQueued, maxWait)`; `ConcurrencyPolicy.of(n)` queues `n` for
+  1 s, `withoutQueue(n)` queues none. A full queue, or a wait past `maxWait`, is answered
+  `503 OVERLOADED` with `Retry-After: 1`.
+- `.perKey(KeyResolvers.client(), max)` caps what one key holds, running and queued together, with
+  `429 CONCURRENCY_LIMITED`; as for rate limiting, `client()` and `principal()` need route middleware.
+- The permit is released however the handler ends. When the drain starts, queued requests get the
+  drain's `503 UNAVAILABLE`. The server's health and metrics endpoints are never limited.
+- A server-sent event stream holds its permit for the whole stream: give such routes their own
+  limiter or none. Size `maxConcurrent` near the database pool's `pool.max`.
+- Metrics (with `.metrics(metrics)`): `fw_http_concurrency_in_flight{limiter}`,
+  `fw_http_concurrency_queued{limiter}`, `fw_http_concurrency_rejected_total{limiter, reason}`,
+  `fw_http_concurrency_wait_seconds{limiter}`; a `WARN` when it starts refusing, then at most once a
+  minute.
 
 ## Testing
 

@@ -1,4 +1,4 @@
-<!-- types: HttpClients, ServiceClient, ServiceOptions, RequestBuilder, ClientResponse, RequestMethod, RetryPolicy, Auth, ClientCredentials, HttpClientException, UnexpectedStatusException, ClientObserver, HttpCapture, HttpClientModule, HttpClientOptions, ClientAuth, ServiceClients -->
+<!-- types: HttpClients, ServiceClient, ServiceOptions, RequestBuilder, ClientResponse, RequestMethod, RetryPolicy, Auth, ClientCredentials, HttpClientException, UnexpectedStatusException, ClientObserver, CircuitBreakerPolicy, CircuitState, Circuit, CircuitObserver, CircuitChange, HttpCapture, HttpClientModule, HttpClientOptions, ClientAuth, ServiceClients -->
 # Calling other services: the HTTP client
 
 A blocking client for virtual threads, built on Vert.x: one `ServiceClient` per service you call,
@@ -168,6 +168,34 @@ Retried: `CONNECT`, `TIMEOUT` and `IO` failures, and the statuses 429, 502, 503 
 double from the policy's initial backoff to its maximum with jitter; a `Retry-After` up to its
 `maxRetryAfter` is honoured, and a longer one returns the response at once instead of blocking. When attempts run
 out, the last response is returned.
+
+## Circuit breaker
+
+Each configured or registered client has a circuit breaker ([resilience
+contract](../contracts/resilience.md), section 1); `ServiceOptions` built for the bare library have
+none unless they ask. From `CircuitBreakerModuleTest`:
+
+```java
+.client("billing", HttpClientOptions.defaults())
+.client("legacy", HttpClientOptions.defaults().withCircuitBreaker(CircuitBreakerPolicy.none()))
+```
+
+Of the last 50 attempts within 60 s, once at least 10 were judged and half failed, it opens.
+Connect, timeout and I/O failures and 500, 502, 503 and 504 are failures; a 429 and an interrupted
+caller are neither; every other answer, 4xx included, is a success. Open, it refuses for 10 s
+(doubling on each re-open, up to 2 minutes), then lets one probe through; three probe successes
+close it. Tune it with `CircuitBreakerPolicy.builder()`.
+
+- Refused before the first attempt: `HttpClientException` of kind `CIRCUIT_OPEN`, with
+  `retryAfter()` when the wait is known; never retried. Refused during its own retries: the last
+  response is returned, or the last failure thrown.
+- `ServiceClient.circuit()` gives `state()` and `reset()`.
+- Metrics `fw_http_client_circuit_state{service}` (0 closed, 1 open, 2 half-open),
+  `fw_http_client_circuit_opened_total`, `fw_http_client_circuit_rejected_total` (refusals are not
+  in the request metrics), the informational health check `http-client:<name>`, a `WARN` on open
+  and an `INFO` on close.
+- A handler that lets a `CIRCUIT_OPEN` failure escape is answered `503 UNAVAILABLE` with
+  `Retry-After`, not `500` ([HTTP](http.md#errors)).
 
 ## Auth
 

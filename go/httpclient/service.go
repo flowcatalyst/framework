@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -49,6 +50,8 @@ type serviceOptions struct {
 	auth           Auth
 	headers        [][2]string
 	observer       Observer
+	circuit        CircuitBreakerPolicy
+	circuitObs     CircuitObserver
 }
 
 // ConnectTimeout sets the time to make a connection (default 5s).
@@ -80,6 +83,17 @@ func DefaultHeader(name, value string) ServiceOption {
 // WithObserver sets the observer of finished attempts.
 func WithObserver(ob Observer) ServiceOption { return func(o *serviceOptions) { o.observer = ob } }
 
+// CircuitBreaker sets the circuit breaker policy (default [NoCircuitBreaker]; the framework
+// adapter's default is [DefaultCircuitBreaker]).
+func CircuitBreaker(p CircuitBreakerPolicy) ServiceOption {
+	return func(o *serviceOptions) { o.circuit = p }
+}
+
+// WithCircuitObserver sets the observer of the breaker's state changes and refusals.
+func WithCircuitObserver(ob CircuitObserver) ServiceOption {
+	return func(o *serviceOptions) { o.circuitObs = ob }
+}
+
 type noObserver struct{}
 
 func (noObserver) Attempted(Attempt) {}
@@ -94,15 +108,19 @@ type Service struct {
 	engine   *Engine
 	tokens   *tokenCache
 	extra    http.Header
+	breaker  *breaker
 }
 
 // Service makes the client of one consumed service. name is [a-z][a-z0-9-]* (at most 100
 // characters); baseURL is absolute http or https with a host and no user info, query or fragment,
 // and its path is a prefix of every request.
 func (e *Engine) Service(name string, baseURL *url.URL, opts ...ServiceOption) (*Service, error) {
+	if e == nil {
+		return nil, errors.New("httpclient: Service called on a nil Engine")
+	}
 	o := serviceOptions{
 		connectTimeout: 5 * time.Second, requestTimeout: 30 * time.Second, maxBytes: 10 << 20,
-		retry: DefaultRetry(), auth: NoAuth(), observer: noObserver{},
+		retry: DefaultRetry(), auth: NoAuth(), observer: noObserver{}, circuit: NoCircuitBreaker(),
 	}
 	for _, f := range opts {
 		f(&o)
@@ -123,7 +141,15 @@ func (e *Engine) Service(name string, baseURL *url.URL, opts ...ServiceOption) (
 	if err := o.retry.Validate(); err != nil {
 		return nil, fmt.Errorf("service %s: %w", name, err)
 	}
+	if err := o.circuit.Validate(); err != nil {
+		return nil, fmt.Errorf("service %s: %w", name, err)
+	}
 	s := &Service{name: name, base: baseURL, opts: o, engine: e, extra: http.Header{}}
+	if o.circuit.Enabled() {
+		o.circuit.FailureStatuses = slices.Clone(o.circuit.FailureStatuses)
+		s.opts = o
+		s.breaker = newBreaker(name, o.circuit, e.clock.Now, o.circuitObs)
+	}
 	for _, h := range o.headers {
 		if err := checkHeader(h[0], h[1]); err != nil {
 			return nil, fmt.Errorf("service %s: %w", name, err)
@@ -139,6 +165,9 @@ func (e *Engine) Service(name string, baseURL *url.URL, opts ...ServiceOption) (
 	}
 	return s, nil
 }
+
+// Circuit returns the service's circuit breaker, for inspecting and resetting it.
+func (s *Service) Circuit() Circuit { return Circuit{b: s.breaker} }
 
 // Name returns the service's name.
 func (s *Service) Name() string { return s.name }
@@ -245,6 +274,11 @@ func (s *Service) execute(ctx context.Context, r *Request) (*Response, error) {
 		timeout = r.timeout
 	}
 	authRepeated := false
+	var (
+		made     int // attempts that reached the service
+		lastResp *Response
+		lastErr  *Error
+	)
 	for attempt := 1; ; attempt++ {
 		headers := http.Header{}
 		headers.Set("User-Agent", userAgent)
@@ -257,24 +291,51 @@ func (s *Service) execute(ctx context.Context, r *Request) (*Response, error) {
 		if aerr != nil {
 			return nil, aerr
 		}
+		var pm permit
+		if s.breaker != nil {
+			var admitted bool
+			var wait time.Duration
+			var known bool
+			if pm, admitted, wait, known = s.breaker.acquire(); !admitted {
+				// refused after an attempt reached the service: end as if the attempts had run out
+				// (section 1.4); refused before any: the breaker's own failure
+				if made > 0 && lastResp != nil {
+					return lastResp, nil
+				}
+				if made > 0 && lastErr != nil {
+					return nil, lastErr
+				}
+				return nil, &Error{Kind: KindCircuitOpen, msg: description + ": circuit open", wait: wait, waitSet: known}
+			}
+		}
+		made++
 		start := s.engine.clock.Now()
 		in, fail := s.engine.exchange(ctx, outgoing{
 			method: r.method, target: target, headers: headers, body: r.body,
 			connectTimeout: s.opts.connectTimeout, timeout: timeout, maxBytes: s.opts.maxBytes,
 		})
 		took := s.engine.clock.Now().Sub(start)
+		if s.breaker != nil {
+			if fail != nil {
+				s.breaker.record(pm, s.opts.circuit.classify(0, fail.kind))
+			} else {
+				s.breaker.record(pm, s.opts.circuit.classify(in.status, 0))
+			}
+		}
 		if fail != nil {
 			s.observe(r, 0, fail.kind, took, attempt)
+			lastResp, lastErr = nil, &Error{Kind: fail.kind, msg: description + ": " + describeKind(fail.kind), cause: fail.cause}
 			if eligible && attempt < retry.MaxAttempts && fail.kind != KindResponseTooLarge && fail.kind != KindCanceled && fail.kind != KindClosed {
 				if err := s.pause(ctx, retry.backoff(attempt, s.engine.jitter), description); err != nil {
 					return nil, err
 				}
 				continue
 			}
-			return nil, &Error{Kind: fail.kind, msg: description + ": " + describeKind(fail.kind), cause: fail.cause}
+			return nil, lastErr
 		}
 		s.observe(r, in.status, 0, took, attempt)
 		resp := &Response{status: in.status, headers: in.headers, body: in.body, description: description}
+		lastResp, lastErr = resp, nil
 		if in.status == http.StatusUnauthorized && !authRepeated && s.refreshAfterUnauthorized(usedToken) {
 			authRepeated = true
 			attempt-- // the repeat after a refused credential is not a retry

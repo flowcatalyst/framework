@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/flowcatalyst/framework/go/internal/javafmt"
 )
@@ -26,6 +27,46 @@ type ServiceError interface {
 	Message() string
 	// Details are extra string values, omitted from the envelope when empty.
 	Details() map[string]string
+}
+
+// UnavailableError is a failure that says a service the request needs is unavailable, with how
+// long to wait (resilience contract section 1.8): *httpclient.Error implements it, ok true only for
+// a refusal by a circuit breaker. WriteError and the error-mapping middleware answer it 503
+// UNAVAILABLE with Retry-After, after a [ServiceError] and before the 500. httpclient does not
+// import this package: the interface is structural.
+type UnavailableError interface {
+	error
+	// Unavailable returns the wait before trying again (zero or less when unknown) and whether the
+	// error means unavailable at all.
+	Unavailable() (retryAfter time.Duration, ok bool)
+}
+
+// unavailable finds an [UnavailableError] in err's chain that says it is unavailable, and its
+// Retry-After in whole seconds: the wait rounded up, at least 1, 1 when unknown.
+func unavailable(err error) (seconds int, ok bool) {
+	ue, found := errors.AsType[UnavailableError](err)
+	if !found {
+		return 0, false
+	}
+	wait, yes := ue.Unavailable()
+	if !yes {
+		return 0, false
+	}
+	return retryAfterSeconds(wait), true
+}
+
+func retryAfterSeconds(wait time.Duration) int {
+	if wait <= 0 {
+		return 1
+	}
+	return int(max(1, (wait+time.Second-1)/time.Second))
+}
+
+const unavailableMessage = "a service this request needs is unavailable"
+
+func writeUnavailable(w http.ResponseWriter, seconds int) {
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	writeEnvelope(w, http.StatusServiceUnavailable, "UNAVAILABLE", unavailableMessage, nil)
 }
 
 // Error is an HTTP failure with the envelope's four parts. Return it from a handler (or wrap it
@@ -152,11 +193,15 @@ func writeBytes(w http.ResponseWriter, status int, contentType string, body []by
 }
 
 // WriteError answers err with the envelope: a [ServiceError] with its status, code, message and
-// details; any other error as 500 INTERNAL "internal error" (the cause is the caller's to log,
+// details; an [UnavailableError] as 503 UNAVAILABLE with Retry-After; any other error as 500 INTERNAL "internal error" (the cause is the caller's to log,
 // never returned).
 func WriteError(w http.ResponseWriter, err error) {
 	if se, ok := errors.AsType[ServiceError](err); ok {
 		writeEnvelope(w, se.Status(), se.Code(), se.Message(), serviceDetails(se))
+		return
+	}
+	if secs, ok := unavailable(err); ok {
+		writeUnavailable(w, secs)
 		return
 	}
 	writeEnvelope(w, http.StatusInternalServerError, "INTERNAL", "internal error", nil)

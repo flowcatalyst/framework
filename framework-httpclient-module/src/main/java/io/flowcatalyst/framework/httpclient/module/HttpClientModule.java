@@ -6,15 +6,21 @@ import io.flowcatalyst.framework.config.InstanceConfig;
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.config.SettingType;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Health;
 import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.core.Unavailability;
 import io.flowcatalyst.framework.httpclient.Auth;
+import io.flowcatalyst.framework.httpclient.CircuitBreakerPolicy;
+import io.flowcatalyst.framework.httpclient.CircuitObserver;
 import io.flowcatalyst.framework.httpclient.ClientCredentials;
 import io.flowcatalyst.framework.httpclient.ClientObserver;
+import io.flowcatalyst.framework.httpclient.HttpClientException;
 import io.flowcatalyst.framework.httpclient.HttpClients;
 import io.flowcatalyst.framework.httpclient.ServiceClient;
 import io.flowcatalyst.framework.httpclient.ServiceOptions;
@@ -26,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The HTTP client module (id {@code http-client}, http-client contract section 5): provides {@link
@@ -199,7 +206,29 @@ public final class HttpClientModule implements Module {
         ServiceClients.class,
         lookup ->
             new ServiceClients(
-                lookup.get(HttpClients.class), lookup.get(ClientMetrics.class), named(lookup)));
+                lookup.get(HttpClients.class),
+                lookup.get(ClientMetrics.class),
+                named(lookup),
+                lookup.get(Health.class)));
+  }
+
+  /**
+   * Tells the HTTP layer that a refused attempt (circuit open) is an unavailable service: an
+   * uncaught one is answered {@code 503 UNAVAILABLE} with {@code Retry-After}, not {@code 500}
+   * (resilience contract, section 1.8). The library depends on no framework module, so this adapter
+   * supplies the mapping through the core's {@link Unavailability} registry.
+   */
+  @Override
+  public void boot(App app) {
+    app.get(Unavailability.class).add(HttpClientModule::unavailable);
+  }
+
+  /** A {@code CIRCUIT_OPEN} failure means the service is unavailable, for as long as its breaker knows. */
+  static Unavailability.@Nullable Result unavailable(Throwable failure) {
+    if (failure instanceof HttpClientException e && e.kind() == HttpClientException.Kind.CIRCUIT_OPEN) {
+      return new Unavailability.Result(e.retryAfter().orElse(null));
+    }
+    return null;
   }
 
   /** Builds the clients named in code from their sections; every problem fails start-up. */
@@ -258,7 +287,11 @@ public final class HttpClientModule implements Module {
     return built;
   }
 
-  static ServiceOptions observed(ServiceOptions options, ClientObserver metrics) {
+  /**
+   * The options with the adapter's observers; a client whose options did not set a breaker gets the
+   * default one (the library's default is none, the adapter's is on).
+   */
+  static <O extends ClientObserver & CircuitObserver> ServiceOptions observed(ServiceOptions options, O metrics) {
     return new ServiceOptions(
         options.name(),
         options.baseUrl(),
@@ -269,6 +302,8 @@ public final class HttpClientModule implements Module {
         options.auth(),
         options.defaultHeaders(),
         options.mapper(),
+        metrics,
+        options.circuitBreakerSet() ? options.circuitBreaker() : CircuitBreakerPolicy.defaults(),
         metrics);
   }
 
@@ -279,6 +314,7 @@ public final class HttpClientModule implements Module {
     b.requestTimeout(o.requestTimeout());
     b.maxResponseBytes(o.maxResponseBytes());
     b.retry(o.retry());
+    b.circuitBreaker(o.circuitBreaker());
     InstanceConfig auth = section.section("auth");
     b.auth(
         switch (o.auth()) {

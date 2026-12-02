@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 // Kind says why a request produced no usable response.
@@ -32,6 +33,9 @@ const (
 	KindUnexpectedStatus
 	// KindClosed means the engine was closed: a programming error, not a failure of the exchange.
 	KindClosed
+	// KindCircuitOpen means the service's circuit breaker refused the attempt without contacting
+	// the service (resilience contract section 1.5). It is never retried.
+	KindCircuitOpen
 )
 
 // String returns the lower-case name used as the outcome label of the client metrics.
@@ -55,6 +59,8 @@ func (k Kind) String() string {
 		return "unexpected_status"
 	case KindClosed:
 		return "closed"
+	case KindCircuitOpen:
+		return "circuit_open"
 	}
 	return "unknown"
 }
@@ -71,9 +77,33 @@ type Error struct {
 
 	msg   string
 	cause error
+
+	wait    time.Duration
+	waitSet bool
 }
 
 func (e *Error) Error() string { return e.msg }
+
+// RetryAfter is the wait until the breaker's next probe, for a [KindCircuitOpen] error raised
+// while the breaker was open; ok is false for every other error, and for a refusal while
+// half-open with every probe slot taken.
+func (e *Error) RetryAfter() (wait time.Duration, ok bool) {
+	if e.Kind != KindCircuitOpen || !e.waitSet {
+		return 0, false
+	}
+	return e.wait, true
+}
+
+// Unavailable reports that the service this request needs is unavailable: ok is true only for
+// [KindCircuitOpen], with the same wait as [Error.RetryAfter] (zero when unknown). It makes *Error
+// satisfy the structural interface httpfw.UnavailableError, so a handler's uncaught refusal is
+// answered 503 UNAVAILABLE (resilience contract section 1.8).
+func (e *Error) Unavailable() (retryAfter time.Duration, ok bool) {
+	if e.Kind != KindCircuitOpen {
+		return 0, false
+	}
+	return e.wait, true
+}
 
 // Unwrap returns the cause, with the URL (and so any query string) removed from network errors.
 func (e *Error) Unwrap() error { return e.cause }
@@ -118,6 +148,8 @@ func describeKind(k Kind) string {
 		return "the HTTP client engine is closed"
 	case KindUnexpectedStatus:
 		return "unexpected status"
+	case KindCircuitOpen:
+		return "circuit open"
 	}
 	return "failed"
 }

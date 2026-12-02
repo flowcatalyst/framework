@@ -1,4 +1,4 @@
-<!-- types: MetricsEndpoint, ServiceError, Routes, Handler, Method, RouteOptions, Request, Response, StreamBody, Middleware, Next, Pipeline, Validator, Rules, Rule, Violations, FieldError, ValidationException, HttpException, HttpErrors, ContextResolver, TestClient, TestResponse, Json, Datastar, ServerSentEventGenerator, PatchElementsOptions, PatchSignalsOptions, ElementPatchMode, Namespace, ClientDisconnectedException, JettyHttpModule, HttpServer, Dispatcher, EventStreams, SseEvent, CorsPolicy, Idempotency, IdempotencyStore, MemoryIdempotencyStore, IdempotencyScope, IdempotencyRecord, StoredAnswer, IdempotencyDatabaseModule, DatabaseIdempotencyStore -->
+<!-- types: MetricsEndpoint, ServiceError, Routes, Handler, Method, RouteOptions, Request, Response, StreamBody, Middleware, Next, Pipeline, Validator, Rules, Rule, Violations, FieldError, ValidationException, HttpException, HttpErrors, ContextResolver, TestClient, TestResponse, Json, Datastar, ServerSentEventGenerator, PatchElementsOptions, PatchSignalsOptions, ElementPatchMode, Namespace, ClientDisconnectedException, Unavailability, DrainSignal, JettyHttpModule, HttpServer, Dispatcher, EventStreams, SseEvent, CorsPolicy, Idempotency, IdempotencyStore, MemoryIdempotencyStore, IdempotencyScope, IdempotencyRecord, StoredAnswer, IdempotencyDatabaseModule, DatabaseIdempotencyStore -->
 # HTTP
 
 Two artifacts:
@@ -215,6 +215,12 @@ throw new HttpException(404, "NO_SUCH_ORDER", "There is no such order.");
 `HttpErrors` also has `validation`, `unauthenticated`, `forbidden` and `notFound` helpers.
 `ValidationException` is an `HttpException` with status 400. The error-mapping middleware turns a
 thrown `HttpException` into the envelope.
+
+A failure some module recognises as "a service this request needs is unavailable" is answered
+`503 UNAVAILABLE` with `Retry-After` (whole seconds, at least 1) instead of `500`, its cause logged
+at `WARN`. Modules register a detector with `Unavailability` (in `framework-core`); the HTTP client
+module registers one for the circuit breaker's `CIRCUIT_OPEN`
+([Calling other services](http-client.md#circuit-breaker)).
 
 ## Middleware
 

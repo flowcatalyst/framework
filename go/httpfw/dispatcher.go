@@ -31,6 +31,7 @@ var validCorrelation = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
 type Dispatcher struct {
 	router *router
 	global []Middleware
+	bypass map[string]bool // "METHOD /path" of the server's own routes: no global middleware
 	spa    *spa.Handler
 	lines  []string
 	opts   options
@@ -49,8 +50,10 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec := &recorder{ResponseWriter: w, head: r.Method == http.MethodHead}
 
 	pipeline := d.route
-	for _, mw := range slices.Backward(d.global) {
-		pipeline = mw(pipeline)
+	if !d.bypass[r.Method+" "+r.URL.Path] {
+		for _, mw := range slices.Backward(d.global) {
+			pipeline = mw(pipeline)
+		}
 	}
 	if d.opts.cors != nil {
 		pipeline = d.opts.cors.step(pipeline)
@@ -130,6 +133,13 @@ func (d *Dispatcher) errorMapping(next HandlerFunc) HandlerFunc {
 			}
 			writeEnvelope(w, se.Status(), se.Code(), se.Message(), serviceDetails(se))
 		default:
+			if secs, ok := unavailable(err); ok {
+				d.opts.logger.Warn("service unavailable", slog.String("correlation_id", cid), slog.String("error", err.Error()))
+				if rec := asRecorder(w); rec == nil || !rec.wrote {
+					writeUnavailable(w, secs)
+				}
+				return nil
+			}
 			d.opts.logger.Error("unhandled error", slog.String("correlation_id", cid), slog.String("error", err.Error()))
 			d.answerInternal(w)
 		}
@@ -186,6 +196,9 @@ func statusOf(r *http.Request, err error) int {
 	case isService(err):
 		se, _ := errors.AsType[ServiceError](err)
 		return se.Status()
+	}
+	if _, ok := unavailable(err); ok {
+		return http.StatusServiceUnavailable
 	}
 	return http.StatusInternalServerError
 }

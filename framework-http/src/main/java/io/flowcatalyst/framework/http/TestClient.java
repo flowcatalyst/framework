@@ -72,6 +72,14 @@ public final class TestClient {
   }
 
   /**
+   * Begins the drain, as the server does when shutdown starts: requests waiting on {@link
+   * Request#drain()} (a concurrency limiter's queue) stop waiting.
+   */
+  public void beginDrain() {
+    dispatcher.drain().begin();
+  }
+
+  /**
    * A client with another body limit.
    *
    * @param bytes the limit

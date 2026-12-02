@@ -1,4 +1,4 @@
-<!-- types: Engine, Service, Request, Response, Error, Kind, RetryPolicy, Auth, Credential, ClientCredentials, Observer, Attempt, ServiceOption, EngineOption, ClientOptions, ClientAuth, Clients, BuildOption, Declared -->
+<!-- types: Engine, Service, Request, Response, Error, Kind, RetryPolicy, Auth, Credential, ClientCredentials, Observer, Attempt, CircuitBreakerPolicy, CircuitState, Circuit, CircuitObserver, CircuitChange, ServiceOption, EngineOption, ClientOptions, ClientAuth, Clients, BuildOption, Declared -->
 # Go: the HTTP client
 
 Package `httpclient` (the library) and `httpclient/module` (the framework adapter) implement the
@@ -95,6 +95,41 @@ order, err := httpclient.ReceiveJSON[Order](ctx, orders.Get("/orders/{id}").Path
   the token and send the request once more for every method, outside the retry count; a second 401
   is returned. The token URL must be `https` (or `http` to localhost), and a failing token endpoint's
   message has the host and the status, never the secret or the answer.
+
+## Circuit breaker
+
+Each client has a circuit breaker ([resilience contract](../../contracts/resilience.md), section 1).
+The adapter turns it on for every client with `httpclient.DefaultCircuitBreaker()`; the bare library
+leaves it off (`NoCircuitBreaker()`). From `module/circuit_test.go`:
+
+```go
+p := httpclient.DefaultCircuitBreaker()
+p.MinimumAttempts, p.WindowSize = 2, 2
+module.WithClient("billing", module.DefaultClientOptions().WithRetry(noRetry).WithCircuitBreaker(p))
+module.WithClient("plain", module.DefaultClientOptions().WithRetry(noRetry).WithCircuitBreaker(httpclient.NoCircuitBreaker()))
+```
+
+It looks at **attempts**: of the last 50 within 60 s, once at least 10 were judged and half of them
+failed, it opens. Connect, timeout and I/O failures and the statuses 500, 502, 503 and 504 are
+failures; a 429 and a cancelled caller are neither; every other answer, 4xx included, is a success.
+Open, it refuses attempts for 10 s (doubling on each re-open, up to 2 minutes), then lets one probe
+through; three probe successes close it, one probe failure opens it again.
+
+- A request refused before its first attempt fails with `KindCircuitOpen` (`circuit_open`) and the
+  message `orders GET /a: circuit open`; `(*Error).RetryAfter()` is the wait until the next probe
+  when known. It is never retried.
+- A request refused during its own retries ends as if its attempts had run out: the last response
+  is returned, or the last failure.
+- `Service.Circuit()` gives `State()` (`CircuitClosed`, `CircuitOpen`, `CircuitHalfOpen`) and
+  `Reset()`. An open breaker shows `CircuitOpen` until the next attempt finds its period over.
+- The adapter adds the gauge `fw_http_client_circuit_state{service}` (0 closed, 1 open, 2 half-open),
+  `fw_http_client_circuit_opened_total{service}`, `fw_http_client_circuit_rejected_total{service}`
+  (refusals are not attempts, so they are not in the request counter or timer), the informational
+  health check `http-client:<name>` (`DOWN` while open or half-open; never critical), a `WARN` on
+  each open and an `INFO` on close. `httpclient.WithCircuitObserver` gives the same events to your
+  own code.
+- A handler that returns a refusal it did not handle is answered `503 UNAVAILABLE` with
+  `Retry-After`, not `500` ([HTTP](http.md#errors)).
 
 ## Differences from Java
 

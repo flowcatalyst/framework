@@ -270,3 +270,9 @@ microseconds so both drivers agree. Section 4 says "IP literal" without defining
 `InetAddress.ofLiteral` accepts, which is wider than `netip` (zone `%1`, leading zeros `010.001.001.001` read as
 decimal, short `1.2.3` read as `1.2.0.3`, a bare integer `2130706433`, IPv4-mapped IPv6 normalised to IPv4); each is
 a case in which a stricter parser may differ and say why.
+
+## Concurrency limits (approved 2026-12-02)
+
+A cap on requests running at once, with a bounded queue (`503 OVERLOADED`) and a per-key cap
+(`429 CONCURRENCY_LIMITED`), is specified in [circuit breakers and concurrency limits](resilience.md),
+section 2. It reuses this contract's key resolvers.

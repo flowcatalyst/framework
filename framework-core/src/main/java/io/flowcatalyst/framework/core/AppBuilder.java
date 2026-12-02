@@ -473,6 +473,7 @@ public final class AppBuilder {
     seeded.put(Ids.class, new Ids(instantSource));
     seeded.put(MonotonicClock.class, monotonicClock);
     seeded.put(Health.class, health);
+    seeded.put(Unavailability.class, new Unavailability());
     seeded.put(EnvironmentVariables.class, EnvironmentVariables.of(environment));
     applyOverrides(seeded);
     ServiceGraph graph = new ServiceGraph(providers, seeded, contributions);
@@ -622,6 +623,7 @@ public final class AppBuilder {
         || type == Ids.class
         || type == MonotonicClock.class
         || type == Health.class
+        || type == Unavailability.class
         || type == EnvironmentVariables.class;
   }
 

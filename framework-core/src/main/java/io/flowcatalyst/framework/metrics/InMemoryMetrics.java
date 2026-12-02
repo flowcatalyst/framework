@@ -113,9 +113,17 @@ final class InMemoryMetrics implements Metrics {
     checkGaugeName(name);
     Family<GaugeCell> f =
         register(name, help, MetricsSnapshot.Type.GAUGE, labelNames, List.of(), GaugeCell::new);
-    return values -> {
-      GaugeCell cell = f.series(values);
-      return cell == null ? NOOP_GAUGE : cell;
+    return new Gauge() {
+      @Override
+      public Series labels(String... values) {
+        GaugeCell cell = f.series(values);
+        return cell == null ? NOOP_GAUGE : cell;
+      }
+
+      @Override
+      public int removeSeries(String labelName, String labelValue) {
+        return f.remove(labelName, labelValue);
+      }
     };
   }
 

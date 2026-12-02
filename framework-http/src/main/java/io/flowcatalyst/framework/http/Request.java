@@ -69,6 +69,7 @@ public final class Request {
   private boolean acceptsForms;
   private long routeMaxBodyBytes = -1;
   private @Nullable Context context;
+  private DrainSignal drain = DrainSignal.never();
   private byte @Nullable [] cachedBody;
   private boolean streamTaken;
 
@@ -565,6 +566,21 @@ public final class Request {
       throw new IllegalStateException("this route was not declared with requiresContext()");
     }
     return c;
+  }
+
+  void setDrain(DrainSignal value) {
+    this.drain = value;
+  }
+
+  /**
+   * Tells when the server begins to drain. A middleware that makes a request wait (a concurrency
+   * limiter's queue) listens so the wait ends when shutdown starts. For a request that no server
+   * is draining (a bare {@link Request#of}) it never begins.
+   *
+   * @return the signal
+   */
+  public DrainSignal drain() {
+    return drain;
   }
 
   void setContext(Context value) {

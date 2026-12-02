@@ -1,0 +1,4534 @@
+{
+ "description": "Circuit breaker state machine (resilience contract section 1, written by hand for the Go build; Java compares). Policy fields are the contract's (section 1.2) with durations in milliseconds as <name>Ms. A case's policy is the contract defaults with its own fields overlaid (the cases use a small policy: threshold 50, minimumAttempts 4, windowSize 10, windowAge 10 s, openDuration 1 s, maxOpenDuration 4 s, halfOpenProbes 1, successesToClose 2). steps run in order on one monotonic clock, at in milliseconds (only differences matter): acquire (as = a name for the permit it returns; expect.permit normal | probe | refused, expect.retryAfterMs the wait until the next probe, present only when the breaker knows it, expect.state the state after it), record (permit = the name given to an acquire, outcome success | failure | neutral, expect.state the state after it) and reset (expect.state). A refused acquire gives no permit. The state after an acquire is read without a further acquire, so an OPEN breaker whose period has ended shows OPEN until the next acquire. defaults: the default policy. policyChecks: whether a policy (the defaults with these fields overlaid) is accepted or refused when the client is built. outcomes: how an admitted attempt ends (section 1.3): a response status or a failure kind (connect, timeout, io, canceled, closed, response_too_large; as the metric labels), under the default policy unless the entry has a policy overlay, to success, failure or neutral.",
+ "howToRun": "Per case build a breaker from the policy on a manual clock; for each step set the clock to at, apply the operation and compare the permit kind, retryAfterMs (absent means no wait is known) and state. Per policyCheck build the policy and expect it to be accepted or refused. Per outcomes entry classify the status or kind under the policy and compare. Compare defaults field by field.",
+ "defaults": {
+  "failureRateThreshold": 50,
+  "minimumAttempts": 10,
+  "windowSize": 50,
+  "windowAgeMs": 60000,
+  "openDurationMs": 10000,
+  "maxOpenDurationMs": 120000,
+  "halfOpenProbes": 1,
+  "successesToClose": 3,
+  "failureStatuses": [
+   500,
+   502,
+   503,
+   504
+  ]
+ },
+ "policyChecks": [
+  {
+   "policy": {},
+   "accepted": true,
+   "why": "the defaults"
+  },
+  {
+   "policy": {
+    "failureRateThreshold": 0
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "failureRateThreshold": 1
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "failureRateThreshold": 100
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "failureRateThreshold": 101
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "minimumAttempts": 0
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "minimumAttempts": 1
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "minimumAttempts": 1000,
+    "windowSize": 1000
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "minimumAttempts": 1001,
+    "windowSize": 1001
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "minimumAttempts": 20,
+    "windowSize": 19
+   },
+   "accepted": false,
+   "why": "windowSize below minimumAttempts"
+  },
+  {
+   "policy": {
+    "minimumAttempts": 20,
+    "windowSize": 20
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "windowSize": 1000
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "windowSize": 1001
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "windowAgeMs": 999
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "windowAgeMs": 1000
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "windowAgeMs": 3600000
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "windowAgeMs": 3600001
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "openDurationMs": 99,
+    "maxOpenDurationMs": 120000
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "openDurationMs": 100
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "openDurationMs": 3600000,
+    "maxOpenDurationMs": 3600000
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "openDurationMs": 3600001,
+    "maxOpenDurationMs": 3600001
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "openDurationMs": 10000,
+    "maxOpenDurationMs": 9999
+   },
+   "accepted": false,
+   "why": "maxOpenDuration below openDuration"
+  },
+  {
+   "policy": {
+    "openDurationMs": 10000,
+    "maxOpenDurationMs": 10000
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "maxOpenDurationMs": 3600001
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "halfOpenProbes": 0
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "halfOpenProbes": 100
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "halfOpenProbes": 101
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "successesToClose": 0
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "successesToClose": 100
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "successesToClose": 101
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "failureStatuses": [
+     499
+    ]
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "failureStatuses": [
+     600
+    ]
+   },
+   "accepted": false
+  },
+  {
+   "policy": {
+    "failureStatuses": [
+     500,
+     599
+    ]
+   },
+   "accepted": true
+  },
+  {
+   "policy": {
+    "failureStatuses": [
+     503,
+     400
+    ]
+   },
+   "accepted": false
+  }
+ ],
+ "outcomes": [
+  {
+   "status": 200,
+   "outcome": "success"
+  },
+  {
+   "status": 201,
+   "outcome": "success"
+  },
+  {
+   "status": 204,
+   "outcome": "success"
+  },
+  {
+   "status": 301,
+   "outcome": "success"
+  },
+  {
+   "status": 302,
+   "outcome": "success"
+  },
+  {
+   "status": 304,
+   "outcome": "success"
+  },
+  {
+   "status": 400,
+   "outcome": "success"
+  },
+  {
+   "status": 401,
+   "outcome": "success"
+  },
+  {
+   "status": 403,
+   "outcome": "success"
+  },
+  {
+   "status": 404,
+   "outcome": "success"
+  },
+  {
+   "status": 408,
+   "outcome": "success"
+  },
+  {
+   "status": 409,
+   "outcome": "success"
+  },
+  {
+   "status": 410,
+   "outcome": "success"
+  },
+  {
+   "status": 422,
+   "outcome": "success"
+  },
+  {
+   "status": 451,
+   "outcome": "success"
+  },
+  {
+   "status": 429,
+   "outcome": "neutral"
+  },
+  {
+   "status": 500,
+   "outcome": "failure"
+  },
+  {
+   "status": 502,
+   "outcome": "failure"
+  },
+  {
+   "status": 503,
+   "outcome": "failure"
+  },
+  {
+   "status": 504,
+   "outcome": "failure"
+  },
+  {
+   "status": 501,
+   "outcome": "success",
+   "note": "a 5xx not in failureStatuses"
+  },
+  {
+   "status": 505,
+   "outcome": "success",
+   "note": "a 5xx not in failureStatuses"
+  },
+  {
+   "status": 507,
+   "outcome": "success",
+   "note": "a 5xx not in failureStatuses"
+  },
+  {
+   "status": 511,
+   "outcome": "success",
+   "note": "a 5xx not in failureStatuses"
+  },
+  {
+   "status": 599,
+   "outcome": "success",
+   "note": "a 5xx not in failureStatuses"
+  },
+  {
+   "kind": "connect",
+   "outcome": "failure"
+  },
+  {
+   "kind": "timeout",
+   "outcome": "failure"
+  },
+  {
+   "kind": "io",
+   "outcome": "failure"
+  },
+  {
+   "kind": "canceled",
+   "outcome": "neutral"
+  },
+  {
+   "kind": "closed",
+   "outcome": "neutral"
+  },
+  {
+   "kind": "response_too_large",
+   "outcome": "success"
+  },
+  {
+   "policy": {
+    "failureStatuses": [
+     501
+    ]
+   },
+   "status": 501,
+   "outcome": "failure"
+  },
+  {
+   "policy": {
+    "failureStatuses": [
+     501
+    ]
+   },
+   "status": 500,
+   "outcome": "success",
+   "note": "500 is only a failure when listed"
+  },
+  {
+   "policy": {
+    "failureStatuses": [
+     501
+    ]
+   },
+   "status": 429,
+   "outcome": "neutral"
+  }
+ ],
+ "cases": [
+  {
+   "name": "trips at exactly minimumAttempts when the share reaches the threshold (2 of 4 = 50%)",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    }
+   ]
+  },
+  {
+   "name": "does not trip below minimumAttempts (three failures of 3)",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "the fourth failure reaches minimumAttempts and trips it",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    }
+   ]
+  },
+  {
+   "name": "does not trip below the threshold (1 failure of 4, then 2 of 6)",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "acquire",
+     "as": "a4",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "record",
+     "permit": "a4",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "acquire",
+     "as": "a5",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "record",
+     "permit": "a5",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "threshold 75: trips only when failures*100 >= 75*count (6 of 8)",
+   "policy": {
+    "failureRateThreshold": 75,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "acquire",
+     "as": "a4",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "record",
+     "permit": "a4",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "acquire",
+     "as": "a5",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "record",
+     "permit": "a5",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 6,
+     "op": "acquire",
+     "as": "a6",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 6,
+     "op": "record",
+     "permit": "a6",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 7,
+     "op": "acquire",
+     "as": "a7",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 7,
+     "op": "record",
+     "permit": "a7",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    }
+   ]
+  },
+  {
+   "name": "the window is judged on a failure only: a success that would make 3 of 4 does not trip",
+   "policy": {
+    "failureRateThreshold": 75,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "windowAge: failures older than windowAge are ignored (3 failures, then one 10.5 s later)",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10500,
+     "op": "acquire",
+     "as": "b",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10500,
+     "op": "record",
+     "permit": "b",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "windowAge: more failures after the old ones aged out trip it again (the new four)",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10500,
+     "op": "acquire",
+     "as": "b0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10500,
+     "op": "record",
+     "permit": "b0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10501,
+     "op": "acquire",
+     "as": "b1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10501,
+     "op": "record",
+     "permit": "b1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10502,
+     "op": "acquire",
+     "as": "b2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10502,
+     "op": "record",
+     "permit": "b2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10503,
+     "op": "acquire",
+     "as": "b3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10503,
+     "op": "record",
+     "permit": "b3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    }
+   ]
+  },
+  {
+   "name": "windowAge boundary: an outcome exactly windowAge old is out (time > now - windowAge)",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10001,
+     "op": "acquire",
+     "as": "b",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10001,
+     "op": "record",
+     "permit": "b",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "windowAge boundary: one millisecond younger it is still in",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10000,
+     "op": "acquire",
+     "as": "b",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 10000,
+     "op": "record",
+     "permit": "b",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    }
+   ]
+  },
+  {
+   "name": "windowSize keeps the last outcomes: with 4 the early failures are dropped (1 of 4 at the end)",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 4,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "acquire",
+     "as": "a4",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "record",
+     "permit": "a4",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "acquire",
+     "as": "a5",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "record",
+     "permit": "a5",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 6,
+     "op": "acquire",
+     "as": "a6",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 6,
+     "op": "record",
+     "permit": "a6",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 7,
+     "op": "acquire",
+     "as": "a7",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 7,
+     "op": "record",
+     "permit": "a7",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "windowSize 10 on the same outcomes keeps them (4 of 8 = 50% trips)",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "acquire",
+     "as": "a4",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "record",
+     "permit": "a4",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "acquire",
+     "as": "a5",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "record",
+     "permit": "a5",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 6,
+     "op": "acquire",
+     "as": "a6",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 6,
+     "op": "record",
+     "permit": "a6",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 7,
+     "op": "acquire",
+     "as": "a7",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 7,
+     "op": "record",
+     "permit": "a7",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    }
+   ]
+  },
+  {
+   "name": "neutral outcomes are not recorded (threshold 100: 4 of 4 trips; recorded neutrals would make 4 of 5)",
+   "policy": {
+    "failureRateThreshold": 100,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "neutral",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "acquire",
+     "as": "a4",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "record",
+     "permit": "a4",
+     "outcome": "neutral",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "acquire",
+     "as": "a5",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "record",
+     "permit": "a5",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a neutral outcome never trips and is not an attempt toward minimumAttempts",
+   "policy": {
+    "failureRateThreshold": 100,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "neutral",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "neutral",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "neutral",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "neutral",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "acquire",
+     "as": "a4",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "record",
+     "permit": "a4",
+     "outcome": "neutral",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "acquire",
+     "as": "a5",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "record",
+     "permit": "a5",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "open: attempts are refused with the time left until the open period ends; at the end a probe",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "r1",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 1000
+     }
+    },
+    {
+     "at": 500,
+     "op": "acquire",
+     "as": "r2",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 503
+     }
+    },
+    {
+     "at": 1002,
+     "op": "acquire",
+     "as": "r3",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 1
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a refusal records nothing and does not move the open period",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 100,
+     "op": "acquire",
+     "as": "r1",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 903
+     }
+    },
+    {
+     "at": 100,
+     "op": "acquire",
+     "as": "r2",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 903
+     }
+    },
+    {
+     "at": 200,
+     "op": "acquire",
+     "as": "r3",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 803
+     }
+    }
+   ]
+  },
+  {
+   "name": "the open period doubles on each re-open without a close, up to maxOpenDuration",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p1",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "record",
+     "permit": "p1",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "r1",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 2000
+     }
+    },
+    {
+     "at": 3003,
+     "op": "acquire",
+     "as": "p2",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 3003,
+     "op": "record",
+     "permit": "p2",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 3003,
+     "op": "acquire",
+     "as": "r2",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 4000
+     }
+    },
+    {
+     "at": 7003,
+     "op": "acquire",
+     "as": "p3",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 7003,
+     "op": "record",
+     "permit": "p3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 7004,
+     "op": "acquire",
+     "as": "r3",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 3999
+     }
+    },
+    {
+     "at": 11003,
+     "op": "acquire",
+     "as": "p4",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a close resets the doubling: the next open period is openDuration again",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p1",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "record",
+     "permit": "p1",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 3003,
+     "op": "acquire",
+     "as": "p2",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 3003,
+     "op": "record",
+     "permit": "p2",
+     "outcome": "success",
+     "expect": {
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 3003,
+     "op": "acquire",
+     "as": "p3",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 3003,
+     "op": "record",
+     "permit": "p3",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3100,
+     "op": "acquire",
+     "as": "b0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3100,
+     "op": "record",
+     "permit": "b0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3101,
+     "op": "acquire",
+     "as": "b1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3101,
+     "op": "record",
+     "permit": "b1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3102,
+     "op": "acquire",
+     "as": "b2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3102,
+     "op": "record",
+     "permit": "b2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3103,
+     "op": "acquire",
+     "as": "b3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3103,
+     "op": "record",
+     "permit": "b3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 3103,
+     "op": "acquire",
+     "as": "r",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 1000
+     }
+    }
+   ]
+  },
+  {
+   "name": "opening clears the window: after the probe closes it, three failures do not trip it",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p1",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "record",
+     "permit": "p1",
+     "outcome": "success",
+     "expect": {
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p2",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "record",
+     "permit": "p2",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1100,
+     "op": "acquire",
+     "as": "b0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1100,
+     "op": "record",
+     "permit": "b0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1101,
+     "op": "acquire",
+     "as": "b1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1101,
+     "op": "record",
+     "permit": "b1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1102,
+     "op": "acquire",
+     "as": "b2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1102,
+     "op": "record",
+     "permit": "b2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "half-open admits halfOpenProbes probes at once and refuses the next without a retryAfter",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 2,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p1",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p2",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "r1",
+     "expect": {
+      "permit": "refused",
+      "state": "HALF_OPEN"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a finished probe frees its slot (neutral too) and a neutral probe is not a success",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p1",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "r1",
+     "expect": {
+      "permit": "refused",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1004,
+     "op": "record",
+     "permit": "p1",
+     "outcome": "neutral",
+     "expect": {
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1005,
+     "op": "acquire",
+     "as": "p2",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1005,
+     "op": "record",
+     "permit": "p2",
+     "outcome": "success",
+     "expect": {
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1006,
+     "op": "acquire",
+     "as": "p3",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1006,
+     "op": "record",
+     "permit": "p3",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a probe success below successesToClose stays half-open; successesToClose closes it",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p1",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "record",
+     "permit": "p1",
+     "outcome": "success",
+     "expect": {
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p2",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "record",
+     "permit": "p2",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1004,
+     "op": "acquire",
+     "as": "n",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "one probe failure re-opens it, and the other probes' later records are ignored",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 2,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p1",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p2",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1004,
+     "op": "record",
+     "permit": "p1",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1004,
+     "op": "record",
+     "permit": "p2",
+     "outcome": "success",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1005,
+     "op": "acquire",
+     "as": "r",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 1999
+     }
+    }
+   ]
+  },
+  {
+   "name": "a probe failure after a success re-opens it (successes do not accumulate across opens)",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p1",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "record",
+     "permit": "p1",
+     "outcome": "success",
+     "expect": {
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p2",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "record",
+     "permit": "p2",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 3003,
+     "op": "acquire",
+     "as": "p3",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 3003,
+     "op": "record",
+     "permit": "p3",
+     "outcome": "success",
+     "expect": {
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 3003,
+     "op": "acquire",
+     "as": "p4",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 3003,
+     "op": "record",
+     "permit": "p4",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a permit issued before the breaker opened is ignored when it is recorded",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a4",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a4",
+     "outcome": "success",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "r",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 998
+     }
+    }
+   ]
+  },
+  {
+   "name": "a normal permit recorded while half-open is ignored",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "late",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p1",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1004,
+     "op": "record",
+     "permit": "late",
+     "outcome": "failure",
+     "expect": {
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1004,
+     "op": "record",
+     "permit": "p1",
+     "outcome": "success",
+     "expect": {
+      "state": "HALF_OPEN"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a stale permit is ignored after reset (two failures before, two after: not four)",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "reset",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "acquire",
+     "as": "n",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "reset closes an open breaker, clears the window and the doubling; its probe permit is ignored",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "acquire",
+     "as": "p1",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 1003,
+     "op": "record",
+     "permit": "p1",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 3003,
+     "op": "acquire",
+     "as": "p2",
+     "expect": {
+      "permit": "probe",
+      "state": "HALF_OPEN"
+     }
+    },
+    {
+     "at": 3004,
+     "op": "reset",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3005,
+     "op": "record",
+     "permit": "p2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3006,
+     "op": "acquire",
+     "as": "n",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3007,
+     "op": "acquire",
+     "as": "b0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3007,
+     "op": "record",
+     "permit": "b0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3008,
+     "op": "acquire",
+     "as": "b1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3008,
+     "op": "record",
+     "permit": "b1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3009,
+     "op": "acquire",
+     "as": "b2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3009,
+     "op": "record",
+     "permit": "b2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3010,
+     "op": "acquire",
+     "as": "b3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3010,
+     "op": "record",
+     "permit": "b3",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 3011,
+     "op": "acquire",
+     "as": "r",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 999
+     }
+    }
+   ]
+  },
+  {
+   "name": "reset of a closed breaker clears its window",
+   "policy": {
+    "failureRateThreshold": 50,
+    "minimumAttempts": 4,
+    "windowSize": 10,
+    "windowAgeMs": 10000,
+    "openDurationMs": 1000,
+    "maxOpenDurationMs": 4000,
+    "halfOpenProbes": 1,
+    "successesToClose": 2
+   },
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "reset",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "acquire",
+     "as": "b0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "record",
+     "permit": "b0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    }
+   ]
+  },
+  {
+   "name": "the default policy: 10 failures of 10 attempts trip it, 9 do not",
+   "policy": {},
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "acquire",
+     "as": "a4",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "record",
+     "permit": "a4",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "acquire",
+     "as": "a5",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "record",
+     "permit": "a5",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 6,
+     "op": "acquire",
+     "as": "a6",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 6,
+     "op": "record",
+     "permit": "a6",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 7,
+     "op": "acquire",
+     "as": "a7",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 7,
+     "op": "record",
+     "permit": "a7",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 8,
+     "op": "acquire",
+     "as": "a8",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 8,
+     "op": "record",
+     "permit": "a8",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 9,
+     "op": "acquire",
+     "as": "a9",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 9,
+     "op": "record",
+     "permit": "a9",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    },
+    {
+     "at": 10,
+     "op": "acquire",
+     "as": "r",
+     "expect": {
+      "permit": "refused",
+      "state": "OPEN",
+      "retryAfterMs": 9999
+     }
+    }
+   ]
+  },
+  {
+   "name": "the default policy: 5 failures and 5 successes in a 50% window trips (5 of 10)",
+   "policy": {},
+   "steps": [
+    {
+     "at": 0,
+     "op": "acquire",
+     "as": "a0",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 0,
+     "op": "record",
+     "permit": "a0",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "acquire",
+     "as": "a1",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 1,
+     "op": "record",
+     "permit": "a1",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "acquire",
+     "as": "a2",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 2,
+     "op": "record",
+     "permit": "a2",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "acquire",
+     "as": "a3",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 3,
+     "op": "record",
+     "permit": "a3",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "acquire",
+     "as": "a4",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 4,
+     "op": "record",
+     "permit": "a4",
+     "outcome": "success",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "acquire",
+     "as": "a5",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 5,
+     "op": "record",
+     "permit": "a5",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 6,
+     "op": "acquire",
+     "as": "a6",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 6,
+     "op": "record",
+     "permit": "a6",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 7,
+     "op": "acquire",
+     "as": "a7",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 7,
+     "op": "record",
+     "permit": "a7",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 8,
+     "op": "acquire",
+     "as": "a8",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 8,
+     "op": "record",
+     "permit": "a8",
+     "outcome": "failure",
+     "expect": {
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 9,
+     "op": "acquire",
+     "as": "a9",
+     "expect": {
+      "permit": "normal",
+      "state": "CLOSED"
+     }
+    },
+    {
+     "at": 9,
+     "op": "record",
+     "permit": "a9",
+     "outcome": "failure",
+     "expect": {
+      "state": "OPEN"
+     }
+    }
+   ]
+  }
+ ]
+}

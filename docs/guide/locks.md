@@ -101,6 +101,33 @@ Lease lengths run from 100 ms to 24 h, `maxWait` from zero to 24 h; outside that
 Names match `[A-Za-z0-9._:-]{1,200}`. A client-scoped key can never equal a service-scoped one, and
 two clients never collide.
 
+### Funnels: at most N at once, across the fleet
+
+A funnel lets at most `slots` holders of one key run at once **across every replica** (Laravel's
+`Redis::funnel`), on every driver ([resilience contract](../contracts/resilience.md), section 2a).
+From `LockStoreContract`:
+
+```java
+WithLockResult<String> r =
+    store.withFunnel(
+        key,
+        slots,
+        Duration.ofSeconds(10),
+        Duration.ofSeconds(30),
+        lease -> {
+          // at most slots of these run at once, on every replica together
+          return "ok";
+        });
+```
+
+Slot `n` of key `K` is the lock `K.funnelSlot(n)`, named `<name>:slot:<n>` in the same scope
+(`:slot:<n>` is reserved). `tryAcquireFunnel` tries the slots once from a random one;
+`acquireFunnel` repeats with `acquire`'s backoff until `maxWait`; `withFunnel` then runs the action
+exactly as `withLock` does. `slots` is 1 to 100 (`LockStore.MIN_FUNNEL_SLOTS`, `MAX_FUNNEL_SLOTS`),
+every holder must use the same number, and the longest slot name must fit the 200-character limit.
+Waiters poll, with no queue and no fairness; a try costs up to `slots` round trips. A slot's fencing
+token protects the slot, not a resource: a funnel limits load, use a plain lock for exclusion.
+
 ## Guarantees and the differences between drivers
 
 Every driver guarantees: at most one unexpired lease per key on the **store's** clock; fencing

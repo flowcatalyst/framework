@@ -1,15 +1,20 @@
 package io.flowcatalyst.framework.httpclient.module;
 
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.core.Criticality;
+import io.flowcatalyst.framework.core.Health;
+import io.flowcatalyst.framework.httpclient.Circuit;
 import io.flowcatalyst.framework.httpclient.HttpClients;
 import io.flowcatalyst.framework.httpclient.ServiceClient;
 import io.flowcatalyst.framework.httpclient.ServiceOptions;
 import io.flowcatalyst.framework.metrics.Metrics;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The configured service clients, by name, plus clients registered in code. Provided by {@link
@@ -29,11 +34,72 @@ public final class ServiceClients {
   private final ReentrantLock lock = new ReentrantLock();
   private final Map<String, ServiceClient> clients;
   private final Map<String, ClientMetrics.Scoped> registered = new HashMap<>();
+  private final @Nullable Health health;
+  /** The breaker of each client that has one, by name; read by that client's health check. */
+  private final Map<String, Circuit> circuits = new HashMap<>();
+  /** Names whose health check exists: Health has no removal, so a check is added once per name. */
+  private final Set<String> checked = new HashSet<>();
 
-  ServiceClients(HttpClients engine, ClientMetrics metrics, Map<String, ServiceClient> configured) {
+  ServiceClients(
+      HttpClients engine, ClientMetrics metrics, Map<String, ServiceClient> configured, @Nullable Health health) {
     this.engine = engine;
     this.metrics = metrics;
+    this.health = health;
     this.clients = new LinkedHashMap<>(configured);
+    configured.forEach(this::watch);
+  }
+
+  /**
+   * Gives a client that has a breaker its metric series (at 0) and its informational health check
+   * {@code http-client:<name>}: UP while closed, DOWN with the reason {@code circuit open} or
+   * {@code circuit half-open} otherwise. Never critical (resilience contract, section 1.7).
+   */
+  private void watch(String name, ServiceClient client) {
+    Circuit circuit = client.circuit();
+    if (!circuit.enabled()) {
+      return;
+    }
+    lock.lock();
+    try {
+      circuits.put(name, circuit);
+      metrics.track(name);
+      Health h = health;
+      if (h != null && checked.add(name)) {
+        h.add("http-client:" + name, () -> check(name), Criticality.INFORMATIONAL);
+      }
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /** The health check body: the current client's breaker; a removed client reports up. */
+  private void check(String name) throws CircuitException {
+    Circuit circuit;
+    lock.lock();
+    try {
+      circuit = circuits.get(name);
+    } finally {
+      lock.unlock();
+    }
+    if (circuit == null) {
+      return;
+    }
+    switch (circuit.state()) {
+      case OPEN -> throw new CircuitException("circuit open");
+      case HALF_OPEN -> throw new CircuitException("circuit half-open");
+      case CLOSED -> {
+        // up
+      }
+    }
+  }
+
+  /** Why a client's health check is down; its message is the reason. */
+  private static final class CircuitException extends Exception {
+    private static final long serialVersionUID = 1L;
+
+    CircuitException(String message) {
+      super(message);
+    }
   }
 
   /**
@@ -50,7 +116,7 @@ public final class ServiceClients {
    * @return an empty registry
    */
   public static ServiceClients create(HttpClients engine, Metrics metrics) {
-    return new ServiceClients(engine, new ClientMetrics(metrics), Map.of());
+    return new ServiceClients(engine, new ClientMetrics(metrics), Map.of(), null);
   }
 
   /**
@@ -103,6 +169,7 @@ public final class ServiceClients {
         throw new IllegalArgumentException("service client '" + options.name() + "' already exists");
       }
       registered.put(options.name(), observer);
+      watch(options.name(), client);
     } finally {
       lock.unlock();
     }
@@ -130,6 +197,7 @@ public final class ServiceClients {
       unregister(name);
       clients.put(name, client);
       registered.put(name, observer);
+      watch(name, client);
     } finally {
       lock.unlock();
     }
@@ -158,6 +226,7 @@ public final class ServiceClients {
         return false;
       }
       clients.remove(name);
+      circuits.remove(name);
       observer.close(name);
       return true;
     } finally {

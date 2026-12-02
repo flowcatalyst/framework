@@ -36,6 +36,7 @@ public final class ServiceClient {
   private final LongSupplier nanos;
   private final InstantSource wallClock;
   private final @Nullable TokenCache tokens;
+  private final @Nullable CircuitBreaker breaker;
   private final Map<String, String> extraHeaders;
   private final String basePath;
 
@@ -45,12 +46,14 @@ public final class ServiceClient {
       LongSupplier nanos,
       InstantSource wallClock,
       @Nullable TokenCache tokens,
+      @Nullable CircuitBreaker breaker,
       Map<String, String> extraHeaders) {
     this.options = options;
     this.transport = transport;
     this.nanos = nanos;
     this.wallClock = wallClock;
     this.tokens = tokens;
+    this.breaker = breaker;
     this.extraHeaders = Map.copyOf(extraHeaders);
     String path = options.baseUrl().getRawPath();
     this.basePath = path == null || path.equals("/") ? "" : path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
@@ -88,7 +91,17 @@ public final class ServiceClient {
           Headers.check(name, value);
           merged.put(name, value);
         });
-    return new ServiceClient(options, transport, nanos, wallClock, tokens, merged);
+    return new ServiceClient(options, transport, nanos, wallClock, tokens, breaker, merged);
+  }
+
+  /**
+   * The service's circuit breaker, for inspecting and resetting it (resilience contract, section
+   * 1.6). With no breaker (the library's default) it is always {@link CircuitState#CLOSED}.
+   *
+   * @return the breaker's view
+   */
+  public Circuit circuit() {
+    return new Circuit(breaker);
   }
 
   /**
@@ -212,6 +225,9 @@ public final class ServiceClient {
     Duration timeout = r.timeout != null ? r.timeout : options.requestTimeout();
     boolean authRepeated = false;
     int attempt = 0;
+    int made = 0; // attempts that reached the service
+    @Nullable ClientResponse lastResponse = null;
+    @Nullable HttpClientException lastFailure = null;
     while (true) {
       attempt++;
       Map<String, List<String>> headers = new LinkedHashMap<>();
@@ -220,6 +236,28 @@ public final class ServiceClient {
       extraHeaders.forEach((k, v) -> headers.put(k, List.of(v)));
       headers.putAll(r.headers);
       String usedToken = applyAuth(headers, description);
+
+      // the permit is taken immediately before the exchange, after the auth header exists
+      CircuitBreaker.@Nullable Permit permit = null;
+      CircuitBreaker guard = breaker;
+      if (guard != null) {
+        switch (guard.acquire()) {
+          case CircuitBreaker.Admitted a -> permit = a.permit();
+          case CircuitBreaker.Refused refused -> {
+            // refused after an attempt reached the service: end as if the attempts had run out
+            // (section 1.4); refused before any: the breaker's own failure
+            if (made > 0 && lastResponse != null) {
+              return lastResponse;
+            }
+            if (made > 0 && lastFailure != null) {
+              throw lastFailure;
+            }
+            throw new HttpClientException(
+                HttpClientException.Kind.CIRCUIT_OPEN, description + ": " + describe(HttpClientException.Kind.CIRCUIT_OPEN), null, refused.retryAfter());
+          }
+        }
+      }
+      made++;
 
       long start = nanos.getAsLong();
       Transport.Incoming in;
@@ -230,21 +268,32 @@ public final class ServiceClient {
                     r.method, target, headers, r.body, options.connectTimeout(), timeout, options.maxResponseBytes()));
       } catch (Transport.Failure f) {
         long took = nanos.getAsLong() - start;
+        settle(guard, permit, options.circuitBreaker().classify(0, f.kind));
         observe(r, 0, f.kind, took, attempt);
         capture(r, target, headers, 0, Map.of(), null, f.kind, took, attempt);
+        HttpClientException failure = new HttpClientException(f.kind, description + ": " + describe(f.kind), f.getCause());
+        lastResponse = null;
+        lastFailure = failure;
         if (retryEligible && attempt < retry.maxAttempts() && f.kind != HttpClientException.Kind.RESPONSE_TOO_LARGE) {
           pause(backoff(retry, attempt), description);
           continue;
         }
-        throw new HttpClientException(f.kind, description + ": " + describe(f.kind), f.getCause());
+        throw failure;
       } catch (InterruptedException e) {
+        settle(guard, permit, CircuitBreakerPolicy.Outcome.NEUTRAL);
         Thread.currentThread().interrupt();
         throw new HttpClientException(HttpClientException.Kind.INTERRUPTED, description + ": interrupted", e);
+      } catch (RuntimeException e) {
+        settle(guard, permit, CircuitBreakerPolicy.classifyEngineClosed()); // the engine is closed
+        throw e;
       }
       long took = nanos.getAsLong() - start;
+      settle(guard, permit, options.circuitBreaker().classify(in.status(), null));
       observe(r, in.status(), null, took, attempt);
       capture(r, target, headers, in.status(), in.headers(), in.body(), null, took, attempt);
       ClientResponse response = new ClientResponse(in.status(), in.headers(), in.body(), options.mapper(), description);
+      lastResponse = response;
+      lastFailure = null;
 
       if (in.status() == 401 && !authRepeated && refreshAfterUnauthorized(usedToken)) {
         authRepeated = true;
@@ -260,6 +309,14 @@ public final class ServiceClient {
         continue;
       }
       return response;
+    }
+  }
+
+  /** Hands an admitted attempt's outcome to the breaker, if there is one. */
+  private static void settle(
+      @Nullable CircuitBreaker guard, CircuitBreaker.@Nullable Permit permit, CircuitBreakerPolicy.Outcome outcome) {
+    if (guard != null && permit != null) {
+      guard.record(permit, outcome);
     }
   }
 
@@ -446,6 +503,7 @@ public final class ServiceClient {
       case DECODE -> "the body could not be decoded";
       case AUTH -> "no credentials";
       case INTERRUPTED -> "interrupted";
+      case CIRCUIT_OPEN -> "circuit open";
     };
   }
 

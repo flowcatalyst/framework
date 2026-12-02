@@ -6,6 +6,7 @@ package lockstest
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -111,6 +112,12 @@ func Run(t *testing.T, h Harness) {
 		{"With releases after an error and returns it", withError},
 		{"With does not run the action when the lock is held", withNotAcquired},
 		{"argument limits", argumentLimits},
+		{"funnel admits slots holders and then reports Busy", funnelFillsThenBusy},
+		{"funnel slot freed by a release is taken by a waiter", funnelWaiterTakesReleased},
+		{"funnel never exceeds slots concurrent holders", funnelNeverExceedsSlots},
+		{"funnel slot keys carry the scope and suffix", funnelSlotKeys},
+		{"WithFunnel refreshes, releases and reports NotAcquired", funnelWith},
+		{"funnel argument limits", funnelArgumentLimits},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -397,5 +404,195 @@ func argumentLimits(t *testing.T, e Env) {
 	}
 	if _, _, err := e.Lock.Refresh(ctx, foreign, time.Second); !errors.Is(err, locks.ErrInvalidArgument) {
 		t.Errorf("refresh of a lease from another lock: err %v", err)
+	}
+}
+
+func funnelFillsThenBusy(t *testing.T, e Env) {
+	k := key(t, "funnel-fill")
+	ctx := t.Context()
+	seen := map[string]bool{}
+	for range 3 {
+		res, err := e.Lock.TryAcquireFunnel(ctx, k, 3, 10*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, ok := res.(locks.Acquired)
+		if !ok {
+			t.Fatalf("got %T, want Acquired", res)
+		}
+		seen[a.Lease.Key().Stored()] = true
+	}
+	if len(seen) != 3 {
+		t.Errorf("3 holders used %d distinct slots: %v", len(seen), seen)
+	}
+	res, err := e.Lock.TryAcquireFunnel(ctx, k, 3, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := res.(locks.Busy); !ok {
+		t.Fatalf("fourth holder: got %T, want Busy", res)
+	}
+}
+
+func funnelWaiterTakesReleased(t *testing.T, e Env) {
+	k := key(t, "funnel-wait")
+	ctx := t.Context()
+	a := mustFunnel(t, e.Lock, k, 2)
+	mustFunnel(t, e.Lock, k, 2)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		_, _ = e.Lock.Release(context.WithoutCancel(ctx), a)
+	}()
+	res, err := e.Lock.AcquireFunnel(ctx, k, 2, 10*time.Second, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := res.(locks.Acquired)
+	if !ok {
+		t.Fatalf("got %T, want Acquired after the release", res)
+	}
+	if got.Lease.Key().Stored() != a.Key().Stored() {
+		t.Errorf("waiter took %s, want the released slot %s", got.Lease.Key(), a.Key())
+	}
+	res, err = e.Lock.AcquireFunnel(ctx, k, 2, time.Second, 100*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := res.(locks.Busy); !ok {
+		t.Fatalf("full funnel after the wait: got %T, want Busy", res)
+	}
+}
+
+func mustFunnel(t *testing.T, l *locks.Lock, k locks.Key, slots int) locks.Lease {
+	t.Helper()
+	res, err := l.TryAcquireFunnel(t.Context(), k, slots, 30*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, ok := res.(locks.Acquired)
+	if !ok {
+		t.Fatalf("TryAcquireFunnel: got %T, want Acquired", res)
+	}
+	return a.Lease
+}
+
+func funnelNeverExceedsSlots(t *testing.T, e Env) {
+	const slots, workers = 3, 12
+	k := key(t, "funnel-race")
+	var inside, peak, ran atomic.Int32
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			res, err := locks.WithFunnel(t.Context(), e.Lock, k, slots, 10*time.Second, 30*time.Second,
+				func(context.Context, locks.Lease) (struct{}, error) {
+					n := inside.Add(1)
+					for {
+						p := peak.Load()
+						if n <= p || peak.CompareAndSwap(p, n) {
+							break
+						}
+					}
+					time.Sleep(60 * time.Millisecond)
+					inside.Add(-1)
+					ran.Add(1)
+					return struct{}{}, nil
+				})
+			if err != nil || res.Outcome != locks.Completed {
+				t.Errorf("WithFunnel: %+v, %v", res, err)
+			}
+		})
+	}
+	wg.Wait()
+	if ran.Load() != workers {
+		t.Errorf("%d of %d ran", ran.Load(), workers)
+	}
+	if peak.Load() > slots {
+		t.Errorf("peak concurrency %d exceeds %d slots", peak.Load(), slots)
+	}
+}
+
+func funnelSlotKeys(t *testing.T, e Env) {
+	svc := key(t, "funnel-keys")
+	cl, err := locks.ClientKey(fw.MustClientID("client-a"), "funnel-keys")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := mustFunnel(t, e.Lock, svc, 1)
+	if l.Key().Stored() != "svc:funnel-keys:slot:0" {
+		t.Errorf("service slot key %s", l.Key())
+	}
+	c := mustFunnel(t, e.Lock, cl, 1)
+	if c.Key().Stored() != "client:client-a:funnel-keys:slot:0" {
+		t.Errorf("client slot key %s", c.Key())
+	}
+	if _, ok := c.Key().Client(); !ok {
+		t.Error("slot key lost its client scope")
+	}
+	// the funnel's slot is an ordinary lock of that name
+	mustBeBusy(t, e.Lock, l.Key())
+	if ok, err := e.Lock.Release(t.Context(), l); err != nil || !ok {
+		t.Errorf("release of the slot lease: %v %v", ok, err)
+	}
+	mustAcquire(t, e.Lock, l.Key(), time.Second)
+}
+
+func funnelWith(t *testing.T, e Env) {
+	k := key(t, "funnel-with")
+	res, err := locks.WithFunnel(t.Context(), e.Lock, k, 1, 300*time.Millisecond, 0,
+		func(ctx context.Context, lease locks.Lease) (int64, error) {
+			time.Sleep(900 * time.Millisecond)
+			r, err := e.Lock.TryAcquireFunnel(ctx, k, 1, time.Second)
+			if err == nil {
+				if _, busy := r.(locks.Busy); !busy {
+					t.Error("the slot was not held after three lease lengths: it was not refreshed")
+				}
+			}
+			return lease.Fence(), err
+		})
+	if err != nil || res.Outcome != locks.Completed || res.Value <= 0 {
+		t.Fatalf("result %+v err %v", res, err)
+	}
+	mustFunnel(t, e.Lock, k, 1) // released afterwards
+
+	ran := false
+	res2, err := locks.WithFunnel(t.Context(), e.Lock, k, 1, time.Second, 0,
+		func(context.Context, locks.Lease) (int, error) { ran = true; return 1, nil })
+	if err != nil || res2.Outcome != locks.NotAcquired || ran {
+		t.Fatalf("full funnel: %+v err %v ran %v", res2, err, ran)
+	}
+}
+
+func funnelArgumentLimits(t *testing.T, e Env) {
+	ctx := t.Context()
+	k := key(t, "funnel-limits")
+	for _, slots := range []int{0, -1, 101} {
+		if _, err := e.Lock.TryAcquireFunnel(ctx, k, slots, time.Second); !errors.Is(err, locks.ErrInvalidArgument) {
+			t.Errorf("slots %d: err %v, want ErrInvalidArgument", slots, err)
+		}
+	}
+	if _, err := e.Lock.TryAcquireFunnel(ctx, k, 1, 99*time.Millisecond); !errors.Is(err, locks.ErrInvalidArgument) {
+		t.Errorf("lease: err %v", err)
+	}
+	if _, err := e.Lock.AcquireFunnel(ctx, k, 1, time.Second, -time.Millisecond); !errors.Is(err, locks.ErrInvalidArgument) {
+		t.Errorf("maxWait: err %v", err)
+	}
+	if _, err := e.Lock.TryAcquireFunnel(ctx, locks.Key{}, 1, time.Second); !errors.Is(err, locks.ErrInvalidArgument) {
+		t.Errorf("zero key: err %v", err)
+	}
+	// ":slot:0" is 7 characters: a 193-character name fits, 194 does not
+	fits := key(t, strings.Repeat("a", 193))
+	if _, err := e.Lock.TryAcquireFunnel(ctx, fits, 1, time.Second); err != nil {
+		t.Errorf("193-char name with 1 slot: %v", err)
+	}
+	tooLong := key(t, strings.Repeat("a", 194))
+	if _, err := e.Lock.TryAcquireFunnel(ctx, tooLong, 1, time.Second); !errors.Is(err, locks.ErrInvalidArgument) {
+		t.Errorf("194-char name: err %v, want ErrInvalidArgument", err)
+	}
+	// with 11 slots the longest suffix is ":slot:10", so 192 fits and 193 does not
+	if _, err := e.Lock.TryAcquireFunnel(ctx, key(t, strings.Repeat("b", 192)), 11, time.Second); err != nil {
+		t.Errorf("192-char name with 11 slots: %v", err)
+	}
+	if _, err := e.Lock.TryAcquireFunnel(ctx, key(t, strings.Repeat("b", 193)), 11, time.Second); !errors.Is(err, locks.ErrInvalidArgument) {
+		t.Errorf("193-char name with 11 slots: err %v, want ErrInvalidArgument", err)
 	}
 }

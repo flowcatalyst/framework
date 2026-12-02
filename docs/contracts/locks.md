@@ -207,3 +207,8 @@ section 4, at least:
 - `withLock` keeps a lock beyond its lease length by refreshing it; reports `Lost` and interrupts
   the action when the lease is taken from it; releases after an exception and rethrows it;
 - argument limits throw `IllegalArgumentException`.
+
+## 7. Funnels (approved 2026-12-02)
+
+At most N holders of one key across the fleet, as N slot locks `K:slot:<n>` on any driver, is
+specified in [circuit breakers and concurrency limits](resilience.md), section 2a.

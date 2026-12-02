@@ -1,4 +1,4 @@
-<!-- types: CSRFGuard, Routes, Dispatcher, Server, Declared, Error, Detail, ServiceError, HandlerFunc, ContextHandlerFunc, Middleware, ContextResolver, RouteOption, Option, SPA, Options, CSP, Handler, Event, Replay, Keys -->
+<!-- types: CSRFGuard, Routes, Dispatcher, Server, Declared, Error, Detail, ServiceError, UnavailableError, HandlerFunc, ContextHandlerFunc, Middleware, ContextResolver, RouteOption, Option, SPA, Options, CSP, Handler, Event, Replay, Keys -->
 # Go: HTTP and the SPA
 
 Package `httpfw` is the Go counterpart of `framework-http` and `framework-http-jetty`: the
@@ -76,6 +76,12 @@ use case failure passes straight through with its status, code, message and deta
 error is `500 INTERNAL` with the message `internal error`; the cause and a panic are logged with the
 correlation id and never returned. A request the client abandoned is logged at debug and recorded
 as 499.
+
+An error that implements `httpfw.UnavailableError` (`Unavailable() (retryAfter time.Duration, ok
+bool)`) with `ok` true is answered `503 UNAVAILABLE` ("a service this request needs is unavailable")
+with `Retry-After` in whole seconds (at least 1), and its cause logged at `WARN`. The HTTP client's
+circuit-breaker refusal is one ([HTTP client](http-client.md#circuit-breaker)); `ServiceError` is
+checked first.
 
 `httpfw.DecodeJSON[T](r)` reads a body strictly: `415` unless `application/json`, `413` over
 the body limit (by `Content-Length` or while reading, `Connection: close`), unknown members,

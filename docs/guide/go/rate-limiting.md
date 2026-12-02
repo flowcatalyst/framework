@@ -1,4 +1,4 @@
-<!-- types: Policy, Limiter, PolicyLimiter, Decision, Allowed, Limited, Memory, KeyFunc, PolicyFunc, OnStoreFailure, Option, MemoryOption -->
+<!-- types: Policy, Limiter, PolicyLimiter, Decision, Allowed, Limited, Memory, KeyFunc, PolicyFunc, OnStoreFailure, Option, MemoryOption, Limiter, Policy -->
 # Go: rate limiting
 
 Packages `ratelimit` (the policy, the GCRA arithmetic, the memory limiter, the HTTP middleware and
@@ -74,6 +74,37 @@ from the key's next request, on every replica, with a cap at an empty bucket whe
 makes the old debt impossible (contract section 3a).
 
 `ratelimit.Unlimited` returned by the policy function lets the request through with no decision, no state and no `RateLimit-*` headers; only that value means it (`Policy.IsUnlimited`), never `ok=false`, an error or a policy with the same numbers.
+
+## Concurrency limits
+
+Package `concurrency` caps the requests running at once, with a short first-in, first-out queue
+([resilience contract](../../contracts/resilience.md), section 2). A limiter is built in code, like a
+rate limiter, and one limiter may guard many routes. From `concurrency/health_test.go`:
+
+```go
+limiter, err := concurrency.New("api", concurrency.Policy{MaxConcurrent: 1, MaxQueued: concurrency.NoQueue})
+limit, err := concurrency.Middleware(limiter)
+rt.Use(limit)
+```
+
+- `Policy`: `MaxConcurrent` (1 to 100 000, required), `MaxQueued` (`0` = the default,
+  `MaxConcurrent`; `concurrency.NoQueue` for none; up to 100 000) and `MaxWait` (`0` = 1 s; 1 ms to
+  60 s). A request that finds the queue full, or waits `MaxWait`, is answered
+  `503 OVERLOADED` with `Retry-After: 1`.
+- `concurrency.PerKey(keyFunc, max)` caps what one key holds, running and queued together, with
+  `429 CONCURRENCY_LIMITED` and `Retry-After: 1`. The key functions are this package's
+  (`ratelimit.Client()`, `Principal()`, `ClientAddress()`), with the same shared bucket and hashing;
+  `Client()` and `Principal()` need route middleware, as for rate limiting.
+- The permit is held until the handler returns, panics included. A queued request whose caller
+  leaves gets no answer; when the drain starts, queued requests get the drain's `503 UNAVAILABLE`.
+- The server's health and metrics endpoints are never limited: global middleware does not wrap them
+  (true of a global rate limiter too).
+- A server-sent event stream holds its permit for the whole stream: give such routes their own
+  limiter or none. Size `MaxConcurrent` near the database pool's `pool.max`.
+- Metrics: gauges `fw_http_concurrency_in_flight{limiter}` and `fw_http_concurrency_queued{limiter}`,
+  `fw_http_concurrency_rejected_total{limiter, reason}` (`queue_full`, `wait_timeout`, `per_key`,
+  `canceled`) and the timer `fw_http_concurrency_wait_seconds{limiter}`; a `WARN` when the limiter
+  starts refusing, then at most once a minute. Options `WithMetrics`, `WithLogger`, `WithClock`.
 
 ## Differences from Java
 

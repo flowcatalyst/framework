@@ -55,6 +55,7 @@ func NewServer(b *fw.Boot, d *Declared, tables []*Routes, opts ...Option) (*Serv
 		s.grace = g
 	}
 	own := NewRoutes(ModuleID)
+	own.ownPaths = true
 	own.Handle("GET /health/live", func(w http.ResponseWriter, _ *http.Request) error {
 		return JSON(w, http.StatusOK, map[string]string{"status": "UP"})
 	})

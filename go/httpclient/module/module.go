@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"slices"
@@ -97,6 +98,9 @@ type ClientOptions struct {
 	Retry httpclient.RetryPolicy
 	// Auth is the authentication strategy; its credentials come from configuration.
 	Auth ClientAuth
+	// CircuitBreaker is the circuit breaker policy (default httpclient.DefaultCircuitBreaker: on in
+	// the adapter; httpclient.NoCircuitBreaker turns it off). Resilience contract section 1.7.
+	CircuitBreaker httpclient.CircuitBreakerPolicy
 }
 
 const (
@@ -104,12 +108,12 @@ const (
 	maxLimit   = int64(1) << 30
 )
 
-// DefaultClientOptions is 5s connect, 30s request, 10 MiB, the default retry and no
-// authentication.
+// DefaultClientOptions is 5s connect, 30s request, 10 MiB, the default retry, the default circuit
+// breaker and no authentication.
 func DefaultClientOptions() ClientOptions {
 	return ClientOptions{
 		ConnectTimeout: 5 * time.Second, RequestTimeout: 30 * time.Second, MaxResponseBytes: 10 << 20,
-		Retry: httpclient.DefaultRetry(), Auth: None(),
+		Retry: httpclient.DefaultRetry(), Auth: None(), CircuitBreaker: httpclient.DefaultCircuitBreaker(),
 	}
 }
 
@@ -134,8 +138,15 @@ func (o ClientOptions) WithRetry(p httpclient.RetryPolicy) ClientOptions { o.Ret
 // WithAuth returns a copy with another authentication strategy.
 func (o ClientOptions) WithAuth(a ClientAuth) ClientOptions { o.Auth = a; return o }
 
+// WithCircuitBreaker returns a copy with another circuit breaker policy
+// (httpclient.NoCircuitBreaker() turns it off).
+func (o ClientOptions) WithCircuitBreaker(p httpclient.CircuitBreakerPolicy) ClientOptions {
+	o.CircuitBreaker = p
+	return o
+}
+
 // Validate checks every value: timeouts more than 0 and at most 1h, the size limit 1 B to 1 GiB, the
-// retry ranges.
+// retry and circuit breaker ranges.
 func (o ClientOptions) Validate() error {
 	for _, t := range []struct {
 		field string
@@ -149,6 +160,9 @@ func (o ClientOptions) Validate() error {
 		return fmt.Errorf("maxResponseBytes must be 1 B to 1 GiB, was %d", o.MaxResponseBytes)
 	}
 	if err := o.Retry.Validate(); err != nil {
+		return err
+	}
+	if err := o.CircuitBreaker.Validate(); err != nil {
 		return err
 	}
 	if o.Auth == nil {
@@ -252,6 +266,7 @@ func WithClientFrom(name string, f func(b *fw.Boot) (ClientOptions, error)) Buil
 type Clients struct {
 	engine  *httpclient.Engine
 	metrics *clientMetrics
+	boot    *fw.Boot
 
 	mu      sync.Mutex
 	clients map[string]*httpclient.Service
@@ -267,7 +282,7 @@ func Build(_ context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Cl
 	for _, o := range opts {
 		o(&cfg)
 	}
-	m, err := newClientMetrics(b.Metrics())
+	m, err := newClientMetrics(b.Metrics(), b.Logger(ModuleID))
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +292,7 @@ func Build(_ context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Cl
 		return nil, &fw.StartupError{Problems: []fw.Problem{{Module: ModuleID, Key: maxConnsSetting.Key(), Message: err.Error()}}}
 	}
 	b.OnShutdown("http-client", func(context.Context) error { engine.Close(); return nil })
-	c := &Clients{engine: engine, metrics: m, clients: map[string]*httpclient.Service{}}
+	c := &Clients{engine: engine, metrics: m, boot: b, clients: map[string]*httpclient.Service{}}
 
 	insts := b.Instances(d.instances)
 	var problems []fw.Problem
@@ -327,7 +342,7 @@ func Build(_ context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Cl
 			continue
 		}
 		base := keyBaseURL.Get(in)
-		svc, err := engine.Service(nc.name, &base, append(svcOpts, httpclient.WithObserver(m))...)
+		svc, err := engine.Service(nc.name, &base, append(svcOpts, httpclient.WithObserver(m), httpclient.WithCircuitObserver(m))...)
 		if err != nil {
 			problem(path, "client '"+nc.name+"': "+err.Error())
 			continue
@@ -419,6 +434,7 @@ func serviceOptions(name, path string, o ClientOptions, in config.Instance) ([]h
 	opts := []httpclient.ServiceOption{
 		httpclient.ConnectTimeout(o.ConnectTimeout), httpclient.RequestTimeout(o.RequestTimeout),
 		httpclient.MaxResponseBytes(o.MaxResponseBytes), httpclient.Retry(o.Retry),
+		httpclient.CircuitBreaker(o.CircuitBreaker),
 	}
 	var auth httpclient.Auth
 	switch a := o.Auth.(type) {
@@ -474,6 +490,28 @@ func (c *Clients) add(name string, s *httpclient.Service) {
 	defer c.mu.Unlock()
 	c.clients[name] = s
 	c.order = append(c.order, name)
+	c.watch(name, s)
+}
+
+// watch gives a client with a breaker its metrics series and its informational health check
+// http-client:<name>: UP when CLOSED, DOWN with "circuit open" or "circuit half-open" otherwise. It
+// is never critical (resilience contract section 1.7).
+func (c *Clients) watch(name string, s *httpclient.Service) {
+	circuit := s.Circuit()
+	if !circuit.Enabled() {
+		return
+	}
+	c.metrics.track(name)
+	c.boot.Health("http-client:"+name, fw.Informational, func(context.Context) error {
+		switch circuit.State() {
+		case httpclient.CircuitOpen:
+			return errors.New("circuit open")
+		case httpclient.CircuitHalfOpen:
+			return errors.New("circuit half-open")
+		case httpclient.CircuitClosed:
+		}
+		return nil
+	})
 }
 
 // Get returns the named client, or an error naming the known ones.
@@ -497,7 +535,9 @@ func (c *Clients) For(name string, cx fw.Context) (*httpclient.Service, error) {
 }
 
 // Register adds a client built in code (for example with Auth set to a bearer over the platform
-// client's token). The adapter's metrics observer is set after the options given.
+// client's token). It gets the default circuit breaker unless the options say otherwise
+// (httpclient.CircuitBreaker, httpclient.NoCircuitBreaker). The adapter's metrics observers are set
+// after the options given.
 func (c *Clients) Register(name string, baseURL *url.URL, opts ...httpclient.ServiceOption) (*httpclient.Service, error) {
 	c.mu.Lock()
 	_, exists := c.clients[name]
@@ -505,7 +545,8 @@ func (c *Clients) Register(name string, baseURL *url.URL, opts ...httpclient.Ser
 	if exists {
 		return nil, fmt.Errorf("service client '%s' already exists", name)
 	}
-	s, err := c.engine.Service(name, baseURL, append(slices.Clone(opts), httpclient.WithObserver(c.metrics))...)
+	all := append([]httpclient.ServiceOption{httpclient.CircuitBreaker(httpclient.DefaultCircuitBreaker())}, opts...)
+	s, err := c.engine.Service(name, baseURL, append(all, httpclient.WithObserver(c.metrics), httpclient.WithCircuitObserver(c.metrics))...)
 	if err != nil {
 		return nil, err
 	}
@@ -516,6 +557,7 @@ func (c *Clients) Register(name string, baseURL *url.URL, opts ...httpclient.Ser
 	}
 	c.clients[name] = s
 	c.order = append(c.order, name)
+	c.watch(name, s)
 	return s, nil
 }
 
@@ -527,13 +569,19 @@ func (c *Clients) Names() []string {
 }
 
 // clientMetrics records fw_http_client_requests_total and fw_http_client_request_duration_seconds,
-// one observation per attempt.
+// one observation per attempt, and the circuit breaker's series: fw_http_client_circuit_state,
+// fw_http_client_circuit_opened_total and fw_http_client_circuit_rejected_total. A refused attempt
+// is not an attempt, so it is not in the first two.
 type clientMetrics struct {
 	requests  *metrics.Counter
 	durations *metrics.Timer
+	state     *metrics.Gauge
+	opened    *metrics.Counter
+	rejected  *metrics.Counter
+	log       *slog.Logger
 }
 
-func newClientMetrics(r *metrics.Registry) (*clientMetrics, error) {
+func newClientMetrics(r *metrics.Registry, log *slog.Logger) (*clientMetrics, error) {
 	req, err := r.Counter("fw_http_client_requests_total",
 		"Outgoing HTTP attempts by service, method and outcome (status, or failure kind).", "service", "method", "outcome")
 	if err != nil {
@@ -544,7 +592,29 @@ func newClientMetrics(r *metrics.Registry) (*clientMetrics, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &clientMetrics{requests: req, durations: dur}, nil
+	state, err := r.Gauge("fw_http_client_circuit_state",
+		"Circuit breaker state by service: 0 closed, 1 open, 2 half-open.", "service")
+	if err != nil {
+		return nil, err
+	}
+	opened, err := r.Counter("fw_http_client_circuit_opened_total",
+		"Transitions of a service's circuit breaker to open.", "service")
+	if err != nil {
+		return nil, err
+	}
+	rejected, err := r.Counter("fw_http_client_circuit_rejected_total",
+		"Attempts refused by a service's circuit breaker.", "service")
+	if err != nil {
+		return nil, err
+	}
+	return &clientMetrics{requests: req, durations: dur, state: state, opened: opened, rejected: rejected, log: log}, nil
+}
+
+// track creates a breaker's series at 0, so they exist before the first change.
+func (m *clientMetrics) track(service string) {
+	m.state.With(service).Set(0)
+	m.opened.With(service).Add(0)
+	m.rejected.With(service).Add(0)
 }
 
 // Attempted implements httpclient.Observer.
@@ -556,3 +626,21 @@ func (m *clientMetrics) Attempted(a httpclient.Attempt) {
 	m.requests.With(a.Service, a.Method, outcome).Inc()
 	m.durations.With(a.Service, a.Method).Record(a.Took)
 }
+
+// CircuitChanged implements httpclient.CircuitObserver.
+func (m *clientMetrics) CircuitChanged(c httpclient.CircuitChange) {
+	m.state.With(c.Service).Set(float64(c.To))
+	switch c.To {
+	case httpclient.CircuitOpen:
+		m.opened.With(c.Service).Inc()
+		m.log.Warn("circuit opened", slog.String("service", c.Service), slog.Int("window_attempts", c.Attempts),
+			slog.Int("window_failures", c.Failures), slog.Duration("open_for", c.OpenFor), slog.String("from", c.From.String()))
+	case httpclient.CircuitClosed:
+		m.log.Info("circuit closed", slog.String("service", c.Service), slog.Bool("reset", c.Reset))
+	case httpclient.CircuitHalfOpen:
+		m.log.Debug("circuit half-open", slog.String("service", c.Service))
+	}
+}
+
+// CircuitRefused implements httpclient.CircuitObserver.
+func (m *clientMetrics) CircuitRefused(service string) { m.rejected.With(service).Inc() }

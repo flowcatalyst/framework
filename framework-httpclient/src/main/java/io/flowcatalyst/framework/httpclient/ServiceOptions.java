@@ -21,6 +21,9 @@ import tools.jackson.databind.ObjectMapper;
  * @param defaultHeaders headers on every request
  * @param mapper reads and writes JSON bodies
  * @param observer told about every finished attempt
+ * @param circuitBreaker when the service's circuit breaker opens and closes; {@link
+ *     CircuitBreakerPolicy#none()} (no breaker) unless set
+ * @param circuitObserver told the breaker's state changes and refusals
  */
 public record ServiceOptions(
     String name,
@@ -32,7 +35,9 @@ public record ServiceOptions(
     Auth auth,
     Map<String, String> defaultHeaders,
     ObjectMapper mapper,
-    ClientObserver observer) {
+    ClientObserver observer,
+    CircuitBreakerPolicy circuitBreaker,
+    CircuitObserver circuitObserver) {
 
   private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
   static final long MAX_RESPONSE_LIMIT = 1L << 30;
@@ -68,8 +73,49 @@ public record ServiceOptions(
   }
 
   /**
+   * The options of before the circuit breaker existed: no breaker, no circuit observer.
+   *
+   * @param name the service name
+   * @param baseUrl the base URL
+   * @param connectTimeout how long a connection may take
+   * @param requestTimeout how long one attempt may take
+   * @param maxResponseBytes the largest response body accepted
+   * @param retry the retry policy
+   * @param auth the auth strategy
+   * @param defaultHeaders headers on every request
+   * @param mapper the JSON mapper
+   * @param observer told about every finished attempt
+   */
+  public ServiceOptions(
+      String name,
+      URI baseUrl,
+      Duration connectTimeout,
+      Duration requestTimeout,
+      long maxResponseBytes,
+      RetryPolicy retry,
+      Auth auth,
+      Map<String, String> defaultHeaders,
+      ObjectMapper mapper,
+      ClientObserver observer) {
+    this(
+        name, baseUrl, connectTimeout, requestTimeout, maxResponseBytes, retry, auth, defaultHeaders, mapper, observer,
+        CircuitBreakerPolicy.UNSET, CircuitObserver.NONE);
+  }
+
+  /**
+   * Whether a circuit breaker policy was set (even {@link CircuitBreakerPolicy#none()}). An adapter
+   * that turns the breaker on by default uses it to tell "not said" from "off".
+   *
+   * @return true when {@link Builder#circuitBreaker} was called
+   */
+  public boolean circuitBreakerSet() {
+    return !circuitBreaker.isUnset();
+  }
+
+  /**
    * Starts options with the defaults: connect 5 s, request 30 s, 10 MiB, {@link
-   * RetryPolicy#defaults()}, no auth, the framework's tolerant JSON mapper, no observer.
+   * RetryPolicy#defaults()}, no auth, the framework's tolerant JSON mapper, no observer, no circuit
+   * breaker.
    *
    * @param name the service name
    * @param baseUrl the base URL
@@ -91,6 +137,8 @@ public record ServiceOptions(
     private final Map<String, String> headers = new LinkedHashMap<>();
     private ObjectMapper mapper = JsonMapping.tolerant();
     private ClientObserver observer = ClientObserver.NONE;
+    private CircuitBreakerPolicy circuitBreaker = CircuitBreakerPolicy.UNSET;
+    private CircuitObserver circuitObserver = CircuitObserver.NONE;
 
     private Builder(String name, URI baseUrl) {
       this.name = name;
@@ -187,13 +235,37 @@ public record ServiceOptions(
     }
 
     /**
+     * Sets the circuit breaker policy (resilience contract, section 1). The library's default is
+     * {@link CircuitBreakerPolicy#none()}: no breaker.
+     *
+     * @param value the policy
+     * @return this builder
+     */
+    public Builder circuitBreaker(CircuitBreakerPolicy value) {
+      this.circuitBreaker = value;
+      return this;
+    }
+
+    /**
+     * Sets the observer of the breaker's state changes and refusals.
+     *
+     * @param value the observer
+     * @return this builder
+     */
+    public Builder circuitObserver(CircuitObserver value) {
+      this.circuitObserver = value;
+      return this;
+    }
+
+    /**
      * Builds and checks the options.
      *
      * @return the options
      */
     public ServiceOptions build() {
       return new ServiceOptions(
-          name, baseUrl, connectTimeout, requestTimeout, maxResponseBytes, retry, auth, headers, mapper, observer);
+          name, baseUrl, connectTimeout, requestTimeout, maxResponseBytes, retry, auth, headers, mapper, observer,
+          circuitBreaker, circuitObserver);
     }
   }
 }

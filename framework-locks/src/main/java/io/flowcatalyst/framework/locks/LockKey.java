@@ -65,6 +65,26 @@ public record LockKey(Scope scope, @Nullable ClientId client, String name) {
     return new LockKey(Scope.CLIENT, client, name);
   }
 
+  /** The reserved name suffix of a funnel slot: slot n of key K is {@code K:slot:<n>}. */
+  public static final String SLOT_SUFFIX = ":slot:";
+
+  /**
+   * The lock key of slot {@code n} of the funnel on this key: same scope, name
+   * {@code <name>:slot:<n>}.
+   *
+   * @param n the slot number
+   * @return the slot's key
+   * @throws IllegalArgumentException when the name with the suffix does not fit 200 characters
+   */
+  public LockKey funnelSlot(int n) {
+    String slotName = name + SLOT_SUFFIX + n;
+    if (slotName.length() > 200) {
+      throw new IllegalArgumentException(
+          "funnel slot name does not fit the 200-character limit with its suffix: " + slotName);
+    }
+    return new LockKey(scope, client, slotName);
+  }
+
   /**
    * The form drivers store.
    *

@@ -2,11 +2,13 @@ package io.flowcatalyst.framework.http;
 
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.MonotonicClock;
+import io.flowcatalyst.framework.core.Unavailability;
 import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.pipeline.Middleware;
 import io.flowcatalyst.framework.pipeline.Pipeline;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -26,6 +28,9 @@ public final class Dispatcher {
   private final @Nullable SpaHandler spa;
   private final List<String> routeLines;
   private final Pipeline<Request, Response> pipeline;
+  private final Pipeline<Request, Response> serverOwnPipeline;
+  private final Set<String> serverOwn;
+  private final DrainSignal drain = new DrainSignal();
 
   Dispatcher(
       Router router,
@@ -35,20 +40,36 @@ public final class Dispatcher {
       Metrics metrics,
       List<String> routeLines,
       @Nullable SpaHandler spa,
-      @Nullable CorsPolicy cors) {
+      @Nullable CorsPolicy cors,
+      @Nullable Unavailability unavailability,
+      Set<String> serverOwn) {
     this.router = router;
     this.resolver = resolver;
     this.spa = spa;
     this.routeLines = List.copyOf(routeLines);
+    this.serverOwn = Set.copyOf(serverOwn);
+    Unavailability detectors = unavailability != null ? unavailability : Unavailability.create();
     List<Middleware<Request, Response>> all = new ArrayList<>();
     all.add(FrameworkMiddleware.correlationId());
     if (cors != null) {
       all.add(Cors.middleware(cors)); // outside the error mapping: errors carry the headers too
     }
-    all.add(FrameworkMiddleware.errorMapping());
-    all.add(FrameworkMiddleware.accessLog(clock, metrics));
+    all.add(FrameworkMiddleware.errorMapping(detectors));
+    all.add(FrameworkMiddleware.accessLog(clock, metrics, detectors));
+    // the server's own routes (health, metrics) run without the application's global middleware
+    this.serverOwnPipeline = Pipeline.of(List.copyOf(all), this::route);
     all.addAll(global);
     this.pipeline = Pipeline.of(all, this::route);
+  }
+
+  /**
+   * Tells requests that the server is draining. The HTTP server begins it when shutdown starts
+   * (before its drain of in-flight requests); {@link Request#drain()} reaches it from a request.
+   *
+   * @return the signal
+   */
+  public DrainSignal drain() {
+    return drain;
   }
 
   /**
@@ -60,7 +81,10 @@ public final class Dispatcher {
   public Response handle(Request request) {
     Response response;
     try {
-      response = pipeline.handle(request);
+      request.setDrain(drain);
+      response =
+          (serverOwn.contains(request.method() + " " + request.path()) ? serverOwnPipeline : pipeline)
+              .handle(request);
     } catch (Exception | Error e) {
       LOG.error("unhandled failure outside the error mapping (correlation id {})", request.correlationId(), e);
       response =
