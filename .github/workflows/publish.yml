@@ -33,10 +33,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Check out the framework
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 25 with a 'github' server entry for GitHub Packages
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
@@ -68,7 +68,7 @@ jobs:
       # docs/contracts/build.md section 4). PLATFORM_REPO_TOKEN is only needed if that repository
       # is private.
       - name: Check out the FlowCatalyst Java SDK
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: flowcatalyst/flowcatalyst
           ref: java-sdk/v${{ steps.version.outputs.sdk }}
