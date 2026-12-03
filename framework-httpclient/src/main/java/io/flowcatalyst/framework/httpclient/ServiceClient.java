@@ -259,6 +259,10 @@ public final class ServiceClient {
       }
       made++;
 
+      // one span per attempt, whose traceparent the attempt carries: a retried call is several
+      // sibling spans (tracing contract, section 6.1)
+      ClientTracing.Attempt traced = startAttempt(r, attempt);
+      traced.headers().forEach((name, value) -> headers.put(name, List.of(value)));
       long start = nanos.getAsLong();
       Transport.Incoming in;
       try {
@@ -268,6 +272,7 @@ public final class ServiceClient {
                     r.method, target, headers, r.body, options.connectTimeout(), timeout, options.maxResponseBytes()));
       } catch (Transport.Failure f) {
         long took = nanos.getAsLong() - start;
+        endAttempt(() -> traced.failed(describe(f.kind), f.getCause()));
         settle(guard, permit, options.circuitBreaker().classify(0, f.kind));
         observe(r, 0, f.kind, took, attempt);
         capture(r, target, headers, 0, Map.of(), null, f.kind, took, attempt);
@@ -280,14 +285,18 @@ public final class ServiceClient {
         }
         throw failure;
       } catch (InterruptedException e) {
+        endAttempt(traced::abandoned);
         settle(guard, permit, CircuitBreakerPolicy.Outcome.NEUTRAL);
         Thread.currentThread().interrupt();
         throw new HttpClientException(HttpClientException.Kind.INTERRUPTED, description + ": interrupted", e);
       } catch (RuntimeException e) {
+        endAttempt(() -> traced.failed("the HTTP client engine is closed", e));
         settle(guard, permit, CircuitBreakerPolicy.classifyEngineClosed()); // the engine is closed
         throw e;
       }
       long took = nanos.getAsLong() - start;
+      int answered = in.status();
+      endAttempt(() -> traced.answered(answered));
       settle(guard, permit, options.circuitBreaker().classify(in.status(), null));
       observe(r, in.status(), null, took, attempt);
       capture(r, target, headers, in.status(), in.headers(), in.body(), null, took, attempt);
@@ -309,6 +318,27 @@ public final class ServiceClient {
         continue;
       }
       return response;
+    }
+  }
+
+  /** Asks the options' tracing for the attempt; a tracing that throws is logged and ignored. */
+  private ClientTracing.Attempt startAttempt(RequestBuilder r, int attempt) {
+    try {
+      String authority = options.baseUrl().getRawAuthority();
+      return options
+          .tracing()
+          .attempt(options.name(), r.method, r.path.text(), authority == null ? "" : authority, attempt);
+    } catch (RuntimeException e) {
+      LOG.warn("client tracing threw", e);
+      return ClientTracing.Attempt.NONE;
+    }
+  }
+
+  private static void endAttempt(Runnable end) {
+    try {
+      end.run();
+    } catch (RuntimeException e) {
+      LOG.warn("client tracing threw", e);
     }
   }
 

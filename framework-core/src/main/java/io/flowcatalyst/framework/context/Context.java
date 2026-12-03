@@ -1,5 +1,8 @@
 package io.flowcatalyst.framework.context;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
@@ -365,6 +368,41 @@ public record Context(
    */
   public Context withPermissions(Set<String> value) {
     return new Context(client, principal, principalKind, application, correlationId, causationId, executionId, value, actor, subjectName, tier);
+  }
+
+  /**
+   * The fields a log line about work for this context carries: {@code client}, {@code
+   * correlation_id}, and when present {@code principal}, {@code principal_kind}, {@code actor} with
+   * {@code actor_type}, {@code application}, {@code causation_id} and {@code execution_id}. The
+   * framework places them beside the active span where it makes the context ({@link
+   * ContextPlacement}), so a call site does not add them by hand (tracing contract, section 9).
+   *
+   * @return the fields in the order they are written
+   */
+  public Map<String, String> logFields() {
+    Map<String, String> out = new LinkedHashMap<>();
+    out.put("client", client.value());
+    out.put("correlation_id", correlationId.value());
+    if (principal != null) {
+      out.put("principal", principal.value());
+    }
+    if (principalKind != null) {
+      out.put("principal_kind", principalKind.name());
+    }
+    if (actor != null) {
+      out.put("actor", actor.id());
+      out.put("actor_type", actor.type());
+    }
+    if (application != null) {
+      out.put("application", application.value());
+    }
+    if (causationId != null) {
+      out.put("causation_id", causationId);
+    }
+    if (executionId != null) {
+      out.put("execution_id", executionId);
+    }
+    return Collections.unmodifiableMap(out);
   }
 
   /**

@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * The orders demo for the browser end-to-end suite ({@code ui/apps/orders/e2e}): the real {@link
  * OrdersWeb} application, serving the built SPA from the classpath, against a real PostgreSQL
  * (Testcontainers, a random port) and a {@link TestOidcProvider} standing in for the platform. The
- * shared {@link E2eLauncher} (docs/guide/e2e-kit.md) provides the provider and the standard control
+ * shared {@link E2eLauncher} (https://docs.flowcatalyst.tech/framework/testing/e2e-kit/) provides the provider and the standard control
  * endpoints; this class adds the orders' own. Nothing here touches a developer's database or port 8080.
  *
  * <p>{@code java -cp ... OrdersE2e <app-port> <control-port> [<public-origin>]}, from {@code examples/orders-demo}

@@ -1,6 +1,10 @@
 package io.flowcatalyst.framework.locks;
 
 import io.flowcatalyst.framework.core.MonotonicClock;
+import io.flowcatalyst.framework.trace.Attr;
+import io.flowcatalyst.framework.trace.Kind;
+import io.flowcatalyst.framework.trace.Span;
+import io.flowcatalyst.framework.trace.Trace;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.HexFormat;
@@ -101,7 +105,7 @@ public final class LockStore {
       throws InterruptedException {
     leaseMillis(lease);
     checkMaxWait(maxWait);
-    return retryTry(maxWait, () -> tryAcquire(key, lease));
+    return retryTry(key, maxWait, () -> tryAcquire(key, lease));
   }
 
   private static void checkMaxWait(Duration maxWait) {
@@ -114,38 +118,58 @@ public final class LockStore {
    * Repeats a try with the locks backoff (10 ms doubling to 250 ms, with jitter) until it
    * acquires or the wait is used up (then the last {@link AcquireResult.Busy}). Shared by
    * {@link #acquire} and {@link #acquireFunnel}.
+   *
+   * <p>An acquire that has to wait is a span, {@code lock service} or {@code lock client}, from
+   * its first refusal to its end, with the key's name as {@code fw.lock.key} (tracing contract,
+   * section 6.1); one that gets the key at once makes none.
    */
-  private AcquireResult retryTry(Duration maxWait, Supplier<AcquireResult> attempt)
+  private AcquireResult retryTry(LockKey key, Duration maxWait, Supplier<AcquireResult> attempt)
       throws InterruptedException {
     long startedAt = clock.nanos();
     long waitNanos = maxWait.toNanos();
     long backoffMs = BACKOFF_START_MS;
-    while (true) {
-      if (Thread.interrupted()) {
-        throw new InterruptedException();
-      }
-      AcquireResult result;
-      try {
-        result = attempt.get();
-      } catch (LockStoreUnavailableException e) {
-        // An interrupt that lands inside the driver (a JDBC or socket call) surfaces there as a
-        // failure with the flag still set; for a waiting acquire it is the interrupt that counts.
+    Span wait = Span.none(); // does nothing until the acquire waits
+    try {
+      while (true) {
         if (Thread.interrupted()) {
           throw new InterruptedException();
         }
-        throw e;
+        AcquireResult result;
+        try {
+          result = attempt.get();
+        } catch (LockStoreUnavailableException e) {
+          // An interrupt that lands inside the driver (a JDBC or socket call) surfaces there as a
+          // failure with the flag still set; for a waiting acquire it is the interrupt that counts.
+          if (Thread.interrupted()) {
+            throw new InterruptedException();
+          }
+          wait.failWith("the lock store failed", e);
+          throw e;
+        }
+        if (result instanceof AcquireResult.Acquired) {
+          wait.set(Attr.bool("fw.lock.acquired", true));
+          return result;
+        }
+        long leftNanos = waitNanos - (clock.nanos() - startedAt);
+        if (leftNanos <= 0) {
+          wait.set(Attr.bool("fw.lock.acquired", false));
+          return result;
+        }
+        if (wait == Span.none()) {
+          wait =
+              Trace.current()
+                  .child(
+                      Kind.INTERNAL,
+                      key.scope() == LockKey.Scope.CLIENT ? "lock client" : "lock service",
+                      Attr.string("fw.lock.key", key.name()));
+        }
+        long jittered = ThreadLocalRandom.current().nextLong(backoffMs / 2, backoffMs + 1);
+        long leftMs = (leftNanos + 999_999L) / 1_000_000L;
+        Thread.sleep(Math.max(1L, Math.min(jittered, leftMs)));
+        backoffMs = Math.min(BACKOFF_MAX_MS, backoffMs * 2);
       }
-      if (result instanceof AcquireResult.Acquired) {
-        return result;
-      }
-      long leftNanos = waitNanos - (clock.nanos() - startedAt);
-      if (leftNanos <= 0) {
-        return result;
-      }
-      long jittered = ThreadLocalRandom.current().nextLong(backoffMs / 2, backoffMs + 1);
-      long leftMs = (leftNanos + 999_999L) / 1_000_000L;
-      Thread.sleep(Math.max(1L, Math.min(jittered, leftMs)));
-      backoffMs = Math.min(BACKOFF_MAX_MS, backoffMs * 2);
+    } finally {
+      wait.end();
     }
   }
 
@@ -209,7 +233,7 @@ public final class LockStore {
     leaseMillis(lease);
     checkMaxWait(maxWait);
     checkFunnel(key, slots);
-    return retryTry(maxWait, () -> tryAcquireFunnel(key, slots, lease));
+    return retryTry(key, maxWait, () -> tryAcquireFunnel(key, slots, lease));
   }
 
   /**

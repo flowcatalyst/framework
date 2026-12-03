@@ -774,7 +774,7 @@ public final class PlatformClient {
     return text.isEmpty() ? null : text;
   }
 
-  private static java.util.Map<String, String> behalfHeaders(@Nullable String onBehalfOf) {
+  static java.util.Map<String, String> behalfHeaders(@Nullable String onBehalfOf) {
     String text = onBehalfOfHeader(onBehalfOf);
     return text == null ? java.util.Map.of() : java.util.Map.of("X-On-Behalf-Of", text);
   }
@@ -801,7 +801,7 @@ public final class PlatformClient {
   }
 
   /** Remembers that the platform stores {@code requested} as {@code stored}. */
-  private void learnClient(@Nullable String requested, @Nullable String stored) {
+  void learnClient(@Nullable String requested, @Nullable String stored) {
     if (requested == null || stored == null || requested.equals(stored) || !ALIAS_VALUE.matcher(stored).matches()) {
       return;
     }
@@ -820,11 +820,11 @@ public final class PlatformClient {
     return q;
   }
 
-  private String appPath() {
+  String appPath() {
     return "/api/applications/" + PlatformHttp.enc(application().value());
   }
 
-  private PlatformHttp http() {
+  PlatformHttp http() {
     PlatformHttp h = http;
     if (h == null) {
       throw disabledException();

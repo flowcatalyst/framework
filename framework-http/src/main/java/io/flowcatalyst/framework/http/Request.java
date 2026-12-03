@@ -2,6 +2,8 @@ package io.flowcatalyst.framework.http;
 
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.CorrelationId;
+import io.flowcatalyst.framework.trace.KeepReason;
+import io.flowcatalyst.framework.trace.Span;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -70,6 +72,8 @@ public final class Request {
   private long routeMaxBodyBytes = -1;
   private @Nullable Context context;
   private DrainSignal drain = DrainSignal.never();
+  private Span span = Span.none();
+  private boolean callerSampled;
   private byte @Nullable [] cachedBody;
   private boolean streamTaken;
 
@@ -585,6 +589,30 @@ public final class Request {
 
   void setContext(Context value) {
     this.context = value;
+  }
+
+  /** The dispatcher's: the request's span, and whether the caller's {@code traceparent} said sampled. */
+  void setSpan(Span value, boolean sampledByCaller) {
+    this.span = value;
+    this.callerSampled = sampledByCaller;
+  }
+
+  /** The request's {@code SERVER} span; one that does nothing when requests are not traced. */
+  Span span() {
+    return span;
+  }
+
+  /**
+   * Says the application verified who sent this request (a signed delivery, a platform service
+   * token). The caller's sampled flag is then honoured: a trace the caller keeps is kept here too
+   * (tracing contract, section 7, rule 6). From anyone else the flag is ignored, so an outside
+   * caller cannot turn capturing on for its own requests. The dispatcher calls this itself for a
+   * resolved context whose principal is a service account.
+   */
+  public void trustCaller() {
+    if (callerSampled) {
+      span.keep(KeepReason.CALLER);
+    }
   }
 
   /**

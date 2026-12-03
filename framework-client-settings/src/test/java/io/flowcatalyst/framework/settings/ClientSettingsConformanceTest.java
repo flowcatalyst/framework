@@ -535,6 +535,10 @@ class ClientSettingsConformanceTest {
           r.put("ok", true);
           r.put("result", "committed");
         }
+        case UseCaseResult.Unchanged<Changed> u -> {
+          r.put("ok", true);
+          r.put("result", "no_change");
+        }
         case UseCaseResult.Failed<Changed> f -> {
           r.put("ok", false);
           r.put("result", "failed");

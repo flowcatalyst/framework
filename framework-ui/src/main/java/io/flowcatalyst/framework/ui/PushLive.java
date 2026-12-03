@@ -1,0 +1,171 @@
+package io.flowcatalyst.framework.ui;
+
+import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.http.Request;
+import io.flowcatalyst.framework.http.Response;
+import io.flowcatalyst.framework.push.Pushes;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Bridges {@link Pushes} to a Datastar SSE response ({@link Views#stream}): watches topics
+ * in-process for {@code context}'s client, coalesces burst pushes over a short debounce window, and
+ * emits Datastar HTML morph patches without browser polling. Falls back transparently to periodic
+ * polling when {@code pushes} is {@code null}.
+ */
+public final class PushLive {
+
+  /** Default coalescing window for burst pushes (150ms). */
+  public static final Duration DEFAULT_DEBOUNCE = Duration.ofMillis(150);
+
+  /** Default fallback poll interval when no local push hub is present (15s). */
+  public static final Duration DEFAULT_FALLBACK_POLL = Duration.ofSeconds(15);
+
+  private PushLive() {}
+
+  /**
+   * Configuration for {@link #stream}.
+   *
+   * @param debounce coalescing window for burst pushes (zero disables debouncing)
+   * @param fallbackPoll periodic refresh interval used when {@code pushes} is null (zero disables)
+   * @param initialRender whether to render once immediately on SSE connect
+   */
+  public record Options(Duration debounce, Duration fallbackPoll, boolean initialRender) {
+    /** Default options: 150ms debounce, 15s fallback poll, initial render enabled. */
+    public static Options defaults() {
+      return new Options(DEFAULT_DEBOUNCE, DEFAULT_FALLBACK_POLL, true);
+    }
+
+    public Options withDebounce(Duration value) {
+      return new Options(value, fallbackPoll, initialRender);
+    }
+
+    public Options withFallbackPoll(Duration value) {
+      return new Options(debounce, value, initialRender);
+    }
+
+    public Options withoutInitialRender() {
+      return new Options(debounce, fallbackPoll, false);
+    }
+  }
+
+  /**
+   * Streams Datastar patches driven by live push notifications on {@code topics} using default
+   * options.
+   */
+  public static Response stream(
+      Request request,
+      Views views,
+      @Nullable Pushes pushes,
+      Context context,
+      List<String> topics,
+      Views.Events render) {
+    return stream(request, views, pushes, context, topics, render, Options.defaults());
+  }
+
+  /**
+   * Streams Datastar patches driven by live push notifications on {@code topics}.
+   *
+   * @param request the Datastar HTTP request
+   * @param views the view helper
+   * @param pushes the push module, or {@code null} to fall back to periodic polling
+   * @param context caller context (client and optional principal)
+   * @param topics concrete push topics to watch
+   * @param render callback rendering one or more Datastar patches on initial connect and each burst
+   * @param options debounce, fallback poll, and initial render settings
+   * @return the SSE response
+   */
+  public static Response stream(
+      Request request,
+      Views views,
+      @Nullable Pushes pushes,
+      Context context,
+      List<String> topics,
+      Views.Events render,
+      Options options) {
+    return views.stream(
+        request,
+        patches -> {
+          if (options.initialRender()) {
+            render.run(patches);
+          }
+          if (pushes == null) {
+            runFallbackPoll(patches, render, options.fallbackPoll());
+            return;
+          }
+          ArrayBlockingQueue<Boolean> dirty = new ArrayBlockingQueue<>(1);
+          AtomicBoolean watchDone = new AtomicBoolean(false);
+          AtomicReference<@Nullable Exception> watchError = new AtomicReference<>();
+          Thread watcher =
+              Thread.ofVirtual()
+                  .name("fwui-push-live")
+                  .start(
+                      () -> {
+                        try {
+                          pushes.watch(context, topics, entry -> dirty.offer(true));
+                        } catch (Exception e) {
+                          watchError.set(e);
+                        } finally {
+                          watchDone.set(true);
+                          dirty.offer(true);
+                        }
+                      });
+          try {
+            long debounceNanos = Math.max(0L, options.debounce().toNanos());
+            while (!Thread.currentThread().isInterrupted()) {
+              Boolean signal = dirty.poll(1, TimeUnit.SECONDS);
+              if (signal == null) {
+                if (watchDone.get()) {
+                  break;
+                }
+                continue;
+              }
+              if (watchDone.get()) {
+                Exception err = watchError.get();
+                if (err != null) {
+                  throw err;
+                }
+                break;
+              }
+              if (debounceNanos > 0) {
+                long deadline = System.nanoTime() + debounceNanos;
+                while (!watchDone.get()) {
+                  long rem = deadline - System.nanoTime();
+                  if (rem <= 0) {
+                    break;
+                  }
+                  dirty.poll(rem, TimeUnit.NANOSECONDS);
+                }
+                dirty.clear();
+              }
+              render.run(patches);
+            }
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          } finally {
+            watcher.interrupt();
+          }
+        });
+  }
+
+  private static void runFallbackPoll(Patches patches, Views.Events render, Duration interval)
+      throws Exception {
+    if (interval.isZero() || interval.isNegative()) {
+      return;
+    }
+    while (!Thread.currentThread().isInterrupted()) {
+      try {
+        Thread.sleep(interval);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+      render.run(patches);
+    }
+  }
+}

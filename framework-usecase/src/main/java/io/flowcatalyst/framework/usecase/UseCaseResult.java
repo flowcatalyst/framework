@@ -1,5 +1,7 @@
 package io.flowcatalyst.framework.usecase;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * The outcome of running a use case. Expected outcomes never throw.
  *
@@ -16,7 +18,20 @@ public sealed interface UseCaseResult<E extends DomainEvent> {
   record Committed<E extends DomainEvent>(E event) implements UseCaseResult<E> {}
 
   /**
-   * Nothing was written.
+   * Validation and authorization succeeded, and Execute decided nothing needed to change. No
+   * transaction was started and nothing was written.
+   *
+   * @param <E> the result event type
+   * @param reason optional reason supplied to {@link Decision#noChange(String)}
+   */
+  record Unchanged<E extends DomainEvent>(@Nullable String reason) implements UseCaseResult<E> {
+    public Unchanged() {
+      this(null);
+    }
+  }
+
+  /**
+   * Nothing was written because the run failed or was refused.
    *
    * @param <E> the result event type
    * @param error why

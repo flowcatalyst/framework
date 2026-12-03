@@ -72,6 +72,23 @@ public final class TestClient {
   }
 
   /**
+   * A client for the routes whose requests are spans of {@code tracing}'s tracer, as they are
+   * behind the server. Seals the routes.
+   *
+   * @param routes the routes
+   * @param resolver the context resolver, or null
+   * @param metrics where the request metrics go
+   * @param tracing the tracer and what the request span needs beside it
+   * @return the client
+   * @throws io.flowcatalyst.framework.core.StartupException when the routes are invalid
+   */
+  public static TestClient of(
+      Routes routes, @Nullable ContextResolver resolver, Metrics metrics, RequestTracing tracing) {
+    return new TestClient(
+        routes.compile(resolver, MonotonicClock.system(), metrics, tracing), 1_048_576L);
+  }
+
+  /**
    * Begins the drain, as the server does when shutdown starts: requests waiting on {@link
    * Request#drain()} (a concurrency limiter's queue) stop waiting.
    */

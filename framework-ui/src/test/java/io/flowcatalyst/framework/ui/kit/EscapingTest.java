@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 /**
  * Every dynamic value is HTML-escaped; values that end up in Datastar expressions are validated.
  * Each test fails if the escaping it exercises is disabled (see the mutation record in
- * docs/guide/ui-jte.md).
+ * https://docs.flowcatalyst.tech/framework/ui/server-rendered/).
  */
 class EscapingTest {
 

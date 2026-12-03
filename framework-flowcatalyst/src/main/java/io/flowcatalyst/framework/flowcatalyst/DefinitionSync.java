@@ -1,5 +1,6 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
+import io.flowcatalyst.framework.flags.FlagDefinition;
 import io.flowcatalyst.sdk.sync.DefinitionSyncException;
 import io.flowcatalyst.sdk.sync.Definitions.DefinitionSet;
 import io.flowcatalyst.sdk.sync.SyncOptions;
@@ -61,7 +62,9 @@ public final class DefinitionSync {
     /** Scheduled jobs. */
     SCHEDULED_JOBS,
     /** Documentation pages; the Java SDK cannot sync these yet, so they are always skipped. */
-    DOCS
+    DOCS,
+    /** Feature flags declared via {@code FlagsModule}. */
+    FLAGS
   }
 
   private record Step(
@@ -74,16 +77,27 @@ public final class DefinitionSync {
   private final DefinitionCatalog catalog;
   private final Supplier<JobTargets> jobTargets;
   private final OperatorsOnlyGuard guard;
+  private final List<FlagDefinition> flagDefinitions;
 
   DefinitionSync(PlatformClient client, DefinitionCatalog catalog, Supplier<JobTargets> jobTargets) {
-    this(client, catalog, jobTargets, OperatorsOnlyGuard.NONE);
+    this(client, catalog, jobTargets, OperatorsOnlyGuard.NONE, List.of());
   }
 
   DefinitionSync(PlatformClient client, DefinitionCatalog catalog, Supplier<JobTargets> jobTargets, OperatorsOnlyGuard guard) {
+    this(client, catalog, jobTargets, guard, List.of());
+  }
+
+  DefinitionSync(
+      PlatformClient client,
+      DefinitionCatalog catalog,
+      Supplier<JobTargets> jobTargets,
+      OperatorsOnlyGuard guard,
+      List<FlagDefinition> flagDefinitions) {
     this.client = client;
     this.catalog = catalog;
     this.jobTargets = jobTargets;
     this.guard = guard;
+    this.flagDefinitions = List.copyOf(flagDefinitions);
   }
 
   /**
@@ -113,6 +127,11 @@ public final class DefinitionSync {
       CategoryResult result = mode == Mode.DRY_RUN ? dryRun(step) : apply(step, set);
       LOG.info("sync {}", result.describe());
       results.add(result);
+    }
+    if (!flagDefinitions.isEmpty()) {
+      CategoryResult flagResult = PlatformFlags.syncCategory(client, flagDefinitions, mode);
+      LOG.info("sync {}", flagResult.describe());
+      results.add(flagResult);
     }
     SyncReport report = new SyncReport(mode, results);
     if (report.hasFailures()) {

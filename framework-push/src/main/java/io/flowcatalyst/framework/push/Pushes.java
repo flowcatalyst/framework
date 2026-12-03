@@ -1,5 +1,6 @@
 package io.flowcatalyst.framework.push;
 
+import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.locks.LockGate;
 import io.flowcatalyst.framework.usecase.InvalidPushException;
@@ -12,7 +13,10 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import javax.sql.DataSource;
 import org.jspecify.annotations.Nullable;
 
@@ -290,5 +294,71 @@ public final class Pushes {
    */
   public void endPrincipal(String principal) {
     endStreams(Holder.ofPrincipal(principal));
+  }
+
+  /** Receives each matching push entry in delivery order ({@link #watch}). */
+  @FunctionalInterface
+  public interface EntryConsumer {
+    /**
+     * Handles one push entry.
+     *
+     * @param entry the push entry
+     * @throws Exception any error stops the watch loop
+     */
+    void accept(Entry entry) throws Exception;
+  }
+
+  /**
+   * Subscribes in-process to the given concrete topics for {@code context}'s client, enforcing the
+   * same client isolation, stream limits, principal revocation, and shutdown drain as
+   * {@code /push/stream}. Blocks until the calling thread is interrupted, the stream is revoked or
+   * drained, or {@code onEntry} throws.
+   *
+   * @param context caller context (client and optional principal)
+   * @param topics non-empty list of concrete topic names
+   * @param onEntry callback invoked for each matching push
+   * @throws Exception any exception thrown by {@code onEntry}
+   */
+  public void watch(Context context, List<String> topics, EntryConsumer onEntry) throws Exception {
+    if (topics.isEmpty() || topics.size() > settings.maxTopics()) {
+      throw new IllegalArgumentException(
+          "push watch requires 1 to " + settings.maxTopics() + " topics");
+    }
+    Set<String> unique = new LinkedHashSet<>(topics.size());
+    for (String t : topics) {
+      Push.checkTopic(t);
+      unique.add(t);
+    }
+    String principal = context.principal() == null ? "" : context.principal().value();
+    boolean platform = context.client().equals(ClientId.PLATFORM);
+    Subscription sub = new Subscription(new ArrayList<>(unique), context.client().value(), principal, "", "");
+    Hub.Opened opened = hub.open(sub, platform, 0, false);
+    if (opened instanceof Hub.Refused refused) {
+      if (refused.draining()) {
+        return;
+      }
+      throw new IllegalStateException("push stream limit reached");
+    }
+    PushStream stream = ((Hub.Ok) opened).stream();
+    try {
+      while (!Thread.currentThread().isInterrupted() && !stream.isEnded()) {
+        Frame f;
+        while ((f = stream.next()) != null) {
+          onEntry.accept(f.entry());
+          metrics.delivered.inc();
+        }
+        if (stream.isEnded()) {
+          return;
+        }
+        try {
+          stream.await(Duration.ofSeconds(1).toNanos());
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return;
+        }
+      }
+    } finally {
+      hub.close(stream, Hub.END_CLIENT);
+    }
   }
 }

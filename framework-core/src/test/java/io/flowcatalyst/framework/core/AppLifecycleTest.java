@@ -101,6 +101,8 @@ class AppLifecycleTest {
     assertThat(app.buildOrder())
         .containsExactly(
             io.flowcatalyst.framework.metrics.Metrics.class,
+            TraceExport.class,
+            io.flowcatalyst.framework.trace.Tracer.class,
             Background.class,
             Alpha.class,
             Beta.class,

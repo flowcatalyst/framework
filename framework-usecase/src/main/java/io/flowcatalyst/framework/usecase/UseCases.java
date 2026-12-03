@@ -1,11 +1,17 @@
 package io.flowcatalyst.framework.usecase;
 
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.context.PrincipalId;
+import io.flowcatalyst.framework.core.ErrorLog;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.metrics.Counter;
 import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.Timer;
+import io.flowcatalyst.framework.trace.Attr;
+import io.flowcatalyst.framework.trace.Kind;
+import io.flowcatalyst.framework.trace.Span;
+import io.flowcatalyst.framework.trace.Trace;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Savepoint;
@@ -22,6 +28,7 @@ import org.jspecify.annotations.Nullable;
 import org.postgresql.util.PSQLException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.spi.LoggingEventBuilder;
 
 /**
  * The runner: applies a use case's plan atomically (write-path contract, section 4). It is the
@@ -32,6 +39,9 @@ import org.slf4j.LoggerFactory;
  * order, writes the events and the audit row, and commits. A stale aggregate, a serialization
  * failure or a deadlock is a conflict, handled by the use case's {@link ConflictPolicy}.
  * Thread-safe.
+ *
+ * <p>Inside a trace a run is one span, {@code usecase {name}}, beneath the active span; each
+ * conflict retry is an event {@code retry} on it (tracing contract, section 6.1).
  */
 public final class UseCases {
 
@@ -189,19 +199,52 @@ public final class UseCases {
   private <C, E extends DomainEvent> UseCaseResult<E> runCounted(
       UseCase<C, E> useCase, Context context, C command, @Nullable Tx joined) {
     long start = monotonic.nanos();
-    UseCaseResult<E> result = runAttempts(useCase, context, command, joined);
-    String outcome =
-        switch (result) {
-          case UseCaseResult.Committed<E> c -> "committed";
-          case UseCaseResult.Failed<E> f -> f.error().kind().name().toLowerCase(Locale.ROOT);
-        };
-    runs.labels(useCase.name(), outcome).inc();
+    // one span per run, beneath the active span; outside a trace it does nothing
+    UseCaseResult<E> result =
+        Trace.call(
+            Kind.INTERNAL,
+            "usecase " + useCase.name(),
+            List.of(),
+            span -> {
+              UseCaseResult<E> ran = runAttempts(useCase, context, command, joined, span);
+              ended(span, ran);
+              return ran;
+            });
+    runs.labels(useCase.name(), outcome(result)).inc();
     durations.labels(useCase.name()).recordNanos(monotonic.nanos() - start);
     return result;
   }
 
+  private static String outcome(UseCaseResult<?> result) {
+    return switch (result) {
+      case UseCaseResult.Committed<?> c -> "committed";
+      case UseCaseResult.Unchanged<?> u -> "no_change";
+      case UseCaseResult.Failed<?> f -> f.error().kind().name().toLowerCase(Locale.ROOT);
+    };
+  }
+
+  /**
+   * Records on the run's span how it ended (tracing contract, section 6.3). Only an {@code
+   * INTERNAL} failure is an error on the span: a validation failure, a refusal, a business rule,
+   * not-found, a conflict and no-change are outcomes. The span carries the error's code and kind
+   * and the class of what failed underneath, never the cause's text.
+   */
+  private static void ended(Span span, UseCaseResult<?> result) {
+    span.set(Attr.string("fw.usecase.outcome", outcome(result)));
+    if (result instanceof UseCaseResult.Failed<?> failed) {
+      UseCaseError error = failed.error();
+      span.set(Attr.string("fw.usecase.code", error.code()));
+      if (error.kind() == ErrorKind.INTERNAL) {
+        span.failWith(error.kind() + " " + error.code() + ": " + error.message(), error.cause());
+        if (error.cause() == null) {
+          span.set(Attr.string(Attr.ERROR_TYPE, UseCaseError.class.getName()));
+        }
+      }
+    }
+  }
+
   private <C, E extends DomainEvent> UseCaseResult<E> runAttempts(
-      UseCase<C, E> useCase, Context context, C command, @Nullable Tx joined) {
+      UseCase<C, E> useCase, Context context, C command, @Nullable Tx joined, Span span) {
     ConflictPolicy policy = useCase.conflict();
     for (int attempt = 1; ; attempt++) {
       Attempt<E> outcome = attempt(useCase, context, command, joined);
@@ -217,12 +260,14 @@ public final class UseCases {
         return failed(staleAggregate());
       }
       LOG.debug("use case {} conflicted on attempt {}; running again", useCase.name(), attempt);
+      span.event("retry", Attr.integer("attempt", attempt)); // a retry is an event, not a new span
       Duration wait = jittered(policy.backoff());
       try {
         sleeper.sleep(wait);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
-        return failed(UseCaseError.internal("INTERRUPTED"));
+        // not logged here, so not reported: whoever answers it logs it
+        return failed(UseCaseError.ofStep("INTERRUPTED", e, false));
       }
     }
   }
@@ -244,25 +289,28 @@ public final class UseCases {
       if (validate.isPresent()) {
         Optional<UseCaseError> error = validate.get().check(context, command);
         if (error.isPresent()) {
-          return done(failed(error.get()));
+          return returned(useCase, context, step, error.get());
         }
       }
       step = "AUTHORIZE";
       Optional<UseCaseError> denied = useCase.authorize().check(context, command);
       if (denied.isPresent()) {
-        return done(failed(denied.get()));
+        return returned(useCase, context, step, denied.get());
       }
       step = "EXECUTE";
       switch (useCase.execute().execute(context, command)) {
         case Rejected<E> rejected -> {
-          return done(failed(rejected.error()));
+          return returned(useCase, context, step, rejected.error());
+        }
+        case NoChange<E> unchanged -> {
+          return done(new UseCaseResult.Unchanged<>(unchanged.reason()));
         }
         case Plan<E> decided -> plan = decided;
       }
     } catch (PhaseException e) {
-      return failure(useCase, e.step(), e.failure());
+      return failure(useCase, context, e.step(), e.failure());
     } catch (Exception e) {
-      return failure(useCase, step, e);
+      return failure(useCase, context, step, e);
     }
 
     if (!belongsToClient(plan, context)) {
@@ -270,12 +318,12 @@ public final class UseCases {
           "BUG: use case {} planned a write for an aggregate of another client than {}",
           useCase.name(),
           context.client());
-      return done(failed(UseCaseError.internal("CROSS_CLIENT_WRITE")));
+      return done(failed(UseCaseError.ofStep("CROSS_CLIENT_WRITE", null, true)));
     }
     String oversize = oversizePush(plan);
     if (oversize != null) {
       LOG.error("BUG: use case {} planned a push that breaks the push contract: {}", useCase.name(), oversize);
-      return done(failed(UseCaseError.internal("INVALID_PUSH")));
+      return done(failed(UseCaseError.ofStep("INVALID_PUSH", null, true)));
     }
     return joined == null
         ? persist(useCase, context, command, plan)
@@ -315,7 +363,7 @@ public final class UseCases {
         }
       }
     } catch (Exception e) {
-      return failure(useCase, step[0], e);
+      return failure(useCase, context, step[0], e);
     }
   }
 
@@ -341,7 +389,7 @@ public final class UseCases {
       if (savepoint != null) {
         rollbackToQuietly(connection, savepoint);
       }
-      return failure(useCase, step[0], e);
+      return failure(useCase, context, step[0], e);
     }
   }
 
@@ -487,8 +535,42 @@ public final class UseCases {
 
   // ---- failures ----------------------------------------------------------------------------
 
+  /**
+   * An error a use case returned itself. An expected outcome is the result as it is, and is not
+   * logged at ERROR; an {@code INTERNAL} is logged here, once, with its cause and where it was
+   * made, and marked reported (write-path contract, section 5).
+   */
+  private <C, E extends DomainEvent> Attempt<E> returned(
+      UseCase<C, E> useCase, Context context, String step, UseCaseError error) {
+    if (error.kind() != ErrorKind.INTERNAL || error.reported()) {
+      return done(failed(error));
+    }
+    ErrorLog.add(failedLine(useCase, context, step), error)
+        .log("use case {} failed at step {}", useCase.name(), step);
+    return done(failed(error.asReported()));
+  }
+
+  /** The ERROR line of a failed run, so far: the use case, who it ran for and the step. */
+  private static LoggingEventBuilder failedLine(UseCase<?, ?> useCase, Context context, String step) {
+    LoggingEventBuilder line =
+        LOG.atError()
+            .addKeyValue("usecase", useCase.name())
+            .addKeyValue("client", context.client().value())
+            .addKeyValue("correlation_id", context.correlationId().value());
+    PrincipalId principal = context.principal();
+    if (principal != null) {
+      line = line.addKeyValue("principal", principal.value());
+    }
+    return line.addKeyValue("step", step);
+  }
+
+  /**
+   * Classifies what a step threw: a serialization failure or a deadlock is a conflict, a unique
+   * violation is {@code CONFLICT} / {@code UNIQUE_VIOLATION}, and anything else is {@code INTERNAL}
+   * with the step as its code, logged here once and marked reported.
+   */
   private <C, E extends DomainEvent> Attempt<E> failure(
-      UseCase<C, E> useCase, String step, Throwable cause) {
+      UseCase<C, E> useCase, Context context, String step, Throwable cause) {
     SQLException sql = firstSqlException(cause);
     if (sql != null) {
       String state = sql.getSQLState();
@@ -504,10 +586,11 @@ public final class UseCases {
     InvalidPushException refused = firstInvalidPush(cause);
     if (refused != null) {
       LOG.error("BUG: use case {} built a push that breaks the push contract (section 1)", useCase.name(), refused);
-      return done(failed(UseCaseError.internal("INVALID_PUSH")));
+      return done(failed(UseCaseError.ofStep("INVALID_PUSH", refused, true)));
     }
-    LOG.error("use case {} failed at step {}", useCase.name(), step, cause);
-    return done(failed(UseCaseError.internal(step)));
+    ErrorLog.add(failedLine(useCase, context, step), cause)
+        .log("use case {} failed at step {}", useCase.name(), step);
+    return done(failed(UseCaseError.ofStep(step, cause, true)));
   }
 
   private static @Nullable InvalidPushException firstInvalidPush(Throwable start) {

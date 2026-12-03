@@ -196,6 +196,9 @@ public final class TicketsApiModule implements Module {
   private static <E extends DomainEvent, R> Outcome<R> then(UseCaseResult<E> result, Step<E, R> next) throws Exception {
     return switch (result) {
       case UseCaseResult.Committed<E> c -> next.apply(c.event());
+      // none of this example's use cases returns Decision.noChange(), so there is no event to go on with
+      case UseCaseResult.Unchanged<E> u ->
+          throw new IllegalStateException("a use case of this example changed nothing: " + u.reason());
       case UseCaseResult.Failed<E> f -> Outcome.failed(f.error());
     };
   }

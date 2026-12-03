@@ -3,12 +3,18 @@ package io.flowcatalyst.framework.core;
 import io.flowcatalyst.framework.metrics.Counter;
 import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.Timer;
+import io.flowcatalyst.framework.trace.Attr;
+import io.flowcatalyst.framework.trace.Kind;
+import io.flowcatalyst.framework.trace.Origin;
+import io.flowcatalyst.framework.trace.Span;
+import io.flowcatalyst.framework.trace.Tracer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
@@ -29,7 +35,8 @@ import org.slf4j.LoggerFactory;
  * <p>Loops registered during start-up begin once every module's {@code started} hook ran; later
  * ones begin at once. {@link App#close()} stops every loop before any module's {@code shutdown}
  * hook. Each loop has a health check {@code background:<name>} and the
- * {@code fw_background_*} metrics.
+ * {@code fw_background_*} metrics. Each run is the root span of a trace of its own, {@code loop
+ * <name>}; a run its gate skipped makes none (tracing contract, section 6.1).
  */
 public final class Background {
 
@@ -39,6 +46,7 @@ public final class Background {
 
   private final Health health;
   private final MonotonicClock clock;
+  private final Tracer tracer;
   private final Counter runs;
   private final Timer durations;
   private final ReentrantLock lock = new ReentrantLock();
@@ -46,9 +54,10 @@ public final class Background {
   private boolean started;
   private volatile boolean closing;
 
-  Background(Health health, Metrics metrics, MonotonicClock clock) {
+  Background(Health health, Metrics metrics, MonotonicClock clock, Tracer tracer) {
     this.health = health;
     this.clock = clock;
+    this.tracer = tracer;
     this.runs =
         metrics.counter(
             "fw_background_runs_total",
@@ -147,6 +156,20 @@ public final class Background {
     }
   }
 
+  /**
+   * The wait between two runs: {@code interval} lengthened or shortened by a random amount up to
+   * {@code jitter}, which is less than {@code interval}, so the wait is positive. Without jitter
+   * every wait is {@code interval}.
+   */
+  static Duration spread(Duration interval, Duration jitter) {
+    if (!jitter.isPositive()) {
+      return interval;
+    }
+    long range = jitter.toNanos();
+    // spreading replicas needs no cryptographic randomness
+    return interval.plusNanos(ThreadLocalRandom.current().nextLong(-range, range + 1));
+  }
+
   /** One loop and its state, read by its health check. */
   private final class Loop {
     private final String name;
@@ -192,7 +215,7 @@ public final class Background {
           return;
         }
         Thread.interrupted(); // a run may leave the flag set; it must not end the wait below
-        if (!pause(options.interval())) {
+        if (!pause(spread(options.interval(), options.jitter()))) {
           return;
         }
       }
@@ -225,10 +248,10 @@ public final class Background {
       try {
         LoopGate gate = options.gate();
         if (gate == null) {
-          task.run(new Tick(name, number, null));
+          traced(new Tick(name, number, null));
           succeeded();
         } else {
-          switch (gate.enter(name, token -> task.run(new Tick(name, number, token)))) {
+          switch (gate.enter(name, token -> traced(new Tick(name, number, token)))) {
             case LoopGate.Ran ran -> succeeded();
             case LoopGate.Skipped s -> {
               timed = false;
@@ -249,19 +272,43 @@ public final class Background {
         if (stopping && e instanceof InterruptedException) {
           LOG.debug("loop {} run {} interrupted while stopping", name, number);
         } else {
-          LOG.error("loop {} run {} failed", name, number, e);
+          ErrorLog.add(LOG.atError(), e).log("loop {} run {} failed", name, number);
         }
         return true;
       } catch (Error e) {
         endedBy = e.getClass().getSimpleName();
         failure.inc();
-        LOG.error("loop {} run {} threw {}; the loop has ended", name, number, endedBy, e);
+        ErrorLog.add(LOG.atError(), e)
+            .log("loop {} run {} threw {}; the loop has ended", name, number, endedBy);
         return false;
       } finally {
         running = false;
         if (timed) {
           duration.recordNanos(clock.nanos() - start);
         }
+      }
+    }
+
+    /**
+     * Runs the task as the root span of a trace of its own, {@code loop {name}} (tracing contract,
+     * section 6.1). It is called only when the task runs, so a run its gate skipped makes no span.
+     * A task that fails is an error, named by the exception's class and never by its text.
+     */
+    private void traced(Tick tick) throws Exception {
+      Span span =
+          tracer.root(Kind.INTERNAL, "loop " + name, Origin.none(), Attr.string("fw.loop", name));
+      try {
+        span.run(() -> task.run(tick));
+      } catch (Exception e) {
+        if (!(stopping && e instanceof InterruptedException)) {
+          span.failWith("the run failed", e);
+        }
+        throw e;
+      } catch (Error e) {
+        span.failWith("the run threw an error", e);
+        throw e;
+      } finally {
+        span.end();
       }
     }
 

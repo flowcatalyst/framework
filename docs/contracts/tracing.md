@@ -1,10 +1,11 @@
 # Contract: tracing and logging
 
-Status: **approved 2026-12-03; built in Go.** Built: the core package (`go/trace`), the core's
+Status: **approved 2026-12-03; built in Go and in Java.** Built in Go: the core package (`go/trace`), the core's
 settings, logger and tracer (`go/fw`), the spans of section 6.1, the trace context on outbox rows,
 the capture flag, the keep header, the database metrics, the profiling endpoints and the `fwvet`
-rule. Not built: Java, and the platform's part (section 11), without which a delivery starts a new
-trace. Plan item N3. Proposed the same day; the owner's rulings,
+rule. Built in Java the same day: all of that but the database statement spans, the `fw_db_*`
+metrics, the profiling endpoints and the `fwvet` rule (section 15 says what differs and why). Not
+built: the platform's part (section 11), without which a delivery starts a new trace. Plan item N3. Proposed the same day; the owner's rulings,
 which settle every question the proposal left open, are in section 13. Go first, then Java.
 
 Today a request is followed by its correlation id alone. Neither the framework nor the platform
@@ -80,8 +81,9 @@ Consequences, all deliberate:
   never fails and never panics, so library code may call it unconditionally.
 - A goroutine started with a request's `ctx` continues its trace; one started with a fresh context
   does not.
-- Java carries the active span on the request and passes it explicitly where Go uses `ctx`; the
-  mechanism is settled when Java is built (section 12).
+- Java binds the active span for a body with a `ScopedValue` where Go puts it in `ctx` (settled
+  with the Java build, 2026-12-03: section 15). Work started on another thread without the binding
+  is outside the trace, as a goroutine started with a fresh context is.
 
 ## 5. Across the platform
 
@@ -221,7 +223,8 @@ A local part is **kept** when any of these holds:
 presented the receivers' configured bearer token; an unsigned delivery accepted because
 `flowcatalyst.receivers.require-signature` is false proves nothing, and its flag is ignored. The
 default `http.cors.allowed-headers` do not name `traceparent`: a browser application that sends its
-own adds it there, and the default changes with the Java build, which shares that setting.
+own adds it there. The default was to change with the Java build, which shares that setting; it
+did not (section 15, "Left as it was").
 
 Rules 3 to 6 are known while the part runs, and such a part writes `sampled` (`01`) on its outgoing
 calls and outbox rows, so the services after it keep theirs. Rules 1 and 2 are known only at the
@@ -295,6 +298,8 @@ code (`fw.WithTraceExporter`) replaces the setting. The core claims the `tracing
    it at run time is not in scope (section 12).
 2. **Format.** `app.log.format`: `json` (default) or `text` (allowed only when `APP_ENV` is `local`
    or `test`). One line per record on standard error, as today.
+   Items 1 and 2 are Go only: a Java library logs through the SLF4J API, and the level and the
+   format of a Java application are its logging backend's (section 15).
 3. **Fields every line carries without the call site adding them**, when the call passes the
    request's context (`log.InfoContext(ctx, ...)` in Go):
    - `trace_id` and `span_id` of the active span;
@@ -394,7 +399,7 @@ day) against the fields a logger was derived with (`With`) outside a group, so a
 - **Request and response bodies, and the values bound to a statement**, on a span, under any switch.
 - **Baggage** (`baggage` header): business data travels in the `Context` and in events.
 - **Automatic instrumentation** of third-party libraries.
-- **Java's mechanism** for the active span, and Rust.
+- **Rust.** (Java's mechanism for the active span was settled with its build: section 15.)
 
 ## 13. Owner rulings (2026-12-03)
 
@@ -416,3 +421,76 @@ day) against the fields a logger was derived with (`With`) outside a group, so a
 ## 14. Open questions
 
 None. The questions of the proposal were answered on 2026-12-03 (rulings 1 to 6).
+
+## 15. Java (built 2026-12-03)
+
+The Java side is a port of this text and of `go/trace`: package `io.flowcatalyst.framework.trace` in
+`framework-core`, on the JDK, SLF4J and JSpecify alone. The wire format (section 2), the keep rule and
+its bounds (section 7), the queue and the OTLP body (section 8), the settings with their defaults and
+bounds, the metric names, the span names and the attributes of section 6 are the same as Go's. What
+follows is what Java does in its own way, and what it does not do.
+
+**The active span.** It travels in a `ScopedValue`, never in a `ThreadLocal`, and the `Context` gains
+no trace field. The framework binds it where Go puts the span in `ctx`: around the whole pipeline of
+a request, a use case, a dispatch handler, a firing, a loop run, a turn of `PerClient.each`.
+
+- An application's own span is `Trace.call(name, span -> ...)`, or `Trace.run` for a body that
+  returns nothing: an `INTERNAL` span beneath the active one, bound for the body and ended when the
+  body returns or throws. With no active span the body runs with a span that does nothing; the call
+  never fails for a reason of its own.
+- `Trace.current()` is the active span (one that does nothing when there is none) and
+  `Trace.context()` its context.
+- A thread started inside a span does not inherit it. Work handed to another thread is bound there
+  with `span.call(...)` or `span.run(...)`; without that it is outside the trace. The framework does
+  this for a dispatch handler and a scheduled job, which run on threads of their own.
+- The tracer is built by the core and provided through the service graph (`app.get(Tracer.class)`);
+  there is no global tracer. A root is `tracer.root(kind, name, origin)`, which the framework's
+  entry points call; application code has no need of it.
+
+**Log fields.** `trace_id` and `span_id`, and the `Context`'s fields where the framework places a
+`Context` (`ContextPlacement.place`), are written to SLF4J's `MDC` while the span is bound and put
+back as they were afterwards. The `MDC` is decoration: nothing is read back from it, and a backend
+whose `MDC` does nothing (slf4j-simple) prints none of them. Whether a line shows them is the
+backend's layout. The placed fields belong to the span: a child started afterwards has them, and the
+request's access line carries them too.
+
+**The application's name.** `App.builder().name(...)` (and `.version(...)`) are new: the name is sent
+as `service.name` and makes the keep permission `{name}:admin:tracing:capture`. The `otlp` exporter
+without a name is a start-up problem. Without a name there is no such permission and `X-Trace-Keep`
+is ignored. `App.builder().traceExporter(...)` is Go's `fw.WithTraceExporter`.
+
+**The capture flag.** `Flags.TRACING_CAPTURE`, added by `FlagsModule` after the application's flags;
+`FlagsModule.builder().flag(...)` refuses the key. The module gives the switch to the tracer
+(`Tracer.captureWhen`), which asks it with the client's id where the `Context` is placed.
+
+**What differs from Go.**
+
+- *A streamed response.* Java writes a streamed body after the handler has returned, so the request
+  span stays open until the body has been written, and the writer runs bound to it. A
+  `text/event-stream` response is the stream of section 7 (never "slow"), decided from the content
+  type; a writer that throws an unchecked exception is the error `the stream failed`.
+- *The HTTP client.* `framework-httpclient` does not depend on the core, so the attempt's span is
+  made through a seam (`ClientTracing`) that `framework-httpclient-module` implements. A client
+  built without the module makes no spans and sends no `traceparent`.
+- *Pushes.* Java's push outbox is its own table, `fw_push_outbox`, with no `headers` column: a push
+  written inside a trace does not carry the context. Rows of `outbox_messages` do (section 5).
+- *An exporter's time limit* is a `Duration` argument where Go passes a context.
+- *The message of a use case's `INTERNAL`* is the error's kind, code and message, as Go's is; when
+  the error has no cause, `error.type` is `UseCaseError`'s class name.
+
+**Not built in Java.**
+
+- *Database statement spans and the `fw_db_*` metrics* (sections 6.4 and 10). `tracing.database` is
+  declared and read by nothing. Go has one seam, the tracer of the pgx pool. Java has none: the
+  framework hands out a `javax.sql.DataSource`, and the runner, the outbox writer, the repositories
+  and the code generated from checked SQL call `java.sql.Connection.prepareStatement` directly. The
+  ways to get one, for the owner to rule on: generated queries calling a framework runtime helper
+  (sees named queries only); an execution API in `framework-database` that the framework's modules
+  and generated code call; wrapping the JDBC interfaces, by hand, by proxy or with a library (sees
+  everything, as Go does). The pool's gauges alone need none of these.
+- *The profiling endpoints and the `fwvet` rule* (sections 9 and 10): Go only, by ruling.
+- *`app.log.level` and `app.log.format`* (section 9): Go only.
+
+**Left as it was.** The default `http.cors.allowed-headers` do not name `traceparent` in either
+language: the list is one default shared with Go and pinned by the HTTP contract, and changing it
+belongs to that contract. A browser application that sends its own `traceparent` adds it there.

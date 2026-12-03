@@ -19,7 +19,7 @@ import java.util.concurrent.CountDownLatch;
 
 /**
  * The launcher every application's browser end-to-end suite shares ({@code @flowcatalyst/ui/e2e} is
- * the TypeScript half; docs/guide/e2e-kit.md). An application's {@code main} method:
+ * the TypeScript half; https://docs.flowcatalyst.tech/framework/testing/e2e-kit/). An application's {@code main} method:
  *
  * <ol>
  *   <li>{@link #start(String[], String) starts} the launcher from its arguments ({@code <app-port>

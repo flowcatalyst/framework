@@ -2,14 +2,24 @@ package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.context.ContextPlacement;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
+import io.flowcatalyst.framework.core.ErrorLog;
 import io.flowcatalyst.framework.locks.LockKey;
 import io.flowcatalyst.framework.locks.LockStore;
 import io.flowcatalyst.framework.locks.LockStoreUnavailableException;
 import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.locks.WithLockResult;
+import io.flowcatalyst.framework.trace.Attr;
+import io.flowcatalyst.framework.trace.Kind;
+import io.flowcatalyst.framework.trace.Origin;
+import io.flowcatalyst.framework.trace.Span;
+import io.flowcatalyst.framework.trace.SpanContext;
+import io.flowcatalyst.framework.trace.Trace;
+import io.flowcatalyst.framework.trace.Tracer;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -48,6 +58,9 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>The completion call is retried {@value #COMPLETION_RETRIES} times, the delay doubling from
  * {@code completion-retry-delay}, then logged at ERROR.
+ *
+ * <p>Each run is the root span of a trace of its own, {@code job {code}}, linked to the request
+ * that delivered the firing (tracing contract, section 6.1).
  */
 final class ScheduledJobRunner {
 
@@ -66,6 +79,7 @@ final class ScheduledJobRunner {
   private final Duration lockLease;
   private final Duration completionRetryDelay;
   private final Set<Thread> running = ConcurrentHashMap.newKeySet();
+  private final Tracer tracer;
   private volatile boolean stopping;
 
   ScheduledJobRunner(
@@ -75,6 +89,18 @@ final class ScheduledJobRunner {
       Duration defaultTimeout,
       Duration lockLease,
       Duration completionRetryDelay) {
+    this(platform, application, locks, defaultTimeout, lockLease, completionRetryDelay, Tracer.none());
+  }
+
+  ScheduledJobRunner(
+      PlatformClient platform,
+      ApplicationCode application,
+      @Nullable Locks locks,
+      Duration defaultTimeout,
+      Duration lockLease,
+      Duration completionRetryDelay,
+      Tracer tracer) {
+    this.tracer = tracer;
     this.platform = platform;
     this.application = application;
     this.locks = locks;
@@ -92,13 +118,15 @@ final class ScheduledJobRunner {
     if (stopping) {
       return false;
     }
+    // the span of the request that delivered the firing; the run links back to it
+    Optional<SpanContext> origin = Trace.context();
     Thread thread =
         Thread.ofVirtual()
             .name("fc-job-" + firing.jobCode())
             .unstarted(
                 () -> {
                   try {
-                    run(firing, registration, principal);
+                    traced(firing, registration, principal, origin);
                   } catch (RuntimeException | Error e) {
                     LOG.error(
                         "flowcatalyst: scheduled job {} instance {} ended unexpectedly",
@@ -151,8 +179,16 @@ final class ScheduledJobRunner {
 
   // ---- one firing --------------------------------------------------------------------------
 
-  private void run(ScheduledJobFiring firing, Receivers.JobRegistration registration, PrincipalId principal) {
-    ScheduledJobHandler handler = registration.handler();
+  /**
+   * A run outlives the {@code 202} that accepted it, so it is the root of a trace of its own,
+   * {@code job {code}}, that links to that request; it is kept when the request was (tracing
+   * contract, section 6.1). The run's context is placed beside it.
+   */
+  private void traced(
+      ScheduledJobFiring firing,
+      Receivers.JobRegistration registration,
+      PrincipalId principal,
+      Optional<SpanContext> origin) {
     // Contract section 4b: the service principal acts; the delivered instance is the cause.
     Context ctx =
         new Context(
@@ -164,8 +200,29 @@ final class ScheduledJobRunner {
             firing.instanceId(),
             firing.instanceId(),
             Set.of());
+    Span span =
+        tracer.root(
+            Kind.CONSUMER,
+            "job " + firing.jobCode(),
+            origin.map(from -> Origin.linkedTo(from, true)).orElseGet(Origin::none),
+            Attr.string("fw.job.code", firing.jobCode()),
+            Attr.string("fw.job.instance_id", firing.instanceId()));
+    try {
+      span.run(
+          () -> {
+            ContextPlacement.place(span, ctx);
+            run(firing, registration, ctx, span);
+          });
+    } finally {
+      span.end();
+    }
+  }
+
+  private void run(
+      ScheduledJobFiring firing, Receivers.JobRegistration registration, Context ctx, Span span) {
+    ScheduledJobHandler handler = registration.handler();
     Duration timeout = firing.timeout().orElse(defaultTimeout);
-    Report report = new Report(firing);
+    Report report = new Report(firing, span);
     if (firing.concurrent()) {
       report.complete(invoke(handler, ctx, firing, timeout, report));
       return;
@@ -242,7 +299,9 @@ final class ScheduledJobRunner {
       ScheduledJobFiring firing,
       Duration timeout,
       Report report) {
-    FutureTask<JobResult> task = new FutureTask<>(() -> handler.run(ctx, firing));
+    // the handler has a thread of its own: the run's span is bound there too
+    Span span = report.span;
+    FutureTask<JobResult> task = new FutureTask<>(() -> span.call(() -> handler.run(ctx, firing)));
     Thread worker = Thread.ofVirtual().name("fc-job-handler-" + firing.jobCode()).unstarted(task);
     worker.start();
     try {
@@ -261,12 +320,12 @@ final class ScheduledJobRunner {
       };
     } catch (ExecutionException e) {
       Throwable cause = e.getCause();
-      LOG.error(
-          "flowcatalyst: scheduled job {} instance {} failed (correlation {})",
-          firing.jobCode(),
-          firing.instanceId(),
-          firing.correlationId(),
-          cause);
+      ErrorLog.add(LOG.atError(), cause == null ? e : cause)
+          .log(
+              "flowcatalyst: scheduled job {} instance {} failed (correlation {})",
+              firing.jobCode(),
+              firing.instanceId(),
+              firing.correlationId());
       return Outcome.failure(describe(cause));
     } catch (TimeoutException e) {
       worker.interrupt();
@@ -374,13 +433,36 @@ final class ScheduledJobRunner {
   /** Sends at most one completion per firing, and only when the firing tracks completion. */
   private final class Report {
     private final ScheduledJobFiring firing;
+    private final Span span;
     private final AtomicBoolean sent = new AtomicBoolean();
+    private final AtomicBoolean seen = new AtomicBoolean();
 
-    Report(ScheduledJobFiring firing) {
+    Report(ScheduledJobFiring firing, Span span) {
       this.firing = firing;
+      this.span = span;
+    }
+
+    /**
+     * Puts the first outcome of the run on its span. A run that failed is an error, in fixed
+     * words; one that was skipped because another run holds its lock is an outcome.
+     */
+    private void record(Outcome outcome) {
+      if (outcome.alreadyReported() || !seen.compareAndSet(false, true)) {
+        return;
+      }
+      JsonNode result = outcome.result();
+      if (outcome.status() != PlatformClient.Completion.FAILURE) {
+        span.set(Attr.string("fw.job.outcome", "success"));
+      } else if (result != null && result.path("skipped").asBoolean(false)) {
+        span.set(Attr.string("fw.job.outcome", "skipped"));
+      } else {
+        span.set(Attr.string("fw.job.outcome", "failure"));
+        span.failWith("the job failed", null);
+      }
     }
 
     void complete(Outcome outcome) {
+      record(outcome);
       if (outcome.alreadyReported() || !firing.tracksCompletion() || !sent.compareAndSet(false, true)) {
         return;
       }

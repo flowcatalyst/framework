@@ -24,6 +24,8 @@ import tools.jackson.databind.ObjectMapper;
  * @param circuitBreaker when the service's circuit breaker opens and closes; {@link
  *     CircuitBreakerPolicy#none()} (no breaker) unless set
  * @param circuitObserver told the breaker's state changes and refusals
+ * @param tracing makes a span of every attempt and gives it its trace headers; {@link
+ *     ClientTracing#NONE} unless set
  */
 public record ServiceOptions(
     String name,
@@ -37,7 +39,8 @@ public record ServiceOptions(
     ObjectMapper mapper,
     ClientObserver observer,
     CircuitBreakerPolicy circuitBreaker,
-    CircuitObserver circuitObserver) {
+    CircuitObserver circuitObserver,
+    ClientTracing tracing) {
 
   private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
   static final long MAX_RESPONSE_LIMIT = 1L << 30;
@@ -103,6 +106,52 @@ public record ServiceOptions(
   }
 
   /**
+   * The options of before attempts were traced: no tracing.
+   *
+   * @param name the service name
+   * @param baseUrl the base URL
+   * @param connectTimeout how long a connection may take
+   * @param requestTimeout how long one attempt may take
+   * @param maxResponseBytes the largest response body accepted
+   * @param retry the retry policy
+   * @param auth the auth strategy
+   * @param defaultHeaders headers on every request
+   * @param mapper the JSON mapper
+   * @param observer told about every finished attempt
+   * @param circuitBreaker the breaker's policy
+   * @param circuitObserver told the breaker's state changes and refusals
+   */
+  public ServiceOptions(
+      String name,
+      URI baseUrl,
+      Duration connectTimeout,
+      Duration requestTimeout,
+      long maxResponseBytes,
+      RetryPolicy retry,
+      Auth auth,
+      Map<String, String> defaultHeaders,
+      ObjectMapper mapper,
+      ClientObserver observer,
+      CircuitBreakerPolicy circuitBreaker,
+      CircuitObserver circuitObserver) {
+    this(
+        name, baseUrl, connectTimeout, requestTimeout, maxResponseBytes, retry, auth, defaultHeaders, mapper, observer,
+        circuitBreaker, circuitObserver, ClientTracing.NONE);
+  }
+
+  /**
+   * A copy whose attempts are traced by {@code value}.
+   *
+   * @param value makes a span of every attempt
+   * @return the copy
+   */
+  public ServiceOptions withTracing(ClientTracing value) {
+    return new ServiceOptions(
+        name, baseUrl, connectTimeout, requestTimeout, maxResponseBytes, retry, auth, defaultHeaders, mapper, observer,
+        circuitBreaker, circuitObserver, value);
+  }
+
+  /**
    * Whether a circuit breaker policy was set (even {@link CircuitBreakerPolicy#none()}). An adapter
    * that turns the breaker on by default uses it to tell "not said" from "off".
    *
@@ -139,6 +188,7 @@ public record ServiceOptions(
     private ClientObserver observer = ClientObserver.NONE;
     private CircuitBreakerPolicy circuitBreaker = CircuitBreakerPolicy.UNSET;
     private CircuitObserver circuitObserver = CircuitObserver.NONE;
+    private ClientTracing tracing = ClientTracing.NONE;
 
     private Builder(String name, URI baseUrl) {
       this.name = name;
@@ -258,6 +308,17 @@ public record ServiceOptions(
     }
 
     /**
+     * Sets what makes a span of every attempt. The framework adapter sets its own.
+     *
+     * @param value the tracing
+     * @return this builder
+     */
+    public Builder tracing(ClientTracing value) {
+      this.tracing = value;
+      return this;
+    }
+
+    /**
      * Builds and checks the options.
      *
      * @return the options
@@ -265,7 +326,7 @@ public record ServiceOptions(
     public ServiceOptions build() {
       return new ServiceOptions(
           name, baseUrl, connectTimeout, requestTimeout, maxResponseBytes, retry, auth, headers, mapper, observer,
-          circuitBreaker, circuitObserver);
+          circuitBreaker, circuitObserver, tracing);
     }
   }
 }

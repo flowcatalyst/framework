@@ -3,13 +3,19 @@ package io.flowcatalyst.framework.flowcatalyst;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.context.ContextPlacement;
 import io.flowcatalyst.framework.context.CorrelationId;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
+import io.flowcatalyst.framework.core.ErrorLog;
 import io.flowcatalyst.framework.http.Handler;
 import io.flowcatalyst.framework.http.HttpErrors;
 import io.flowcatalyst.framework.http.Request;
 import io.flowcatalyst.framework.http.Response;
+import io.flowcatalyst.framework.trace.Attr;
+import io.flowcatalyst.framework.trace.Kind;
+import io.flowcatalyst.framework.trace.Span;
+import io.flowcatalyst.framework.trace.Trace;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,6 +50,11 @@ import tools.jackson.databind.JsonNode;
  *   <li>Map the result: ack 200, defer 200 with {@code ack:false}, reject 422 with
  *       {@code FlowCatalyst-Outcome: reject}.
  * </ol>
+ *
+ * <p>A delivery whose signature was checked, or that presented the configured bearer token, is a
+ * verified caller: a trace its producer keeps is kept here too. The handler is a {@code CONSUMER}
+ * span, {@code dispatch {pattern}} or {@code dispatch {endpoint} {pattern}}, inside the request's
+ * span (tracing contract, sections 6.1 and 7).
  */
 final class DispatchReceiver implements Handler {
 
@@ -69,6 +80,7 @@ final class DispatchReceiver implements Handler {
   private final Supplier<PrincipalId> servicePrincipal;
   private final Duration timeout;
   private final String route;
+  private final boolean namedEndpoint;
 
   DispatchReceiver(
       Receivers receivers,
@@ -77,12 +89,24 @@ final class DispatchReceiver implements Handler {
       Supplier<PrincipalId> servicePrincipal,
       Duration timeout,
       String route) {
+    this(receivers, gate, application, servicePrincipal, timeout, route, false);
+  }
+
+  DispatchReceiver(
+      Receivers receivers,
+      ReceiverGate gate,
+      ApplicationCode application,
+      Supplier<PrincipalId> servicePrincipal,
+      Duration timeout,
+      String route,
+      boolean namedEndpoint) {
     this.receivers = receivers;
     this.gate = gate;
     this.application = application;
     this.servicePrincipal = servicePrincipal;
     this.timeout = timeout;
     this.route = route;
+    this.namedEndpoint = namedEndpoint;
   }
 
   @Override
@@ -90,14 +114,19 @@ final class DispatchReceiver implements Handler {
     if (!receivers.isReady()) {
       return unavailable("the receivers are not ready");
     }
-    if (!receivers.hasDispatchHandlers()) {
-      // An application that registered no dispatch handler does not take dispatch jobs: answer
-      // as for an unknown route, before any signature work.
+    String endpoint = namedEndpoint ? request.pathParam("endpoint") : "";
+    if (!receivers.hasDispatchHandlers(endpoint)) {
+      // An application that registered no dispatch handler on this endpoint does not take dispatch
+      // jobs here: answer as for an unknown route, before any signature work.
       return HttpErrors.notFound("no route for this path");
     }
-    Optional<Response> refused = gate.refuse(request, route);
+    String activeRoute = namedEndpoint ? route + "/" + endpoint : route;
+    Optional<Response> refused = gate.refuse(request, activeRoute);
     if (refused.isPresent()) {
       return refused.get();
+    }
+    if (gate.proves(request)) {
+      request.trustCaller(); // the platform sent it: a trace the producer keeps is kept here too
     }
     String jobId = single(request, JOB_ID_HEADER, JOB_ID);
     String type = single(request, EVENT_TYPE_HEADER, EVENT_TYPE);
@@ -136,9 +165,9 @@ final class DispatchReceiver implements Handler {
           400, "CLIENT_MISMATCH", "the " + CLIENT_HEADER + " header and the envelope's clientCode name different clients");
     }
 
-    Optional<DispatchHandler> handler = receivers.dispatchHandler(type);
+    Optional<Receivers.DispatchMatch> handler = receivers.dispatchMatch(endpoint, type);
     if (handler.isEmpty()) {
-      LOG.warn("flowcatalyst: no dispatch handler for {} (job {}); rejected", type, jobId);
+      LOG.warn("flowcatalyst: no dispatch handler for {} on {} (job {}); rejected", type, activeRoute, jobId);
       return reject(new DispatchResult.Reject("no handler for " + type));
     }
     // Never run a handler without the application's service principal (owner ruling 2026-10-12).
@@ -164,12 +193,41 @@ final class DispatchReceiver implements Handler {
             jobId, // the delivered job caused this work
             jobId,
             Set.of());
-    return run(handler.get(), ctx, delivery);
+    String pattern = handler.get().pattern();
+    return run(
+        handler.get().handler(),
+        "dispatch " + (endpoint.isEmpty() ? pattern : endpoint + " " + pattern),
+        ctx,
+        delivery);
   }
 
-  private Response run(DispatchHandler handler, Context ctx, DispatchDelivery delivery) {
+  private Response run(DispatchHandler handler, String spanName, Context ctx, DispatchDelivery delivery) {
     String jobId = delivery.jobId();
-    FutureTask<DispatchResult> task = new FutureTask<>(() -> handler.handle(ctx, delivery));
+    // the Context goes on the request's span and its log lines; the handler is a CONSUMER span
+    // inside it, bound on the handler's own thread (tracing contract, section 6.1)
+    ContextPlacement.place(ctx);
+    Span span =
+        Trace.current()
+            .child(
+                Kind.CONSUMER,
+                spanName,
+                Attr.string("fw.dispatch.job_id", jobId),
+                Attr.string("fw.dispatch.event_type", delivery.eventType()));
+    FutureTask<DispatchResult> task =
+        new FutureTask<>(
+            () -> {
+              DispatchResult answered = null;
+              Throwable failure = null;
+              try {
+                answered = span.call(() -> handler.handle(ctx, delivery));
+                return answered;
+              } catch (Exception | Error e) {
+                failure = e;
+                throw e;
+              } finally {
+                ended(span, answered, failure);
+              }
+            });
     Thread worker = Thread.ofVirtual().name("fc-dispatch-" + jobId).unstarted(task);
     worker.start();
     DispatchResult result;
@@ -177,6 +235,8 @@ final class DispatchReceiver implements Handler {
       result = task.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
     } catch (TimeoutException e) {
       worker.interrupt();
+      span.failWith("the handler did not finish in time", null);
+      span.end();
       LOG.error(
           "flowcatalyst: dispatch handler for {} did not finish within {} (job {}, correlation {});"
               + " interrupted it and answered 503, the platform retries",
@@ -186,13 +246,14 @@ final class DispatchReceiver implements Handler {
           ctx.correlationId());
       return unavailable("the handler did not finish in time");
     } catch (ExecutionException e) {
-      LOG.error(
-          "flowcatalyst: dispatch handler for {} failed (job {}, correlation {}); answered 503,"
-              + " the platform retries",
-          delivery.eventType(),
-          jobId,
-          ctx.correlationId(),
-          e.getCause());
+      Throwable cause = e.getCause();
+      ErrorLog.add(LOG.atError(), cause == null ? e : cause)
+          .log(
+              "flowcatalyst: dispatch handler for {} failed (job {}, correlation {}); answered 503,"
+                  + " the platform retries",
+              delivery.eventType(),
+              jobId,
+              ctx.correlationId());
       return unavailable("the handler failed");
     } catch (InterruptedException e) {
       worker.interrupt();
@@ -217,6 +278,20 @@ final class DispatchReceiver implements Handler {
         yield unavailable("the handler failed");
       }
     };
+  }
+
+  /**
+   * Records how a handler ended. A handler that threw, or returned nothing, is an error named by
+   * the exception's class and never by its text; an ack, a deferral and a rejection are outcomes.
+   */
+  private static void ended(Span span, @Nullable DispatchResult result, @Nullable Throwable failure) {
+    switch (result) {
+      case DispatchResult.Ack ack -> span.set(Attr.string("fw.dispatch.result", "ack"));
+      case DispatchResult.Defer defer -> span.set(Attr.string("fw.dispatch.result", "defer"));
+      case DispatchResult.Reject reject -> span.set(Attr.string("fw.dispatch.result", "reject"));
+      case null -> span.failWith("the handler failed", failure);
+    }
+    span.end();
   }
 
   private static Response reject(DispatchResult.Reject reject) {

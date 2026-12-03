@@ -1,13 +1,25 @@
 package io.flowcatalyst.framework.http;
 
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.context.ContextPlacement;
+import io.flowcatalyst.framework.context.PrincipalKind;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Unavailability;
 import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.pipeline.Middleware;
 import io.flowcatalyst.framework.pipeline.Pipeline;
+import io.flowcatalyst.framework.trace.Attr;
+import io.flowcatalyst.framework.trace.KeepReason;
+import io.flowcatalyst.framework.trace.Kind;
+import io.flowcatalyst.framework.trace.Origin;
+import io.flowcatalyst.framework.trace.Span;
+import io.flowcatalyst.framework.trace.SpanContext;
+import io.flowcatalyst.framework.trace.TraceHeaders;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
@@ -18,10 +30,14 @@ import org.slf4j.LoggerFactory;
  * Runs a request through the full pipeline: correlation id, error mapping, access log, global
  * middleware, routing, context resolution, route middleware, handler. Server adapters call
  * {@link #handle}; so does {@link TestClient}.
+ *
+ * <p>With {@link RequestTracing} the whole pipeline runs inside the request's {@code SERVER} span
+ * (tracing contract, section 6.1), which is the active span of the handling thread.
  */
 public final class Dispatcher {
 
   private static final Logger LOG = LoggerFactory.getLogger(Dispatcher.class);
+  private static final String UNMATCHED = "<unmatched>";
 
   private final Router router;
   private final @Nullable ContextResolver resolver;
@@ -31,6 +47,7 @@ public final class Dispatcher {
   private final Pipeline<Request, Response> serverOwnPipeline;
   private final Set<String> serverOwn;
   private final DrainSignal drain = new DrainSignal();
+  private final RequestTracing tracing;
 
   Dispatcher(
       Router router,
@@ -42,7 +59,9 @@ public final class Dispatcher {
       @Nullable SpaHandler spa,
       @Nullable CorsPolicy cors,
       @Nullable Unavailability unavailability,
-      Set<String> serverOwn) {
+      Set<String> serverOwn,
+      RequestTracing tracing) {
+    this.tracing = tracing;
     this.router = router;
     this.resolver = resolver;
     this.spa = spa;
@@ -79,6 +98,43 @@ public final class Dispatcher {
    * @return the response; for HEAD requests the body is already dropped
    */
   public Response handle(Request request) {
+    Optional<SpanContext> caller =
+        TraceHeaders.extract(
+            request.headers(TraceHeaders.TRACEPARENT), request.headers(TraceHeaders.TRACESTATE));
+    Span span =
+        tracing
+            .tracer()
+            .root(Kind.SERVER, request.method() + " " + UNMATCHED, origin(caller));
+    request.setSpan(span, caller.isPresent() && caller.get().sampled());
+    // as the request began: what a keep rule adds later is on the handler's outgoing calls
+    String traceparent = span.context().map(SpanContext::traceparent).orElse(null);
+    Response response = span.call(() -> piped(request));
+    if (traceparent != null) {
+      response = response.header(TraceHeaders.TRACEPARENT, traceparent);
+    }
+    return ending(span, request, response);
+  }
+
+  /**
+   * A caller's trace is continued, its sampled flag not yet trusted. A delivery long after its
+   * outbox row was written starts a new trace that links back (tracing contract, section 5).
+   */
+  private Origin origin(Optional<SpanContext> caller) {
+    if (caller.isEmpty()) {
+      return Origin.none();
+    }
+    SpanContext from = caller.get();
+    Optional<Instant> written = TraceHeaders.writtenAt(from.state());
+    if (written.isPresent()
+        && Duration.between(written.get(), tracing.clock().instant())
+                .compareTo(TraceHeaders.LATE_AFTER)
+            > 0) {
+      return Origin.linkedTo(from, false);
+    }
+    return Origin.childOf(from, false);
+  }
+
+  private Response piped(Request request) {
     Response response;
     try {
       request.setDrain(drain);
@@ -92,6 +148,53 @@ public final class Dispatcher {
               .header(FrameworkMiddleware.NOSNIFF_HEADER, "nosniff");
     }
     return request.method() == Method.HEAD ? response.withoutBody() : response;
+  }
+
+  /**
+   * Names the request's span for its route, records how it was answered and ends it. Only a 5xx is
+   * an error: a 4xx is an outcome. The message is the status and never an exception's text, which
+   * the log line carries beside the trace id.
+   *
+   * <p>A streamed body is written by the server after this method returns, so its span stays open
+   * and bound while the body is written and ends when the writing ends. A stream of server-sent
+   * events is long by design and exempt from the slow rule.
+   */
+  private static Response ending(Span span, Request request, Response response) {
+    String method = request.method().name();
+    String pattern = request.routePattern();
+    String route = pattern == null ? UNMATCHED : pattern;
+    int status = response.status();
+    span.name(method + " " + route);
+    span.set(
+        Attr.string("http.request.method", method),
+        Attr.string("http.route", route),
+        Attr.integer("http.response.status_code", status));
+    if (status >= 500) {
+      span.failWith("answered " + status, null);
+    }
+    if (!(response.body() instanceof Response.Body.Stream stream) || span.context().isEmpty()) {
+      span.end();
+      return response;
+    }
+    String type = response.contentType();
+    if (type != null && type.toLowerCase(java.util.Locale.ROOT).startsWith("text/event-stream")) {
+      span.stream();
+    }
+    StreamBody writer = stream.writer();
+    return response.withBody(
+        new Response.Body.Stream(
+            out -> {
+              try {
+                span.run(() -> writer.writeTo(out));
+              } catch (RuntimeException | Error e) {
+                if (!(e instanceof ClientDisconnectedException)) {
+                  span.failWith("the stream failed", e);
+                }
+                throw e;
+              } finally {
+                span.end();
+              }
+            }));
   }
 
   /**
@@ -150,11 +253,32 @@ public final class Dispatcher {
           if (ctx == null) {
             throw new IllegalStateException("the ContextResolver returned null");
           }
-          request.setContext(ctx.withCorrelationId(request.correlationId()));
+          Context placed = ctx.withCorrelationId(request.correlationId());
+          request.setContext(placed);
+          traced(request, placed);
         }
         return f.route().pipeline().handle(request);
       }
     }
+  }
+
+  /**
+   * Places the resolved context beside the request's span and applies the two keep rules that need
+   * to know the caller: a service account is a verified caller, and a caller holding the
+   * permission may ask for its trace to be kept (tracing contract, section 7).
+   */
+  private void traced(Request request, Context context) {
+    Span span = request.span();
+    if (context.principalKind() == PrincipalKind.SERVICE) {
+      request.trustCaller();
+    }
+    String keep = tracing.keepPermission();
+    if (keep != null
+        && "1".equals(request.header(RequestTracing.KEEP_HEADER))
+        && context.hasPermission(keep)) {
+      span.keep(KeepReason.ASKED);
+    }
+    ContextPlacement.place(span, context);
   }
 
   private static void tooLarge(Request request) {

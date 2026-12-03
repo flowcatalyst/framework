@@ -20,5 +20,12 @@
       <groupId>io.flowcatalyst.framework</groupId>
       <artifactId>framework-httpclient</artifactId>
     </dependency>
+    <!-- The trace rig, for the tests of the attempt spans. -->
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-core</artifactId>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 </project>

@@ -418,6 +418,10 @@ class ScheduledJobReceiverTest {
     assertThat(c.get("status").asString()).isEqualTo("FAILURE");
     assertThat(c.get("result").get("error").asString()).isEqualTo("export bucket missing");
     assertThat(logs.text()).contains("scheduled job " + CODE + " instance i1 failed (correlation corr-i1)");
+    // the line carries the error's fields (tracing contract, section 9 rule 7)
+    assertThat(logs.text())
+        .contains("error=export bucket missing")
+        .contains("error_type=java.lang.IllegalStateException");
   }
 
   @Test

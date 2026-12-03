@@ -102,7 +102,7 @@ the same in every deployment.
 | `app.log.level` (Go only so far) | `info` | `debug`, `info`, `warn`, `error` |
 | `app.log.format` (Go only so far) | `json` | `json` or `text`; `text` fails unless `APP_ENV` is `local` or `test` |
 | `mcp.*` (Go only so far; module `mcp`) | see the [MCP contract](mcp.md) section 7 | `mcp.enabled` (default `false`), `mcp.path`, `mcp.public-url`, `mcp.authorization-server`, `mcp.allowed-origins`, `mcp.max-result-bytes`. The tools, the instructions, the version and the limit are code |
-| `tracing.*` (Go only so far; the core claims `tracing` too) | see the [tracing contract](tracing.md) sections 6.4, 7 and 8 | `tracing.exporter` is `none`, `otlp` or `log`; `tracing.database` (default `true`) is a boolean |
+| `tracing.*` (Go and Java; the core claims `tracing` too) | see the [tracing contract](tracing.md) sections 6.4, 7 and 8 | `tracing.exporter` is `none`, `otlp` or `log`; `tracing.database` (default `true`) is a boolean, which Java declares and does not read yet (tracing contract section 15) |
 
 Code: nothing is required. The metrics driver is a singleton service setting, so it is configuration.
 Optional, in Go: a logger (`fw.WithLogger`, which the two log settings then do not apply to), a trace

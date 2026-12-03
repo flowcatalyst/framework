@@ -426,6 +426,26 @@ public final class Routes {
    */
   public Dispatcher compile(
       @Nullable ContextResolver resolver, MonotonicClock clock, Metrics metrics) {
+    return compile(resolver, clock, metrics, RequestTracing.none());
+  }
+
+  /**
+   * Checks the table, seals it and builds the dispatcher, which records the request metrics and
+   * makes every request a {@code SERVER} span (tracing contract, section 6.1).
+   *
+   * @param resolver the context resolver, or null when none is provided
+   * @param clock the clock for access log durations
+   * @param metrics where request metrics go
+   * @param tracing the application's tracer and what the request span needs beside it
+   * @return the dispatcher
+   * @throws StartupException listing every duplicate route and every route that requires a
+   *     context when there is no resolver
+   */
+  public Dispatcher compile(
+      @Nullable ContextResolver resolver,
+      MonotonicClock clock,
+      Metrics metrics,
+      RequestTracing tracing) {
     List<Registration> registrations;
     List<Middleware<Request, Response>> global;
     List<SpaMount> spas;
@@ -530,7 +550,8 @@ public final class Routes {
     if (!problems.isEmpty()) {
       throw new StartupException(problems);
     }
-    return new Dispatcher(router, global, resolver, clock, metrics, lines, spa, cors, unavailability, serverOwn);
+    return new Dispatcher(
+        router, global, resolver, clock, metrics, lines, spa, cors, unavailability, serverOwn, tracing);
   }
 
   /** The operation rules of OpenAPI contract section 3. */

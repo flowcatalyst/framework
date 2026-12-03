@@ -3,16 +3,21 @@ package io.flowcatalyst.framework.usecase;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.trace.SpanContext;
+import io.flowcatalyst.framework.trace.Trace;
+import io.flowcatalyst.framework.trace.TraceHeaders;
 import java.nio.charset.StandardCharsets;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -37,7 +42,11 @@ import tools.jackson.databind.node.ObjectNode;
  *   <li>The audit row: type {@code AUDIT_LOG}, no message group, the SDK's audit payload.
  * </ul>
  *
- * Provided by {@link OutboxModule}.
+ * <p>A row written inside a trace carries the trace context of the span that writes it in the
+ * {@code headers} column, as {@code {"traceparent": ..., "tracestate": ...}}; outside a trace the
+ * column stays null (tracing contract, section 5).
+ *
+ * <p>Provided by {@link OutboxModule}.
  */
 public final class OutboxWriter implements Sink {
 
@@ -250,7 +259,9 @@ public final class OutboxWriter implements Sink {
       String id, String type, @Nullable String group, String payload, String clientId) {}
 
   private void insert(Tx tx, List<Row> rows) throws SQLException {
-    Timestamp now = Timestamp.from(clock.instant());
+    Instant written = clock.instant();
+    Timestamp now = Timestamp.from(written);
+    String headers = traceHeaders(written);
     try (PreparedStatement statement = tx.connection().prepareStatement(INSERT_SQL)) {
       for (Row row : rows) {
         statement.setString(1, row.id());
@@ -262,10 +273,31 @@ public final class OutboxWriter implements Sink {
         statement.setTimestamp(7, now);
         statement.setString(8, row.clientId());
         statement.setInt(9, row.payload().getBytes(StandardCharsets.UTF_8).length);
-        statement.setNull(10, Types.OTHER);
+        if (headers == null) {
+          statement.setNull(10, Types.OTHER);
+        } else {
+          statement.setObject(10, headers, Types.OTHER);
+        }
         statement.addBatch();
       }
       statement.executeBatch();
     }
+  }
+
+  /**
+   * The value of a row's {@code headers} column: the trace context of the span that writes the
+   * row, with the instant it was written in the {@code tracestate} (tracing contract, section 5),
+   * or null outside a trace. The context is never part of the payload, because the payload is the
+   * batch item and a batch endpoint may refuse an item with a key it does not know.
+   */
+  private @Nullable String traceHeaders(Instant written) {
+    Optional<SpanContext> active = Trace.context();
+    if (active.isEmpty()) {
+      return null;
+    }
+    Map<String, String> headers = new LinkedHashMap<>();
+    headers.put(TraceHeaders.TRACEPARENT, active.get().traceparent());
+    headers.put(TraceHeaders.TRACESTATE, TraceHeaders.stateWrittenAt(active.get().state(), written));
+    return mapper.writeValueAsString(headers);
   }
 }

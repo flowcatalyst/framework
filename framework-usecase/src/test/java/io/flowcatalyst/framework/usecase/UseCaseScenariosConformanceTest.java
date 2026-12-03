@@ -466,6 +466,7 @@ class UseCaseScenariosConformanceTest {
   private void result(ObjectNode expect, UseCaseResult<ThingEvent> result) {
     switch (result) {
       case UseCaseResult.Committed<ThingEvent> c -> expect.put("result", "committed");
+      case UseCaseResult.Unchanged<ThingEvent> u -> expect.put("result", "no_change");
       case UseCaseResult.Failed<ThingEvent> f -> {
         expect.put("result", "failed");
         UseCaseError e = f.error();

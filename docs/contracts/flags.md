@@ -34,12 +34,13 @@ on the aggregate so mid-flight toggles cannot split an active workflow.
 Every flag is declared once, in code, as a typed value and registered with the flags module at
 start-up. Duplicate keys fail start-up. There is no flag list in YAML.
 
-**The framework's own flag (added 2026-12-03, Go; Java with its tracing build).** The flags module
+**The framework's own flag (added 2026-12-03; Go and Java).** The flags module
 declares one flag itself, after the application's: `tracing-capture`, `BOOL`, default `false`,
 `PERMANENT`, `OPERATORS_ONLY`, not exposed to a client. It keeps every trace of the client it is on
 for ([tracing contract](tracing.md) section 7). It is synced and administered like any other flag;
 an application that declares the key fails to start, as for any duplicate. So an application that
-declares N flags syncs N + 1.
+declares N flags syncs N + 1. In Go it is `flags.TracingCapture`, added by `flags.Declare`; in Java
+`Flags.TRACING_CAPTURE`, added by `FlagsModule`, whose builder refuses the key.
 
 **Owner ruling (2026-12-01): value kinds are strictly `BOOL` and closed `ENUM`.** Free-form `string`,
 `int`, and arbitrary JSON flags are deliberately excluded so feature flags cannot degrade into an

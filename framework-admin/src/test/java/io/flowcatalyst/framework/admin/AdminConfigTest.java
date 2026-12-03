@@ -114,11 +114,16 @@ class AdminConfigTest {
   void theListFiltersByStateSecretAndText() {
     try (App app = start()) {
       JsonNode unset = get(app, "/api/admin/config?state=UNSET", VIEW).tree();
-      assertThat(unset.get("settings")).extracting(n -> n.get("key").asString()).containsExactly("demo.unused-token");
+      // the core's own settings without a default come first: where the otlp exporter sends
+      assertThat(unset.get("settings"))
+          .extracting(n -> n.get("key").asString())
+          .containsExactly("tracing.otlp.endpoint", "tracing.otlp.headers", "demo.unused-token");
       assertThat(unset.get("settings")).allSatisfy(n -> assertThat(n.get("state").asString()).isEqualTo("UNSET"));
 
       JsonNode secrets = get(app, "/api/admin/config?secret=true", VIEW).tree();
-      assertThat(secrets.get("settings")).extracting(n -> n.get("key").asString()).containsExactly("demo.password", "demo.unused-token");
+      assertThat(secrets.get("settings"))
+          .extracting(n -> n.get("key").asString())
+          .containsExactly("tracing.otlp.headers", "demo.password", "demo.unused-token");
 
       JsonNode found = get(app, "/api/admin/config?q=WORKERS", VIEW).tree();
       assertThat(found.get("settings")).extracting(n -> n.get("key").asString()).containsExactly("demo.workers");

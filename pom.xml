@@ -50,6 +50,10 @@
     <module>framework-objectstore-s3</module>
     <module>framework-usecase</module>
     <module>framework-client-settings</module>
+    <module>framework-flags</module>
+    <module>framework-flags-database</module>
+    <module>framework-flags-redis</module>
+    <module>framework-flags-admin</module>
     <module>framework-http</module>
     <module>framework-http-jetty</module>
     <module>framework-ratelimit-redis</module>

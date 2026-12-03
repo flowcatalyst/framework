@@ -289,7 +289,8 @@ public final class HttpClientModule implements Module {
 
   /**
    * The options with the adapter's observers; a client whose options did not set a breaker gets the
-   * default one (the library's default is none, the adapter's is on).
+   * default one (the library's default is none, the adapter's is on). Every attempt is a {@code
+   * CLIENT} span beneath the caller's active span (tracing contract, section 6.1).
    */
   static <O extends ClientObserver & CircuitObserver> ServiceOptions observed(ServiceOptions options, O metrics) {
     return new ServiceOptions(
@@ -304,7 +305,8 @@ public final class HttpClientModule implements Module {
         options.mapper(),
         metrics,
         options.circuitBreakerSet() ? options.circuitBreaker() : CircuitBreakerPolicy.defaults(),
-        metrics);
+        metrics,
+        AttemptSpans.INSTANCE);
   }
 
   /** The code's options plus the section's base URL and credentials. */

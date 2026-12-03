@@ -1,10 +1,13 @@
 package io.flowcatalyst.framework.http;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import io.flowcatalyst.framework.core.ErrorOrigin;
 import io.flowcatalyst.framework.core.ServiceError;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What an {@link OperationHandler} returns: the value, answered with the operation's success
@@ -124,7 +127,8 @@ public sealed interface Outcome<R> {
     if (status < 400 || status > 599) {
       throw new IllegalArgumentException("a failure status is 400 to 599, not " + status);
     }
-    return new Failed<>(new SimpleError(status, code, message, Map.copyOf(details)));
+    return new Failed<>(
+        new SimpleError(status, code, message, Map.copyOf(details), ErrorNote.callerOrigin()));
   }
 
   /**
@@ -134,7 +138,27 @@ public sealed interface Outcome<R> {
    * @param code the {@code error} code
    * @param message the message
    * @param details the {@code details} map
+   * @param origin where the failure was made (the method that called {@code Outcome.failed}), for
+   *     the log and never for the caller; or null
    */
-  record SimpleError(int httpStatus, String code, String message, Map<String, String> details)
-      implements ServiceError {}
+  record SimpleError(
+      int httpStatus,
+      String code,
+      String message,
+      Map<String, String> details,
+      @JsonIgnore @Nullable ErrorOrigin origin)
+      implements ServiceError {
+
+    /**
+     * A failure made here: its origin is the method that calls this constructor.
+     *
+     * @param httpStatus the status
+     * @param code the {@code error} code
+     * @param message the message
+     * @param details the {@code details} map
+     */
+    public SimpleError(int httpStatus, String code, String message, Map<String, String> details) {
+      this(httpStatus, code, message, details, ErrorNote.callerOrigin());
+    }
+  }
 }

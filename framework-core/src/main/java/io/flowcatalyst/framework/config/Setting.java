@@ -3,11 +3,14 @@ package io.flowcatalyst.framework.config;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A declared setting: key, type, kind, default, whether it is required, and a description.
+ * A declared setting: key, type, kind, default, whether it is required, a description, and an
+ * optional value check.
  *
  * <p>A module declares each setting once, during {@code register}, and keeps the value to read it
  * after start-up with {@link Config#get(Setting)}.
@@ -18,11 +21,23 @@ import org.jspecify.annotations.Nullable;
  * @param defaultValue the default, or null for none; never set on a secret
  * @param required whether start-up fails when no source gives a value (a default is a value)
  * @param description text for tooling
+ * @param check optional validator returning an error message when invalid, or null/empty when valid
  */
 public record Setting<T>(
-    String key, SettingType<T> type, @Nullable T defaultValue, boolean required, String description) {
+    String key,
+    SettingType<T> type,
+    @Nullable T defaultValue,
+    boolean required,
+    String description,
+    @Nullable Function<T, @Nullable String> check) {
 
   private static final Pattern KEY = Pattern.compile("[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*");
+
+  /** Backwards-compatible constructor without a value check. */
+  public Setting(
+      String key, SettingType<T> type, @Nullable T defaultValue, boolean required, String description) {
+    this(key, type, defaultValue, required, description, null);
+  }
 
   /** Validates the key and the secret rule. */
   public Setting {
@@ -36,7 +51,7 @@ public record Setting<T>(
   }
 
   private static <T> Setting<T> of(String key, SettingType<T> type) {
-    return new Setting<>(key, type, null, false, "");
+    return new Setting<>(key, type, null, false, "", null);
   }
 
   /**
@@ -137,7 +152,7 @@ public record Setting<T>(
    * @return a copy that fails start-up when no source gives a value
    */
   public Setting<T> asRequired() {
-    return new Setting<>(key, type, defaultValue, true, description);
+    return new Setting<>(key, type, defaultValue, true, description, check);
   }
 
   /**
@@ -148,7 +163,7 @@ public record Setting<T>(
    * @throws IllegalArgumentException for a secret
    */
   public Setting<T> withDefault(T value) {
-    return new Setting<>(key, type, value, required, description);
+    return new Setting<>(key, type, value, required, description, check);
   }
 
   /**
@@ -158,7 +173,38 @@ public record Setting<T>(
    * @return a copy with that description
    */
   public Setting<T> describedAs(String text) {
-    return new Setting<>(key, type, defaultValue, required, text);
+    return new Setting<>(key, type, defaultValue, required, text, check);
+  }
+
+  /**
+   * Attaches a validation check run on the resolved value during configuration loading. Return
+   * {@code null} or an empty string when acceptable, or a message describing what is wrong.
+   *
+   * @param validator the value check
+   * @return a copy with that check
+   */
+  public Setting<T> checked(Function<T, @Nullable String> validator) {
+    Objects.requireNonNull(validator, "validator");
+    return new Setting<>(key, type, defaultValue, required, description, validator);
+  }
+
+  /**
+   * Returns a check for {@link #checked} requiring a comparable value to lie in {@code [lo, hi]}.
+   *
+   * @param <T> a comparable type (such as {@link Integer}, {@link Long}, {@link Duration})
+   * @param lo lower bound (inclusive)
+   * @param hi upper bound (inclusive)
+   * @return the range check
+   */
+  public static <T extends Comparable<T>> Function<T, @Nullable String> between(T lo, T hi) {
+    Objects.requireNonNull(lo, "lo");
+    Objects.requireNonNull(hi, "hi");
+    return value -> {
+      if (value.compareTo(lo) < 0 || value.compareTo(hi) > 0) {
+        return "must be between " + lo + " and " + hi + ", was " + value;
+      }
+      return null;
+    };
   }
 
   /**

@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -109,6 +110,77 @@ final class PlatformHttp {
     }
   }
 
+  record ConditionalResponse(int status, @Nullable String etag, @Nullable JsonNode body) {}
+
+  ConditionalResponse getConditional(String path, @Nullable String ifNoneMatch) {
+    Map<String, String> hdrs =
+        (ifNoneMatch == null || ifNoneMatch.isBlank()) ? Map.of() : Map.of("If-None-Match", ifNoneMatch);
+    for (int attempt = 0; ; attempt++) {
+      HttpResponse<String> response = send("GET", path, Map.of(), null, hdrs);
+      if (response.statusCode() == 401 && attempt == 0) {
+        clearToken.run();
+        continue;
+      }
+      String etag = response.headers().firstValue("ETag").orElse(null);
+      if (response.statusCode() == 304) {
+        return new ConditionalResponse(304, etag, null);
+      }
+      return new ConditionalResponse(response.statusCode(), etag, interpret(response));
+    }
+  }
+
+  HttpResponse<InputStream> openStream(String path) {
+    for (int attempt = 0; ; attempt++) {
+      HttpRequest request =
+          HttpRequest.newBuilder(URI.create(base + path))
+              .header("Authorization", "Bearer " + token.get())
+              .header("Accept", "text/event-stream")
+              .GET()
+              .build();
+      HttpResponse<InputStream> response;
+      try {
+        response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+      } catch (IOException e) {
+        throw new PlatformException("the platform could not be reached", e);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new PlatformException("the stream to the platform was interrupted", e);
+      }
+      if (response.statusCode() == 401 && attempt == 0) {
+        closeQuietly(response.body());
+        clearToken.run();
+        continue;
+      }
+      if (response.statusCode() < 200 || response.statusCode() >= 300) {
+        String text = readBodyQuietly(response.body());
+        interpretError(response.statusCode(), text);
+      }
+      return response;
+    }
+  }
+
+  private static void closeQuietly(@Nullable InputStream in) {
+    if (in == null) {
+      return;
+    }
+    try {
+      in.close();
+    } catch (IOException ignored) {
+      // closing on retry
+    }
+  }
+
+  private static String readBodyQuietly(@Nullable InputStream in) {
+    if (in == null) {
+      return "";
+    }
+    try (InputStream s = in) {
+      return new String(s.readNBytes(1 << 20), StandardCharsets.UTF_8);
+    } catch (IOException ignored) {
+      return "";
+    }
+  }
+
   private static JsonNode interpret(HttpResponse<String> response) {
     int status = response.statusCode();
     String text = response.body() == null ? "" : response.body();
@@ -122,6 +194,10 @@ final class PlatformHttp {
         throw new PlatformException("the platform answered " + status + " with something that is not JSON", e);
       }
     }
+    throw interpretError(status, text);
+  }
+
+  private static PlatformException interpretError(int status, String text) {
     String code = null;
     String message = null;
     try {

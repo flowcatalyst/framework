@@ -10,6 +10,7 @@ import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.locks.Locks;
+import io.flowcatalyst.framework.trace.Tracer;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.InstantSource;
@@ -150,6 +151,16 @@ final class ReceiverMount {
         dispatch,
         new DispatchReceiver(
             receivers, dispatchGate, client.application(), client::servicePrincipal, dispatchTimeout, dispatch));
+    own.post(
+        dispatch + "/{endpoint}",
+        new DispatchReceiver(
+            receivers,
+            dispatchGate,
+            client.application(),
+            client::servicePrincipal,
+            dispatchTimeout,
+            dispatch,
+            true));
     ScheduledJobRunner runner =
         new ScheduledJobRunner(
             client,
@@ -157,7 +168,8 @@ final class ReceiverMount {
             app.find(Locks.class).orElse(null),
             jobTimeout,
             lease,
-            retryDelay);
+            retryDelay,
+            app.get(Tracer.class));
     String jobs = prefix + "/scheduled-jobs";
     own.post(
         jobs, new ScheduledJobReceiver(receivers, jobsGate, runner, client, client::servicePrincipal, jobs));

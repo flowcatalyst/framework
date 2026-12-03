@@ -18,12 +18,15 @@ import io.flowcatalyst.framework.http.CorsPolicy;
 import io.flowcatalyst.framework.http.Dispatcher;
 import io.flowcatalyst.framework.http.Method;
 import io.flowcatalyst.framework.http.MetricsEndpoint;
+import io.flowcatalyst.framework.http.RequestTracing;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.openapi.OpenApi;
 import io.flowcatalyst.framework.http.sse.EventStreams;
 import io.flowcatalyst.framework.metrics.Metrics;
+import io.flowcatalyst.framework.trace.Tracer;
 import java.time.Duration;
+import java.time.InstantSource;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -231,12 +234,16 @@ public final class JettyHttpModule implements Module {
   }
 
   @Override
-  public void started(App app) {
+  public void serve(App app) {
     Routes routes = app.get(Routes.class);
     HttpServer server = app.get(HttpServer.class);
     ContextResolver resolver = app.find(ContextResolver.class).orElse(null);
+    // every request is a SERVER span of the application's tracer (tracing contract, section 6.1)
+    RequestTracing tracing =
+        RequestTracing.of(
+            app.get(Tracer.class), app.get(InstantSource.class), app.name().orElse(null));
     Dispatcher dispatcher =
-        routes.compile(resolver, app.get(MonotonicClock.class), app.get(Metrics.class));
+        routes.compile(resolver, app.get(MonotonicClock.class), app.get(Metrics.class), tracing);
     if (!documentProblems.isEmpty()) {
       throw new StartupException(
           documentProblems.stream()
@@ -252,7 +259,7 @@ public final class JettyHttpModule implements Module {
   }
 
   @Override
-  public void shutdown(App app) {
+  public void stopServing(App app) {
     app.get(HttpServer.class).stop();
   }
 

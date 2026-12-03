@@ -11,6 +11,8 @@ import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.RouteOptions;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.ValidationException;
+import io.flowcatalyst.framework.trace.SpanContext;
+import io.flowcatalyst.framework.trace.Trace;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
@@ -62,6 +64,33 @@ class JettyHttpModuleTest {
       assertThat(json(r).get("trace").get(0).asString()).isEqualTo("t-1");
       assertThat(json(r).get("accept").get(0).asString()).isEqualTo("application/json");
       assertThat(json(r).get("readOnly").asBoolean()).isTrue();
+    }
+  }
+
+  @Test
+  void aRealRequestIsASpanAndItsResponseSaysWhichTrace() throws Exception {
+    try (App app =
+        Apps.start(
+            dir,
+            Apps.env(),
+            r -> r.get("/traced", req -> Response.ok(Map.of("traceparent", Trace.context().map(SpanContext::traceparent).orElse("")))))) {
+      HttpResponse<String> r = get(app, "/traced");
+      assertThat(r.statusCode()).isEqualTo(200);
+      String header = r.headers().firstValue("traceparent").orElseThrow();
+      assertThat(header).matches("00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]");
+      assertThat(json(r).get("traceparent").asString())
+          .as("the handler runs inside the request's span, on Jetty's thread")
+          .isEqualTo(header);
+      // a caller's trace is continued: the id is the caller's, the span is this service's
+      HttpResponse<String> continued =
+          client.send(
+              HttpRequest.newBuilder(URI.create(Apps.url(app, "/traced")))
+                  .header("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00")
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      assertThat(continued.headers().firstValue("traceparent").orElseThrow())
+          .startsWith("00-4bf92f3577b34da6a3ce929d0e0e4736-")
+          .doesNotContain("00f067aa0ba902b7");
     }
   }
 

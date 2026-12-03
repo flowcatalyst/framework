@@ -16,6 +16,7 @@ import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.MigrationSet;
+import io.flowcatalyst.framework.flags.FlagDefinition;
 import java.net.URI;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -385,7 +386,8 @@ public final class FlowCatalystModule implements Module {
                       lookup.get(Receivers.class).hasJobHandlers(),
                       config.get(RECEIVERS_PATH));
                 },
-                lookup.get(OperatorsOnlyGuard.class)));
+                lookup.get(OperatorsOnlyGuard.class),
+                lookup.contributions(FlagDefinition.class)));
     app.command(new SyncCommand());
   }
 

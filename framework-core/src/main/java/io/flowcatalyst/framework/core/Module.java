@@ -48,6 +48,26 @@ public interface Module {
   default void started(App app) throws Exception {}
 
   /**
+   * Called after every module's {@link #started} has completed and background loops have started,
+   * in module order. Use it to start accepting external traffic (such as an HTTP listener) so that
+   * module registration order never lets traffic arrive while another module is still starting.
+   *
+   * @param app the running application
+   * @throws Exception any failure; it is reported as a start-up problem naming this module
+   */
+  default void serve(App app) throws Exception {}
+
+  /**
+   * Called first during shutdown, right after background loops stop and before any module's
+   * {@link #shutdown} hook runs, in reverse module order. Use it to stop accepting and drain
+   * external traffic (such as an HTTP listener) while databases and pools are still open.
+   *
+   * @param app the application being shut down
+   * @throws Exception any failure; it is logged and does not stop the shutdown
+   */
+  default void stopServing(App app) throws Exception {}
+
+  /**
    * Stops background work started in {@link #boot} or {@link #started}. Called in reverse module order on shutdown.
    *
    * @param app the application being shut down

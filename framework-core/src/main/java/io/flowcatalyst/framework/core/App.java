@@ -22,6 +22,7 @@ public final class App implements AutoCloseable {
 
   private static final Logger LOG = LoggerFactory.getLogger(App.class);
 
+  private final @Nullable String name;
   private final Config config;
   private final Health health;
   private final Duration drain;
@@ -39,7 +40,9 @@ public final class App implements AutoCloseable {
       Duration drain,
       Map<Class<?>, Object> services,
       List<Class<?>> buildOrder,
-      List<Module> modules) {
+      List<Module> modules,
+      @Nullable String name) {
+    this.name = name;
     this.config = config;
     this.health = health;
     this.drain = drain;
@@ -83,6 +86,15 @@ public final class App implements AutoCloseable {
    */
   public <T> Optional<T> find(Class<T> type) {
     return Optional.ofNullable(services.get(type)).map(type::cast);
+  }
+
+  /**
+   * The application's name, when the builder gave one ({@link AppBuilder#name}).
+   *
+   * @return the name, or empty
+   */
+  public Optional<String> name() {
+    return Optional.ofNullable(name);
   }
 
   /**
@@ -169,6 +181,10 @@ public final class App implements AutoCloseable {
       }
       List<Module> reversed = new ArrayList<>(booted);
       Collections.reverse(reversed);
+      // Stop serving external traffic before any module shuts down its pools or connections.
+      for (Module m : reversed) {
+        Shutdown.runBounded("stopServing of module '" + m.id() + "'", drain, () -> m.stopServing(this));
+      }
       for (Module m : reversed) {
         Shutdown.runBounded("shutdown of module '" + m.id() + "'", drain, () -> m.shutdown(this));
       }

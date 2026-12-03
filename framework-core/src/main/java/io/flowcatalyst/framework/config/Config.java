@@ -197,9 +197,9 @@ public final class Config {
     }
   }
 
-  private static void resolve(
+  private static <T> void resolve(
       String module,
-      Setting<?> s,
+      Setting<T> s,
       Sources sources,
       Map<String, Object> values,
       Map<String, String> origins,
@@ -220,7 +220,15 @@ public final class Config {
     }
     if (raw != null) {
       try {
-        values.put(s.key(), s.type().parse(raw));
+        T parsed = s.type().parse(raw);
+        if (s.check() != null) {
+          @Nullable String problem = s.check().apply(parsed);
+          if (problem != null && !problem.isEmpty()) {
+            problems.add(new ConfigProblem(module, s.key(), source, problem));
+            return;
+          }
+        }
+        values.put(s.key(), parsed);
         origins.put(s.key(), source);
       } catch (ValueFormatException e) {
         String found = s.isSecret() ? "" : ", found '" + (raw instanceof List<?> ? "a list" : raw) + "'";
@@ -229,8 +237,15 @@ public final class Config {
       }
       return;
     }
-    Object def = s.defaultValue();
+    @Nullable T def = s.defaultValue();
     if (def != null) {
+      if (s.check() != null) {
+        @Nullable String problem = s.check().apply(def);
+        if (problem != null && !problem.isEmpty()) {
+          problems.add(new ConfigProblem(module, s.key(), "default", problem));
+          return;
+        }
+      }
       values.put(s.key(), def);
       origins.put(s.key(), "default");
     } else if (s.required()) {

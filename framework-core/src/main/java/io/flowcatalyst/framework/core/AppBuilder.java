@@ -6,6 +6,7 @@ import io.flowcatalyst.framework.config.Declaration;
 import io.flowcatalyst.framework.config.EnvironmentVariables;
 import io.flowcatalyst.framework.config.KeyRules;
 import io.flowcatalyst.framework.config.Setting;
+import io.flowcatalyst.framework.trace.Exporter;
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -46,6 +47,9 @@ public final class AppBuilder {
   private MonotonicClock monotonicClock = MonotonicClock.system();
   private boolean installShutdownHook;
   private boolean started;
+  private @Nullable String name;
+  private @Nullable String version;
+  private @Nullable Exporter traceExporter;
 
   // Registration state.
   private @Nullable String registering;
@@ -74,6 +78,51 @@ public final class AppBuilder {
   public AppBuilder module(Module module) {
     requireNotStarted();
     modules.add(module);
+    return this;
+  }
+
+  /**
+   * Names the application: the {@code service.name} of its exported spans and the first segment of
+   * its own permissions, such as {@code {name}:admin:tracing:capture} (tracing contract, sections
+   * 7 and 8). Required by {@code tracing.exporter: otlp}.
+   *
+   * @param value the application's code: {@code [a-z][a-z0-9-]*}
+   * @return this builder
+   * @throws IllegalArgumentException when the name has another shape
+   */
+  public AppBuilder name(String value) {
+    requireNotStarted();
+    if (!MODULE_ID.matcher(value).matches()) {
+      throw new IllegalArgumentException("an application's name must match [a-z][a-z0-9-]*: " + value);
+    }
+    this.name = value;
+    return this;
+  }
+
+  /**
+   * Names the application's version: the {@code service.version} of its exported spans. The
+   * framework has no other notion of a version.
+   *
+   * @param value the version, for example {@code 1.4.2}
+   * @return this builder
+   */
+  public AppBuilder version(String value) {
+    requireNotStarted();
+    this.version = value;
+    return this;
+  }
+
+  /**
+   * Sends the application's kept spans to this exporter in place of the one {@code
+   * tracing.exporter} names (tracing contract, section 8): an OpenTelemetry SDK exporter behind
+   * the interface, or a collecting one in tests.
+   *
+   * @param exporter where kept spans go
+   * @return this builder
+   */
+  public AppBuilder traceExporter(Exporter exporter) {
+    requireNotStarted();
+    this.traceExporter = exporter;
     return this;
   }
 
@@ -350,6 +399,24 @@ public final class AppBuilder {
     App app = configureAndBuild();
     @Nullable Command command = args.length == 0 ? null : commands.get(args[0]);
     if (command == null) {
+      if (args.length > 0 && !args[0].equals("serve")) {
+        List<String> known = new ArrayList<>();
+        known.add("serve");
+        for (String name : declarationCommands.keySet()) {
+          if (!known.contains(name)) {
+            known.add(name);
+          }
+        }
+        for (String name : commands.keySet()) {
+          if (!known.contains(name)) {
+            known.add(name);
+          }
+        }
+        known.sort(String::compareTo);
+        app.close();
+        System.err.printf("Unknown command '%s' (available: %s)%n", args[0], String.join(", ", known));
+        return new Launch.Ran(2);
+      }
       return new Launch.Started(bootAndStart(app));
     }
     PrintStream out = System.out;
@@ -402,7 +469,7 @@ public final class AppBuilder {
     requireTestModeForOverrides();
 
     List<Module> all = new ArrayList<>();
-    all.add(new CoreModule());
+    all.add(new CoreModule(name, version, traceExporter));
     all.addAll(modules);
 
     // 1. Register, in the order listed.
@@ -489,7 +556,7 @@ public final class AppBuilder {
       Shutdown.closeInReverse(graph.builtInOrder(), drain);
       throw new StartupException(graph.problems());
     }
-    return new App(config, health, drain, graph.services(), graph.order(), registered);
+    return new App(config, health, drain, graph.services(), graph.order(), registered, name);
   }
 
   /** Steps 4 and 5: boot, then started. */
@@ -550,6 +617,22 @@ public final class AppBuilder {
     }
     // Loops registered during boot and started begin only now, with the application whole.
     app.find(Background.class).ifPresent(Background::startAll);
+    // 6. Serve, once every module has started and background loops are up, in module order.
+    List<Problem> serveProblems = new ArrayList<>();
+    for (Module module : registered) {
+      try {
+        module.serve(app);
+      } catch (StartupException e) {
+        serveProblems.addAll(e.problems());
+      } catch (Exception e) {
+        serveProblems.add(
+            new Problem(module.id(), null, null, "serve failed: " + describe(e), e));
+      }
+    }
+    if (!serveProblems.isEmpty()) {
+      app.close();
+      throw new StartupException(serveProblems);
+    }
     if (installShutdownHook) {
       app.installShutdownHook();
     }

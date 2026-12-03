@@ -3,14 +3,19 @@ package io.flowcatalyst.framework.core;
 import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.metrics.Metrics;
+import io.flowcatalyst.framework.trace.Exporter;
+import io.flowcatalyst.framework.trace.Tracer;
 import java.time.Duration;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The built-in module: declares the settings of the lifecycle itself ({@code app.*}, service
  * settings: config-and-code contract, section 3.1), claims the {@code app} configuration
  * component, so a misspelt key under it fails start-up, and provides {@link Metrics} and {@link
- * Background}. Always first.
+ * Background}. It also declares the {@code tracing.*} settings, claims that component and provides
+ * the application's {@link Tracer} (tracing contract, sections 7 and 8). Always first, so its
+ * services are closed last.
  */
 final class CoreModule implements Module {
 
@@ -49,6 +54,25 @@ final class CoreModule implements Module {
           .describedAs(
               "Most series one metric may hold (1 to 100000); further label combinations are dropped.");
 
+  private final @Nullable String name;
+  private final @Nullable String version;
+  private final @Nullable Exporter traceExporter;
+
+  CoreModule() {
+    this(null, null, null);
+  }
+
+  /**
+   * @param name the application's name, or null
+   * @param version the application's version, or null
+   * @param traceExporter an exporter given in code, which replaces {@code tracing.exporter}; or null
+   */
+  CoreModule(@Nullable String name, @Nullable String version, @Nullable Exporter traceExporter) {
+    this.name = name;
+    this.version = version;
+    this.traceExporter = traceExporter;
+  }
+
   @Override
   public String id() {
     return ID;
@@ -77,12 +101,23 @@ final class CoreModule implements Module {
             case NOOP -> Metrics.noop();
           };
         });
+    TracingSettings.declare(app);
+    app.provide(
+        TraceExport.class, lookup -> TraceExport.build(lookup, name, version, traceExporter));
+    app.provide(Tracer.class, lookup -> lookup.get(TraceExport.class).tracer());
     app.provide(
         Background.class,
         lookup ->
             new Background(
                 lookup.get(Health.class),
                 lookup.get(Metrics.class),
-                lookup.get(MonotonicClock.class)));
+                lookup.get(MonotonicClock.class),
+                lookup.get(Tracer.class)));
+  }
+
+  /** Kept spans are sent from now on; what waits at shutdown is sent when the services close. */
+  @Override
+  public void started(App app) {
+    app.get(TraceExport.class).start();
   }
 }

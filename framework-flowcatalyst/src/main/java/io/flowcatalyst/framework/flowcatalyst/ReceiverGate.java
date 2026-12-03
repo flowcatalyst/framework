@@ -72,6 +72,24 @@ final class ReceiverGate {
     return Optional.empty();
   }
 
+  /**
+   * Whether a delivery that passed {@link #refuse} proved who sent it: its signature was checked,
+   * or it presented the configured bearer token. An unsigned delivery accepted because nothing is
+   * required proves nothing, and its trace flags are not honoured (tracing contract, section 7,
+   * rule 6).
+   *
+   * @param request the delivery
+   * @return true when the sender is verified
+   */
+  boolean proves(Request request) {
+    boolean unsigned =
+        isEmpty(request.header(SIGNATURE_HEADER)) && isEmpty(request.header(TIMESTAMP_HEADER));
+    if (!requireSignature && (unsigned || reveal(signingSecret).isEmpty())) {
+      return !reveal(bearerToken).isEmpty();
+    }
+    return true;
+  }
+
   DeliverySignature.Verdict verify(Request request) {
     for (String name : List.of(SIGNATURE_HEADER, TIMESTAMP_HEADER, AUTHORIZATION)) {
       if (request.headers(name).size() > 1) {

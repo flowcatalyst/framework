@@ -66,6 +66,9 @@ final class ScheduledJobReceiver implements Handler {
     if (refused.isPresent()) {
       return refused.get();
     }
+    if (gate.proves(request)) {
+      request.trustCaller(); // tracing contract, section 7, rule 6
+    }
     ScheduledJobFiring firing;
     try {
       firing = parse(request.bodyBytes(), platform);

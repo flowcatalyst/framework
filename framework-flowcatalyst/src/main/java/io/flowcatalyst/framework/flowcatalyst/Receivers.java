@@ -35,13 +35,58 @@ public final class Receivers {
   public static final ClientId PLATFORM_CLIENT = ClientId.PLATFORM;
 
   private static final Pattern SEGMENT = Pattern.compile("[A-Za-z0-9._-]+");
+  private static final Pattern ENDPOINT = Pattern.compile("[a-z0-9][a-z0-9._-]{0,63}");
 
   /** A job code; at most 186 characters so that {@code scheduled-job:{code}} is a valid lock name. */
   static final Pattern JOB_CODE = Pattern.compile("[A-Za-z0-9._:-]{1,186}");
 
+  /**
+   * A handler found for a delivery, with the pattern it was registered under: the pattern, never
+   * the delivered type, names the handler's span (tracing contract, section 6.1).
+   *
+   * @param pattern the registered pattern: a type, a family ending in {@code :*}, or {@code *}
+   * @param handler the handler
+   */
+  record DispatchMatch(String pattern, DispatchHandler handler) {}
+
+  private static final class DispatchTable {
+    final Map<String, DispatchHandler> exact = new HashMap<>();
+    final Map<String, DispatchHandler> prefix = new HashMap<>();
+
+    boolean hasHandlers() {
+      return !exact.isEmpty() || !prefix.isEmpty();
+    }
+
+    Optional<DispatchMatch> match(String type) {
+      DispatchHandler h = exact.get(type);
+      if (h != null) {
+        return Optional.of(new DispatchMatch(type, h));
+      }
+      String p = type;
+      int colon;
+      while ((colon = p.lastIndexOf(':')) > 0) {
+        p = p.substring(0, colon);
+        DispatchHandler fam = prefix.get(p);
+        if (fam != null) {
+          return Optional.of(new DispatchMatch(p + ":*", fam));
+        }
+      }
+      DispatchHandler all = prefix.get("");
+      return all == null ? Optional.empty() : Optional.of(new DispatchMatch("*", all));
+    }
+
+    List<String> patterns() {
+      List<String> out = new ArrayList<>(exact.keySet());
+      for (String p : prefix.keySet()) {
+        out.add(p.isEmpty() ? "*" : p + ":*");
+      }
+      return out;
+    }
+  }
+
   private final ReentrantLock lock = new ReentrantLock();
-  private final Map<String, DispatchHandler> dispatchExact = new HashMap<>();
-  private final Map<String, DispatchHandler> dispatchPrefix = new HashMap<>();
+  private final DispatchTable defaultDispatch = new DispatchTable();
+  private final Map<String, DispatchTable> namedDispatch = new HashMap<>();
   private final Map<String, JobRegistration> jobs = new HashMap<>();
   private boolean sealed;
   private volatile boolean mounted;
@@ -51,12 +96,17 @@ public final class Receivers {
   public Receivers() {}
 
   /**
-   * Registers a dispatch-job handler.
+   * Registers a dispatch-job handler on the default endpoint ({@code POST {prefix}/dispatch}).
    *
    * <p>The pattern is an exact type ({@code orders:billing:invoice:created}), a family ending in
    * {@code :*} on a segment boundary ({@code orders:billing:*} matches every type that starts with
    * {@code orders:billing:}), or {@code *} for everything. The most specific wins: an exact type,
    * then the longest family. Segments are {@code [A-Za-z0-9._-]+}, separated by {@code :}.
+   *
+   * <p>When multiple independent subscriptions or process managers in this application listen to
+   * the same event types, use {@link #onDispatch(String, String, DispatchHandler)} so each gets its
+   * own endpoint ({@code POST {prefix}/dispatch/{endpoint}}), subscription, dispatch pool, and
+   * retry budget.
    *
    * @param pattern the event type or family
    * @param handler the handler
@@ -64,6 +114,33 @@ public final class Receivers {
    * @throws IllegalStateException after start-up
    */
   public void onDispatch(String pattern, DispatchHandler handler) {
+    registerDispatch("", pattern, handler);
+  }
+
+  /**
+   * Registers a dispatch-job handler on a named endpoint ({@code POST {prefix}/dispatch/{endpoint}}).
+   * Each named endpoint has its own pattern table, so any number of independent FlowCatalyst
+   * subscriptions and process managers can subscribe to the same event types without chaining
+   * handlers inside one closure.
+   *
+   * @param endpoint the endpoint name, matching {@code [a-z0-9][a-z0-9._-]{0,63}}
+   * @param pattern the event type or family
+   * @param handler the handler
+   * @throws IllegalArgumentException when the endpoint or pattern is malformed, or the pattern is
+   *     already registered on that endpoint
+   * @throws IllegalStateException after start-up
+   */
+  public void onDispatch(String endpoint, String pattern, DispatchHandler handler) {
+    if (!ENDPOINT.matcher(endpoint).matches()) {
+      throw new IllegalArgumentException(
+          "dispatch endpoint '"
+              + LogSafe.clean(endpoint, 200)
+              + "' is malformed: use [a-z0-9][a-z0-9._-]{0,63}");
+    }
+    registerDispatch(endpoint, pattern, handler);
+  }
+
+  private void registerDispatch(String endpoint, String pattern, DispatchHandler handler) {
     boolean family = pattern.equals("*") || pattern.endsWith(":*");
     String key = family ? pattern.substring(0, Math.max(0, pattern.length() - 2)) : pattern;
     if (!pattern.equals("*")) {
@@ -79,8 +156,16 @@ public final class Receivers {
     lock.lock();
     try {
       requireOpen();
-      Map<String, DispatchHandler> target = family ? dispatchPrefix : dispatchExact;
+      DispatchTable table =
+          endpoint.isEmpty()
+              ? defaultDispatch
+              : namedDispatch.computeIfAbsent(endpoint, ignored -> new DispatchTable());
+      Map<String, DispatchHandler> target = family ? table.prefix : table.exact;
       if (target.putIfAbsent(key, handler) != null) {
+        if (!endpoint.isEmpty()) {
+          throw new IllegalArgumentException(
+              "a dispatch handler for '" + pattern + "' on endpoint '" + endpoint + "' is already registered");
+        }
         throw new IllegalArgumentException(
             "a dispatch handler for '" + pattern + "' is already registered");
       }
@@ -234,58 +319,85 @@ public final class Receivers {
   }
 
   /**
-   * The handler for a type: exact, then the longest family, then {@code *}.
+   * The handler for a type on the default endpoint: exact, then the longest family, then {@code *}.
    *
    * @param type the job's event type
    * @return the handler, if any
    */
   Optional<DispatchHandler> dispatchHandler(String type) {
+    return dispatchHandler("", type);
+  }
+
+  /**
+   * The handler for a type on the given endpoint (empty string for default).
+   *
+   * @param endpoint the endpoint name, or empty for the default endpoint
+   * @param type the job's event type
+   * @return the handler, if any
+   */
+  Optional<DispatchHandler> dispatchHandler(String endpoint, String type) {
+    return dispatchMatch(endpoint, type).map(DispatchMatch::handler);
+  }
+
+  /**
+   * The handler for a type on the given endpoint, with the pattern it was registered under.
+   *
+   * @param endpoint the endpoint name, or empty for the default endpoint
+   * @param type the job's event type
+   * @return the handler and its pattern, if any
+   */
+  Optional<DispatchMatch> dispatchMatch(String endpoint, String type) {
     lock.lock();
     try {
-      DispatchHandler exact = dispatchExact.get(type);
-      if (exact != null) {
-        return Optional.of(exact);
-      }
-      String prefix = type;
-      int colon;
-      while ((colon = prefix.lastIndexOf(':')) > 0) {
-        prefix = prefix.substring(0, colon);
-        DispatchHandler h = dispatchPrefix.get(prefix);
-        if (h != null) {
-          return Optional.of(h);
-        }
-      }
-      return Optional.ofNullable(dispatchPrefix.get(""));
+      DispatchTable table = endpoint.isEmpty() ? defaultDispatch : namedDispatch.get(endpoint);
+      return table == null ? Optional.empty() : table.match(type);
     } finally {
       lock.unlock();
     }
   }
 
-  /**
-   * Whether any dispatch handler is registered.
-   *
-   * @return true when at least one is
-   */
+  /** Whether any dispatch handler is registered on any endpoint (default or named). */
   boolean hasDispatchHandlers() {
     lock.lock();
     try {
-      return !dispatchExact.isEmpty() || !dispatchPrefix.isEmpty();
+      if (defaultDispatch.hasHandlers()) {
+        return true;
+      }
+      for (DispatchTable t : namedDispatch.values()) {
+        if (t.hasHandlers()) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  /** Whether any dispatch handler is registered on the given endpoint (empty string for default). */
+  boolean hasDispatchHandlers(String endpoint) {
+    lock.lock();
+    try {
+      DispatchTable table = endpoint.isEmpty() ? defaultDispatch : namedDispatch.get(endpoint);
+      return table != null && table.hasHandlers();
     } finally {
       lock.unlock();
     }
   }
 
   /**
-   * The registered dispatch patterns, for the start-up log.
+   * The registered dispatch patterns across default and named endpoints, for the start-up log.
    *
    * @return patterns, unordered
    */
   List<String> dispatchPatterns() {
     lock.lock();
     try {
-      List<String> out = new ArrayList<>(dispatchExact.keySet());
-      for (String prefix : dispatchPrefix.keySet()) {
-        out.add(prefix.isEmpty() ? "*" : prefix + ":*");
+      List<String> out = new ArrayList<>(defaultDispatch.patterns());
+      for (Map.Entry<String, DispatchTable> e : namedDispatch.entrySet()) {
+        for (String pat : e.getValue().patterns()) {
+          out.add(e.getKey() + ":" + pat);
+        }
       }
       return out;
     } finally {

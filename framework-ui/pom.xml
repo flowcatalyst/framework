@@ -25,6 +25,12 @@
       <groupId>io.flowcatalyst.framework</groupId>
       <artifactId>framework-http</artifactId>
     </dependency>
+    <!-- Optional: enables PushLive (server-side push -> Datastar SSE bridge) without forcing push onto apps that don't use it. -->
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-push</artifactId>
+      <optional>true</optional>
+    </dependency>
     <!-- Precompiled templates: only the runtime is needed in production (no compiler, no reflection). -->
     <dependency>
       <groupId>gg.jte</groupId>

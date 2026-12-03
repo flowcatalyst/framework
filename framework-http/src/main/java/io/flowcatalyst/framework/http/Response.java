@@ -57,14 +57,20 @@ public final class Response {
   private final int status;
   private final List<Header> headers;
   private final Body body;
+  private final @Nullable ErrorNote errorNote;
 
   private Response(int status, List<Header> headers, Body body) {
+    this(status, headers, body, null);
+  }
+
+  private Response(int status, List<Header> headers, Body body, @Nullable ErrorNote errorNote) {
     if (status < 100 || status > 599) {
       throw new IllegalArgumentException("invalid HTTP status " + status);
     }
     this.status = status;
     this.headers = headers;
     this.body = body;
+    this.errorNote = errorNote;
   }
 
   private static Response of(int status, @Nullable String contentType, Body body) {
@@ -289,7 +295,7 @@ public final class Response {
       }
     }
     list.add(h);
-    return new Response(status, List.copyOf(list), body);
+    return new Response(status, List.copyOf(list), body, errorNote);
   }
 
   /**
@@ -304,7 +310,7 @@ public final class Response {
   public Response addHeader(String name, String value) {
     List<Header> list = new ArrayList<>(headers);
     list.add(checked(name, value));
-    return new Response(status, List.copyOf(list), body);
+    return new Response(status, List.copyOf(list), body, errorNote);
   }
 
   /**
@@ -314,11 +320,29 @@ public final class Response {
    * @return the response with an empty body
    */
   Response withoutBody() {
-    Response out = new Response(status, headers, new Body.Empty());
+    Response out = new Response(status, headers, new Body.Empty(), errorNote);
     if (body instanceof Body.Bytes b && header("Content-Length") == null) {
       out = out.header("Content-Length", Integer.toString(b.content().length));
     }
     return out;
+  }
+
+  /** A copy with another body: the dispatcher's, to write a streamed body inside its span. */
+  Response withBody(Body value) {
+    return new Response(status, headers, value, errorNote);
+  }
+
+  /**
+   * A copy that carries what the log says about the error this response answers. The note is for
+   * the framework's middleware and is never sent.
+   */
+  Response answering(ErrorNote note) {
+    return new Response(status, headers, body, note);
+  }
+
+  /** What the log says about the error this response answers, or null when it answers none. */
+  @Nullable ErrorNote errorNote() {
+    return errorNote;
   }
 
   private static Header checked(String name, String value) {

@@ -26,7 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
  * TicketsWeb} application, serving the built SPA from the classpath, against a real PostgreSQL
  * (Testcontainers, a random port), a {@link TestOidcProvider} standing in for the platform's sign-in,
  * a {@link FakePlatform} for the service account and the job-completion calls, and a fake
- * notification service. The shared {@link E2eLauncher} (docs/guide/e2e-kit.md) provides the provider
+ * notification service. The shared {@link E2eLauncher} (https://docs.flowcatalyst.tech/framework/testing/e2e-kit/) provides the provider
  * and the standard control endpoints; this class adds the service's own: empty the data, move the clock
  * and play the platform's part (fire the SLA sweep, deliver the assignment events). Nothing here
  * touches a developer's database or port 8080.

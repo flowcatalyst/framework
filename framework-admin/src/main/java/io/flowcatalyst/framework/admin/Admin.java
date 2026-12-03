@@ -109,19 +109,35 @@ public final class Admin {
   }
 
   /**
-   * Every permission of the operators-only sections (the section's and each operation's), sorted.
+   * Every permission of the operators-only sections (the section's and each operation's) plus any
+   * individual operation declared {@code operatorsOnly()} in a mixed section, sorted.
    *
    * @param sections the registered sections
-   * @return the permissions, empty when no section is operators-only
+   * @return the permissions, empty when no section or operation is operators-only
    */
   public static Set<String> operatorsOnlyPermissions(List<AdminSection> sections) {
-    List<AdminSection> only = new ArrayList<>();
+    Set<String> out = new TreeSet<>();
     for (AdminSection section : sections) {
       if (section.forOperators()) {
-        only.add(section);
+        out.add(section.permission());
+        for (Operation<?, ?> op : section.operations()) {
+          String p = op.permission();
+          if (p != null) {
+            out.add(p);
+          }
+        }
+        continue;
+      }
+      for (Operation<?, ?> op : section.operations()) {
+        if (op.operatorsOnly()) {
+          String p = op.permission();
+          if (p != null) {
+            out.add(p);
+          }
+        }
       }
     }
-    return permissions(only);
+    return out;
   }
 
   /**

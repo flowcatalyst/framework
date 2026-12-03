@@ -85,6 +85,7 @@ public final class OrdersDemo {
   private static String describe(UseCaseResult<?> result) {
     return switch (result) {
       case UseCaseResult.Committed<?> ok -> "committed " + ok.event().metadata().type();
+      case UseCaseResult.Unchanged<?> same -> "unchanged";
       case UseCaseResult.Failed<?> failed ->
           failed.error().kind() + " " + failed.error().code();
     };
