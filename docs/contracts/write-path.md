@@ -262,6 +262,11 @@ processor reads them unchanged:
   subject (the worker). Without an actor nothing changes, byte for byte: the existing conformance
   vectors are unchanged. An app's audit trail then reads "done by `operatorId` as worker `principalId`".
 
+- *Amended 2026-12-03 (long-running operations contract, section 10a):* the long-run module also
+  writes an event row, `{application}:long-run:run:ended`, with the same outbox writer, in the
+  worker's transaction that ends a run. It is the one event the framework writes that no use case
+  of the application emitted; its type has the shape of section 6.
+
 Nothing in M2 reads the outbox; delivering it is the platform's job (M3).
 
 ## 7a. Dispatch-job rows (MA item 4, 2026-10-10)

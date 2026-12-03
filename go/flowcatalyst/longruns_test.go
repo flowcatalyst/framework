@@ -6,7 +6,9 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -93,10 +95,22 @@ type lrRig struct {
 
 const lrPagesTable = "CREATE TABLE IF NOT EXISTS exported_pages (run text NOT NULL, page int NOT NULL, PRIMARY KEY (run, page))"
 
+// lrOptions are what a test adds to the application: options of the long-run module, definitions
+// of its own, and handlers registered beside the runs' receiver.
+type lrOptions struct {
+	runs     []longrun.Option
+	define   func(d *flowcatalyst.Declared)
+	register func(fc *flowcatalyst.Platform) error
+}
+
 // startLongRuns starts the application on a database: each start is a new process on the same data.
-func startLongRuns(t *testing.T, dbURL string, env map[string]string) (*lrRig, error) {
+func startLongRuns(t *testing.T, dbURL string, env map[string]string, more ...lrOptions) (*lrRig, error) {
 	t.Helper()
 	lr := &lrRig{t: t, delivered: map[string]bool{}}
+	var extra lrOptions
+	if len(more) > 0 {
+		extra = more[0]
+	}
 	var (
 		outbox   *usecase.Declared
 		parts    *partitions.Declared
@@ -107,7 +121,7 @@ func startLongRuns(t *testing.T, dbURL string, env map[string]string) (*lrRig, e
 	all := map[string]string{"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL": "https://orders.example.com"}
 	maps.Copy(all, env)
 	r, err := tryRig(t, rigOptions{
-		dbURL: dbURL, migrate: true, env: all,
+		dbURL: dbURL, migrate: true, env: all, define: extra.define,
 		withDatabases: func(d *database.Databases) { dbs = d },
 		declare: func(app *fw.App) {
 			outbox = usecase.Declare(app)
@@ -126,7 +140,7 @@ func startLongRuns(t *testing.T, dbURL string, env map[string]string) (*lrRig, e
 			if err != nil {
 				return err
 			}
-			runs, err := declared.Build(ctx, boot, db, built)
+			runs, err := declared.Build(ctx, boot, db, built, extra.runs...)
 			if err != nil {
 				return err
 			}
@@ -149,6 +163,11 @@ func startLongRuns(t *testing.T, dbURL string, env map[string]string) (*lrRig, e
 			if err := flowcatalyst.ServeLongRuns(fc, runs); err != nil {
 				return err
 			}
+			if extra.register != nil {
+				if err := extra.register(fc); err != nil {
+					return err
+				}
+			}
 			runner, err := usecase.NewRunner(boot, outbox, db)
 			if err != nil {
 				return err
@@ -168,9 +187,9 @@ func startLongRuns(t *testing.T, dbURL string, env map[string]string) (*lrRig, e
 	return lr, err
 }
 
-func mustLongRuns(t *testing.T, dbURL string, env map[string]string) *lrRig {
+func mustLongRuns(t *testing.T, dbURL string, env map[string]string, more ...lrOptions) *lrRig {
 	t.Helper()
-	lr, err := startLongRuns(t, dbURL, env)
+	lr, err := startLongRuns(t, dbURL, env, more...)
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -445,5 +464,181 @@ func TestServeLongRunsNeedsTheTargetBaseURLAndADisabledModuleStartsNoRun(t *test
 	}
 	if !strings.Contains(off.logs.all(), "a run cannot be started") {
 		t.Fatalf("no warning in the log:\n%s", off.logs.all())
+	}
+}
+
+// ---- the event of a run that ended, and the local driver ---------------------------------------------
+
+const lrEndedEndpoint = "/fc/dispatch/export-ended"
+
+func TestTheEndOfALongRunIsAnEventTypeOfTheApplicationThatItSubscribesToLikeItsOwn(t *testing.T) {
+	// what the application's handler was given
+	type handled struct {
+		cx    fw.Context
+		event longrun.Ended
+	}
+	var (
+		mu   sync.Mutex
+		seen []handled
+	)
+	lr := mustLongRuns(t, fwtest.NewDatabase(t).URL, nil, lrOptions{
+		// the application subscribes to the event of its runs as to any event type of its own, and
+		// handles it on a named endpoint of its own
+		define: func(d *flowcatalyst.Declared) {
+			d.Definitions("orders").Subscription(flowcatalyst.NewSubscription("export-ended", "An export ended",
+				lrEndedEndpoint, longrun.EndedType("orders")))
+		},
+		register: func(fc *flowcatalyst.Platform) error {
+			return flowcatalyst.OnDispatchNamed(fc.Receivers(), "export-ended", longrun.EndedType("orders"),
+				func(_ context.Context, cx fw.Context, d flowcatalyst.Delivery[longrun.Ended]) (flowcatalyst.DispatchResult, error) {
+					mu.Lock()
+					defer mu.Unlock()
+					seen = append(seen, handled{cx: cx, event: d.Data})
+					return flowcatalyst.Ack{}, nil
+				})
+		},
+	})
+	// the receiving half put the event type among the definitions, and the sync sends it
+	codes := func() []string {
+		var out []string
+		for _, e := range lr.fc.Catalog().EventTypes() {
+			out = append(out, e.Code)
+		}
+		return out
+	}
+	if got := codes(); !slices.Equal(got, []string{"orders:long-run:run:ended"}) {
+		t.Fatalf("event types in the catalog: %v", got)
+	}
+	if _, err := lr.fc.Sync(t.Context(), flowcatalyst.SyncApply); err != nil {
+		t.Fatal(err)
+	}
+	sent, ok := lr.platform.syncOf("event-types")
+	if !ok {
+		t.Fatal("no sync of the event types")
+	}
+	if et := sent.json(t)["eventTypes"].([]any)[0].(map[string]any); et["code"] != "orders:long-run:run:ended" || et["name"] != "Long run ended" {
+		t.Fatalf("the event type sent: %v", et)
+	}
+	subs, _ := lr.platform.syncOf("subscriptions")
+	if !strings.Contains(subs.body, `"orders:long-run:run:ended"`) || !strings.Contains(subs.body, "https://orders.example.com/fc/dispatch/export-ended") {
+		t.Fatalf("the subscription sent: %s", subs.body)
+	}
+
+	// a run of two steps ends in its first delivery: the worker wrote the event with the last step
+	id := lr.start(2)
+	if got := lr.deliver(lr.job(0), lrEndpoint); got.status != 200 || got.body != `{"ack":true}` {
+		t.Fatalf("the delivery: %d %s", got.status, got.body)
+	}
+	run := lr.run(id)
+	if run.State != longrun.Succeeded {
+		t.Fatalf("the run: %+v", run)
+	}
+	var payloads []string
+	rows, err := lr.db().Pool().Query(t.Context(),
+		"SELECT payload FROM outbox_messages WHERE type = 'EVENT' AND payload::jsonb->>'type' = $1 ORDER BY id", longrun.EndedType("orders"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			t.Fatal(err)
+		}
+		payloads = append(payloads, p)
+	}
+	rows.Close()
+	if len(payloads) != 1 {
+		t.Fatalf("end events in the outbox: %v", payloads)
+	}
+	// the event's cause is the dispatch job whose delivery ended the run
+	work := lr.jobsOf(id)
+	if len(work) != 2 || !strings.Contains(payloads[0], `"causationId":"`+work[0].id+`"`) || !strings.Contains(payloads[0], `"clientCode":"acme"`) {
+		t.Fatalf("the event row: %s", payloads[0])
+	}
+
+	// the platform delivers it to the subscription like any event: the handler gets the typed data
+	job, err := fakeplatform.JobFromEvent("0HZXEQ5Y8JY5Z", payloads[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := lr.clock.Now()
+	body, err := job.Body(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := now.UTC().Format("2006-01-02T15:04:05.000Z")
+	got := lr.post(lrEndedEndpoint, body, map[string]string{
+		"X-FlowCatalyst-Signature": fakeplatform.Signature(testSecret, ts, body),
+		"X-FlowCatalyst-Timestamp": ts,
+		"X-Dispatch-Job-Id":        job.ID,
+		"X-Event-Type":             job.Code,
+		"X-FlowCatalyst-Client":    "clt_acme:acme",
+	})
+	if got.status != 200 || got.body != `{"ack":true}` {
+		t.Fatalf("the event's delivery: %d %s", got.status, got.body)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 1 || seen[0].cx.Client().String() != "acme" {
+		t.Fatalf("the handler saw %+v", seen)
+	}
+	if e := seen[0].event; e.ID != id || e.Kind != "orders-export" || e.State != longrun.Succeeded || e.ErrorCode != "" || e.StartedBy != "usr_ann" ||
+		!e.CreatedAt.Equal(run.CreatedAt) || !e.StartedAt.Equal(run.StartedAt) || !e.FinishedAt.Equal(run.FinishedAt) {
+		t.Fatalf("the event the handler got: %+v, the run: %+v", e, run)
+	}
+	// the event is not a job of the runs: on the runs' own endpoint it names no run and does nothing
+	if got := lr.post(lrEndpoint, body, map[string]string{
+		"X-FlowCatalyst-Signature": fakeplatform.Signature(testSecret, ts, body),
+		"X-FlowCatalyst-Timestamp": ts,
+		"X-Dispatch-Job-Id":        job.ID,
+		"X-Event-Type":             job.Code,
+		"X-FlowCatalyst-Client":    "clt_acme:acme",
+	}); got.status != 200 || got.body != `{"ack":true}` {
+		t.Fatalf("the event on the runs' endpoint: %d %s", got.status, got.body)
+	}
+	if after := lr.run(id); !after.UpdatedAt.Equal(run.UpdatedAt) {
+		t.Fatalf("the event changed the run: %+v", after)
+	}
+}
+
+// jobsOf returns the dispatch jobs of one run in the outbox, in order, acknowledged or not.
+func (lr *lrRig) jobsOf(run string) []lrJob {
+	lr.t.Helper()
+	rows, err := lr.db().Pool().Query(lr.t.Context(),
+		"SELECT id, payload FROM outbox_messages WHERE type = 'DISPATCH_JOB' AND payload::jsonb->>'externalId' = $1 ORDER BY id", run)
+	if err != nil {
+		lr.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []lrJob
+	for rows.Next() {
+		var j lrJob
+		if err := rows.Scan(&j.id, &j.payload); err != nil {
+			lr.t.Fatal(err)
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+func TestALocalDriverIsRefusedBesideThePlatformsReceiverAndDeliversWhenThePlatformIsOff(t *testing.T) {
+	// the platform is on and the receiver would deliver the runs' jobs: the local driver beside it is refused
+	_, err := startLongRuns(t, fwtest.NewDatabase(t).URL, nil, lrOptions{runs: []longrun.Option{longrun.WithLocalDelivery()}})
+	if texts := strings.Join(problemTexts(err), "\n"); err == nil || !strings.Contains(texts, "longrun.WithLocalDelivery") ||
+		!strings.Contains(texts, "cannot be used together with the platform's receiver") {
+		t.Fatalf("the local driver beside the receiver: %v", err)
+	}
+
+	// the platform is off (APP_ENV is test): the local driver is the one deliverer, and a run started
+	// by the use case runs to its end with nothing delivered by hand
+	off := mustLongRuns(t, fwtest.NewDatabase(t).URL, map[string]string{"FLOWCATALYST_ENABLED": "false"},
+		lrOptions{runs: []longrun.Option{longrun.WithLocalDelivery()}})
+	id := off.start(3)
+	waitFor(t, "the run to succeed", func() bool { return off.run(id).State == longrun.Succeeded })
+	if run := off.run(id); run.Steps != 3 || string(run.Result) != `{"pages":3}` || off.pages(id) != 3 {
+		t.Fatalf("the run: %+v pages=%d", run, off.pages(id))
+	}
+	if logs := off.logs.all(); strings.Contains(logs, "a run cannot be started") || !strings.Contains(logs, "delivered in this process (longrun.WithLocalDelivery)") {
+		t.Fatalf("the log of a disabled module with the local driver:\n%s", logs)
 	}
 }

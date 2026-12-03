@@ -17,14 +17,31 @@ import (
 // answers what it decides: [Ack], or [Defer] when another delivery holds the run. An error is a
 // 503 and the platform delivers the job again.
 //
+// It also adds the event type {application}:long-run:run:ended ([longrun.EndedType]) to the
+// definitions the sync sends, unless the application declared it itself: the module writes that
+// event when a run ends, and an application subscribes to it like any other event type of its own.
+//
 // Call it in the build function, after [Build] and longrun's Build and before [Platform.Routes].
 // With flowcatalyst.enabled true it needs flowcatalyst.subscription-target-base-url and the
-// receivers (a *fw.StartupError otherwise). With the module disabled nothing delivers a dispatch
-// job, so it registers nothing, logs a warning, and a run cannot be started (longrun.Start fails).
+// receivers (a *fw.StartupError otherwise), and it refuses a module built with
+// longrun.WithLocalDelivery: a run has one deliverer. With the module disabled nothing delivers a
+// dispatch job, so it registers nothing, logs a warning, and a run cannot be started (longrun.Start
+// fails), unless the module delivers the jobs itself (longrun.WithLocalDelivery, APP_ENV local or
+// test).
 func ServeLongRuns(p *Platform, runs *longrun.Runs) error {
 	if !p.client.Enabled() {
+		if runs.DeliversLocally() {
+			p.log.InfoContext(p.ctx, "flowcatalyst: the module is disabled; the dispatch jobs of long-running operations are delivered in this process (longrun.WithLocalDelivery)")
+			return nil
+		}
 		p.log.WarnContext(p.ctx, "flowcatalyst: the module is disabled, so nothing delivers the dispatch jobs of long-running operations; a run cannot be started")
 		return nil
+	}
+	if runs.DeliversLocally() {
+		return &fw.StartupError{Problems: []fw.Problem{{
+			Module: ModuleID, Key: "ServeLongRuns",
+			Message: "the long-run module was built with longrun.WithLocalDelivery, which delivers the runs' dispatch jobs in this process; it cannot be used together with the platform's receiver: remove the option, or set flowcatalyst.enabled to false",
+		}}}
 	}
 	var problems []fw.Problem
 	if p.targetBase == "" {
@@ -47,6 +64,7 @@ func ServeLongRuns(p *Platform, runs *longrun.Runs) error {
 	if err := runs.DeliverTo(app, target); err != nil {
 		return &fw.StartupError{Problems: []fw.Problem{{Module: ModuleID, Key: p.s.targetBaseURL.Setting().Key(), Message: err.Error()}}}
 	}
+	p.declareLongRunEnded(app)
 	return OnDispatchNamed(p.recv, longrun.EndpointName, longrun.JobCodePattern(app),
 		func(ctx context.Context, cx fw.Context, d Delivery[longrun.Delivery]) (DispatchResult, error) {
 			out, err := runs.Deliver(ctx, cx, d.Data)
@@ -58,4 +76,19 @@ func ServeLongRuns(p *Platform, runs *longrun.Runs) error {
 			}
 			return Ack{}, nil
 		})
+}
+
+// declareLongRunEnded adds the event type of a run that ended to the catalog, so that the sync
+// sends it with the application's own, unless the application declared the code itself.
+func (p *Platform) declareLongRunEnded(app string) {
+	code := longrun.EndedType(app)
+	for _, e := range p.catalog.eventTypes {
+		if e.Code == code {
+			return
+		}
+	}
+	p.catalog.eventTypes = append(p.catalog.eventTypes, EventType{
+		Code: code, Name: "Long run ended",
+		Description: "A long-running operation reached a terminal state: SUCCEEDED, FAILED or CANCELLED. The data names the run, its kind, its state, the error code of a failed run, who started it and the instants; never its parameters, checkpoint, result or error message.",
+	})
 }

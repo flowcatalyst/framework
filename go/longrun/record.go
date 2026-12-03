@@ -88,6 +88,7 @@ type record struct {
 	id, client, kind string
 	state            State
 	principal        string
+	correlation      string
 	createdAt        time.Time
 	updatedAt        time.Time
 	startedAt        *time.Time
@@ -113,7 +114,7 @@ type record struct {
 	errMessage       *string
 }
 
-const columns = "id, client_id, kind, state, coalesce(principal_id, ''), created_at, updated_at, started_at, finished_at, " +
+const columns = "id, client_id, kind, state, coalesce(principal_id, ''), correlation_id, created_at, updated_at, started_at, finished_at, " +
 	"deadline_at, cancel_requested_at, dispatch_seq, steps, step_failures, next_attempt_at, progress_done, progress_total, " +
 	"progress_detail::text, progress_pushed_at, params::text, checkpoint::text, result::text, result_store, result_key, " +
 	"result_content_type, result_filename, result_bytes, error_code, error_message"
@@ -156,6 +157,13 @@ const (
 
 	requestCancel = "UPDATE fw_long_runs SET cancel_requested_at = $3, cancel_requested_by = $4, updated_at = $3 " +
 		"WHERE id = $1 AND client_id = $2 AND state IN ('QUEUED', 'RUNNING') AND cancel_requested_at IS NULL"
+
+	// selectOverdue is the repair loop's look (contract section 9.1): the active runs whose deadline
+	// passed before $1, a page at a time. The condition on the state is the one of the partial index
+	// fw_long_runs_active, which holds only the active runs, so each partition is read through that
+	// index and the look costs what the active runs cost, not what the table holds.
+	selectOverdue = "SELECT id, client_id, kind, correlation_id FROM fw_long_runs " +
+		"WHERE state IN ('QUEUED', 'RUNNING') AND deadline_at < $1 AND id > $2 ORDER BY id LIMIT $3"
 )
 
 type rowQuerier interface {
@@ -164,7 +172,7 @@ type rowQuerier interface {
 
 func scanRecord(row pgx.Row) (*record, error) {
 	var r record
-	err := row.Scan(&r.id, &r.client, &r.kind, &r.state, &r.principal, &r.createdAt, &r.updatedAt, &r.startedAt, &r.finishedAt,
+	err := row.Scan(&r.id, &r.client, &r.kind, &r.state, &r.principal, &r.correlation, &r.createdAt, &r.updatedAt, &r.startedAt, &r.finishedAt,
 		&r.deadlineAt, &r.cancelAt, &r.dispatchSeq, &r.steps, &r.stepFailures, &r.nextAttemptAt, &r.done, &r.total,
 		&r.detail, &r.pushedAt, &r.params, &r.checkpoint, &r.result, &r.objStore, &r.objKey,
 		&r.objType, &r.objName, &r.objBytes, &r.errCode, &r.errMessage)

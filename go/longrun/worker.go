@@ -56,12 +56,19 @@ func retryIn(d time.Duration) Disposition {
 // A step that fails is not an error here: it is recorded on the run and tried again by a follow-up
 // job.
 func (r *Runs) Deliver(ctx context.Context, cx fw.Context, d Delivery) (Disposition, error) {
+	t, err := r.deliver(ctx, cx, d)
+	return t.answer, err
+}
+
+// deliver is [Runs.Deliver] with the last turn of the delivery, which says what it came to. The
+// repair loop delivers a deadline through it and reads whether that ended the run.
+func (r *Runs) deliver(ctx context.Context, cx fw.Context, d Delivery) (turn, error) {
 	if cx.IsZero() {
-		return Disposition{}, fw.ErrZeroContext
+		return turn{}, fw.ErrZeroContext
 	}
 	if d.Run == "" {
 		r.log.WarnContext(ctx, "long run: a delivery names no run; acknowledged")
-		return ack(), nil
+		return turn{answer: ack()}, nil
 	}
 	span := trace.SpanFromContext(ctx)
 	span.SetAttr(trace.String("fw.longrun.id", d.Run))
@@ -69,13 +76,13 @@ func (r *Runs) Deliver(ctx context.Context, cx fw.Context, d Delivery) (Disposit
 	for {
 		t, err := r.turn(ctx, cx, d, began)
 		if err != nil {
-			return Disposition{}, err
+			return turn{}, err
 		}
 		if t.kind != "" {
 			span.SetAttr(trace.String("fw.longrun.kind", t.kind), trace.String("fw.longrun.state", string(t.state)))
 		}
 		if !t.again {
-			return t.answer, nil
+			return t, nil
 		}
 	}
 }
@@ -87,6 +94,8 @@ type turn struct {
 	answer Disposition
 	kind   string
 	state  State
+	// ended says this turn ended the run: it made the terminal transition and wrote its event.
+	ended bool
 }
 
 // turn is one transaction of a delivery: the lock, the record, one decision or one step.
@@ -196,7 +205,7 @@ func (r *Runs) step(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *record, 
 		if rec.total > 0 {
 			rec.done = rec.total // a run that succeeded is whole
 		}
-		if err := r.push(ctx, cx, tx, rec, now, true); err != nil {
+		if err := r.finish(ctx, cx, tx, rec, "", now); err != nil {
 			return turn{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -205,7 +214,7 @@ func (r *Runs) step(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *record, 
 		span.Event("step", trace.Int("number", int64(rec.steps-1)), trace.String("outcome", "succeeded"))
 		r.stepped.With(rec.kind, "succeeded").Inc()
 		r.ended(ctx, rec, "", now)
-		here.state = Succeeded
+		here.state, here.ended = Succeeded, true
 		return here, nil
 	case outcomeFail:
 		t, err := r.end(ctx, cx, tx, rec, Failed, out.code, out.message, 1, now)
@@ -250,21 +259,33 @@ func (r *Runs) step(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *record, 
 	return here, nil
 }
 
-// end makes a run FAILED or CANCELLED in tx and commits. stepsTaken is 1 when a step decided it.
+// end makes a run FAILED or CANCELLED in tx and commits. stepsTaken is 1 when a step decided it. It
+// is the one way a run ends without a result: a worker's delivery, the deadline timer and the repair
+// loop all come through it.
 func (r *Runs) end(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *record, state State, code, message string, stepsTaken int, now time.Time) (turn, error) {
 	if err := one(tx.Exec(ctx, saveEnd, rec.id, rec.client, rec.steps, rec.dispatchSeq,
 		string(state), optional(code), optional(message), stepsTaken, now)); err != nil {
 		return turn{}, err
 	}
 	rec.state, rec.steps = state, rec.steps+stepsTaken
-	if err := r.push(ctx, cx, tx, rec, now, true); err != nil {
+	if err := r.finish(ctx, cx, tx, rec, code, now); err != nil {
 		return turn{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return turn{}, err
 	}
 	r.ended(ctx, rec, code, now)
-	return turn{kind: rec.kind, state: state}, nil
+	return turn{kind: rec.kind, state: state, ended: true}, nil
+}
+
+// finish writes, in the transaction whose guarded update just ended a run, what every ending
+// writes: the push of the change of state and the run's end event (contract section 10a). The
+// guarded update changed exactly one row, so a run has one ending and one event.
+func (r *Runs) finish(ctx context.Context, cx fw.Context, tx pgx.Tx, rec *record, code string, now time.Time) error {
+	if err := r.push(ctx, cx, tx, rec, now, true); err != nil {
+		return err
+	}
+	return r.emitEnded(ctx, cx, tx, rec, code, now)
 }
 
 // failed records a failed attempt of a step, in a transaction of its own that the delivery's
@@ -314,7 +335,7 @@ func (r *Runs) failed(ctx context.Context, cx fw.Context, rec *record, cause err
 			return turn{kind: rec.kind, state: rec.state}, nil
 		}
 		rec.state = Failed
-		if err := r.push(ctx, cx, tx, rec, now, true); err != nil {
+		if err := r.finish(ctx, cx, tx, rec, code, now); err != nil {
 			return turn{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
@@ -322,7 +343,7 @@ func (r *Runs) failed(ctx context.Context, cx fw.Context, rec *record, cause err
 		}
 		r.log.ErrorContext(ctx, "long run: a step failed and the run is failed", attrs...)
 		r.ended(ctx, rec, code, now)
-		return turn{kind: rec.kind, state: Failed}, nil
+		return turn{kind: rec.kind, state: Failed, ended: true}, nil
 	}
 
 	wait := backoffFor(r.backoff, rec.stepFailures)

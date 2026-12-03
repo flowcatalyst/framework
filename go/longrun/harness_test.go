@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +27,7 @@ import (
 	"github.com/flowcatalyst/framework/go/fwtest"
 	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/httpfw/openapi"
+	"github.com/flowcatalyst/framework/go/locks"
 	"github.com/flowcatalyst/framework/go/longrun"
 	"github.com/flowcatalyst/framework/go/longrun/longruntest"
 	"github.com/flowcatalyst/framework/go/objectstore"
@@ -35,6 +37,8 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// a repair loop that is switched on makes its first pass at once, not a minute after start-up
+	longrun.SetRepairFirstDelay(30 * time.Millisecond)
 	fwtest.Main(m, fwtest.Template(func(ctx context.Context, url string) error {
 		db, err := database.Open(ctx, "main", url)
 		if err != nil {
@@ -257,10 +261,21 @@ type rigOptions struct {
 	signedResults bool
 	// kinds replaces the registration of the two kinds
 	kinds func(r *longrun.Runs, stores *objectstore.Stores) error
+	// dbURL is the database of another rig: this one is a second replica on the same data
+	dbURL string
+	// at is where the clock starts (t0 when zero)
+	at time.Time
+	// lockStore is the lock store the replicas share: the repair loop runs behind it
+	lockStore locks.Store
+	// local builds the module WithLocalDelivery: nothing calls DeliverTo
+	local bool
+	// bare builds the module alone, without object stores, pushes and use cases
+	bare bool
 }
 
 type rig struct {
 	t        *testing.T
+	dbURL    string
 	db       *database.DB
 	clock    *fwtest.Clock
 	logs     *logBuf
@@ -325,16 +340,25 @@ func cxOf(client, principal string, permissions ...string) fw.Context {
 
 func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 	t.Helper()
-	d := fwtest.NewDatabase(t)
-	r := &rig{t: t, clock: fwtest.NewClock(t0), logs: &logBuf{}, stepTakes: o.stepTakes}
+	dbURL := o.dbURL
+	if dbURL == "" {
+		dbURL = fwtest.NewDatabase(t).URL
+	}
+	at := o.at
+	if at.IsZero() {
+		at = t0
+	}
+	r := &rig{t: t, dbURL: dbURL, clock: fwtest.NewClock(at), logs: &logBuf{}, stepTakes: o.stepTakes}
 	// a key for push tickets made for this test: never a literal in the repository
 	seed := make([]byte, 32)
 	if _, err := rand.Read(seed); err != nil {
 		t.Fatal(err)
 	}
 	env := map[string]string{
-		"APP_ENV": "test", "DATABASE_INSTANCES_MAIN_URL": d.URL, "PUSH_DRIVER": "platform",
+		"APP_ENV": "test", "DATABASE_INSTANCES_MAIN_URL": dbURL, "PUSH_DRIVER": "platform",
 		"PUSH_TICKET_KEY": "test:" + base64.RawURLEncoding.EncodeToString(seed),
+		// the repair loop is off unless a test turns it on: the tests call Repair themselves
+		"LONGRUN_REPAIR_INTERVAL": "0s",
 	}
 	maps.Copy(env, o.env)
 	dir := t.TempDir()
@@ -350,6 +374,10 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 	outbox := usecase.Declare(app)
 	pd := partitions.Declare(app)
 	od := objectstore.Declare(app)
+	var lockDecl *locks.Declared
+	if o.lockStore != nil {
+		lockDecl = locks.Declare(app)
+	}
 	pushDecl := push.DeclareWith(app)
 	pushDecl.Topic(longrun.OwnTopicPattern("orders"))
 	pushDecl.Topic(longrun.AnyTopicPattern("orders"), push.Requires(readAll.String()))
@@ -378,10 +406,28 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 		if err != nil {
 			return nil, err
 		}
-		if r.stores, err = objectstore.Build(ctx, b, od, objectstore.WithStore("reports", objectstore.Memory())); err != nil {
+		if !o.bare {
+			if r.stores, err = objectstore.Build(ctx, b, od, objectstore.WithStore("reports", objectstore.Memory())); err != nil {
+				return nil, err
+			}
+		}
+		var opts []longrun.Option
+		if o.lockStore != nil {
+			all, err := locks.Build(ctx, b, lockDecl, locks.WithStore("main", func(context.Context, *fw.Boot) (locks.Store, error) { return o.lockStore, nil }))
+			if err != nil {
+				return nil, err
+			}
+			opts = append(opts, longrun.WithLocks(all))
+		}
+		if o.local {
+			opts = append(opts, longrun.WithLocalDelivery())
+		}
+		if o.bare {
+			runs, err := runsDecl.Build(ctx, b, db, parts, opts...)
+			r.runs = runs
 			return nil, err
 		}
-		opts := []longrun.Option{longrun.WithObjectStores(r.stores)}
+		opts = append(opts, longrun.WithObjectStores(r.stores))
 		if o.signedResults {
 			opts = append(opts, longrun.WithSignedResults())
 		}
@@ -409,7 +455,7 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 				return nil, err
 			}
 		}
-		if !o.noEndpoint {
+		if !o.noEndpoint && !o.local {
 			if err := runs.DeliverTo("orders", "https://orders.example.com/fc/dispatch/long-runs"); err != nil {
 				return nil, err
 			}
@@ -572,4 +618,107 @@ func usecaseError(t *testing.T, err error) *usecase.Error {
 		t.Fatalf("not a use-case error: %v", err)
 	}
 	return ue
+}
+
+// metric returns the value of one series of the application's metrics; 0 when there is none.
+func (r *rig) metric(name string, labels ...string) float64 {
+	r.t.Helper()
+	for _, f := range r.boot.Metrics().Snapshot().Families {
+		if f.Name != name {
+			continue
+		}
+		for _, s := range f.Samples {
+			if slices.Equal(s.LabelValues, labels) {
+				return s.Value
+			}
+		}
+	}
+	return 0
+}
+
+// eventually waits for ok, which the application's loops bring about.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if ok() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+// endedEvent is a row of the outbox that carries the event of a run that ended.
+type endedEvent struct {
+	Type          string `json:"type"`
+	Source        string `json:"source"`
+	Subject       string `json:"subject"`
+	Data          string `json:"data"`
+	CorrelationID string `json:"correlationId"`
+	MessageGroup  string `json:"messageGroup"`
+	ClientCode    string `json:"clientCode"`
+	ContextData   []struct {
+		Key   string `json:"key"`
+		Value string `json:"value"`
+	} `json:"contextData"`
+}
+
+// ended decodes the event's data as a subscriber would.
+func (e endedEvent) ended(t *testing.T) longrun.Ended {
+	t.Helper()
+	var out longrun.Ended
+	if err := json.Unmarshal([]byte(e.Data), &out); err != nil {
+		t.Fatalf("the event's data %s: %v", e.Data, err)
+	}
+	return out
+}
+
+// endedEvents returns the end events of a run in the outbox, in the order written.
+func (r *rig) endedEvents(run string) []endedEvent {
+	r.t.Helper()
+	rows, err := r.db.Pool().Query(r.t.Context(),
+		"SELECT payload FROM outbox_messages WHERE type = 'EVENT' AND payload::jsonb->>'type' = $1 AND payload::jsonb->>'subject' = $2 ORDER BY id",
+		longrun.EndedType("orders"), "long-run.run."+run)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []endedEvent
+	for rows.Next() {
+		var payload string
+		if err := rows.Scan(&payload); err != nil {
+			r.t.Fatal(err)
+		}
+		var e endedEvent
+		if err := json.Unmarshal([]byte(payload), &e); err != nil {
+			r.t.Fatalf("event row %s: %v", payload, err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		r.t.Fatal(err)
+	}
+	return out
+}
+
+// endedEvent returns the one end event of a run; any other number fails the test.
+func (r *rig) endedEvent(run string) endedEvent {
+	r.t.Helper()
+	events := r.endedEvents(run)
+	if len(events) != 1 {
+		r.t.Fatalf("end events of %s: %+v", run, events)
+		return endedEvent{}
+	}
+	return events[0]
+}
+
+// principal is the principal the event was written by.
+func (e endedEvent) principal() string {
+	for _, kv := range e.ContextData {
+		if kv.Key == "principalId" {
+			return kv.Value
+		}
+	}
+	return ""
 }

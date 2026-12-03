@@ -77,6 +77,12 @@ segment must equal `flowcatalyst.application`); a bad one fails start-up.
   role grants `console:view`, by definition or through the permission mapping; with a name it is a start-up
   problem); the skip then applies to the chosen name. An empty or malformed name fails the ordinary role-name
   check at start-up and never falls back to `admin`.
+- **An event type of a framework module (2026-12-03, long-running operations contract section
+  10a).** The receiving half of long-running operations (Go `ServeLongRuns`) adds the event type
+  `{application}:long-run:run:ended` to the catalog at build time, unless the application declared
+  the code itself, so the sync sends it with the application's own and a subscription may name it.
+  It is the first event type a framework module contributes; a module that emits an event of its
+  own does the same.
 - **Client-managed roles (2026-11-13, owner request).** A role can be marked client-managed (Java
   `Definition.Role.withClientManaged()`, Go `Role.WithClientManaged()`): the platform's
   `clientManaged` flag, which lets a client's own administrators assign the role to their users.

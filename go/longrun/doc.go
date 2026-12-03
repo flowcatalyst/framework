@@ -7,8 +7,14 @@
 // commit with the change that asked for them. The platform delivers the job to the application's own
 // named dispatch endpoint; the handler loads the record, runs one step at a time, each in a
 // transaction that also saves the checkpoint, and hands over to a follow-up job when a delivery has
-// gone on long enough. There is no in-process timer, no loop that polls the table and no workflow
-// engine.
+// gone on long enough. There is no in-process timer, no loop that polls the table for work and no
+// workflow engine.
+//
+// When a run ends, the worker writes the event {application}:long-run:run:ended ([Ended]) with the
+// change, for whoever wants to react. A slow repair loop ([Runs.Repair], longrun.repair-interval)
+// ends a run that nothing ended at its deadline because the platform lost its jobs; it finds
+// nothing in normal operation. Without the platform, when APP_ENV is local or test, the module can
+// deliver the jobs itself ([WithLocalDelivery]).
 //
 //	var Export = longrun.NewKind[ExportParams, ExportCheckpoint, ExportResult]("orders-export")
 //

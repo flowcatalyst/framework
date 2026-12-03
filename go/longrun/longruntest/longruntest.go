@@ -19,6 +19,7 @@ import (
 	"github.com/flowcatalyst/framework/go/database"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/longrun"
+	"github.com/flowcatalyst/framework/go/longrun/internal/jobrows"
 )
 
 // ServicePrincipal is the principal the deliveries run as: the stand-in for the application's
@@ -60,54 +61,51 @@ func New(runs *longrun.Runs, db *database.DB, clock fw.Clock) *Platform {
 	return &Platform{runs: runs, db: db, clock: clock, done: map[string]bool{}, notBefore: map[string]time.Time{}}
 }
 
-type item struct {
-	Code         string `json:"code"`
-	TargetURL    string `json:"targetUrl"`
-	Payload      string `json:"payload"`
-	ClientCode   string `json:"clientCode"`
-	MessageGroup string `json:"messageGroup"`
-	ScheduledFor string `json:"scheduledFor"`
+// rows returns the jobs of runs in the outbox that have not been acknowledged, as they lie there.
+func (p *Platform) rows(ctx context.Context) ([]jobrows.Job, error) {
+	all, err := jobrows.Read(ctx, p.db.Pool(), false, func(target string) bool {
+		return strings.HasSuffix(target, "/dispatch/"+longrun.EndpointName)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("longruntest: %w", err)
+	}
+	out := all[:0]
+	for _, row := range all {
+		if !p.done[row.ID] {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+func jobOf(row jobrows.Job) (Job, error) {
+	job := Job{ID: row.ID, Code: row.Code, TargetURL: row.TargetURL, MessageGroup: row.MessageGroup, ScheduledFor: row.ScheduledFor}
+	var err error
+	if job.Client, err = fw.ParseClientID(row.ClientCode); err != nil {
+		return Job{}, fmt.Errorf("longruntest: outbox row %s names no client: %w", row.ID, err)
+	}
+	if err := json.Unmarshal([]byte(row.Payload), &job.Delivery); err != nil {
+		return Job{}, fmt.Errorf("longruntest: outbox row %s: the payload: %w", row.ID, err)
+	}
+	return job, nil
 }
 
 // Jobs returns the jobs of runs in the outbox that have not been acknowledged, in the order they
 // were written.
 func (p *Platform) Jobs(ctx context.Context) ([]Job, error) {
-	rows, err := p.db.Pool().Query(ctx, "SELECT id, payload FROM outbox_messages WHERE type = 'DISPATCH_JOB' ORDER BY id")
+	rows, err := p.rows(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []Job
-	for rows.Next() {
-		var id, payload string
-		if err := rows.Scan(&id, &payload); err != nil {
+	out := make([]Job, 0, len(rows))
+	for _, row := range rows {
+		job, err := jobOf(row)
+		if err != nil {
 			return nil, err
-		}
-		if p.done[id] {
-			continue
-		}
-		var it item
-		if err := json.Unmarshal([]byte(payload), &it); err != nil {
-			return nil, fmt.Errorf("longruntest: outbox row %s: %w", id, err)
-		}
-		if !strings.HasSuffix(it.TargetURL, "/dispatch/"+longrun.EndpointName) {
-			continue
-		}
-		job := Job{ID: id, Code: it.Code, TargetURL: it.TargetURL, MessageGroup: it.MessageGroup}
-		if job.Client, err = fw.ParseClientID(it.ClientCode); err != nil {
-			return nil, fmt.Errorf("longruntest: outbox row %s names no client: %w", id, err)
-		}
-		if err := json.Unmarshal([]byte(it.Payload), &job.Delivery); err != nil {
-			return nil, fmt.Errorf("longruntest: outbox row %s: the payload: %w", id, err)
-		}
-		if it.ScheduledFor != "" {
-			if job.ScheduledFor, err = time.Parse(time.RFC3339Nano, it.ScheduledFor); err != nil {
-				return nil, fmt.Errorf("longruntest: outbox row %s: scheduledFor: %w", id, err)
-			}
 		}
 		out = append(out, job)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Context is the Context a delivery of job runs with: the job's client and the service principal.
@@ -139,24 +137,19 @@ func (p *Platform) Deliver(ctx context.Context, job Job) (longrun.Disposition, e
 func (p *Platform) Run(ctx context.Context) (int, error) {
 	n := 0
 	for n < maxDeliveries {
-		jobs, err := p.Jobs(ctx)
+		rows, err := p.rows(ctx)
 		if err != nil {
 			return n, err
 		}
-		now := p.clock.Now()
-		var due *Job
-		for i := range jobs {
-			j := &jobs[i]
-			if j.ScheduledFor.After(now) || p.notBefore[j.ID].After(now) {
-				continue
-			}
-			due = j
-			break
-		}
-		if due == nil {
+		row, ok := jobrows.Due(rows, p.clock.Now(), p.notBefore)
+		if !ok {
 			return n, nil
 		}
-		if _, err := p.Deliver(ctx, *due); err != nil {
+		due, err := jobOf(row)
+		if err != nil {
+			return n, err
+		}
+		if _, err := p.Deliver(ctx, due); err != nil {
 			return n, err
 		}
 		n++

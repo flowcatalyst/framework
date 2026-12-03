@@ -3,6 +3,7 @@ package longrun
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -11,10 +12,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flowcatalyst/framework/go/background"
 	"github.com/flowcatalyst/framework/go/config"
 	"github.com/flowcatalyst/framework/go/database"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/httpfw"
+	"github.com/flowcatalyst/framework/go/locks"
 	"github.com/flowcatalyst/framework/go/metrics"
 	"github.com/flowcatalyst/framework/go/objectstore"
 	"github.com/flowcatalyst/framework/go/partitions"
@@ -74,6 +77,8 @@ type Declared struct {
 	maxCheckpoint config.Handle[int]
 	maxResult     config.Handle[int]
 	pool          config.Handle[string]
+	repairEvery   config.Handle[time.Duration]
+	repairGrace   config.Handle[time.Duration]
 }
 
 // DeclareOption sets a fact of the module that is code: the routes' base path and who may read and
@@ -94,10 +99,10 @@ func ReadAll(p fw.Permission) DeclareOption { return func(d *Declared) { d.readA
 func CancelAll(p fw.Permission) DeclareOption { return func(d *Declared) { d.cancelAll = p } }
 
 // Declare declares the module: the settings longrun.delivery-budget, longrun.retry-backoff,
-// longrun.progress-interval, longrun.max-checkpoint-bytes, longrun.max-result-bytes and
-// longrun.dispatch-pool-id, the claim on the "longrun" component, the migration set, and the read,
-// list and cancel operations on web, so that they are in the OpenAPI document. Declare it after the
-// database and HTTP modules, before Start.
+// longrun.progress-interval, longrun.max-checkpoint-bytes, longrun.max-result-bytes,
+// longrun.dispatch-pool-id, longrun.repair-interval and longrun.repair-grace, the claim on the
+// "longrun" component, the migration set, and the read, list and cancel operations on web, so that
+// they are in the OpenAPI document. Declare it after the database and HTTP modules, before Start.
 func Declare(app *fw.App, web *httpfw.Declared, opts ...DeclareOption) *Declared {
 	m := app.Module(ModuleID)
 	m.ClaimComponent("longrun")
@@ -126,6 +131,17 @@ func Declare(app *fw.App, web *httpfw.Declared, opts ...DeclareOption) *Declared
 			}
 			return ""
 		})),
+		repairEvery: config.Declare(m, config.Duration("longrun.repair-interval",
+			"How often the repair loop looks for runs that nothing ended at their deadline (1m to 24h); 0s turns the loop off.").
+			WithDefault(time.Hour).Checked(func(d time.Duration) string {
+			if d != 0 && (d < time.Minute || d > 24*time.Hour) {
+				return "must be 0s (off) or from 1m to 24h"
+			}
+			return ""
+		})),
+		repairGrace: config.Declare(m, config.Duration("longrun.repair-grace",
+			"How long past its deadline a run must be before the repair loop ends it, so that a deadline timer that is only late is not taken for a lost one.").
+			WithDefault(10*time.Minute).Checked(config.Between(time.Minute, 24*time.Hour))),
 	}
 	for _, o := range opts {
 		o(d)
@@ -167,6 +183,25 @@ const ResultLinkExpiry = time.Minute
 // answer without it: the bytes through this process.
 func WithSignedResults() Option { return func(r *Runs) { r.signResults = true } }
 
+// WithLocks puts the repair loop (contract section 9.1) behind the service lock
+// [RepairLockName] on the default lock instance, so that one replica runs each pass. Without it
+// every replica looks; that is safe (a run is ended under its own lock by a guarded update, so it
+// is ended once whoever finds it) and only repeats a cheap look.
+func WithLocks(l *locks.Locks) Option { return func(r *Runs) { r.locks = l } }
+
+// WithLocalDelivery makes the module deliver the runs' dispatch jobs itself, in this process,
+// instead of the platform (contract section 6a): a loop reads the runs' pending job rows from the
+// outbox and gives each one that is due to [Runs.Deliver], as a platform delivery would. It is for
+// a developer without the platform and for tests, and is allowed only when APP_ENV is local or
+// test: anywhere else Build refuses to start. It cannot be used together with the platform's
+// receiver (flowcatalyst.ServeLongRuns with the FlowCatalyst module enabled refuses to start).
+//
+// What differs from production: one process delivers one job at a time; a job is picked up at the
+// next poll ([LocalPollInterval]), by the application's clock; the jobs' code and events carry the
+// application's name (fw.New) as the application code; only the runs' jobs are delivered, so the
+// application's other dispatch jobs and its events still wait for a platform.
+func WithLocalDelivery() Option { return func(r *Runs) { r.local = true } }
+
 // limits are the sizes a step's values are held to.
 type limits struct {
 	maxCheckpoint int
@@ -184,8 +219,12 @@ type Runs struct {
 	pushes *push.Pushes
 	stores *objectstore.Stores
 	routes *httpfw.Routes
+	locks  *locks.Locks
 	// signResults: the result route redirects to a signed URL ([WithSignedResults])
 	signResults bool
+	// local: the module delivers the runs' jobs itself ([WithLocalDelivery]); set only when APP_ENV
+	// is local or test, or Build fails
+	local bool
 
 	base      string
 	readAll   fw.Permission
@@ -195,9 +234,13 @@ type Runs struct {
 	pushEvery time.Duration
 	limits    limits
 	pool      string
+	// repairGrace is how long past its deadline a run must be before the repair loop ends it
+	repairGrace time.Duration
 
-	mu          sync.RWMutex
-	kinds       map[string]*work
+	mu    sync.RWMutex
+	kinds map[string]*work
+	// application is the application's code: the application's name until DeliverTo gives the code
+	// on the platform. target is where the runs' jobs are delivered; "" until something delivers them.
 	application string
 	target      string
 
@@ -205,6 +248,7 @@ type Runs struct {
 	finished *metrics.Counter
 	stepped  *metrics.Counter
 	stepTime *metrics.Timer
+	repaired *metrics.Counter
 }
 
 // Build builds the module on db, the database fw_long_runs is in (the default instance). parts is
@@ -212,7 +256,7 @@ type Runs struct {
 // that a forgotten registration is a start-up problem and not a failed insert on the first run.
 // Call it after database.Migrate and partitions.Build. Every problem is returned at once as a
 // *fw.StartupError.
-func (d *Declared) Build(_ context.Context, b *fw.Boot, db *database.DB, parts *partitions.Partitions, opts ...Option) (*Runs, error) {
+func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, parts *partitions.Partitions, opts ...Option) (*Runs, error) {
 	var problems []fw.Problem
 	add := func(key, msg string) {
 		problems = append(problems, fw.Problem{Module: ModuleID, Key: key, Message: msg})
@@ -231,8 +275,10 @@ func (d *Declared) Build(_ context.Context, b *fw.Boot, db *database.DB, parts *
 		outbox: usecase.NewOutboxWriter(b.Ids(), b.Clock()),
 		base:   d.base, readAll: d.readAll, cancelAll: d.cancelAll,
 		budget: d.budget.Get(b), backoff: d.backoff.Get(b), pushEvery: d.pushInterval.Get(b),
-		limits: limits{maxCheckpoint: d.maxCheckpoint.Get(b), maxResult: d.maxResult.Get(b)},
-		kinds:  map[string]*work{},
+		limits:      limits{maxCheckpoint: d.maxCheckpoint.Get(b), maxResult: d.maxResult.Get(b)},
+		repairGrace: d.repairGrace.Get(b),
+		kinds:       map[string]*work{},
+		application: b.AppName(),
 	}
 	r.pool, _ = d.pool.Lookup(b)
 	for _, o := range opts {
@@ -251,10 +297,39 @@ func (d *Declared) Build(_ context.Context, b *fw.Boot, db *database.DB, parts *
 	if r.stepTime, err = b.Metrics().Timer("fw_longrun_step_duration_seconds", "How long a step of a long run took.", "kind"); err != nil {
 		add("longrun", err.Error())
 	}
+	if r.repaired, err = b.Metrics().Counter("fw_longrun_repaired_total",
+		"Long runs the repair loop ended because nothing had ended them at their deadline. Above zero means dispatch jobs of the runs were lost.", "kind"); err != nil {
+		add("longrun", err.Error())
+	}
+	env := b.Environment()
+	if r.local && env != "local" && env != "test" {
+		add("longrun", "longrun.WithLocalDelivery delivers the runs' dispatch jobs in this process and is allowed only when APP_ENV is local or test (it is '"+env+"'); in every other environment the platform delivers them (flowcatalyst.ServeLongRuns)")
+	}
+	repairEvery := d.repairEvery.Get(b)
+	var gate background.Gate
+	if r.locks != nil && repairEvery > 0 {
+		g, err := locks.ServiceGate(r.locks, RepairLockName, repairLease)
+		if err != nil {
+			add("longrun", "longrun.WithLocks: "+err.Error())
+		} else {
+			gate = g
+		}
+	}
 	if len(problems) > 0 {
 		return nil, &fw.StartupError{Problems: problems}
 	}
 	r.routes = r.buildRoutes(d.ops)
+	if repairEvery > 0 {
+		b.Loop(RepairLoopName, background.Options{
+			Interval: repairEvery, InitialDelay: min(repairEvery, repairFirstDelay), Jitter: repairEvery / 10, Gate: gate,
+		}, func(ctx context.Context, _ background.Tick) error {
+			_, err := r.Repair(ctx)
+			return err
+		})
+	}
+	if r.local {
+		r.serveLocally(ctx, b)
+	}
 	return r, nil
 }
 
@@ -266,10 +341,14 @@ func (r *Runs) Routes() *httpfw.Routes { return r.routes }
 func (r *Runs) Path(id string) string { return r.base + "/long-runs/" + id }
 
 // DeliverTo tells the module where the platform delivers the runs' dispatch jobs: application is
-// the application's code on the platform (the first segment of every job's code), targetURL the
-// absolute address of the named dispatch endpoint. flowcatalyst.ServeLongRuns calls it; until it is
-// called no run can be started.
+// the application's code on the platform (the first segment of every job's code and of the type of
+// the event of a run that ended), targetURL the absolute address of the named dispatch endpoint.
+// flowcatalyst.ServeLongRuns calls it; until it is called no run can be started, unless the module
+// delivers the jobs itself ([WithLocalDelivery]), and then it fails: a run has one deliverer.
 func (r *Runs) DeliverTo(application, targetURL string) error {
+	if r.local {
+		return errors.New("longrun: the module was built with longrun.WithLocalDelivery and delivers the runs' dispatch jobs in this process; the platform cannot deliver them too")
+	}
 	// the checks are the dispatch job's own: a code and a target it accepts
 	if _, err := usecase.NewDispatchJob(application+":long-run:check", targetURL); err != nil {
 		return fmt.Errorf("longrun: %w", err)
@@ -279,6 +358,10 @@ func (r *Runs) DeliverTo(application, targetURL string) error {
 	r.application, r.target = application, targetURL
 	return nil
 }
+
+// DeliversLocally reports whether the module delivers the runs' dispatch jobs itself
+// ([WithLocalDelivery]). The receiving half reads it to refuse to deliver them too.
+func (r *Runs) DeliversLocally() bool { return r.local }
 
 // JobCodePattern is the dispatch-code pattern of every job of the runs of one application:
 // {application}:long-run:*. The receiving half registers its handler for it.
@@ -324,4 +407,12 @@ func (r *Runs) endpoint() (application, target string, ok bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.application, r.target, r.target != ""
+}
+
+// applicationCode is the application's code: the first segment of the type of the event of a run
+// that ended.
+func (r *Runs) applicationCode() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.application
 }

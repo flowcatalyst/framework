@@ -2,9 +2,14 @@
 
 Status: **written and built in Go 2026-12-03** (`go/longrun`, with the receiving half in
 `go/flowcatalyst`), for plan item N8. Java not yet. The plan's row fixes the outline; the points this
-contract decides beyond it are listed in section 21 for the owner to confirm, and what it leaves
+contract decides beyond it are listed in section 21 (confirmed by the owner 2026-12-03), and what it leaves
 open is in section 22. Not built anywhere: the progress component of the UI kit (section 18). Signed download links for
 results were added the same day, after plan item N7 (section 11).
+
+*Added 2026-12-03 by owner ruling, built in Go:* a slow repair loop for runs whose jobs the platform
+lost (section 9.1), a local driver that delivers the jobs in process when `APP_ENV` is `local` or
+`test` (section 6a), and an event when a run ends (section 10a). They answer open questions 1 and 3
+of section 22.
 
 An export, an import or a bulk change takes minutes. An HTTP request cannot wait for it, a replica
 may restart in the middle, and the person who asked wants to see how far it is and to be able to
@@ -23,7 +28,9 @@ answers to "what if it runs twice" and "what if it never finishes". This contrac
 5. Nothing new is asked of the platform: dispatch jobs (with `scheduledFor`) and push are enough
    (owner rule: the platform takes only what is genuinely shared or needs central control).
 
-There is no in-process timer, no loop that polls the table and no workflow engine.
+There is no in-process timer, no loop that polls the table for work and no workflow engine. (The
+repair loop of section 9.1 reads the table once an hour for runs that nothing ended; section 9.1 says
+why that is not the loop this sentence refuses.)
 
 ## 1. Who does what
 
@@ -86,7 +93,7 @@ four values the framework never looks inside.
 
 Indexes: `(client_id, id DESC)` for a client's list, `(client_id, principal_id, id DESC)` for a
 person's own list, and `(client_id, kind)` where the state is `QUEUED` or `RUNNING`, which the limit
-of section 4 counts.
+of section 4 counts. The repair loop's look (section 9.1) reads the same partial index.
 
 The table is `PARTITION BY RANGE (id)`. A run's id is time ordered, so the primary key stays `id`
 and a read by id prunes to one partition (partitions contract, section 2). Section 17 says how it is
@@ -275,6 +282,51 @@ application: aim for a second or two.
 Two deliveries of the job in charge at once exclude each other step by step through the lock; the
 one that finds it held is deferred, and when it comes back the run has moved on or ended.
 
+## 6a. The local driver (owner ruling 2026-12-03)
+
+Without the platform nothing delivers a dispatch job, so a developer who runs a service alone could
+not use runs at all. **When `APP_ENV` is `local` or `test`, an application may ask in code
+(`longrun.WithLocalDelivery()`, an option of `Build`) for the module to deliver the runs' jobs
+itself, in the same process.** It is a stand-in for the platform's delivery and nothing else: the
+start step, the records, the jobs, the worker, the retries, the deadline, the cancel and the end
+event are the code that runs in production.
+
+- **Where the jobs come from.** The start step and the worker write the same `DISPATCH_JOB` rows to
+  the outbox as in production. A loop (`long-runs-local`, every 250 milliseconds) reads the pending
+  rows (`status = 0`) whose target is the local target, in the order written, and gives each one
+  that is due by the application's clock to `Runs.Deliver`, with the `Context` a platform delivery
+  has: the job's client and correlation id, a service principal (`svc_longrun_local`), the job as
+  the cause. It goes on until no job is due, so the jobs a delivery writes are delivered in the same
+  poll.
+- **What the answer does.** An acknowledged job's row is marked as the platform's outbox processor
+  marks a row it has sent (`status = 1`), so it is not delivered again, in this process or after a
+  restart. A deferred job waits until the application's clock has passed the wait. A delivery that
+  returns an error (a `503` to the platform) ends the poll and is made again at the next.
+- **The target** written on the jobs is `http://long-runs.invalid/dispatch/long-runs`: a host that
+  can never be resolved, so a platform later pointed at the same outbox delivers these rows nowhere.
+  The application code in the jobs' code and in the type of the end event is the application's
+  name (`fw.New`).
+- **Refused, at start-up:** in any environment but `local` and `test` (`Build` returns the
+  problem, and no loop of the driver is registered); and together with the platform's receiver
+  (`flowcatalyst.ServeLongRuns` with the FlowCatalyst module enabled, and `Runs.DeliverTo`): a run
+  has one deliverer. With the FlowCatalyst module disabled `ServeLongRuns` registers nothing, so the
+  two may stand in one build function.
+
+**How it differs from production**, which a test that depends on delivery must not forget:
+
+| | Production | The local driver |
+|---|---|---|
+| Who delivers | the platform, over HTTP, signed | a loop of this process; no HTTP, no signature check, no receiver |
+| How many at once | a run's jobs one at a time (its message group), different runs in parallel, on every replica | one job at a time for the whole process: a slow step holds up every other run |
+| When | at once, or at `scheduledFor`, by the platform's clock | at the next poll (up to 250 ms later), by the application's clock: with a fixed test clock a retry or a timer waits until the test moves it |
+| After a restart | the platform redelivers what was not acknowledged | pending rows are read again, so a job that was not acknowledged is delivered again; the waits of deferred jobs are forgotten, and such a job is simply delivered and deferred again |
+| A delivery that fails | retried by the platform with its own backoff and budget | made again at the next poll, without limit |
+| Two processes on one database | each job to one replica | both deliver every job (the worker's lock and `dispatch_seq` keep that safe) |
+| The rest of the outbox | events, audit rows, pushes and the application's other dispatch jobs are delivered too | only the runs' jobs: everything else still waits for a platform, the end event included |
+
+The reading of the outbox rows is shared with `longruntest` (section 14), which stays the way to
+drive a run step by step in a test.
+
 ## 7. Failure
 
 **A step that returns an error or panics** has failed one attempt. Its transaction is rolled back,
@@ -341,6 +393,41 @@ every run that ended in time.
   makes a run that is not terminal `FAILED` / `TIMED_OUT`. This is what ends a run that nothing
   delivers any more.
 
+### 9.1 The repair loop (owner ruling 2026-12-03)
+
+If the platform loses both a run's work job and its deadline timer, nothing ever delivers the run
+again and it stays `QUEUED` or `RUNNING` for ever: it counts against the kind's limit, and its
+reader waits. A lost timer cannot report itself, so the module looks.
+
+- **The loop** `long-runs-repair` runs every `longrun.repair-interval` (default one hour; `0s`
+  turns it off), the first time at most a minute after start-up, behind the service lock
+  `fw-long-runs-repair` when the module is given the locks (`longrun.WithLocks`), so that one
+  replica runs each pass. Without the locks every replica looks, which is safe and only repeats the
+  look.
+- **A pass** reads the runs that are `QUEUED` or `RUNNING` and whose `deadline_at` is more than
+  `longrun.repair-grace` (default 10 minutes) in the past, and gives each **the delivery of its
+  deadline timer** (`{"run":…,"deadline":true}`), as the service, for the run's client. So the run
+  is ended by the code of the bullet above and by no other: the run's lock, the guarded update,
+  `FAILED` / `TIMED_OUT`, the push, the end event (section 10a), the log line and the metrics.
+  **There is no second way to end a run, and the state keeps its one writer.** A run whose lock a
+  delivery holds is left for the next pass; a run that ended in the meantime is not touched.
+- **The grace** keeps the loop from standing in for a timer that is only late: within the grace the
+  timer is still expected, and a run it ends is not a repair. What the loop does is never wrong,
+  only early or not: after its deadline any delivery would end the run the same way.
+- **Every repaired run is an alert.** It is counted in `fw_longrun_repaired_total{kind}` and logged
+  at `WARN` (`long run repaired: …`, with the run's id, its kind and the `Context`'s ids, nothing
+  else). Above zero means the platform lost dispatch jobs.
+- **Cost.** One statement per pass, on the partial index of the active runs
+  (`fw_long_runs_active`): each partition is read through that index, so a pass costs what the
+  active runs cost and not what the table holds. No index was added.
+
+**Why this is not the forbidden polling loop.** The capability guidance forbids a loop over a
+due-date table as the *mechanism* of a deadline: that is the durable timer's work, and it stays so.
+This loop is a repair for a rare loss. In normal operation it finds nothing, because every run is
+ended by its worker or its timer; it runs once an hour, not at the resolution of a deadline; and it
+exists because the thing it repairs, a lost job, has no other witness. A deadline is never made to
+wait for it: an application that needs a run ended on time has the timer.
+
 ## 10. Progress
 
 A step that continues gives the progress: a count done, a total (0 when unknown) and an optional
@@ -367,6 +454,49 @@ the patterns the module gives: `{application}:long-run:{principal}:{run}` lets e
 the runs it started and nothing else; `{application}:long-run:{owner}:{run}` with a required
 permission lets a holder of that permission follow every run of the client. A push reaches only
 subscribers of the run's client, as every push does.
+
+## 10a. The event of a run that ended (owner ruling 2026-12-03)
+
+When a run reaches a terminal state (`SUCCEEDED`, `FAILED`, `CANCELLED`; a run stopped at its time
+limit is `FAILED` with the code `TIMED_OUT`), the worker writes a domain event to the outbox **in
+the transaction of the terminal transition**, with the framework's outbox writer. Other code can
+then react without the last step having to do it: mail the person that the export is ready, or
+notice a failed run at once ([client lifecycle](tenant-lifecycle.md)).
+
+- **Type:** `{application}:long-run:run:ended` (`longrun.EndedType`): the house shape
+  `{application}:{domain}:{aggregate}:{action}` (write-path contract section 6) with the domain
+  `long-run` and the aggregate `run`. `{application}` is the application's code on the platform, as
+  in the jobs' code; the application's name when nothing gave one (section 6a).
+- **Subject** `long-run.run.{run id}`, **message group** `long-run:run:{run id}`, the row's client
+  the run's. **Correlation id:** the run's own (`correlation_id`), whoever delivered the job that
+  ended it. **Principal:** the one of the delivery that ended it (the application's service
+  principal; `svc_longrun_repair` for the repair loop); the causation id is the job of that
+  delivery, when a job was delivered.
+- **Data** (`longrun.Ended`):
+
+  | Field | Value |
+  |---|---|
+  | `id`, `kind` | the run's id and its kind's name |
+  | `state` | `SUCCEEDED`, `FAILED` or `CANCELLED` |
+  | `errorCode` | only for `FAILED`: a code of section 7, or the application's own |
+  | `startedBy` | the id of the principal that started the run; absent when none did |
+  | `createdAt`, `finishedAt` | when it was started and when it ended |
+  | `startedAt` | the first delivery; absent for a run that ended before one reached it |
+
+  **Never** the parameters, the checkpoint, the progress detail, the result or the error message:
+  they can hold customer data, and an event is copied to every subscriber. A subscriber that needs
+  more reads the run for the event's client.
+- **Exactly once per run.** The event is inserted after the guarded update that ended the run
+  changed its one row, in the same transaction. A run has one ending, so it has one event; a late
+  or repeated job finds a terminal record and writes nothing. No event is written for any other
+  change (`RUNNING`, a step, a retry, a cancel request).
+- **Declared and synced.** The receiving half (`flowcatalyst.ServeLongRuns`) adds the type to the
+  definitions the sync sends, unless the application declared the code itself, so an application
+  subscribes to it like any event type of its own: a `Subscription` naming `longrun.EndedType(app)`
+  and a handler on a named dispatch endpoint of its own. *This amends the write-path contract,
+  section 7 (the module writes an event row, which only the runner did), and the FlowCatalyst
+  contract, section 2 (a framework module contributes an event type).*
+- The event is for every kind of the application. A subscriber filters on `kind`.
 
 ## 11. Results
 
@@ -460,18 +590,24 @@ Service settings (configuration), component `longrun`:
 | `longrun.max-checkpoint-bytes` | int | `65536` | The largest checkpoint, and the largest parameters, in bytes of JSON; 1,024 to 1,048,576 |
 | `longrun.max-result-bytes` | int | `65536` | The largest result stored on the record; 1,024 to 1,048,576 |
 | `longrun.dispatch-pool-id` | string | none | The platform's id of the dispatch pool the runs' jobs use (`[0-9A-Za-z_-]{1,17}`). Give long work a pool of its own so that it does not hold up other deliveries |
+| `longrun.repair-interval` | duration | `1h` | How often the repair loop looks for runs that nothing ended at their deadline (section 9.1); 1 minute to 24 hours. `0s` turns the loop off |
+| `longrun.repair-grace` | duration | `10m` | How long past its deadline a run must be before the repair loop ends it; 1 minute to 24 hours |
 
 Code: the kinds with their types, limits and step functions; the routes' base path; the read-all
 and cancel-all permissions; the retention of the table; the push rules; which object stores results
-may be read from.
+may be read from; the locks the repair loop runs behind; whether the module delivers the jobs
+itself (section 6a), which is code and not a setting so that no configuration file can turn it on.
 
 Start-up problems, reported together: a kind that breaks a rule of section 4, a kind given two
 step functions, a base path that is not literal segments, the table not registered with the partition manager
-(section 17), an invalid `longrun.dispatch-pool-id`. With the receiving half: the FlowCatalyst module
-enabled without `flowcatalyst.subscription-target-base-url`.
+(section 17), an invalid `longrun.dispatch-pool-id`, a repair setting out of its range, the locks
+given without a default lock instance, the local driver asked for while `APP_ENV` is not `local` or
+`test`. With the receiving half: the FlowCatalyst module enabled without
+`flowcatalyst.subscription-target-base-url`, or enabled beside the local driver.
 
 When the FlowCatalyst module is disabled nothing delivers dispatch jobs, so a run cannot be started:
-the start fails and start-up logs a warning that says so.
+the start fails and start-up logs a warning that says so. The one exception is the local driver of
+section 6a.
 
 ## 14. The split between modules
 
@@ -486,31 +622,42 @@ by `usecase`) and their receivers (`go/flowcatalyst`):
   named endpoint and maps the module's decision to `Ack`, `Defer` or an error.
 - **`go/longrun/longruntest`**: delivers a run's jobs to the module in process, from the outbox
   rows, for an application's tests. It is test support and is not a way to run work in production.
+- **`go/longrun/internal/jobrows`**: reads the runs' job rows from the outbox. `longruntest` and the
+  local driver (section 6a) share it; nothing else may import it.
 
 The functions, in Go: `longrun.Declare(app, web, options)`, `Declared.Build(ctx, boot, db,
 partitions, options)`, `longrun.Table(retention)`, `longrun.NewKind[P, C, R](name, limits)`,
 `longrun.Handle(runs, kind, step)`, `longrun.Start(runs, cx, kind, params)` with `Started.ID()` and
 `Started.Step()`, `Runs.Deliver(ctx, cx, delivery)`, `Runs.DeliverTo(application, targetURL)`,
 `Runs.Routes()`, `Runs.Accepted`, `Runs.View`, `Runs.List`, `Runs.Cancel`, `Runs.Read`, and in the
-FlowCatalyst module `flowcatalyst.ServeLongRuns(platform, runs)`.
+FlowCatalyst module `flowcatalyst.ServeLongRuns(platform, runs)`. Added 2026-12-03: the options
+`longrun.WithLocks(locks)` and `longrun.WithLocalDelivery()`, `Runs.Repair(ctx)` (one pass of the
+repair loop, now), `Runs.DeliversLocally()`, the event `longrun.Ended` and `longrun.EndedType(application)`.
 
 ## 15. Tracing, logs and metrics
 
-- **No span of the module's own.** A delivery's span is the receiver's `dispatch long-runs
+- **No span of the module's own for a platform delivery.** A delivery's span is the receiver's `dispatch long-runs
   {pattern}`; the statements' spans hang beneath it; a use case a step joins has its own. The module
   adds to the delivery's span the attributes `fw.longrun.id`, `fw.longrun.kind` and
   `fw.longrun.state` (as the delivery left it), and one event `step` per step with its number and
-  outcome.
+  outcome. Where there is no receiver the module makes the delivery's span itself, beneath the
+  loop run's: `long-run repair` for each overdue run a repair pass takes up, and `dispatch
+  long-runs local` (kind `CONSUMER`) for each delivery of the local driver.
 - The outbox rows the module writes carry the trace context like any other (tracing contract
   section 5), so when the platform passes it through, a run is one trace.
 - Every line is logged with the context. One `INFO` line when a run ends (`long run finished`, with
   `run`, `kind`, `state`, `steps`, `error_code` when it failed, `took_ms` since it was created); one
-  `WARN` line for a failed attempt, with the error's fields; `DEBUG` for a hand-over. The
+  `WARN` line for a failed attempt, with the error's fields; `DEBUG` for a hand-over; one `WARN`
+  line for each run the repair loop ended (`long run repaired: …`, with `run` and `kind`); one
+  `INFO` line at start-up when the local driver is on. The
   parameters, the checkpoint, the progress detail and the result are never logged and never put on a
   span.
 - Metrics: `fw_longrun_started_total{kind}` (runs that reached `RUNNING`),
   `fw_longrun_finished_total{kind,state}`, `fw_longrun_steps_total{kind,outcome}` (`continued`,
-  `succeeded`, `failed`, `error`) and `fw_longrun_step_duration_seconds{kind}`.
+  `succeeded`, `failed`, `error`), `fw_longrun_step_duration_seconds{kind}` and
+  `fw_longrun_repaired_total{kind}` (runs the repair loop ended; alert when it rises). The two loops
+  have the loops' own metrics and health checks (`background:long-runs-repair`,
+  `background:long-runs-local`).
 
 ## 16. Security rules
 
@@ -527,6 +674,11 @@ FlowCatalyst module `flowcatalyst.ServeLongRuns(platform, runs)`.
 5. A result object is reached only through the read rule; the view never shows its store or key.
 6. Every run is bounded: active runs per client, the time limit, the step attempts, the sizes.
 7. The endpoint that runs the work is a receiver: it accepts only deliveries the platform signed.
+8. The local driver (section 6a) delivers without a signature, so it exists only when `APP_ENV` is
+   `local` or `test`: it is chosen in code, start-up refuses it anywhere else, and no setting turns
+   it on.
+9. The end event (section 10a) carries ids, a state, a code and instants. It never carries a value
+   the application stored on the run.
 
 ## 17. Retention
 
@@ -557,7 +709,8 @@ Until then an application renders the view itself and subscribes to the topic th
 - A workflow engine: steps of one function, in order, with a checkpoint. No branches, no child runs,
   no waiting for an outside signal. A process that waits for events is a process manager on its own
   named dispatch endpoint.
-- Running the steps without the platform (in process, or by polling the table).
+- Running the steps without the platform in any environment but `local` and `test` (section 6a),
+  and running them by polling the table of runs anywhere.
 - Scheduling a run for later, and recurring runs: a scheduled job starts a run.
 - Pausing and resuming a run by hand, restarting a failed run, changing a run's parameters.
 - Multipart uploads of a result by a client (plan item N7 has them; a run's result is written by the step).
@@ -576,7 +729,12 @@ Wanted, and none of it blocks this contract:
 2. The trace context passed through deliveries (tracing contract section 11), so that a run is one
    trace.
 
-## 21. Decisions for the owner to confirm
+## 21. Decisions, confirmed by the owner 2026-12-03
+
+Decisions 1 to 16 are confirmed. The owner was asked decision 10 with its alternative (the steps
+running as the person who started the run) and kept the service principal; three more questions
+became rulings 17 to 19 below (a repair loop, a local driver, an event at the end). What the build
+of those three decided beyond the rulings is listed at the end and still awaits confirmation.
 
 The plan's N8 row fixed: a record per client with state, progress, result and error; `202` with its
 location and a read route; the work as dispatch jobs on a named endpoint of its own, resumable from
@@ -611,20 +769,45 @@ manager; a progress component. This contract adds:
     refuses to start without the registration.
 15. **The view leaves out the parameters and the checkpoint.**
 16. **A run cannot be started while the FlowCatalyst module is disabled** (the start fails), instead
-    of leaving a record that nothing will ever run.
+    of leaving a record that nothing will ever run. (Since ruling 18: unless the local driver
+    delivers.)
+
+Ruled by the owner on 2026-12-03, and built:
+
+17. **A slow repair loop** (section 9.1): hourly by default, behind a lock, it ends a run that is
+    still active after its deadline and a grace as `TIMED_OUT`, through the deadline timer's own
+    delivery. A repair for lost jobs, counted and logged as an alert; the durable timer stays the
+    mechanism.
+18. **A local driver** (section 6a): with `APP_ENV` `local` or `test`, asked for in code, the module
+    delivers the runs' jobs from the outbox in the same process. Refused in every other environment
+    and beside the platform's receiver.
+19. **An event when a run ends** (section 10a): `{application}:long-run:run:ended`, written by the
+    worker in the transaction of the terminal transition, once per run, without the parameters, the
+    checkpoint, the result or the error message.
+
+What the build decided beyond the three rulings, for the owner to confirm:
+
+- the repair loop's lock is an option (`longrun.WithLocks`), as the partition manager's is: without
+  it every replica looks, and a run is still ended once;
+- the grace defaults to 10 minutes and the first pass comes at most a minute after start-up;
+- the local driver is an option of `Build`, not a setting; it marks the rows it had acknowledged
+  with the outbox's status `1` and writes a target that cannot be resolved;
+- `flowcatalyst.ServeLongRuns` refuses the local driver only when the FlowCatalyst module is
+  enabled; with the module disabled it registers nothing, and one build function may hold both;
+- `ServeLongRuns` adds the event type to the synced definitions by itself;
+- the event's correlation id is the run's, and it has no `steps`, `client` or `deadlineAt` field.
 
 ## 22. Open questions
 
-1. **Running without the platform.** Should there be a driver that runs the steps in process when
-   `APP_ENV` is `local` or `test`, as mail has its `log` driver? Today a local service needs the
-   platform's development binary to deliver the jobs, and tests use `longruntest`.
+1. **Running without the platform.** *Answered 2026-12-03 (owner ruling): yes, the local driver of
+   section 6a.* Should there be a driver that runs the steps in process when
+   `APP_ENV` is `local` or `test`, as mail has its `log` driver?
 2. **The life of a result object.** Dropping a partition leaves the objects of its runs in the
    store. Should the partition manager call the module before it drops a partition, or is a lifecycle
    rule of the store on the `long-runs/` prefix the answer?
-3. **An event when a run ends.** Should the module emit a domain event on a terminal transition, so
-   that another subscriber can react (mail the person when the export is ready)? Today the last step
-   does it itself, with a use case joined to its transaction, and a failure by time limit emits
-   nothing.
+3. **An event when a run ends.** *Answered 2026-12-03 (owner ruling): yes, section 10a.* Should the
+   module emit a domain event on a terminal transition, so that another subscriber can react (mail
+   the person when the export is ready)?
 4. **Cancelling a queued run at once**, with a second writer of the state and a guarded update,
    instead of at its first delivery.
 5. **A limit per client across kinds**, and whether the count of runs is usage the platform should
