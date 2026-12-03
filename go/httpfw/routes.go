@@ -84,6 +84,7 @@ type registration struct {
 	registrant string
 	handler    HandlerFunc
 	opts       routeOptions
+	desc       *opDesc // the typed operation the route serves; nil for any other route
 }
 
 type spaMount struct {
@@ -286,6 +287,7 @@ func Compile(tables []*Routes, opts ...Option) (*Dispatcher, error) {
 	problems = append(problems, checkOperations(o, binds)...)
 
 	rt := newRouter()
+	operations := map[*opDesc]*compiled{}
 	var routes []*compiled
 	var lines []string
 	seen := map[string]registration{}
@@ -322,6 +324,9 @@ func Compile(tables []*Routes, opts ...Option) (*Dispatcher, error) {
 		c := &compiled{pattern: r.pattern, registrant: r.registrant, requiresContext: r.opts.requiresContext, acceptForms: r.opts.acceptForms, maxBody: limit, handler: h}
 		rt.add(c)
 		routes = append(routes, c)
+		if r.desc != nil {
+			operations[r.desc] = c
+		}
 		lines = append(lines, label+" ("+r.registrant+")")
 	}
 
@@ -349,7 +354,7 @@ func Compile(tables []*Routes, opts ...Option) (*Dispatcher, error) {
 	if len(problems) > 0 {
 		return nil, &fw.StartupError{Problems: problems}
 	}
-	d := &Dispatcher{router: rt, global: global, bypass: bypass, spa: spaHandler, lines: lines, opts: o}
+	d := &Dispatcher{router: rt, global: global, bypass: bypass, spa: spaHandler, lines: lines, opts: o, operations: operations}
 	if o.metrics != nil {
 		var err error
 		d.requests, err = o.metrics.Counter("fw_http_server_requests_total", "HTTP requests by method, route pattern and status.", "method", "route", "status")

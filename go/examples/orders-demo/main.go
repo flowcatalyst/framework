@@ -11,6 +11,8 @@
 //	orders-demo e2e        the browser end-to-end launcher (ordersweb/e2e.go): <app-port> <control-port> [--dist dir]
 //	orders-demo openapi    writes the OpenAPI document (--out web/openapi.json), with no
 //	                       configuration or database
+//	orders-demo mcp-tools  writes the tools an agent is offered over MCP (--out web/mcp-tools.json),
+//	                       the same way; `serve` offers them when MCP_ENABLED is true
 //
 // Configuration is config/application.yaml; DATABASE_INSTANCES_MAIN_URL and HTTP_PORT override.
 package main
@@ -30,7 +32,7 @@ func main() {
 		switch os.Args[1] {
 		case "serve":
 			os.Exit(app.Launch(context.Background(), nil, ordersweb.BuildWeb(ordersweb.Declare(app, nil), ordersweb.Deps{})))
-		case "openapi":
+		case "openapi", "mcp-tools":
 			os.Exit(app.Launch(context.Background(), os.Args[1:], ordersweb.BuildWeb(ordersweb.Declare(app, nil), ordersweb.Deps{})))
 		case "e2e":
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

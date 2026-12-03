@@ -312,6 +312,56 @@ func TestTheCommittedOpenAPIDocumentIsCurrent(t *testing.T) {
 	}
 }
 
+// The tools an agent is offered are committed like the OpenAPI document: a change to the file is a
+// change to what an agent can do.
+func TestTheCommittedToolListIsCurrent(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	app := NewApp(fw.WithEnvironment(map[string]string{}), fw.WithConfigDir(t.TempDir()), fw.WithOutput(&out, io.Discard))
+	if code := app.Launch(t.Context(), []string{"mcp-tools"}, BuildWeb(Declare(app, nil), Deps{})); code != 0 {
+		t.Fatalf("mcp-tools: exit %d", code)
+	}
+	if !bytes.Equal(out.Bytes(), web.MCPTools()) {
+		t.Fatal("web/mcp-tools.json is stale: run `go run ./examples/orders-demo mcp-tools --out examples/orders-demo/web/mcp-tools.json` from go/")
+	}
+}
+
+// An agent with a role that reads orders is offered the reading tools and calls one: the same
+// operation, permission and client as the page's request (MCP contract).
+func TestAnAgentListsAndCallsTheOrdersTools(t *testing.T) {
+	t.Parallel()
+	s := startWeb(t, map[string]string{"MCP_ENABLED": "true"})
+	placed := decode[orderJSON](t, s.api(t, "POST", "/api/orders", `{"customer":"Ada"}`))
+	agent := "Bearer " + s.provider.AccessToken(map[string]any{
+		"sub": "prn_agent", "tier": "CLIENT", "clients": []any{"clt_demo:demo"},
+		"scope": "orders:order:read orders-demo:admin:mcp:call",
+	})
+	rpc := func(body string) answer {
+		return s.call(t, "POST", "/mcp", body, "Authorization", agent, "Content-Type", "application/json")
+	}
+	list := rpc(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	if list.status != 200 || !strings.Contains(list.body, `"name":"list_orders"`) || !strings.Contains(list.body, `"name":"get_order"`) ||
+		strings.Contains(list.body, `"name":"place_order"`) || strings.Contains(list.body, `"name":"cancel_order"`) {
+		t.Fatalf("the tools of an agent that may only read: %d %s", list.status, list.body)
+	}
+	got := rpc(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_order","arguments":{"orderId":"` + placed.ID + `"}}}`)
+	if got.status != 200 || !strings.Contains(got.body, `"structuredContent":{"id":"`+placed.ID+`","customer":"Ada","status":"OPEN"`) {
+		t.Errorf("get_order: %d %s", got.status, got.body)
+	}
+	refused := rpc(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"cancel_order","arguments":{"orderId":"` + placed.ID + `","body":{"reason":"x"}}}}`)
+	if refused.status != 403 || !strings.Contains(refused.header.Get("WWW-Authenticate"), `scope="orders:order:manage"`) {
+		t.Errorf("a tool the agent's role does not grant: %d %q", refused.status, refused.header.Get("WWW-Authenticate"))
+	}
+	// the page's session does not open the agents' door
+	if a := s.call(t, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Cookie", s.cookie(t, "orders-demo:admin"), "Sec-Fetch-Site", "same-origin", "Content-Type", "application/json"); a.status != 401 {
+		t.Errorf("a session cookie at the MCP endpoint: %d %s", a.status, a.body)
+	}
+	if md := s.call(t, "GET", "/.well-known/oauth-protected-resource/mcp", ""); md.status != 200 ||
+		!strings.Contains(md.body, `"resource":"`+s.base+`/mcp"`) || !strings.Contains(md.body, `"authorization_servers":["`+s.provider.Issuer()+`"]`) {
+		t.Errorf("the protected resource metadata: %d %s", md.status, md.body)
+	}
+}
+
 func TestServingNeedsTheAuthSettings(t *testing.T) {
 	t.Parallel()
 	env := map[string]string{

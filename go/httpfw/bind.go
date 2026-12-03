@@ -29,7 +29,7 @@ func (rt *Routes) Bind(b Binding) {
 		requiresContext: b.desc.requiresContext, middleware: b.options.middleware,
 		maxBody: b.options.maxBody, maxBodySet: b.options.maxBodySet,
 	}
-	rt.regs = append(rt.regs, registration{pattern: p, registrant: rt.module, handler: b.handler, opts: ro})
+	rt.regs = append(rt.regs, registration{pattern: p, registrant: rt.module, handler: b.handler, opts: ro, desc: b.desc})
 }
 
 // checkOperations applies the operation rules of OpenAPI contract section 3 to what was declared

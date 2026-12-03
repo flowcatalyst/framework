@@ -196,6 +196,19 @@ func (d *Declared) declaredOperations() []Described {
 // needs nothing but the declarations.
 func (d *Declared) OpenAPI() (document []byte, problems []string) { return d.emit(false) }
 
+// OperationsDocument writes the document as [Declared.OpenAPI] does, without its two checks of the
+// whole document (an Info, a security scheme). It is for code that reads the operations' schemas
+// from the document, such as the MCP adapter, and not for publishing.
+func (d *Declared) OperationsDocument() (document []byte, problems []string) { return d.emit(true) }
+
+// Declares reports whether op was declared with [Declared.Operations].
+func (d *Declared) Declares(op Described) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	want := op.descriptor()
+	return slices.ContainsFunc(d.ops, func(o Described) bool { return o.descriptor() == want })
+}
+
 func (d *Declared) emit(operationsOnly bool) (document []byte, problems []string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

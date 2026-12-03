@@ -1,0 +1,346 @@
+# Contract: the MCP adapter
+
+Status: **built in Go 2026-12-03** (`go/mcp`, with the in-process call of section 6 in `go/httpfw`),
+for plan item N10, which the owner approved the same day. Java not yet. The points this contract
+decides beyond that approval are listed in section 13 for the owner to confirm. The endpoint is
+checked against the official MCP Go SDK's client (v1.8.0) in all four revisions
+(`go/mcp/interop`, a module of its own so that the SDK is not a dependency of the framework).
+
+An agent (a model with tools) can already call an application's HTTP API if someone writes it a
+client. The Model Context Protocol (MCP) removes that step: the agent asks a server which tools it
+has and calls them. This contract lets an application serve **some of its typed operations as MCP
+tools**, with nothing new to keep true:
+
+1. A tool is a typed operation the application already has (OpenAPI contract). It is named as a tool
+   **explicitly, in code**. Nothing is exposed because it exists.
+2. A tool call runs the operation's own route: the same context resolution, permission check,
+   parameter and body validation, route middleware, handler, use case, event and audit row as the
+   HTTP call. The adapter adds no second path to the data.
+3. The tool's schema is the operation's schema, taken from the OpenAPI document.
+4. The agent signs in through the platform, as a principal with its own roles. The adapter holds no
+   credential and gives no tool to a caller without the tool's permission.
+
+The platform's own MCP server serves the platform's data (event types, subscriptions, roles) and is
+unrelated: an application's domain is the application's (owner rule: the platform takes only what
+is genuinely shared or needs central control).
+
+## 1. Who does what
+
+| | The platform | The framework | The application |
+|---|---|---|---|
+| Identity | Issues the agent's token; holds its roles | Checks the token as for any bearer call | Declares roles that grant tool permissions |
+| Tools | Nothing | Lists and calls them over MCP | Names which operations are tools, and describes them for an agent |
+| Limits | Nothing | Requires a limit on the endpoint | Builds the limiter |
+| Record | The audit rows and events it already receives | Log line, metrics and spans per call | Nothing |
+
+## 2. A tool
+
+A tool is declared from a typed operation with three things: the operation, a **name** and a
+**description**.
+
+- **Name:** `[a-z][a-z0-9_]{0,63}`, unique in the application. It is the name the agent sees and is
+  chosen for an agent, so it is not derived from the operation id.
+- **Description:** required, not blank, at most 1,024 characters. It is written for a model: what the
+  tool does, when to use it, what it returns. The tool's `title` is the operation's summary.
+- **Read-only unless marked.** A tool over a `GET` operation is read-only. A tool over any other
+  method must be marked as one that **writes**, and a tool over `DELETE`, or one whose effect cannot
+  be undone by another tool, as **destructive** (which implies writes). An unmarked tool over a
+  method other than `GET`, a `GET` tool marked as writing, and an unmarked `DELETE` are start-up
+  problems. A writing tool may also be marked **idempotent** when calling it again with the same
+  arguments changes nothing more.
+- **The operation must name a permission.** A tool over an operation without one is a start-up
+  problem: an agent's reach is decided by roles, never by reaching the endpoint.
+- **An operators-only operation cannot be a tool** in this version (start-up problem).
+- At most 128 tools.
+
+The annotations a client is shown follow from the marks: `readOnlyHint` (true for a read-only tool),
+`destructiveHint` (true only when marked), `idempotentHint` (true for a read-only tool and for one
+marked), `openWorldHint` false. They are hints for the client's user interface; the permission check
+is what protects the data.
+
+### 2.1 Arguments
+
+A tool takes one JSON object:
+
+- each **path parameter** of the operation, by its name, required;
+- each **query parameter**, by its name: required, optional, or with its default as the operation
+  declares it; a list parameter is a JSON array;
+- **`body`**, the operation's request body, when it has one, required.
+
+A path and a query parameter with one name, or a parameter named `body` on an operation that has a
+body, are start-up problems. The object's schema is closed (`additionalProperties: false`).
+
+The schema of each part is copied from the OpenAPI document: a parameter's `schema`, the body's
+schema, with every `#/components/schemas/X` it reaches placed under `$defs` and referenced as
+`#/$defs/X`. OpenAPI 3.1 schemas are JSON Schema 2020-12, which is MCP's default dialect, so nothing
+is translated. Types the document cannot describe are already a start-up problem (OpenAPI contract).
+
+The adapter does not validate arguments against the schema. It turns them into the HTTP request
+the operation expects and the route validates them as it always does, so there is one validator:
+
+- a path or query value given as a JSON string, number or boolean is sent as its text; any other
+  JSON value there, an unknown argument, a missing `body` or path parameter is refused by the
+  adapter as `VALIDATION`, in the form of section 2.3;
+- `body` is sent as the request body, as given.
+
+### 2.2 Results
+
+- An operation answered with a body: the tool result's `content` is one text block holding the
+  response JSON. When the response schema is an object, the tool also declares it as `outputSchema`
+  (with `$defs` as above) and the result carries the same JSON as `structuredContent`.
+- An operation answered `204`: one text block, `Done. The operation returned no content.`
+- A result larger than `mcp.max-result-bytes` is not returned. The tool result is an error with the
+  code `RESULT_TOO_LARGE`, saying that the operation ran and that a narrower request (a filter, a
+  smaller page) is needed. For a writing tool the write has happened; the message says so.
+
+### 2.3 Failures
+
+MCP separates protocol errors from tool execution errors, and tells clients to give the second kind
+to the model so that it can correct itself. The adapter follows that:
+
+- **Any answer of the operation that is not its success status** is a tool execution error: the
+  result has `isError: true` and one text block holding the framework's error envelope as the HTTP
+  call would have returned it (`{"error":"ORDER_NOT_OPEN","message":"...","details":{...}}`). This
+  covers validation (`VALIDATION` with the field details), business refusals, not found, a conflict,
+  a rate limit of the operation's own, and `INTERNAL` (whose message says nothing of the cause, as
+  on HTTP). When the answer carried `Retry-After`, a second text block says `Retry after N seconds.`
+- **A protocol error** is a JSON-RPC error: an unknown tool or a malformed call (`-32602`), an
+  unknown method (`-32601`), malformed JSON (`-32700`), not a request (`-32600`).
+- A tool the caller lacks the permission for is answered at the HTTP level (section 4.3), before
+  the operation runs.
+
+## 3. The endpoint
+
+One endpoint per application, `POST {mcp.path}` (default `/mcp`), speaking MCP's Streamable HTTP
+transport with JSON responses only. The adapter is its own implementation on the standard library;
+it does not take an MCP SDK into the framework.
+
+### 3.1 Protocol revisions
+
+The endpoint serves the revision **2026-07-28**, which has no sessions and no handshake, and the
+revisions **2025-11-25**, **2025-06-18** and **2025-03-26**, which open with `initialize`. The two
+are told apart per request, as the 2026-07-28 revision describes for a server of both eras: a
+request whose `params._meta` carries `io.modelcontextprotocol/protocolVersion` is served by the
+2026-07-28 rules; any other by the older rules. The endpoint keeps **no state between requests** in
+either case: it issues no `Mcp-Session-Id` and ignores one it is sent.
+
+(The facts below were read from the published specification and checked against the official Go
+SDK v1.8.0 on 2026-12-03.)
+
+### 3.2 Methods
+
+| Method | Answer |
+|---|---|
+| `server/discover` | `supportedVersions` (2026-07-28 first), `capabilities: {"tools":{}}`, `instructions` when the application gave any, `ttlMs` 300000, `cacheScope` `public` |
+| `initialize` | The requested `protocolVersion` when it is one of the three older revisions, else `2025-11-25`; `capabilities: {"tools":{}}`; `serverInfo`; `instructions` |
+| `notifications/initialized`, any other notification | `202`, no body |
+| `ping` | `{}` |
+| `tools/list` | The tools the caller holds the permission for, in the order declared. No pages: a request with a `cursor` is `-32602` `Invalid cursor`. By the 2026-07-28 rules also `ttlMs` 300000 and `cacheScope` `private`, since the list depends on the caller |
+| `tools/call` | Section 2 |
+| anything else | `-32601` |
+
+`serverInfo` is `{"name": the application's name, "version": the version given to the adapter}`. By
+the 2026-07-28 rules every result carries `resultType: "complete"` and `serverInfo` under
+`_meta["io.modelcontextprotocol/serverInfo"]`.
+
+Not served: resources, prompts, sampling, elicitation, tasks, subscriptions, logging, completion.
+The adapter never asks the client for input, so a tool result is always complete.
+
+### 3.3 HTTP rules
+
+- `GET` and `DELETE` on the endpoint are `405`. No stream is ever opened; every answer to a request
+  is one `application/json` object.
+- The body is one JSON-RPC message. An array (a batch) is `-32600`. A message with `result` or
+  `error` and no `method` (a client's response) is accepted with `202` by the older rules and
+  refused with `400` by the 2026-07-28 rules.
+- By the 2026-07-28 rules: the `MCP-Protocol-Version` header must equal the version in `_meta`,
+  `Mcp-Method` must equal the method, and for `tools/call` `Mcp-Name` must equal the tool's name
+  (plain, or in the specification's Base64 form); a missing or different one is `400` with `-32020`.
+  A version the endpoint does not serve is `400` with `-32022` and `data.supported`. A missing
+  `io.modelcontextprotocol/clientCapabilities` is `400` with `-32602`. An unknown method is `404`.
+- By the older rules: a `MCP-Protocol-Version` header that names a revision the endpoint does not
+  serve is `400`; an absent one is accepted. An unknown method is `200` with the JSON-RPC error.
+- **Origin.** A request that carries an `Origin` header is refused with `403` unless the origin is
+  listed in `mcp.allowed-origins` (default: none). Agents that are not browsers send no `Origin`.
+- The request body limit is the server's (`http.max-body-bytes`).
+
+## 4. Signing in
+
+The endpoint is an OAuth resource server; the platform is the authorization server.
+
+### 4.1 The caller
+
+- Every request must carry `Authorization: Bearer <token>`. A request without it is `401`, whatever
+  else it carries: a session cookie or a field-worker token never opens this endpoint.
+- The token is checked by the application's context resolver exactly as on any other route
+  (sessions-and-login contract, section 5.6), and the `Context` it yields (client, principal,
+  permissions) is the one the operation runs with. The client the agent acts for is chosen as the
+  application's client selector chooses it for any bearer call.
+- **Two ways for an agent to hold a token, both existing platform features:**
+  1. *An agent of its own* (the plan's "principal of its own"): a platform service account with
+     roles, which takes a token with the client-credentials grant. This is MCP's
+     `oauth-client-credentials` extension with a client secret. Its calls are audited under the
+     service account's principal.
+  2. *An agent acting for a person:* the person signs in at the platform through an OAuth client
+     that an operator registered for the agent application (public, PKCE, with API access to this
+     application). Calls are audited under the person's principal.
+
+### 4.2 Discovery
+
+- `GET /.well-known/oauth-protected-resource{mcp.path}` and `GET /.well-known/oauth-protected-resource`
+  answer the protected resource metadata (RFC 9728), without authentication:
+  `resource` (`mcp.public-url`), `authorization_servers` (one: `mcp.authorization-server`),
+  `scopes_supported` (the endpoint's permission and each tool's, without duplicates, in tool order),
+  `bearer_methods_supported: ["header"]`, `resource_name` (the application's name).
+- Every `401` from the endpoint carries
+  `WWW-Authenticate: Bearer resource_metadata="{origin of mcp.public-url}/.well-known/oauth-protected-resource{mcp.path}"`.
+
+### 4.3 Permissions are the scopes
+
+The platform puts a principal's permissions in the token's `scope`, and an agent may ask the
+platform for fewer. So MCP's scopes and the framework's permissions are the same strings.
+
+- **The endpoint's own permission:** `{application}:admin:mcp:call`. A caller without it is `403`
+  on every method. A role that should reach tools grants it beside the tools' permissions, so an
+  operator can see and remove agent access in one place.
+- **A tool's permission** is its operation's. `tools/list` shows only the tools the caller holds
+  the permission for. `tools/call` of a tool the caller lacks the permission for is `403`.
+- Every `403` for a missing permission carries
+  `WWW-Authenticate: Bearer error="insufficient_scope", scope="<the permission>", resource_metadata="..."`,
+  which lets a client that can ask its user for more do so.
+
+### 4.4 The audience rule
+
+MCP requires a server to accept only tokens issued for it. The platform's tokens name the platform
+as their audience, for every application (sessions-and-login contract), and it has no resource
+indicator (RFC 8707). Until it does, the rule is met by the scope: no request passes the endpoint
+without `{application}:admin:mcp:call`, a permission that names this application and that only a
+role of this application grants. The adapter never sends the caller's token anywhere.
+
+## 5. The limit
+
+The endpoint must have a rate limit: the adapter is built with a route middleware (a
+`ratelimit` middleware keyed by principal is the usual one) and refuses to build without. A request
+over the limit is `429` with `Retry-After` and the envelope, as on any route. Each MCP request
+counts once, whatever its method. The limits an operation's own route carries apply to the tool call
+as well.
+
+## 6. How a call runs
+
+For `tools/call`, after the checks of sections 3 and 4:
+
+1. The adapter builds the operation's request from the arguments: the method and path with the path
+   values, the query, the body.
+2. It runs the operation's **compiled route** in process: the route's middleware and its handler,
+   with the `Context` already resolved for the MCP request, the same correlation id and the same
+   trace. A failure is mapped and logged by the framework's error mapping as for an HTTP request.
+3. The response, held in memory up to `mcp.max-result-bytes`, becomes the tool result.
+
+The in-process call is a seam of the HTTP layer for adapters over typed operations. An application's
+handler does not call another operation through it; it calls the use case.
+
+Not carried into the operation: global middleware (it ran for the MCP request), CORS, a second
+access-log line.
+
+## 7. Configuration and code
+
+Service settings (configuration), component `mcp`:
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `mcp.enabled` | bool | `false` | Serve the endpoint. Off, its routes do not exist (`404`) |
+| `mcp.path` | string | `/mcp` | Literal segments |
+| `mcp.public-url` | string | `{auth.public-base-url}{mcp.path}` when the auth module is declared | The endpoint's public URL; required when enabled and there is no default. `https`, or `http` when `APP_ENV` is `local` or `test` |
+| `mcp.authorization-server` | string | `auth.issuer` when the auth module is declared | The platform's base URL; required when enabled and there is no default |
+| `mcp.allowed-origins` | list | none | Origins a browser-based client may call from |
+| `mcp.max-result-bytes` | int | `262144` | 1,024 to 4,194,304 |
+
+Code: the tools, the instructions text, the version, the limit. Declared at declaration time, like
+operations, so that the declaration-phase command **`mcp-tools`** can print the tool list (every
+tool, as `tools/list` would answer a caller holding every permission) with no configuration or
+database. An application commits that output and reviews its changes like its OpenAPI document.
+
+Start-up problems, all reported together: the tool rules of section 2, a tool whose operation is
+not declared, two tools with one name or over one operation, no limit, an enabled endpoint without
+a public URL or an authorization server.
+
+## 8. Tracing, logs and metrics
+
+- The MCP request is a request like any other: its `SERVER` span is `POST {mcp.path}`. The adapter
+  adds `fw.mcp.method` and, for a call, `fw.mcp.tool` to it.
+- The in-process call is one `INTERNAL` span, `call {METHOD} {pattern}`, with `http.route` and
+  `http.response.status_code`; an answer of `500` or more makes it an error. The span is made by the
+  HTTP layer's seam, which knows nothing of MCP, so the tool's name is on the request's span above
+  it. The use case's span and the statements' spans hang beneath it.
+- The `traceparent` MCP allows in `_meta` is not read: the HTTP header already carries the trace.
+- One `INFO` line per `tools/call`: `tool call`, with `tool`, `operation`, `status`, `error_code`
+  when it failed and `took_ms`. Arguments and results are never logged.
+- Metrics: `fw_mcp_requests_total{method,outcome}` (`ok`, `error`, `refused`),
+  `fw_mcp_tool_calls_total{tool,outcome}` (`ok`, `error`), `fw_mcp_tool_call_duration_seconds{tool}`.
+
+## 9. The audit row
+
+A writing tool's use case writes its audit row and events exactly as for the HTTP call, under the
+principal of section 4.1. The row does not say that the call came through MCP: with an agent of its
+own the principal says so, and for an agent acting for a person the log line and the trace do.
+Recording the channel on audit rows would change the write-path contract and the platform's audit
+record; it is left as an open question (section 14).
+
+## 10. Security rules
+
+1. No tool without a permission, no call without the endpoint's permission, no listing of a tool
+   the caller cannot call.
+2. Only bearer tokens. The caller's token is used to resolve its `Context` and is passed nowhere.
+3. Tool descriptions and the instructions text are written by the application in code. Nothing a
+   user stored is ever placed in them, so a record's content cannot become an instruction to every
+   agent. What a tool returns is data, and an application that returns text written by its users
+   returns it as fields of the response, as its HTTP API does.
+4. An error result carries what the HTTP envelope carries and no more.
+5. The endpoint is off unless configured on.
+
+## 11. Not in scope
+
+- Resources, prompts, sampling, elicitation, tasks, subscriptions and server-sent streams.
+- The stdio transport.
+- Tools that are not typed operations, and tools generated from every operation.
+- An idempotency key for tool calls. A use case that must be safe to repeat takes a reference of the
+  caller's in its command, as it would for any client that retries.
+- Operators-only operations as tools.
+- An MCP client (calling other servers' tools from an application).
+- More than one endpoint per application.
+
+## 12. What the platform must provide
+
+Nothing for an agent of its own: service accounts, roles and the client-credentials grant exist.
+
+Wanted, for agents acting for a person and to follow the MCP authorization rules in full; none of it
+blocks this contract:
+
+1. **A token's audience per resource** (RFC 8707 `resource` on the authorization and token
+   requests), so that a token for one application's endpoint is not a token for another's. The
+   adapter then checks the audience and section 4.4 is retired.
+2. **Client ID Metadata Documents** (or, less preferred, dynamic client registration), so that an
+   agent application does not need an operator to register a client by hand.
+3. `/.well-known/oauth-authorization-server` beside the OpenID configuration (clients fall back to
+   the second today), and the `iss` parameter on the authorization response (RFC 9207).
+
+## 13. Decisions for the owner to confirm
+
+The plan's N10 row fixed: tools from typed operations, named in code, read-only unless marked, rate
+limited, the same path as HTTP, the agent a platform principal. This contract adds:
+
+1. Both protocol eras on one stateless endpoint (section 3.1).
+2. The endpoint's own permission `{application}:admin:mcp:call` (section 4.3).
+3. Off by default (`mcp.enabled`).
+4. A person's token is accepted as well as a service account's (section 4.1).
+5. The scope as the audience rule until the platform has resource indicators (section 4.4).
+6. No MCP SDK in the framework; the adapter is about 1,000 lines on the standard library.
+7. Arguments nest the body under `body` rather than merging it with the parameters.
+
+## 14. Open questions
+
+1. Should audit rows record the channel a change came through (HTTP, MCP, a dispatch job, a
+   scheduled job)? It needs a field in the write path and in the platform's audit record.
+2. Should an agent of its own be a principal kind of its own on the platform (today `SERVICE`), so
+   that roles and reports can tell agents from integrations?
+3. Java: the same contract; the tool declaration follows `Operation` in `framework-http`.

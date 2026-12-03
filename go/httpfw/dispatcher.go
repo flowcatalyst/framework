@@ -39,6 +39,8 @@ type Dispatcher struct {
 	spa    *spa.Handler
 	lines  []string
 	opts   options
+	// operations finds the compiled route of a typed operation, for CallOperation.
+	operations map[*opDesc]*compiled
 
 	requests  *metrics.Counter
 	durations *metrics.Timer
@@ -46,7 +48,7 @@ type Dispatcher struct {
 
 // ServeHTTP implements http.Handler.
 func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	st := &reqState{correlation: correlationOf(r), maxBody: d.opts.maxBody, logger: d.opts.logger, draining: d.opts.drain}
+	st := &reqState{correlation: correlationOf(r), maxBody: d.opts.maxBody, logger: d.opts.logger, draining: d.opts.drain, dispatcher: d}
 	caller, _ := trace.Extract(r.Header)
 	origin := trace.ChildOf(caller, false)
 	if written, ok := trace.WrittenAt(caller.State); ok && d.opts.clock.Now().Sub(written) > trace.LateAfter {

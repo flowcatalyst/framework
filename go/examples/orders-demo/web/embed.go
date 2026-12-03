@@ -27,3 +27,11 @@ var openAPI []byte
 // OpenAPI returns the committed OpenAPI document (web/openapi.json), which `orders-demo openapi
 // --out web/openapi.json` writes and the SPA's client is generated from.
 func OpenAPI() []byte { return openAPI }
+
+//go:embed mcp-tools.json
+var mcpTools []byte
+
+// MCPTools returns the committed list of the tools an agent is offered (web/mcp-tools.json), which
+// `orders-demo mcp-tools --out web/mcp-tools.json` writes. A change to it is a change to what an
+// agent can do, and is reviewed as one.
+func MCPTools() []byte { return mcpTools }

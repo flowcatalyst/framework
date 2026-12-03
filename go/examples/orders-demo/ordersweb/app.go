@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"time"
 
 	"github.com/flowcatalyst/framework/go/admin"
 	"github.com/flowcatalyst/framework/go/auth"
@@ -23,6 +24,8 @@ import (
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/httpfw/spa"
+	"github.com/flowcatalyst/framework/go/mcp"
+	"github.com/flowcatalyst/framework/go/ratelimit"
 	"github.com/flowcatalyst/framework/go/usecase"
 )
 
@@ -36,6 +39,7 @@ type Declared struct {
 	outbox *usecase.Declared
 	web    *httpfw.Declared
 	auth   *auth.Declared
+	agents *mcp.Declared
 	adm    *admin.Declared
 	ext    Extension
 }
@@ -86,6 +90,8 @@ func Declare(app *fw.App, ext Extension) Declared {
 	orders.DeclareAPI(d.web)
 	authdb.Declare(app)
 	d.auth = auth.Declare(app, d.web)
+	d.agents = mcp.Declare(app, d.web)
+	orders.DeclareTools(d.agents)
 	if ext != nil {
 		d.ext = ext
 		d.adm = admin.Declare(d.web, fw.MustApplicationCode("orders-demo"))
@@ -173,7 +179,21 @@ func BuildWeb(d Declared, x Deps) fw.BuildFunc {
 		rt := httpfw.NewRoutes("orders-api")
 		api := &orders.API{Service: svc, DB: db, Store: orders.Repository{}}
 		api.Bind(rt)
-		tables := []*httpfw.Routes{mod.Routes(), rt}
+		// the orders operations as tools for agents; mcp.enabled turns the endpoint on. An agent gets
+		// 120 requests a minute, counted per principal
+		agentBudget, err := ratelimit.NewMemory("mcp", ratelimit.MustPolicy(120, time.Minute, 30))
+		if err != nil {
+			return nil, err
+		}
+		agentLimit, err := ratelimit.Middleware(agentBudget, ratelimit.Principal())
+		if err != nil {
+			return nil, err
+		}
+		agentRoutes, err := d.agents.Build(b, mcp.Options{Limit: agentLimit})
+		if err != nil {
+			return nil, err
+		}
+		tables := []*httpfw.Routes{mod.Routes(), rt, agentRoutes}
 		if d.adm != nil {
 			api.BindAdmin(rt)
 			adminRoutes, err := d.adm.Build(b)

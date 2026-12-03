@@ -30,6 +30,7 @@ type reqState struct {
 	acceptForms bool            // the matched route was registered with AcceptForms
 	draining    <-chan struct{} // closed when the server's shutdown begins (Draining)
 	span        *trace.Span     // the request's SERVER span; one that does nothing without a tracer
+	dispatcher  *Dispatcher     // the dispatcher serving the request, for CallOperation
 	sampled     bool            // the caller's traceparent said sampled; honoured once the caller is verified
 }
 

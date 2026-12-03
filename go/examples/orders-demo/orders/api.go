@@ -11,6 +11,7 @@ import (
 	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/httpfw/validate"
 	"github.com/flowcatalyst/framework/go/id"
+	"github.com/flowcatalyst/framework/go/mcp"
 	"github.com/flowcatalyst/framework/go/usecase"
 )
 
@@ -156,6 +157,26 @@ var (
 func DeclareAPI(web *httpfw.Declared) {
 	web.Info("orders-demo", "1")
 	web.Operations(ListOrdersOp, GetOrderOp, PlaceOrderOp, AddOrderLineOp, CancelOrderOp)
+}
+
+// DeclareTools names the orders operations an agent may use as MCP tools (MCP contract). Each is
+// the HTTP operation itself, with its permission: an agent whose role grants orders:order:read sees
+// the two reading tools and no other. The descriptions are written for a model.
+func DeclareTools(agents *mcp.Declared) {
+	agents.Instructions("orders-demo holds a client's orders. An order has a customer, lines and a status, OPEN or CANCELLED; " +
+		"only an open order can change. Amounts are in cents.")
+	agents.Tools(
+		mcp.ToolFor(ListOrdersOp, "list_orders",
+			"List the client's orders as summaries, in the order they were placed, optionally only those with one status. "+
+				"When the answer has a nextCursor, pass it as after to read the next page."),
+		mcp.ToolFor(GetOrderOp, "get_order", "Read one order with its lines and its total, by the order's id."),
+		mcp.ToolFor(PlaceOrderOp, "place_order",
+			"Place a new, empty order for a customer. Returns the order; add its lines with add_order_line.").Writes(),
+		mcp.ToolFor(AddOrderLineOp, "add_order_line",
+			"Add a line to an open order: a SKU, a quantity and a unit price in cents. Returns the order with its new total.").Writes(),
+		mcp.ToolFor(CancelOrderOp, "cancel_order",
+			"Cancel an open order, with a reason. A cancelled order cannot be opened again.").Destructive(),
+	)
 }
 
 // ---- handlers ----------------------------------------------------------------------------------
