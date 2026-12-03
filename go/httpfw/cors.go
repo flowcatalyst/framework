@@ -14,8 +14,8 @@ import (
 // The defaults of the http.cors.* settings.
 var (
 	corsMethods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}
-	corsHeaders = []string{"Authorization", "Content-Type", "DPoP", "Idempotency-Key", "Last-Event-ID", correlationHeader}
-	corsExposed = []string{correlationHeader, "Idempotency-Replayed"}
+	corsHeaders = []string{"Authorization", "Content-Type", "DPoP", "Idempotency-Key", "Last-Event-ID", correlationHeader, "traceparent", "tracestate"}
+	corsExposed = []string{correlationHeader, "Idempotency-Replayed", "traceparent"}
 )
 
 // corsSettings are the http.cors.* settings.

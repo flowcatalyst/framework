@@ -32,12 +32,28 @@ public record CorsPolicy(
   public static final List<Method> DEFAULT_METHODS =
       List.of(Method.GET, Method.HEAD, Method.POST, Method.PUT, Method.PATCH, Method.DELETE);
 
-  /** The request headers allowed by default ({@code DPoP} for field workers' proof-bound tokens). */
+  /**
+   * The request headers allowed by default ({@code DPoP} for field workers' proof-bound tokens;
+   * {@code traceparent} and {@code tracestate} for a browser application that sends its own trace
+   * context).
+   */
   public static final List<String> DEFAULT_HEADERS =
-      List.of("Content-Type", "Authorization", "DPoP", "X-Correlation-Id", "Idempotency-Key", "Last-Event-ID");
+      List.of(
+          "Content-Type",
+          "Authorization",
+          "DPoP",
+          "X-Correlation-Id",
+          "Idempotency-Key",
+          "Last-Event-ID",
+          "traceparent",
+          "tracestate");
 
-  /** The response headers exposed by default. */
-  public static final List<String> DEFAULT_EXPOSED = List.of("X-Correlation-Id", "Idempotency-Replayed");
+  /**
+   * The response headers exposed by default ({@code traceparent}, so that a page can read the trace
+   * of the request it made).
+   */
+  public static final List<String> DEFAULT_EXPOSED =
+      List.of("X-Correlation-Id", "Idempotency-Replayed", "traceparent");
 
   private static final Pattern ORIGIN = Pattern.compile("https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?");
   private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9!#$%&'*+.^_`|~-]+");

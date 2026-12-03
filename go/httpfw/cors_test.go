@@ -114,7 +114,7 @@ func TestCORSAnswersAPreflightFromAnAllowedOriginWithoutAuthenticatingIt(t *test
 		"Access-Control-Request-Method", "POST", "Access-Control-Request-Headers", "authorization, content-type")
 	if status != 204 || h.Get("Access-Control-Allow-Origin") != appOrigin ||
 		h.Get("Access-Control-Allow-Methods") != "GET, HEAD, POST, PUT, PATCH, DELETE" ||
-		h.Get("Access-Control-Allow-Headers") != "Authorization, Content-Type, DPoP, Idempotency-Key, Last-Event-ID, X-Correlation-Id" ||
+		h.Get("Access-Control-Allow-Headers") != "Authorization, Content-Type, DPoP, Idempotency-Key, Last-Event-ID, X-Correlation-Id, traceparent, tracestate" ||
 		h.Get("Access-Control-Max-Age") != "600" || h.Get("Access-Control-Allow-Credentials") != "" ||
 		!strings.Contains(h.Get("Vary"), "Origin") {
 		t.Errorf("preflight: %d %v", status, h)
@@ -125,7 +125,7 @@ func TestCORSAnswersAPreflightFromAnAllowedOriginWithoutAuthenticatingIt(t *test
 	// the request itself: the origin is allowed to read the answer, which still needs a caller
 	status, h = send(t, "GET", base+"/api/items", "Origin", "https://admin.example.com:8443")
 	if status != 401 || h.Get("Access-Control-Allow-Origin") != "https://admin.example.com:8443" ||
-		h.Get("Access-Control-Expose-Headers") != "X-Correlation-Id, Idempotency-Replayed" || !strings.Contains(h.Get("Vary"), "Origin") {
+		h.Get("Access-Control-Expose-Headers") != "X-Correlation-Id, Idempotency-Replayed, traceparent" || !strings.Contains(h.Get("Vary"), "Origin") {
 		t.Errorf("request: %d %v", status, h)
 	}
 	// another origin is told nothing; a request without an Origin is not a CORS request

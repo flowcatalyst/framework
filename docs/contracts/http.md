@@ -376,8 +376,11 @@ takes 0 as "no body".
 Off unless `http.cors.allowed-origins` lists origins (`scheme://host[:port]`, or `*` alone). The other
 settings and their defaults: `http.cors.allowed-methods` (`GET, HEAD, POST, PUT, PATCH, DELETE`),
 `http.cors.allowed-headers` (`Authorization`, `Content-Type`, `DPoP`, `Idempotency-Key`,
-`Last-Event-ID`, `X-Correlation-Id`), `http.cors.exposed-headers` (`X-Correlation-Id,
-Idempotency-Replayed`), `http.cors.max-age` (`10m`). A malformed setting fails start-up naming it.
+`Last-Event-ID`, `X-Correlation-Id`, `traceparent`, `tracestate`), `http.cors.exposed-headers`
+(`X-Correlation-Id`, `Idempotency-Replayed`, `traceparent`), `http.cors.max-age` (`10m`). The two
+trace headers were added 2026-12-03 (owner ruling), so that a browser application may send its own
+trace context and read the trace id of the response ([tracing](tracing.md)); the order of the
+names in a default list is each implementation's own. A malformed setting fails start-up naming it.
 A request from an allowed origin gets `Access-Control-Allow-Origin` (the origin, or `*`) and
 `Access-Control-Expose-Headers`; a preflight from an allowed origin is answered `204` with
 `Access-Control-Allow-Methods`, `-Allow-Headers` and `-Max-Age`, before the application's middleware

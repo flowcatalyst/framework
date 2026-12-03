@@ -32,7 +32,7 @@ class CorsTest {
     TestResponse ok = c.get("/api/things").header("Origin", APP).send();
     assertThat(ok.status()).isEqualTo(200);
     assertThat(ok.header("Access-Control-Allow-Origin")).isEqualTo(APP);
-    assertThat(ok.header("Access-Control-Expose-Headers")).isEqualTo("X-Correlation-Id, Idempotency-Replayed");
+    assertThat(ok.header("Access-Control-Expose-Headers")).isEqualTo("X-Correlation-Id, Idempotency-Replayed, traceparent");
     assertThat(ok.header("Access-Control-Allow-Credentials")).isNull();
     assertThat(ok.header("Vary")).isEqualTo("Origin");
     for (String path : List.of("/api/fail", "/nowhere")) {
@@ -68,9 +68,25 @@ class CorsTest {
     assertThat(pre.header("Access-Control-Allow-Credentials")).as("never credentials").isNull();
     assertThat(pre.header("Access-Control-Allow-Methods")).isEqualTo("GET, HEAD, POST, PUT, PATCH, DELETE");
     assertThat(pre.header("Access-Control-Allow-Headers"))
-        .isEqualTo("Content-Type, Authorization, DPoP, X-Correlation-Id, Idempotency-Key, Last-Event-ID");
+        .isEqualTo(
+            "Content-Type, Authorization, DPoP, X-Correlation-Id, Idempotency-Key, Last-Event-ID, traceparent, tracestate");
     assertThat(pre.header("Access-Control-Max-Age")).isEqualTo("600");
     assertThat(pre.body()).isEmpty();
+  }
+
+  @Test
+  void aBrowserThatSendsItsOwnTraceContextPassesThePreflightAndCanReadTheAnswers() {
+    TestClient c = client(CorsPolicy.allowing(APP));
+    TestResponse pre =
+        c.request(Method.OPTIONS, "/api/things")
+            .header("Origin", APP)
+            .header("Access-Control-Request-Method", "GET")
+            .header("Access-Control-Request-Headers", "traceparent, tracestate")
+            .send();
+    assertThat(pre.status()).isEqualTo(204);
+    assertThat(pre.header("Access-Control-Allow-Headers")).contains("traceparent").contains("tracestate");
+    assertThat(CorsPolicy.DEFAULT_HEADERS).endsWith("traceparent", "tracestate");
+    assertThat(CorsPolicy.DEFAULT_EXPOSED).endsWith("traceparent").doesNotContain("tracestate");
   }
 
   @Test
