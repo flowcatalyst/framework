@@ -1,0 +1,95 @@
+---
+name: flowcatalyst-use-case
+description: Use when adding or changing anything that writes business data in an application built on the FlowCatalyst framework (Go `usecase`, Java `framework-usecase`), such as a new command, a change to an aggregate, a domain event, a rule, a handler that saves something. Covers the use case's phases, the plan, events and the audit row, no-change outcomes, conflicts, and what must never be done inside a use case.
+---
+
+# Writing a use case
+
+Every write in a FlowCatalyst application goes through a **use case**. The runner executes it in one
+transaction and commits the changed aggregates, the domain event, the outbox row and the audit row
+together, or none of them. There is no other way to write business data, and you do not add one.
+
+Full page: <https://docs.flowcatalyst.tech/framework/core/write-path/>.
+Events, the outbox, dispatch jobs and timers: <https://docs.flowcatalyst.tech/framework/core/events-and-outbox/>.
+
+## Before you start
+
+1. Find a use case of the same kind in the application and copy its shape. The orders example in
+   the framework's repository has one of each kind (Go `go/examples/orders-demo/orders`, Java
+   `examples/orders-demo`).
+2. Decide the name: `[a-z][a-z0-9-]*`. It appears in logs, metrics and the audit row. Do not rename
+   an existing one.
+3. Decide the event the change produces. A plan needs at least one event.
+
+## The three phases
+
+A use case has three phases, run in this order. Put each check in the phase it belongs to.
+
+| Phase | Does | Must not |
+|---|---|---|
+| validate | checks the command's shape: required fields, ranges, formats | load anything |
+| authorize | checks the caller may do this, from the `Context`'s principal and permissions | be skipped: a use case without it does not compile (Go) or cannot be defined (Java) |
+| execute | loads what the decision needs, applies the rules, returns the outcome | write, call out, or begin a transaction |
+
+In Go a use case implements `usecase.UseCase[C, E]`:
+
+```go
+type UseCase[C any, E event.Event] interface {
+	Name() Name
+	Validate(ctx context.Context, cx fw.Context, cmd C) error
+	Authorize(ctx context.Context, cx fw.Context, cmd Valid[C]) (Grant, error)
+	Execute(ctx context.Context, cx fw.Context, cmd Authorized[C], db *database.DB) (*Plan[E], error)
+}
+```
+
+`Authorize` returns `usecase.Require(cx, permission)`, or `usecase.Public()` for an operation that is
+open on purpose. `authorize` sees only the command and the caller. A rule that needs the stored
+record (only the owner may cancel) is the record-level check, which runs after the load and before
+`execute`: in Go a `usecase.LoadedUseCase` registered with `usecase.DefineLoaded`, whose
+`AuthorizeLoaded` method is that check; in Java the builder's `authorizeLoaded(...)`.
+
+## Choosing the outcome of execute
+
+| The situation | Return |
+|---|---|
+| The change should happen | a plan: the aggregates to save, the event, and any dispatch jobs |
+| Nothing needs to change (already cancelled, a repeated delivery) | no change: Go `usecase.NoChange[E]()` or `NoChangeBecause[E](reason)`, Java `Decision.noChange()` |
+| A business rule forbids it | a business-rule error with a stable code |
+
+Never report a no-op as a business-rule error. It pollutes the error metrics and makes a redelivery
+fail where it should be acknowledged.
+
+## Rules
+
+- **No side effects in a use case.** No HTTP call, no mail, no message, no file write. A retried
+  attempt runs all three phases again, and a rolled-back transaction does not unsend anything. Work
+  for another system is a **dispatch job in the plan**, done later in a receiver.
+- **No transaction of your own, and no write outside the plan.** A row written on the side has no
+  version check, no event and no audit row.
+- **Every query on an aggregate's table names the client.** `find` and every write of the root row
+  filter on `client_id`. The runner refuses a plan that crosses clients, but a query that forgets
+  the filter leaks data.
+- **Every `UPDATE` and `DELETE` of an aggregate matches `id`, `client_id` and `version`.** Without
+  the version guard, concurrent edits overwrite each other silently.
+- **Something later is a durable timer**, never `time.AfterFunc`, a sleeping goroutine or a loop over
+  a due-date table: a dispatch job with a scheduled time, added to the plan, with the instant taken
+  from the injected clock. Its handler loads the record and returns no change when nothing is left
+  to do.
+- **Time comes from the injected clock**, ids from the injected id source.
+- **A use case run by a receiver, a timer or a loop sets a retry conflict policy** (Go
+  `usecase.WithConflictPolicy` with `usecase.Retry(attempts, backoff)`). The default, fail on a
+  stale version, suits a person who can reload a form.
+- **Audit data is opt-in.** Never put a secret or personal data in it: it is stored and sent to the
+  platform.
+- **The client id in an event is the client's code** (such as `acme`), not the platform's `clt_...`
+  id. An unknown code makes the platform refuse the whole batch.
+- Fields used in `WHERE`, `ORDER BY`, joins or paging are real indexed columns on the aggregate's
+  table, not JSONB.
+
+## When you are done
+
+- A test runs the use case and asserts the committed aggregate, the event and the outbox row; a
+  second test covers the rejection and the no-change outcome.
+- The event type exists in the application's definitions, so that the platform accepts it.
+- If the use case is reached over HTTP, see the skill `flowcatalyst-http-operation`.
+- If public behaviour changed, the application's own documentation says so.

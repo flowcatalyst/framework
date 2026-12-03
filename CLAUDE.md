@@ -9,6 +9,11 @@ services next to the FlowCatalyst platform. Read `docs/STATUS.md` for what exist
   whose source is the sibling repository `../flowcatalyst-docs` (Astro Starlight; read its `WRITING.md`
   before writing a page). One page per capability, with Go and Java tabs (Go first). There is no guide
   in this repository any more.
+- `skills/` holds the agent skills an application copies into its own repository (one `SKILL.md` per
+  task; `skills/README.md` has the rules for writing one, the site page is `/framework/coding-agents/`).
+  A change to an API or a rule that a skill states updates the skill in the same piece of work.
+  `go/internal/skillscheck` fails when a skill names an API that does not exist or links a page the
+  site does not have. A skill describes only what is built.
 - Every change to public API or behaviour updates the matching page on the site and `docs/STATUS.md`
   here, as part of the same piece of work. The repositories commit separately: commit here, then the
   docs change, naming this repository's commit in its message.

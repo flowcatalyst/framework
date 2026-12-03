@@ -1,6 +1,6 @@
 # Status
 
-Last verified against commit 51b59fd (2026-12-03). Update this line, this page and the matching page
+Last verified against commit e4befd9 (2026-12-03). Update this line, this page and the matching page
 on the docs site (<https://docs.flowcatalyst.tech/framework/>, repository `flowcatalyst-docs`) with any
 change to public API or behaviour.
 
@@ -140,6 +140,14 @@ row of `implementation-plan.md`) or a milestone.
 
 ## Other things to know
 
+- **Skills for coding agents** (2026-12-03): `skills/` holds ten `SKILL.md` files, one per task of
+  an application developer (use case, HTTP operation, events and dispatch, long run, object store,
+  protected field, MCP tool, schema, flags and settings, testing), for an application to copy into
+  its `.agents/skills/` and `.claude/skills/`; see
+  [Skills for coding agents](https://docs.flowcatalyst.tech/framework/coding-agents/). The test
+  `go/internal/skillscheck` reads every skill and fails for a Go or Java API name that does not
+  exist, a reference to a missing skill, a link to a missing docs page, or malformed front matter.
+  Not built: an install and update command (with the application template, N9), Rust, the SDKs.
 - **Receivers are at-least-once**: a dispatch handler can run twice for one job. Make it idempotent
   (`DispatchDelivery.once` helps); see [Receivers](https://docs.flowcatalyst.tech/framework/flowcatalyst/receivers/).
 - **Receiver audit rows carry no cause**: the platform's audit entry has no causation (or
