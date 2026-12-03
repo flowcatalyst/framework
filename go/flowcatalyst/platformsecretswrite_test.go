@@ -88,6 +88,10 @@ func TestASetThatFailsIsAStoreErrorWithoutTheValue(t *testing.T) {
 	} {
 		r.platform.RespondTo("PUT", setPath, c.status, c.body)
 		err := r.resolver.Put(t.Context(), acmeID, ftpRef, config.NewSecret(secretValue))
+		if err == nil {
+			t.Errorf("%d: the write succeeded", c.status)
+			continue
+		}
 		se, ok := errors.AsType[*secrets.StoreError](err)
 		if !ok || !strings.Contains(se.Error(), c.want) || !strings.Contains(se.Error(), "secret 'ftp-password' of client 'clt_0ACME'") {
 			t.Errorf("%d: %v", c.status, err)
