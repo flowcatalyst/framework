@@ -1,27 +1,27 @@
 # Working rules for this repository
 
 Java 25, Maven multi-module (`framework-*`, `examples/*`). Application framework for business
-services next to the FlowCatalyst platform. Read `docs/guide/STATUS.md` for what exists.
+services next to the FlowCatalyst platform. Read `docs/STATUS.md` for what exists.
 
 ## Documentation is part of the change
 
-- Every change to public API or behaviour updates the matching page in `docs/guide/` and
-  `docs/guide/STATUS.md` **in the same commit**, then runs `docs/guide/verify.sh` (it must print OK).
-- Each guide page starts with `<!-- types: A, B -->` naming the public types it documents; the
-  script fails if a name is no longer declared under `framework-*/src`. Add the types you add.
-- After verifying, set `Last verified against commit <hash>` in STATUS.md to
-  `git rev-parse --short HEAD` (a commit that is already an ancestor of the one you are making).
-- Guide snippets must come from the examples, the tests or compiled code. Do not invent APIs. If a
+- The documentation for using the framework is the docs site, <https://docs.flowcatalyst.tech/framework/>,
+  whose source is the sibling repository `../flowcatalyst-docs` (Astro Starlight; read its `WRITING.md`
+  before writing a page). One page per capability, with Go and Java tabs (Go first). There is no guide
+  in this repository any more.
+- Every change to public API or behaviour updates the matching page on the site and `docs/STATUS.md`
+  here, as part of the same piece of work. The repositories commit separately: commit here, then the
+  docs change, naming this repository's commit in its message.
+- Pages explain the why, the when and the caveats as well as the API (the shape is in `WRITING.md`):
+  a reader is a developer new to FlowCatalyst or a coding agent.
+- Snippets must come from the examples, the tests or compiled code. Do not invent APIs. If a
   contract and the code disagree, say so in STATUS.md ("Where the guide and the contracts can
   differ"); do not silently change either.
-- No Liquid markers (`{{`, `{%`) in guide pages; Jekyll would evaluate them.
-- Adding a page is one line in `docs/_data/nav.yml` (`- { title: ..., path: guide/x.md }`, in the
-  right group; the order there is the reading order and drives the sidebar and previous/next).
-  `verify.sh` fails if a guide page is not listed or a listed path does not exist.
-- Site look: `docs/_layouts/default.html`, `docs/_includes/` and the single stylesheet
-  `docs/assets/css/docs.css` (the UI kit's tokens copied in as plain CSS; no Node, no theme gem).
-  Use only Liquid tags and filters that GitHub Pages' Jekyll supports (`verify.sh` checks an
-  allow-list) and `relative_url` on every link, because the site lives under `/framework/`.
+- After verifying, set `Last verified against commit <hash>` in STATUS.md to
+  `git rev-parse --short HEAD` (a commit that is already an ancestor of the one you are making).
+- In the docs repository run `pnpm check` (content checks, then the build, which fails on a broken
+  link or anchor). A new page is one entry in its `src/site-map.mjs`. No customer names: the check
+  refuses them.
 
 ## Contracts first
 
@@ -39,7 +39,7 @@ Plan and rulings: `docs/implementation-plan.md`, `docs/framework-plumbing.md`.
   Error Prone needs on JDK 25 are in `.mvn/jvm.config`; keep them.
 - House rules: values are records; expected outcomes are sealed result types; no reflection or
   scanning for wiring; time from an injected `InstantSource`; SLF4J API only in libraries.
-- Docs-only changes need no build; run `docs/guide/verify.sh`.
+- Docs-only changes need no build here; run `pnpm check` in `../flowcatalyst-docs`.
 
 ## Git
 
@@ -87,15 +87,63 @@ and read only when `APP_ENV` is `local` or `test`.
   - The only local driver is `log`, allowed only when `APP_ENV` is `local` or `test`.
   - No attachments: a mail links to a presigned object-store URL. A message type is never exempt from the limits in code; only a platform operator marks a type essential.
   - Until it is built, do not document it as available, and do not add a private sender in its place.
-- **Tracing and logging (built in Go 2026-12-03, `go/trace`; Java not yet; `docs/contracts/tracing.md`, `docs/guide/go/core.md`):**
+- **Tracing and logging (built 2026-12-03: Go `go/trace`, Java `io.flowcatalyst.framework.trace` in `framework-core`; `docs/contracts/tracing.md`, whose section 15 is Java's, the site page `/framework/core/tracing-and-logging/`):**
   - The framework makes the spans: a request, a use case, a database statement, an outgoing HTTP attempt, a dispatch handler, a scheduled job, a loop run, a turn of `fw.EachClient`, a lock wait. Do not add a second span around one of these, and do not add another tracing library or a global tracer.
   - A span of your own is `ctx, span := trace.Start(ctx, name, attrs...)` with `defer span.End()`. Pass the `ctx` you were given on: the active span travels in it, and a call made with a fresh context falls out of the trace.
+  - In Java the active span travels in a `ScopedValue`, never a `ThreadLocal`, and `Context` has no trace field. A span of your own is `Trace.call(name, span -> ...)` (`Trace.run` when the body returns nothing); it does nothing and never throws outside a trace. Work handed to another thread is bound there with `span.run(...)`, or it is outside the trace. `trace_id`, `span_id` and the `Context`'s fields reach log lines through SLF4J's `MDC`, set while the span is bound: never read anything back from the `MDC`.
   - Log with the context (`log.InfoContext(ctx, ...)`): the line then carries `trace_id`, `span_id` and the `Context`'s fields without the call site adding them.
   - Never put on a span a value bound to a query, a request or response body, a query string, a credential, an e-mail address or a `Secret`. `span.Fail(err)` records the error's text, so keep customer data out of error text.
   - Outbox rows carry the trace context in the row's `headers` column, never in the payload (the platform refuses a batch item with an unknown key). The platform does not read the column yet, so a delivery starts a new trace.
-  - Keeping every trace of one client is the feature flag `tracing-capture` (`flags.TracingCapture`, declared by the flags module, operators only). Do not declare that key, and do not build another capture switch.
+  - Keeping every trace of one client is the feature flag `tracing-capture` (`flags.TracingCapture`, Java `Flags.TRACING_CAPTURE`, declared by the flags module, operators only). Do not declare that key, and do not build another capture switch.
   - `go vet -vettool=bin/fwvet` (analyzer `logctx`) reports a log call without the context inside a function that has one. Profiles of a running service are `http.profiling.enabled` with `http.profiling.bearer-token`; never import `net/http/pprof`.
-  - Not built: the Java side, the platform's pass-through.
-- **Planned, not built** (each needs its contract first; do not hand-build a private substitute, and do not write guide pages for them): an MCP adapter over typed operations (a marked operation served as a tool through the same validation, permission and audit path), metering and billing (usage as an outbox row; counters and quotas on the platform), tenant lifecycle (a client registry; onboarding, suspension and offboarding hooks), data protection (field-level encryption with a key per client, erasure), object-store presigned URLs and multipart uploads, long-running operations (an operation record, `202`, a resumable dispatch job, progress over push), the application template (`fw new`, with a React Native app type).
+  - In Java a database statement is traced by the JDBC wrappers in `framework-database` (`TracedDataSource`, `TracedConnection`, `TracedStatement`, `TracedPreparedStatement`, `TracedCallableStatement`: hand-written delegates, owner ruling 2026-12-03). Get connections from `Database.dataSource()`; do not build a second pool, add a proxy or a JDBC tracing library, or wrap `ResultSet`. Reach the driver with `connection.unwrap(PGConnection.class)` and the pool with `dataSource.unwrap(HikariDataSource.class)`, never with a cast; what runs on an unwrapped object is not traced. Only `StatementTracer` decides what a span carries: never pass it a value given to a setter. A method added to a JDBC interface must be written out in the wrapper (`JdbcDelegationTest` fails until it is).
+  - Not built: in Java a generated checked-SQL query is named by its first keyword, not its name (the generator writes no `-- name:` comment; a ruling is needed, it changes the generated text); `app.log.level`, `app.log.format`, the profiling endpoints and `fwvet` stay Go only; the platform's pass-through.
+- **MCP tools for agents (built in Go 2026-12-03, `go/mcp`; Java not yet; `docs/contracts/mcp.md`, the site page `/framework/web/mcp-tools/`):**
+  - A tool is a typed operation the application already has, named in code: `mcp.ToolFor(op, name, description)` on `mcp.Declare(app, web)`, at declaration time. Never write a second handler, a private route or a separate data path for an agent, and never generate tools from every operation.
+  - A tool call runs the operation's own route in process (the permission check, validation, route middleware, handler, use case and audit row of the HTTP call). Do not validate or authorize again in front of it. `httpfw.CallOperation` is the seam for such adapters only: a handler that needs another operation's behaviour calls the use case.
+  - A tool over a method other than `GET` must be marked `.Writes()`, and one over `DELETE` or one that cannot be undone `.Destructive()`; start-up refuses otherwise. The operation must name a permission and must not be operators-only.
+  - Write the description for a model (what it does, when to use it, what comes back). Never put stored data in a description or in `Instructions`: a record's text would become an instruction to every agent.
+  - The endpoint accepts only a platform bearer token. The agent is a service account with roles (client-credentials grant) or acts for a signed-in person. A role for agents grants `{application}:admin:mcp:call` beside the tools' permissions; do not grant it through a wildcard role, and never add an API key or a credential of the adapter's own.
+  - `Build` needs a rate limit (`mcp.Options{Limit: ...}`, keyed by principal; the Redis limiter with more than one replica). The endpoint is off unless `mcp.enabled` is true.
+  - Commit the output of the `mcp-tools` command and compare it in a test, like the OpenAPI document (`go/examples/orders-demo/web/mcp-tools.json`).
+  - Do not add an MCP SDK to the framework's module; the official SDK's client is used only by the interoperability test in `go/mcp/interop`, a module of its own.
+  - Not built: the Java side; a token audience per application and self-registration of agent applications (platform work); resources, prompts, streams and the stdio transport are out of scope.
+- **Long-running operations (built in Go 2026-12-03, `go/longrun`; Java not yet; `docs/contracts/long-running-operations.md`, the site page `/framework/core/long-running-operations/`):**
+  - Work a caller waits minutes for (an export, an import, a bulk change) is a **run**: a kind declared once with `longrun.NewKind[P, C, R]`, a step function registered with `longrun.Handle`, and `flowcatalyst.ServeLongRuns(platform, runs)` for the receiving half. Do not build a status table, a polling loop, an in-process worker or a workflow engine for it. One thing later is a durable timer; several steps that wait for events are a process manager on its own endpoint.
+  - Start a run only inside a use case: `longrun.Start(runs, cx, kind, params)` in `Execute`, with `started.Step()` in the plan and `started.ID()` in the event. `Start` writes nothing itself. The HTTP route is the application's own typed operation with status `202`, answering `runs.Accepted(ctx, cx, in.Header, id)`.
+  - A step is bounded (a second or two) and writes through `s.Tx` (`s.Tx.Conn()`, or a use case joined with `RunJoined`), so its work commits with the checkpoint. Never open another transaction for a step's work, and never keep state in memory between steps. Anything outside the transaction (an HTTP call, an object-store write) can repeat: key it on `s.Run` and `s.Number`.
+  - Return an error for a failure that may pass (the step is retried with a backoff, then `STEP_FAILED`); return `s.Fail(code, message)` for one that cannot. Keep customer data out of error text: it is logged.
+  - The step runs as the application's service principal for the run's client; `s.StartedBy` is a fact, not an identity. Never put a credential or a `Secret` in the parameters, the checkpoint or the result: they are stored as written.
+  - Register the table: `partitions.WithTable(longrun.Table(retention))`. The module refuses to start without it.
+  - Readers are the starter or a holder of the permission given to `longrun.ReadAll` (`CancelAll` to cancel); another client always gets `404`. Do not add a second read route that skips this, and do not expose `Runs.Read` (client rule only) to callers.
+  - Progress for a page is the push `long-run.changed` on the topic the view names (`longrun.WithPushes`, rules from `longrun.OwnTopicPattern` and `AnyTopicPattern`); the read route is the truth. Do not poll in a tight loop.
+  - The endpoint `long-runs` is the module's: register nothing else on it, and do not handle a run's jobs on the default dispatch endpoint.
+  - A result too large for memory: the step writes it with `objectstore.Write`, and the module is built with `longrun.WithSignedResults()`, so the result route redirects to a signed URL made for that request (one minute). Never put a signed URL in a view, a push, an event or the result: link to the result route.
+  - Not built: Java, the UI kit's progress component, clean-up of result objects.
+- **Object stores: signed URLs, streaming, listing, multipart uploads (built in Go 2026-12-03, `go/objectstore`; Java not yet; `docs/contracts/object-stores.md` sections 10 to 21, the site page `/framework/core/object-stores/`):**
+  - A value a browser, a phone or a mail reader should fetch or send itself goes by a signed URL: `objectstore.ReadURL` and `objectstore.WriteURL`. Never proxy large bytes through a handler, never hand a client AWS credentials, and never sign with a second AWS client or a hand-written signature.
+  - Check the caller's permission and client first, then sign: signing is not a permission check. Build the key from the `Context` and your own ids, never from request input; in a service with several clients the client id is a segment of every key, and a listing prefix built from it ends with `/` (`clients/c1` is also a prefix of `clients/c10/...`).
+  - A write URL states the content type and the exact size in bytes (at least 1): ask the client for the size, decide whether it is allowed, sign it. There is no "up to N bytes" URL. Use the shortest expiry the client can work with (1 second to 7 days, default 15 minutes); an S3 URL also dies when the role's credentials expire, so a link that must live for days points at a route of your own that redirects to a fresh URL.
+  - A `SignedURL` is a credential: never log it, never put it on a span, in an event or in an audit row. It prints as `[signed url]`; do not log its `URL` field.
+  - A value larger than you want in memory is `objectstore.Write` and `objectstore.Open`, not `Put`/`Get` with a raised `MaxBytes`. The whole-value limit (`MaxBytes`, 64 MiB) and the stream limit (`MaxStreamBytes`, 5 GiB) are separate.
+  - A large upload from a client is a multipart upload (`StartUpload`, `PartURL`, `CompleteUpload`, `AbortUpload`): every part but the last at least 5 MiB, the client reports each part's `ETag`, the value exists only after `CompleteUpload`. Do not add a timer or a sweep for abandoned uploads: the module's loop aborts them (`object-stores.uploads.max-age`), and an S3 bucket also gets the lifecycle rule in the contract.
+  - `memory` and `folder` serve their signed URLs from the application: mount `objectroutes.New(stores)` and set `object-stores.signed-urls.public-base-url` (and `object-stores.signed-urls.key`, a secret, when several processes share a folder). `folder` stays local and test only.
+  - `Store` did not change: the capabilities are package functions over optional driver interfaces, and a driver without one answers `objectstore.ErrUnsupported`. Do not add methods to `Store`.
+  - Uploaded bytes are untrusted and the content type is what the uploader claimed: validate before serving an upload to other users.
+  - Not built: the Java side; spans and metrics for object-store calls; POST-policy uploads; `Range` on the signed routes; a per-client view of a store.
+- **Data protection (built in Go 2026-12-03, `go/protect`; Java not yet; `docs/contracts/data-protection.md`, the site page `/framework/core/data-protection/`):**
+  - Protect a field that identifies or harms a person and that the application only stores and shows. A field you filter by range, sort, join on or aggregate stays a plain indexed column; ids, statuses, amounts and timestamps stay plain. A client's credential is the secrets module's, not this.
+  - A field is a package-level `protect.NewField("customer.identity-number", protect.Normalise(fn))` given to `protect.Declare`. Never change a label, a `Normalise` function or `protect.KeyRef` once data exists.
+  - Store what `Protector.Seal` returns in a text column; hold a plaintext only in `protect.Value`. `Reveal` is called after the permission check, into a response's plain string, and nowhere else: never into a log line, a span, an error text, an event, an audit row or a metric label.
+  - The client is always the `Context`'s. Use one form of the client id (the platform's `clt_...` id or the identifier, not both) wherever protected data is touched: the id is bound into every sealed text.
+  - When sealing fails (`ErrNoKey`, `ErrErased`, `ErrUnavailable`) store nothing; never the plaintext instead. `ErrUnavailable` is a `503` or a retry. `protect.Erased` from `Open` is an expected outcome to show, not an error. `ErrMalformed` is a defect or tampering.
+  - Never write, overwrite or delete the `data-key` secret from application code, and do not use `secrets.Resolver.Put` for anything else: the module creates a key on the first protected write and `Destroy` replaces it with the marker. Removing a marker and rotating a ring are an operator's acts.
+  - Build with `protect.WithLock` over a lock store every replica shares (dblock or redislock), never the memory lock outside tests. The memory secret store (`secrets.Memory`) is refused unless `APP_ENV` is `local` or `test`.
+  - Search by equality only: store `Index` in an indexed column of its own and match `SearchValues` with `= ANY`. Do not index a field with few possible values, and do not search by the sealed text.
+  - An event or an audit row carries the sealed text or nothing. Another application reads a value through the owner's API by the record's id; never hand out the key or build an endpoint that opens any sealed text it is given.
+  - Erasure: export first, then `Destroy`, then purge the rows after the wait; record both `At` and `CompleteAfter`. Re-seal rows before a key is removed from a ring; a key stays in the ring while events sealed under it must stay readable.
+  - Do not add another crypto library, a key service, a KMS driver or a per-record data key.
+  - Not built: Java, the platform's "create only if absent", the offboarding flow (N5; its contract is written, not approved).
+- **Planned, not built** (each needs its contract first; do not hand-build a private substitute, and do not write docs pages for them): metering and billing (usage as an outbox row; counters and quotas on the platform), tenant lifecycle (a client registry; onboarding, suspension and offboarding hooks; `docs/contracts/tenant-lifecycle.md` is written, not approved), the application template (`fw new`, with a React Native app type).
 - **Not wanted, by ruling:** a query builder, an ORM, a container, discovery or macro code generation, and (2026-12-03) a task or fan-out helper: several things at once is an `errgroup` written out with a limit and a `recover` (`docs/go/design.md` section 1.5, `go/fw/concurrent_example_test.go`); in Java `PerClient.each` stays in order. Static queries are checked SQL (sqlc in Go, the Maven plugin in Java); dynamic ones use `database.Filter` or go-jet.
 - **Phone apps:** over-the-air updates are the platform's app updates (the Expo Updates protocol, published with `fcdev updates publish`). The framework serves none and an application does not host its own.

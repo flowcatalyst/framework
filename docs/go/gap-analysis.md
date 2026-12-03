@@ -1,7 +1,7 @@
 # Go framework: gap analysis against `pkg/fcsdk` and the Go platform (2026-10-13)
 
 Companion to [`design.md`](design.md). For every capability of the Java framework (the guide, the
-contracts and [`../guide/STATUS.md`](../guide/STATUS.md)), what already exists in Go and where:
+contracts and [`../guide/STATUS.md`](../STATUS.md)), what already exists in Go and where:
 
 - **fcsdk**: the Go SDK, `flowcatalyst-go/pkg/fcsdk` (packages `auth`, `cache`, `client`, `lock`,
   `outboxpgx`, `outboxsql`, `scheduledjobs`, `sync`, `tsid`, `usecase`, `usecaseop`, `usecasepgx`,

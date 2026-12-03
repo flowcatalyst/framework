@@ -559,7 +559,7 @@ Cross-Origin-Opener-Policy: same-origin
 Permissions-Policy: camera=(), microphone=(), geolocation=()
 ```
 
-Fonts are self-hosted (IBM Plex Sans from `@fontsource-variable/ibm-plex-sans`, the default since 2026-10-14; see [`ui/fonts.md`](ui/fonts.md)) so `font-src 'self'` holds.
+Fonts are self-hosted (IBM Plex Sans from `@fontsource-variable/ibm-plex-sans`, the default since 2026-10-14; see [`ui/fonts.md`](../ui/fonts.md)) so `font-src 'self'` holds.
 **Unverified:** whether any Nuxt UI or Reka component writes an inline `<style>` element or a
 `style` attribute through markup (setting `element.style` from script is not blocked by
 `style-src`). The gallery runs under this exact policy in Playwright and fails on any

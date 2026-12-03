@@ -447,7 +447,7 @@ As built in slice 5 (the scheduled-job receiver, 2026-10-09):
    registered in `boot` and answer 404 themselves. Observable difference from a missing route:
    a `GET` to them is `405` with `Allow: POST`, not `404`. `enabled=false` is known in `boot`, so
    there nothing is registered and every method is `404`.
-6. **Docs.** The guide has a Receivers page (`docs/guide/receivers.md`) documenting all of the
+6. **Docs.** The guide has a Receivers page (on the docs site, `/framework/flowcatalyst/receivers/`) documenting all of the
    above; STATUS rows M4a and M4b are Built.
 
 ## 4b. The receiver principal (owner ruling 2026-10-12, re-confirmed 2026-10-14)

@@ -9,7 +9,7 @@ milestone where they belong, as the Rust plan did.
 ## 0. Status
 
 Building started 2026-10-14 (owner go-ahead for G0 to G2). The guide's Go pages
-([`../guide/go/index.md`](../guide/go/index.md)) say how to use what is built.
+([`../guide/go/index.md`](https://docs.flowcatalyst.tech/framework/)) say how to use what is built.
 
 | # | State |
 |---|---|

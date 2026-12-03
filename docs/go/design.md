@@ -1,6 +1,6 @@
 # Go framework: design (draft 1, 2026-10-13)
 
-**Unparked and the default (owner ruling 2026-11-06; parked 2026-10-16, resumed 2026-10-18).** The text of this banner below the first sentence is as written when it was parked; the state is in [`milestones.md`](milestones.md) and `docs/guide/STATUS.md`. This is the Go *application framework* (`go/`), not the FlowCatalyst platform, which stays Go. G0 to G4 are built and tested (core, config, locks, write path and checked SQL, HTTP, OpenAPI and the SPA, rate limiting, HTTP client, secrets, the FlowCatalyst module and receivers; vectors pass against the Java writer). G5a (the orders SPA on the Go server), G5b (sessions and login) and G6 onward are not started and nothing more is built until the owner resumes. Core domains are built on the Java framework. To resume: read [`milestones.md`](milestones.md), run `make -C go go-check`, and re-check the conformance vectors against the Java writer (`conformance/`). Nothing is published.
+**Unparked and the default (owner ruling 2026-11-06; parked 2026-10-16, resumed 2026-10-18).** The text of this banner below the first sentence is as written when it was parked; the state is in [`milestones.md`](milestones.md) and `docs/STATUS.md`. This is the Go *application framework* (`go/`), not the FlowCatalyst platform, which stays Go. G0 to G4 are built and tested (core, config, locks, write path and checked SQL, HTTP, OpenAPI and the SPA, rate limiting, HTTP client, secrets, the FlowCatalyst module and receivers; vectors pass against the Java writer). G5a (the orders SPA on the Go server), G5b (sessions and login) and G6 onward are not started and nothing more is built until the owner resumes. Core domains are built on the Java framework. To resume: read [`milestones.md`](milestones.md), run `make -C go go-check`, and re-check the conformance vectors against the Java writer (`conformance/`). Nothing is published.
 
 Status: a design. Nothing is built; building starts after the owner has reviewed this page and
 taken the decisions in section 9. Package and module names are placeholders (implementation plan,
@@ -190,7 +190,7 @@ a goroutine through `Boot` (so it is tracked and stopped), and an API that waits
 
 **No fan-out helper (owner ruling 2026-12-03).** Doing several things at once is an `errgroup`
 written out at the place that needs it, about ten lines; the pattern is
-`go/fw/concurrent_example_test.go` and the [guide](../guide/go/core.md#several-things-at-once). A
+`go/fw/concurrent_example_test.go` and the [guide](https://docs.flowcatalyst.tech/framework/core/modules-and-lifecycle/). A
 helper in the style of Laravel for Go's `task.Both(a, b)` and `task.Map(items, fn)` was considered
 when that framework was compared with this one, and refused. The reasoning:
 
@@ -559,7 +559,7 @@ slice can judge them on real code. Decision 13.
 **Answered in G2 (2026-10-14):** sqlc marks every column of an outer-joined table nullable (pointer
 types, even `NOT NULL` columns), **but** a column with a type override keeps its non-pointer type
 there, and a cast expression (`min(x)::text`) is typed non-null although it can be NULL: write such
-columns with `coalesce` ([checked SQL](../guide/go/checked-sql.md)). A type alias of a generic id
+columns with `coalesce` ([checked SQL](https://docs.flowcatalyst.tech/framework/core/checked-sql/)). A type alias of a generic id
 (`type OrderID = id.ID[OrderKind]`) works as an override type, generated code compiles. go-jet's
 runtime package `github.com/go-jet/jet/v2/postgres` imports `lib/pq` (pure Go); no compiled package
 imports the MySQL driver or `go-sqlite3`, which are only in the module graph. NilAway: no

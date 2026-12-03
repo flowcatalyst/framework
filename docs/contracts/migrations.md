@@ -316,7 +316,7 @@ are built first: drawn with the framework's own kit, `go/ui/kit`, in the package
 **Who shows them.** A host that draws with the framework's kit: the FlowCatalyst platform's own pages do, and
 the owner wants them to show migrations and partitions as the applications do (section 17, ruling 9). The
 applications of `inhance/mono-repo` (Pinpoint, Haul, fulfil-go) draw with their organisation's own copy of the
-kit, passed to the views through `look.Look` ([own kit](../guide/go/ui-own-look.md)), and import no component
+kit, passed to the views through `look.Look` ([own kit](https://docs.flowcatalyst.tech/framework/ui/server-rendered/)), and import no component
 of the framework's; they get their own pages in that kit, beside their partitions pages in
 `libs/go/adminpages`, shared by the three. The same pages are therefore written twice, once per kit. That
 duplication is accepted (the same ruling); what the two share is the engine, the permissions and the gate.
