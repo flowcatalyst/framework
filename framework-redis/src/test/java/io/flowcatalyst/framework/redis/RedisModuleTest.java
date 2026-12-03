@@ -231,11 +231,28 @@ class RedisModuleTest {
   void theRangesAreCheckedAtStartUp() throws IOException {
     yaml("redis:\n  instances:\n    a: { url: \"" + plain.url() + "\" }\n");
     start(Map.of("REDIS_INSTANCES_A_TIMEOUT", "5m", "REDIS_INSTANCES_A_POOL_MAX", "1")).close();
-    start(Map.of("REDIS_INSTANCES_A_TIMEOUT", "1ms", "REDIS_INSTANCES_A_POOL_MAX", "1000")).close();
+    assertInRange(Map.of("REDIS_INSTANCES_A_TIMEOUT", "1ms", "REDIS_INSTANCES_A_POOL_MAX", "1000"));
     assertOutOfRange("REDIS_INSTANCES_A_TIMEOUT", "0s", "redis.instances.a.timeout", "more than 0 and at most 5m");
     assertOutOfRange("REDIS_INSTANCES_A_TIMEOUT", "300001ms", "redis.instances.a.timeout", "more than 0 and at most 5m");
     assertOutOfRange("REDIS_INSTANCES_A_POOL_MAX", "0", "redis.instances.a.pool.max", "1 to 1000");
     assertOutOfRange("REDIS_INSTANCES_A_POOL_MAX", "1001", "redis.instances.a.pool.max", "1 to 1000");
+  }
+
+  /**
+   * The settings are accepted. With a timeout as short as the range allows, the ping that start-up
+   * makes can itself time out on a busy machine: that is a failure to reach the server, reported
+   * for the instance, and not a refusal of the value, which is what this checks.
+   */
+  private void assertInRange(Map<String, String> env) {
+    Throwable t = catchThrowable(() -> start(env).close());
+    if (t == null) {
+      return;
+    }
+    assertThat(t).isInstanceOf(StartupException.class);
+    assertThat(((StartupException) t).problems()).singleElement().satisfies(p -> {
+      assertThat(p.key()).isEqualTo("redis.instances.a");
+      assertThat(p.message()).contains("cannot reach redis instance 'a'");
+    });
   }
 
   private void assertOutOfRange(String variable, String value, String key, String message) {
