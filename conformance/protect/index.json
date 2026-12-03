@@ -1,0 +1,70 @@
+{
+  "cases": [
+    {
+      "name": "an identity number, under every key of the ring, the current key first",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "field": "customer.identity-number",
+      "normalised": "8001015009087",
+      "values": [
+        "k1.RFKBYNW8w_irCquenVlowkQUM4R6GPxkaGEB7GqUMpE",
+        "k0.WFLzuiwqmrFv9zN8xz-f8VH-6BFJ6GLeEEeukojJecs"
+      ]
+    },
+    {
+      "name": "an e-mail address, already lower-cased by the application",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "field": "customer.email",
+      "normalised": "zoe@example.com",
+      "values": [
+        "k1.6852IY0v5EaMFgdn-wlRa2sM0MABwSSKA1MrSul7yWw",
+        "k0.Z1DI-J7m7avpDbkAjdmqL0J89ALg6dg0uZdfwqxjo08"
+      ]
+    },
+    {
+      "name": "the same text in another field has another index value",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "field": "customer.identity-number",
+      "normalised": "zoe@example.com",
+      "values": [
+        "k1.d1QuGqvuZ7Lr_MQI9QEmVLZzO5LfvCppp7Nvt-iZL-o",
+        "k0.IRjHptyGBh5f4PAf0ReJptlSz-QIGFk-cetGS5SrHnQ"
+      ]
+    },
+    {
+      "name": "the empty value",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "field": "customer.identity-number",
+      "normalised": "",
+      "values": [
+        "k1.pA1Ve0EkMSeuKJ7SFt3pZRzP8o4pH1qys7CVh0j-Vuc",
+        "k0.lh7ZBEsvjbnoapo1nwNH4WyMRU4IsmETsXIH4_QcHeI"
+      ]
+    },
+    {
+      "name": "text outside ASCII is hashed as its UTF-8 bytes",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "field": "customer.name",
+      "normalised": "zoë müller",
+      "values": [
+        "k1.SdD69C3kiAzBePvDtEOHKIsl1rBLCAX-0NDxlfF1WG0",
+        "k0.rt2tQQfK1YP6X1tMWY47ajYHfib_0FJTGULuJCPIoYo"
+      ]
+    },
+    {
+      "name": "a ring of one key gives one value",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "field": "customer.identity-number",
+      "normalised": "8001015009087",
+      "values": [
+        "k1.RFKBYNW8w_irCquenVlowkQUM4R6GPxkaGEB7GqUMpE"
+      ]
+    }
+  ],
+  "description": "Equality-index values (data-protection contract section 6). TEST KEYS as in seal.json. A case gives the client's key ring, the field's label and the plaintext after the application's normalising; 'values' are the index values under every key of the ring, the ring's order: <kid>.<base64url without padding of HMAC-SHA-256(index key, UTF-8 bytes of the normalised plaintext)>, the index key HKDF-SHA-256(ring key, no salt, info 'fw-protect/v1/index/<label>', 32 bytes). The client is not an input: the key is the client's.",
+  "howToRun": "For every case compute the search values and compare the list exactly; the value to store is the first.",
+  "keys": {
+    "k0": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+    "k1": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "k2": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8"
+  }
+}

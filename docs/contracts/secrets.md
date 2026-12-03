@@ -112,6 +112,32 @@ start-up failure names it. The Go cache now has the amended behaviours of platfo
 `CachePolicy.StaleIfError`); `secrets.Cached` and `secrets.NewStoreError` are the Go counterparts of
 `SecretStores.cached` and `SecretStoreException`.
 
+### Writing a secret (amended 2026-12-03, Go; Java not yet)
+
+A store could only be read. [Data protection](data-protection.md) (sections 7 and 8) needs two
+writes: a client's key ring on its first protected write, and the marker that takes a destroyed
+key's place. A driver that can write has an **optional capability** for it: in Go the interface
+`secrets.Writer` (`Put(ctx, client, name, value)`, replacing whatever is there), reached through
+`Resolver.Writable(ref)` and `Resolver.Put(ctx, client, ref, value)`.
+
+- The rules of section 2 hold for a write as for a read: the client comes from the caller, never
+  from the reference; the name is a secret name; the value is only ever in a `Secret` and is in no
+  error, result or log line.
+- `Put` looks through the cache to the driver, refuses an empty value (the stores read one as "no
+  such secret"), fails as *read-only* (`secrets.ErrReadOnly`) for a driver without the capability,
+  and drops this process's cached value of that secret whether or not the write succeeded. Other
+  replicas keep theirs until their cache lets go of it.
+- There is no "create only if absent" yet: a caller that must not overwrite takes a lock and reads
+  first (data-protection contract section 7).
+- The `platform` driver has the capability (the platform's set call with `valueType` `SECRET`, as
+  the application's service account; a failure is a `StoreError` naming the store, client and
+  secret). `env` and `file` do not, and will not.
+- **A memory store** (`secrets.NewMemoryStore()`, `secrets.Memory(store)`) is a writable store for
+  tests and local development. It loses everything with the process, so start-up refuses it unless
+  `APP_ENV` is `local` or `test`.
+- It is not a way for an application to manage its clients' credentials: those are set by an
+  operator (the admin page of platform-config section 4, or the store itself).
+
 History: until 2026-10-23 this driver was blocked, because the platform had no endpoint that returned a per-client
 secret to an application, confined to its own application, audited and encrypted at rest. The reveal endpoint
 (platform commit `4d4c6c8c`) is that endpoint.

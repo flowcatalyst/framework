@@ -1,0 +1,228 @@
+{
+  "cases": [
+    {
+      "name": "one key",
+      "secret": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "expect": {
+        "outcome": "ring",
+        "kids": [
+          "k1"
+        ]
+      }
+    },
+    {
+      "name": "two keys, the current one first",
+      "secret": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "expect": {
+        "outcome": "ring",
+        "kids": [
+          "k1",
+          "k0"
+        ]
+      }
+    },
+    {
+      "name": "white space around the text and around an entry is ignored",
+      "secret": "  k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8 ,\n k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8\n",
+      "expect": {
+        "outcome": "ring",
+        "kids": [
+          "k1",
+          "k0"
+        ]
+      }
+    },
+    {
+      "name": "padding on a key is ignored",
+      "secret": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      "expect": {
+        "outcome": "ring",
+        "kids": [
+          "k1"
+        ]
+      }
+    },
+    {
+      "name": "a kid of 16 characters",
+      "secret": "k123456789012345:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "expect": {
+        "outcome": "ring",
+        "kids": [
+          "k123456789012345"
+        ]
+      }
+    },
+    {
+      "name": "a kid of digits only",
+      "secret": "2026:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "expect": {
+        "outcome": "ring",
+        "kids": [
+          "2026"
+        ]
+      }
+    },
+    {
+      "name": "sixteen keys",
+      "secret": "k00:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k01:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA,k02:AgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICE,k03:AwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISI,k04:BAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiM,k05:BQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQ,k06:BgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCU,k07:BwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSY,k08:CAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJic,k09:CQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJyg,k10:CgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCk,k11:CwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSo,k12:DA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKis,k13:DQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKyw,k14:Dg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0,k15:DxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4",
+      "expect": {
+        "outcome": "ring",
+        "kids": [
+          "k00",
+          "k01",
+          "k02",
+          "k03",
+          "k04",
+          "k05",
+          "k06",
+          "k07",
+          "k08",
+          "k09",
+          "k10",
+          "k11",
+          "k12",
+          "k13",
+          "k14",
+          "k15"
+        ]
+      }
+    },
+    {
+      "name": "seventeen keys",
+      "secret": "k00:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k01:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA,k02:AgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICE,k03:AwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISI,k04:BAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiM,k05:BQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQ,k06:BgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCU,k07:BwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSY,k08:CAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJic,k09:CQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJyg,k10:CgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCk,k11:CwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSo,k12:DA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKis,k13:DQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKyw,k14:Dg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0,k15:DxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4,k16:QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "one kid twice",
+      "secret": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k1:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "an upper-case kid",
+      "secret": "K1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "a kid of 17 characters",
+      "secret": "k1234567890123456:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "an empty kid",
+      "secret": ":AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "a kid with a hyphen",
+      "secret": "k-1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "no colon",
+      "secret": "k1AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "a key of 31 bytes",
+      "secret": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHg",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "a key of 33 bytes",
+      "secret": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "a key in standard base64",
+      "secret": "k1:4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "a key that is not canonical base64url",
+      "secret": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "the empty text",
+      "secret": "",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "a trailing comma",
+      "secret": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,",
+      "expect": {
+        "outcome": "refused"
+      }
+    },
+    {
+      "name": "the marker of a destroyed key",
+      "secret": "erased:2026-12-03T10:15:30Z",
+      "expect": {
+        "outcome": "erased",
+        "erasedAt": "2026-12-03T10:15:30Z"
+      }
+    },
+    {
+      "name": "a marker with white space around it",
+      "secret": " erased:2026-12-03T10:15:30Z\n",
+      "expect": {
+        "outcome": "erased",
+        "erasedAt": "2026-12-03T10:15:30Z"
+      }
+    },
+    {
+      "name": "a marker without an instant is a marker all the same",
+      "secret": "erased:",
+      "expect": {
+        "outcome": "erased"
+      }
+    },
+    {
+      "name": "a marker whose instant is not YYYY-MM-DDTHH:MM:SSZ is a marker all the same",
+      "secret": "erased:2026-12-03T10:15:30.5+02:00",
+      "expect": {
+        "outcome": "erased"
+      }
+    },
+    {
+      "name": "'erased' is never a kid: this is a marker, not a ring",
+      "secret": "erased:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "expect": {
+        "outcome": "erased"
+      }
+    },
+    {
+      "name": "'erased' as the kid of a later entry",
+      "secret": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,erased:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "expect": {
+        "outcome": "refused"
+      }
+    }
+  ],
+  "description": "What a client's secret holds (data-protection contract sections 4 and 8). TEST KEYS as in seal.json. A case gives the secret's text; 'expect.outcome' is 'ring' (with the kids in order, the current key first), 'erased' (the marker erased:<instant>; 'erasedAt' when the instant is exactly YYYY-MM-DDTHH:MM:SSZ, absent otherwise) or 'refused' (neither: every operation is then unavailable, and no key is created or overwritten). The marker is recognised first: a text that starts with 'erased:' after trimming is a marker whatever follows.",
+  "howToRun": "For every case read the secret's text and compare the outcome, the kids and the instant."
+}

@@ -1,0 +1,368 @@
+{
+  "description": "Sealing and opening a protected field (data-protection contract section 4). TEST KEYS, published on purpose: k1 is the bytes 0x00 to 0x1f, k0 0x20 to 0x3f, k2 0x40 to 0x5f; never configure them anywhere real. A 'seal' case gives the client's key ring (the text of its secret), the client id, the field's label, the nonce (hex, 12 bytes) and the plaintext; 'sealed' is the exact sealed text: fwp1.<kid of the ring's first key>.<base64url without padding of nonce, AES-256-GCM ciphertext and tag>, the key HKDF-SHA-256(ring key, no salt, info 'fw-protect/v1/seal/<label>', 32 bytes), the associated data 'fw-protect/v1', the client id and the label, each followed by one zero byte, the plaintext its UTF-8 bytes. An 'open' case gives what the client's secret holds ('ring': a key ring, the erasure marker, or null for no secret at all), the client and field the caller opens for, and a stored text; 'expect.outcome' is 'opened' (with the plaintext), 'erased' or 'malformed'.",
+  "howToRun": "For every seal case: seal the plaintext with the given nonce (a hook of the tests only; the public API always draws a random nonce) and compare the text exactly; then open the text for the same client and field and compare the plaintext. For every open case: open and compare the outcome, and the plaintext when opened. A text is parsed before the key is read, so a text that is not fwp1.<kid>.<data> is malformed whatever the secret holds.",
+  "keys": {
+    "k0": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+    "k1": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "k2": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8"
+  },
+  "open": [
+    {
+      "name": "the sealed text opens for its client and field",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "opened",
+        "plaintext": "8001015009087"
+      }
+    },
+    {
+      "name": "a text sealed under a previous key still in the ring opens",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k0.oKGio6SlpqeoqaqrtKiyyiP0pWWmzWOivolx0Owfw9oTwPZv1kV6TyA",
+      "expect": {
+        "outcome": "opened",
+        "plaintext": "8001015009087"
+      }
+    },
+    {
+      "name": "after a rotation an old text opens under its own key",
+      "ring": "k2:QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8,k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "opened",
+        "plaintext": "8001015009087"
+      }
+    },
+    {
+      "name": "moved to another client's row: does not open",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "globex",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "read through another field: does not open",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.email",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "a client id that differs only in case is another client",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "Acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "an altered nonce",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AQECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "an altered ciphertext",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL37eHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "an altered tag",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvc",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "the kid changed to another key of the ring: the wrong key",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k0.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "the key retired from the ring: erased",
+      "ring": "k2:QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "erased"
+      }
+    },
+    {
+      "name": "no key at all: erased",
+      "ring": null,
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "erased"
+      }
+    },
+    {
+      "name": "the key destroyed: erased",
+      "ring": "erased:2026-12-03T10:15:30Z",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "erased"
+      }
+    },
+    {
+      "name": "the empty text is not a sealed text",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "a plaintext where a sealed text is expected",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "8001015009087",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "two parts",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "four parts",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY.x",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "another version prefix",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp2.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "an upper-case kid",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.K1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "a kid of 17 characters",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1234567890123456.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "an empty kid",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1..AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "padding on the data",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY=",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "standard base64 instead of base64url",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.+//+AAECAwQFBgcICQoL3reHTlwoMIqY/r16WuJrU/e7D+GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "a line break inside the data",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBg\ncICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "a non-canonical encoding of the same bytes",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvZ",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "fewer than 28 bytes of data",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJr",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "a text that is not a sealed text is malformed even when the client has no key",
+      "ring": null,
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "not-a-sealed-text",
+      "expect": {
+        "outcome": "malformed"
+      }
+    },
+    {
+      "name": "a text that is not a sealed text is malformed even when the key was destroyed",
+      "ring": "erased:2026-12-03T10:15:30Z",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "sealed": "fwp1.k1",
+      "expect": {
+        "outcome": "malformed"
+      }
+    }
+  ],
+  "seal": [
+    {
+      "name": "an identity number",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "nonce": "000102030405060708090a0b",
+      "plaintext": "8001015009087",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoL3reHTlwoMIqY_r16WuJrU_e7D-GkJObhKeE1xvY"
+    },
+    {
+      "name": "the empty value: 28 bytes of nonce and tag",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "nonce": "000102030405060708090a0b",
+      "plaintext": "",
+      "sealed": "fwp1.k1.AAECAwQFBgcICQoLv1KzLqxKo-ugGwq-iJPQkQ"
+    },
+    {
+      "name": "text outside ASCII is sealed as its UTF-8 bytes",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "acme",
+      "field": "customer.name",
+      "nonce": "a0a1a2a3a4a5a6a7a8a9aaab",
+      "plaintext": "Zoë Müller, 東京",
+      "sealed": "fwp1.k1.oKGio6Slpqeoqaqrnbu9Ea-L-FLOcSDooDzO6IbwDzy49hsUDmfd7jHZeEkGOKn8"
+    },
+    {
+      "name": "a platform client id and another field",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "clt_0ACME",
+      "field": "customer.email",
+      "nonce": "a0a1a2a3a4a5a6a7a8a9aaab",
+      "plaintext": "zoe@example.com",
+      "sealed": "fwp1.k1.oKGio6SlpqeoqaqrJuLa-A16fxZU5TTvvMxn6Tw-fIUN31HEaD3EfVFVKA"
+    },
+    {
+      "name": "a longer value",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "bevco",
+      "field": "customer.address",
+      "nonce": "ffffffffffffffffffffffff",
+      "plaintext": "12 Long Street, Cape Town, 8001, South Africa",
+      "sealed": "fwp1.k1.________________0w0ZYITdqE7aiW-zi1GY81QAwHshPzNqaLT-SCFZEmXBtpOwbfz9z-0jfVkvvre5nRYuO51kUFObftlSuQ"
+    },
+    {
+      "name": "the current key of a ring of two seals",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "nonce": "ffffffffffffffffffffffff",
+      "plaintext": "8001015009087",
+      "sealed": "fwp1.k1.________________TtpFpARFa6UBKYB1V23KaVwvQuanW0zmL_EF1_E"
+    },
+    {
+      "name": "after a rotation the new first key seals",
+      "ring": "k2:QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8,k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8,k0:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+      "client": "acme",
+      "field": "customer.identity-number",
+      "nonce": "000102030405060708090a0b",
+      "plaintext": "8001015009087",
+      "sealed": "fwp1.k2.AAECAwQFBgcICQoLNcK_psKwh6_5gnGOCrbAKdZ-V9S_meq7oNb123o"
+    },
+    {
+      "name": "a field label with digits and hyphens",
+      "ring": "k1:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "client": "a.b_c-1",
+      "field": "bank-2.account-number.v2",
+      "nonce": "a0a1a2a3a4a5a6a7a8a9aaab",
+      "plaintext": "62001234567",
+      "sealed": "fwp1.k1.oKGio6SlpqeoqaqrtlOLqdDA7AOjdwSrL1QOdUHd-RItPJvAYfd4"
+    }
+  ]
+}

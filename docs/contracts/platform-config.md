@@ -124,6 +124,17 @@ used for invalidation in this version (it would need a second call per lookup). 
 **Logging.** Store name, client and secret name at most, DEBUG on success; never a value, never a
 response body. `Secret` keeps its redacted `toString`.
 
+**Writing (added 2026-12-03, Go; Java not yet).** The driver can also set a secret, for
+[data protection](data-protection.md) (a client's key ring, and the marker of a destroyed key): the
+set call of section 2 at the client's scope with `valueType` `SECRET` and no description, as the
+application's service account and with no `X-On-Behalf-Of` (the driver acts as the application). In
+Go it is `PlatformClient.SetConfigSecret` behind the optional `secrets.Writer` of the secrets
+contract (section 4, "Writing a secret"). Any failure (`403`, `404 Client_NOT_FOUND`, a `400`, a
+`5xx`, the network) is a `SecretStoreException` / `*secrets.StoreError` naming the store, client and
+secret, never the value or a response body; a client that is neither a platform client id nor an
+identifier is refused without a call. The stored client id in the answer is learned as for a reveal.
+The platform has no "create only if absent" on this call yet (data-protection contract section 15).
+
 **When the platform is disabled** (`PlatformClient.isEnabled()` false) start-up of a store that is
 configured fails with the same message as any other platform feature.
 

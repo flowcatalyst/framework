@@ -1,9 +1,10 @@
 # Contract: data protection
 
-Status: **written 2026-12-03 for plan item N6. Not approved, not built.** Seven owner rulings are in
-(section 13); the other points this contract decides are listed there for the owner to confirm.
-Security-sensitive: read the threat model (section 2) before changing anything here. Go first, then
-Java.
+Status: **built in Go 2026-12-03** (`go/protect`; the key is written through `go/secrets` and the
+platform driver in `go/flowcatalyst`; section 16) for plan item N6, on the owner's go-ahead of the
+same day. Java not yet. Seven owner rulings are in (section 13); the other points this contract
+decides are listed there for the owner to confirm, with the points the build added (16 to 24).
+Security-sensitive: read the threat model (section 2) before changing anything here.
 
 An application holds data about people on behalf of its clients: names, addresses, identity numbers,
 bank details. Three things are asked of it sooner or later. A copy of the database (a backup, a
@@ -48,7 +49,7 @@ Assets: the plaintext of protected fields, and each client's key.
 | Threat | Mitigation |
 |---|---|
 | A copy of the application's database or of its backup | Protected fields are ciphertext. The key is never in the application's database, configuration or logs |
-| A ciphertext copied from one client's row to another's, or from one field to another (to read it through a field the attacker may see) | The client and the field are bound into every ciphertext as associated data; opening it for another client or field fails |
+| A ciphertext copied from one client's row to another's, or from one field to another (to read it through a field the attacker may see) | The client and the field are bound into every ciphertext as associated data; opening it for another client or field never returns the plaintext (it is *malformed*, or *erased* when the other client has no key of that `kid`: section 4) |
 | A value reaches a log line, a span, an error message or a JSON response by accident | The value type redacts itself in every formatting and logging path and refuses to be serialised; the plaintext is taken out with one named call |
 | One client's key opens another client's data | One key per client; the client of every seal and open comes from the caller's `Context`, never from the stored value |
 | An index of a hashed field is used to guess values (a dictionary of identity numbers) | The hash is keyed with a key derived from the client's key, so a dictionary must be built per client and needs the key. Equal values still look equal within a client: section 6 says where that is not acceptable |
@@ -62,10 +63,15 @@ administrator which rows changed and when.
 
 ## 3. Protected fields
 
-A protected field is **declared in code**: a label `[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+`, such as
-`customer.identity-number`, unique in the application. The label is part of the ciphertext's
-binding, so it never changes once data is stored under it; renaming a column does not rename the
-field.
+A protected field is **declared in code**: a label `[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+` of at most
+100 characters, such as `customer.identity-number`, unique in the application. The label is part of
+the ciphertext's binding, so it never changes once data is stored under it; renaming a column does
+not rename the field. A field that was not declared cannot be sealed or opened.
+
+A protected value is **text**: it is sealed and hashed as its UTF-8 bytes, so that a replica in one
+language reads what a replica in the other wrote. A value that is not valid UTF-8 is refused before
+anything is sealed, and a sealed text that opens to bytes that are not UTF-8 is *malformed*. The
+empty text is a value like any other.
 
 What to protect, and what not:
 
@@ -82,19 +88,38 @@ What to protect, and what not:
 
 Algorithms, fixed for version 1; the standard library of both languages has all of them.
 
-- The client's secret holds a **key ring**: one or more entries `<kid>:<base64url of 32 random
-  bytes>`, separated by commas, the current key first. `kid` is `[a-z0-9]{1,16}`. (The form of
-  `push.ticket.key`.)
+- The client's secret holds a **key ring**: 1 to 16 entries `<kid>:<base64url of 32 random
+  bytes>`, separated by commas, the current key first. `kid` is `[a-z0-9]{1,16}`, distinct within
+  the ring, and never `erased` (a secret that starts with `erased:` is the marker of section 8, and
+  the marker is recognised first). (The form of `push.ticket.key`.) The key is canonical base64url;
+  `=` padding after it is ignored, and so are spaces, tabs, carriage returns and line feeds around
+  the secret's text and around an entry, because that is what secret stores and operators add.
+  **A secret that is neither a key ring nor the marker** (a wrong length, a `kid` twice, seventeen
+  keys, anything else) makes every operation *unavailable* and is logged at ERROR without its
+  content: it is never read as "no key" and never overwritten, except by destroying the key.
 - For each field a **field key** is derived from a ring key with HKDF-SHA-256, with no salt and the
   info `fw-protect/v1/seal/<field label>`; and an **index key** with the info
   `fw-protect/v1/index/<field label>`.
 - **Seal:** AES-256-GCM with a random 96-bit nonce under the field key of the current ring key.
   Associated data: `fw-protect/v1`, the client id and the field label, each followed by a zero byte.
-- **The sealed text:** `fwp1.<kid>.<base64url, no padding, of nonce, ciphertext and tag>`. It is
-  stored in a text column. It is longer than the plaintext by 28 bytes before encoding.
-- **Open** reads the `kid`, takes that key from the ring and verifies. A sealed text whose `kid` is
-  not in the ring, and any sealed text when the client has no key at all, opens as **erased**
-  (section 8), which is an expected outcome and not an error.
+  **The client id is bound exactly as the caller's `Context` gives it.** Where a client has two
+  names (on the platform, its id `clt_...` and its identifier), they are two different bindings: an
+  application uses one form of the client id for everything that touches protected data, or a value
+  sealed under one name is *malformed* under the other.
+- **The sealed text:** `fwp1.<kid>.<base64url, no padding, of nonce, ciphertext and tag>`, the
+  nonce first. It is stored in a text column. It is longer than the plaintext by 28 bytes before
+  encoding. The encoding is canonical: a text with padding, with a character outside the base64url
+  alphabet (a line break included), with unused bits set in its last character or with fewer than
+  28 bytes of data is not a sealed text.
+- **Open** first reads the text: one that is not `fwp1.<kid>.<data>` as above is *malformed*,
+  whatever the client's secret holds. Then it reads the `kid`, takes that key from the ring and
+  verifies. A sealed text whose `kid` is not in the ring, and any sealed text when the client has
+  no key at all, opens as **erased** (section 8), which is an expected outcome and not an error. A
+  text that does not verify under its key is *malformed*.
+- **What that means for a text moved to another client's row:** it never opens. It is *malformed*
+  when that client's ring has a key with the same `kid`, and *erased* when it has not, which is the
+  usual case with the random `kid` of a key the framework created (section 7). "Erased" is
+  therefore not proof that nobody tampered with a row.
 
 **Against a quantum computer.** The stored form uses symmetric algorithms only: no RSA, no elliptic
 curve, nothing a quantum computer is known to break. The best known quantum attack on a symmetric
@@ -127,13 +152,17 @@ A protected plaintext lives in the program as a value type of its own:
 
 For "find the row with this value" the application stores, beside the sealed text, an **index
 value**: HMAC-SHA-256 of the normalised plaintext under the field's index key, written as
-`<kid>.<base64url of the 32 bytes>` in an indexed column of its own.
+`<kid>.<base64url, no padding, of the 32 bytes>` in an indexed column of its own. The value stored
+is the one under the **current** key. Computing it for a write is a write: it creates the client's
+key when there is none, and fails as a seal does (section 7).
 
 - **Normalising** is the application's, per field, and is part of the field's declaration (trim,
   lower-case an e-mail address, strip spaces from an account number). Change it and existing index
   values no longer match; it is as fixed as the label.
-- A search computes the index value under **every key in the ring** and matches any of them, so
-  that a search keeps working while a rotation is under way.
+- A search computes the index value under **every key in the ring** (the current key's first) and
+  matches any of them, so that a search keeps working while a rotation is under way. A search for a
+  client without a key, or whose key was destroyed, has no values to match and finds nothing; it
+  never creates a key.
 - **What it reveals.** Within one client, two rows with the same value have the same index value,
   and anyone who can read the column can count how often a value occurs. That is acceptable for
   values that are close to unique (an identity number, an e-mail address) and not for values with
@@ -152,10 +181,23 @@ value**: HMAC-SHA-256 of the normalised plaintext under the field's index key, w
     that (ruling 4, section 15): two replicas, or two applications, creating at once end with one
     key and the loser reads the winner's. Until the platform has it, the framework takes a
     fleet-wide lock for that client ([locks](locks.md)), reveals again inside it and writes only
-    when there is still none.
+    when there is still none. The lock is the client-scoped key `fw-protect:<the secret's
+    reference>`, held for a lease of 30 seconds (renewed while the work runs) and waited for up to
+    10 seconds. A lock that was not had in time, a lock that was lost while the work ran and a lock
+    store that failed are all *unavailable*: the caller tries again and finds the key the other
+    replica made. **A secret store that can be written to therefore needs a lock**: building the
+    module without one is a start-up problem.
+  - **The store has the last word.** After writing the ring the framework drops its cached value,
+    reads the secret back and works with what the store holds: its own ring, or another writer's.
+    A store that does not then hold a ring is *unavailable*, and nothing is sealed.
+  - **A created key has a random `kid`** (12 hexadecimal digits), so that a key made after an
+    erasure never shares the `kid` of the destroyed one: what was sealed under the old key reads as
+    erased, not as malformed.
   - **"No key" must be certain.** A key is created only on the store's definite answer that the
-    secret does not exist. A store that could not be read, a reference that did not resolve and any
-    other failure are *unavailable*, and nothing is created.
+    secret does not exist. A store that could not be read, a reference that did not resolve, a
+    store that refuses the secret (the platform's property is not a secret, a client the store
+    cannot name) and any other failure are *unavailable*, and nothing is created. The same holds
+    for a read: only the definite "no such secret" reads as erased.
   - **An erased client gets no new key.** Destroying a key leaves a marker in its place (section
     8), and a write for a client with the marker fails as `ERASED`. Without it, the first write
     after an offboarding would quietly start the client again under a fresh key.
@@ -174,7 +216,10 @@ value**: HMAC-SHA-256 of the normalised plaintext under the field's index key, w
   is the events' retention. A ring holds at most 16 keys.
 - **Caching.** Keys are cached in the process by the secret store's cache policy (default five
   minutes, never caching "not found"; platform-config section 3). A replica therefore notices a
-  new ring within that time.
+  new ring within that time. The framework keeps no second copy: every seal and open reads the ring
+  through the secret store and derives the field's key again. While the store is failing, the
+  cache's stale-on-error window (default five more minutes) keeps a replica working with the ring
+  it last read, so the longest a replica can lag behind a change is the two together.
 
 ## 8. Erasure
 
@@ -184,6 +229,19 @@ database, in every replica and in every backup, without touching a row.
 - **The call:** replace the client's secret through the secret store with the marker
   `erased:<instant>`, then drop the key from this process's cache. The key is gone; the marker is
   not a secret. Other replicas stop opening values within the cache time of section 7.
+  - The instant is written `YYYY-MM-DDTHH:MM:SSZ`: UTC, to the second, from the injected clock. A
+    secret that starts with `erased:` is the marker whatever follows; one whose instant is not in
+    that form (an operator wrote it by hand) still means erased, and destroying the key again gives
+    it an instant.
+  - The call takes the lock of section 7, so that it cannot cross a replica that is creating the
+    client's key, and decides on what the store holds, not on what the process has cached.
+  - **It can be repeated.** Destroying a key that is already destroyed changes nothing and answers
+    with the first instant. A client that never had a key gets the marker too, so that a later
+    write does not start it; so does a secret that is not a key ring.
+  - On the platform the marker is stored as a secret property like the ring it replaces, so that
+    the reveal call still reads it.
+  - A store that cannot be written to (`env`, `file`) cannot be marked: the call fails as
+    *read-only* and an operator removes the key by hand.
 - **Writing afterwards** fails as `ERASED` (section 7). Taking a client back is a deliberate act:
   an operator removes the marker, and the next write creates a new key. What was sealed under the
   destroyed key stays erased.
@@ -235,21 +293,29 @@ reference that holds the key ring (a `SecretRef`, by default the name `data-key`
 secret store). The secret store, its cache and its driver are the secrets module's.
 
 Start-up problems, reported together: two fields with one label, a malformed label, no secrets
-module.
+module (none given, or one without the store the key's reference names), and a secret store that
+can be written to without a lock (section 7).
 
 Outcomes of seal and open, all typed: sealed or opened; `NO_KEY` (seal only, and only with a store
 that cannot be written to); `ERASED` (seal, for a client whose key was destroyed); **erased** (open); *unavailable* (the store could not be read: the caller answers `503` or retries; never a
 fallback); *malformed* (a stored text that is not a sealed text of this field and client: a bug or
-tampering, logged at ERROR without the text).
+tampering, logged at ERROR without the text). Destroying a key has one more: *read-only* (section
+8). A field that was not declared, a value that is not UTF-8 and a call without a client are
+programming errors, refused before the secret store is asked.
 
 ## 11. Tracing, logs and metrics
 
 - Reading a key from the store is the secret store's call and is traced and cached as it is today.
   Seal and open make no span.
 - Metrics: `fw_protect_operations_total{op,outcome}` (`seal`, `open`, `index`; `ok`, `erased`,
-  `no_key`, `unavailable`, `malformed`). No label carries a field's value or a client.
-- Provisioning, rotation steps and key destruction are logged at INFO with the client and the
-  `kid`, never key material, and each is an audit row of the use case that did it.
+  `no_key`, `unavailable`, `malformed`). No label carries a field's value or a client. `index`
+  counts both the value computed for a write and the values computed for a search; a search for a
+  client without a key counts as `erased`. A programming error (section 10) is not counted.
+- Provisioning and key destruction are logged at INFO with the client and the `kid`, never key
+  material, and each is an audit row of the use case that did it. A rotation step is an operator's
+  change to the secret, made in the secret store and audited there (the platform audits every
+  set); the framework has no moment at which to log it. A secret that is not a key ring and a
+  malformed text are logged at ERROR with the client (and the field), never the content.
 
 ## 12. Not in scope
 
@@ -298,6 +364,25 @@ For the owner to confirm:
 15. A key stays in the ring while events sealed under it must stay readable; a ring holds at most
     16 keys (sections 7 and 9).
 
+Added by the Go build (2026-12-03), for the owner to confirm:
+
+16. A protected value is UTF-8 text, a label has at most 100 characters, and the encodings are
+    canonical (sections 3 and 4).
+17. The key ring's exact grammar; a secret that is neither a ring nor the marker is *unavailable*
+    and is never overwritten (section 4).
+18. The client id is bound as the `Context` gives it, so an application uses one form of it
+    (section 4).
+19. A text is read before the key is; a text moved to another client reads as *erased* when that
+    client has no key of its `kid` (section 4).
+20. The lock's key, lease and wait; a writable store needs a lock at start-up; the store is read
+    back after a key is written; a created key has a random `kid` (section 7).
+21. A store's refusal is *unavailable*, for a write and for a read (section 7).
+22. The marker's instant is `YYYY-MM-DDTHH:MM:SSZ`; destroying takes the lock, can be repeated,
+    marks a client that never had a key, and is *read-only* on `env` and `file` (section 8).
+23. The framework logs no rotation step (section 11).
+24. A secret store may be written to through an optional capability of its driver, used for the
+    key and the marker and for nothing else (section 16).
+
 ## 14. Open questions
 
 1. Should an application be able to read the age of a client's keys, to prompt a rotation, or is
@@ -319,3 +404,43 @@ clients, the reveal call and external references exist. Wanted:
 4. **A hybrid post-quantum key exchange on the connections a key travels over**: the platform's
    own endpoint, and its calls to AWS Secrets Manager and Parameter Store (section 4). Go's TLS
    offers one by default; whether each hop negotiates it is to be checked, not assumed.
+
+## 16. Go (built 2026-12-03)
+
+Package `go/protect`. Standard library only (`crypto/aes`, `crypto/cipher`, `crypto/hkdf`,
+`crypto/hmac`, `crypto/sha256`, `crypto/rand`, `crypto/subtle`); no table, no setting.
+
+| What | API |
+|---|---|
+| A field | `NewField(label, opts...) Field`, declared as a package-level value; `Normalise(func(string) string)` |
+| The value type | `NewValue(plaintext) Value`; `Reveal()`, `Equal(other)`; `String`, `GoString`, `Format` and `LogValue` give `Protected[****]`; `MarshalJSON` and `MarshalText` fail |
+| The module | `Declare(app, fields...) *Declared`; `Build(ctx, b, declared, resolver, opts...) (*Protector, error)` with `KeyRef(ref)` (default the name `data-key` in the default secret store) and `WithLock(lock)` |
+| Seal and open | `Seal(ctx, cx, field, value) (string, error)`; `Open(ctx, cx, field, sealed) (Opening, error)`, where `Opening` is `Opened{Value}` or `Erased{}` |
+| Equality search | `Index(ctx, cx, field, value) (string, error)` (to store); `SearchValues(ctx, cx, field, value) ([]string, error)` (to match, one per ring key) |
+| Rotation | `NeedsReseal(ctx, cx, sealed) (bool, error)`: true for a text under a key that is in the ring and is not the current one |
+| Keys | `Provision(ctx, cx) (Provisioned{KeyID, Created}, error)`; `Destroy(ctx, cx) (Destroyed{At, CompleteAfter, Already}, error)`; `ErasureWait` is the 30 days |
+
+The outcomes that are failures are errors to test with `errors.Is`: `ErrNoKey` (`NO_KEY`),
+`ErrErased` (`ERASED`), `ErrUnavailable`, `ErrMalformed`, `ErrReadOnly`, and for the programming
+errors `ErrUnknownField` and `ErrNotText`. *Erased* on open is the value `Erased{}`, not an error.
+The client of every call is `cx.Client()`.
+
+**Writing a key.** `secrets.Store` could only read. A driver that can also write implements the
+optional interface `secrets.Writer` (`Put(ctx, client, name, value) error`); an application reaches
+it through `Resolver.Writable(ref)` and `Resolver.Put(ctx, client, ref, value)`, which looks through
+the cache, refuses an empty value, answers `secrets.ErrReadOnly` for a driver without the interface
+and drops the cached value afterwards. It is implemented by the platform driver
+(`flowcatalyst.PlatformSecrets`, over the new `PlatformClient.SetConfigSecret`: the platform's set
+call with `valueType` `SECRET`, as the application's service account) and by
+`secrets.NewMemoryStore()` with `secrets.Memory(store)`, a store for tests and local development
+that start-up refuses unless `APP_ENV` is `local` or `test`. `env` and `file` stay read-only.
+
+**A fixed nonce** is a hook of the package's own tests (`export_test.go`); nothing an application can
+call seals with a chosen nonce.
+
+**Vectors:** `conformance/protect/` (`seal.json`, `index.json`, `keyrings.json`), written by a
+stand-alone program on the standard library, not by the package, and run by
+`go/protect/vectors_test.go` through the built module.
+
+Not built: the Java side; the platform's "create only if absent" (the lock stands in); reading the
+age of a key (open question 1); anything of section 12.
