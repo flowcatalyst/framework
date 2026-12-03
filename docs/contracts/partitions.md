@@ -257,6 +257,28 @@ partitioned parent, the old table attached as one partition with a pre-validated
 `HASH` and `LIST` partitioning, sub-partitioning, a different retention per partition, reading an archive back
 into a table, and MySQL.
 
+## 8a. What is not partitioned (owner ruling 2026-12-03)
+
+The rule "every table that only grows is partitioned" has two exceptions, and the framework's own tables
+follow them:
+
+1. **A table that is correct only because of a unique key with no time in it**: deduplication and
+   idempotency records. PostgreSQL requires the partition column in every unique constraint, so on a table
+   partitioned by time the key becomes `(key, time)` and the same key can be written twice, once in each
+   partition; the guarantee the table exists for is gone. Partitioning by the key's own id does not help
+   either when the id is made long before the row is written (a durable timer's job id is made when the
+   timer is set and its record is written at delivery, possibly in a partition already dropped). Such a
+   table stays plain, keeps its unique key, and is pruned by a batched `DELETE` on an indexed timestamp.
+   The framework's are `fw_dispatch_once` (the receivers' `Once`, kept `flowcatalyst.receivers.once-retention`)
+   and `fw_idempotency_keys` (kept the idempotency middleware's retention, 24 hours by default).
+2. **A queue whose rows are deleted when they are delivered.** It holds what is waiting, not a history,
+   and does not grow. The framework's are `outbox_messages` (read and emptied by the platform's outbox
+   processor; its shape is the platform's, and the SDK's migration may create the same table) and
+   `fw_push_outbox` (emptied by the push relay).
+
+An application's table of either kind follows the same rule. Where a partitioned table also needs a unique
+business key, the key lives in a small unpartitioned table written in the same transaction.
+
 ## 9. Tests (sections 1 to 8)
 
 Unit: the conformance vectors; every generated TSID sorts into `[lower, upper)` of the interval its own

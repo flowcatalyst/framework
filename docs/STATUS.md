@@ -1,6 +1,6 @@
 # Status
 
-Last verified against commit 3dbb51f (2026-12-03). Update this line, this page and the matching page
+Last verified against commit eb9bc18 (2026-12-03). Update this line, this page and the matching page
 on the docs site (<https://docs.flowcatalyst.tech/framework/>, repository `flowcatalyst-docs`) with any
 change to public API or behaviour.
 
@@ -140,6 +140,12 @@ row of `implementation-plan.md`) or a milestone.
 
 ## Other things to know
 
+- **Which framework tables are not partitioned, and why** (2026-12-03, owner ruling; [partitions
+  contract](contracts/partitions.md) section 8a): `fw_dispatch_once` and `fw_idempotency_keys` are correct
+  only through a unique key with no time in it, which a partitioned table cannot have, so they stay plain
+  and are pruned by a batched `DELETE`; `outbox_messages` and `fw_push_outbox` are queues emptied on
+  delivery. The rule in `CLAUDE.md` now says so. `fw_push_log` is still a plain table pruned by a
+  `DELETE` each minute: how to partition it is an open decision.
 - **The address of a dispatch endpoint, and a test delivery to a named one** (2026-12-03, owner ruling;
   [flowcatalyst contract](contracts/flowcatalyst.md) section 4, "Named dispatch endpoints"): Go
   `Platform.DispatchTarget(endpoint)` and Java `Receivers.dispatchTarget(endpoint)` return the absolute

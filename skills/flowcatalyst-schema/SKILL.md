@@ -30,7 +30,7 @@ Partitioned tables: <https://docs.flowcatalyst.tech/framework/core/partitions/>.
 | A table, a column, an index, a constraint | a new migration file |
 | A query whose text is the same every time | checked SQL: add it to a query file and regenerate |
 | A query whose text changes with the input (optional filters, a variable `IN` list) | a hand-written dynamic query: Go `database.Filter` or go-jet; Java the `Jdbc` helper in `framework-usecase` (`io.flowcatalyst.framework.usecase.jdbc`) |
-| A table that only grows (readings, history, audit, decisions, deduplication records) | a range-partitioned table, declared to the partition manager |
+| A table that only grows (readings, history, audit, decisions) | a range-partitioned table, declared to the partition manager |
 | Where a field of a record goes | a column or JSONB (the last table below) |
 
 ## Migrations
@@ -134,6 +134,9 @@ with `.retention(Retention.dropAfter(Duration.ofDays(90)))`, given to
   key in a small unpartitioned side table written in the same transaction.
 - **Do not partition master data, small tables, or tables mostly queried without the key.** Every
   such query scans every partition.
+- **Do not partition a deduplication or idempotency table, or a queue.** The first is correct only
+  through a unique key with no time in it, which a partitioned table cannot have; the second is
+  emptied as it is delivered. Prune the first with a batched `DELETE` on an indexed timestamp.
 - **Take connections from the framework** (Go `db.Pool()` and `tx.Conn()`, Java
   `Database.dataSource()`), never from a second pool: statements run elsewhere are not traced.
 
