@@ -2,14 +2,18 @@ package io.flowcatalyst.framework.database;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.config.InstanceConfig;
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Instances;
 import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.core.TracingSettings;
+import io.flowcatalyst.framework.metrics.Metrics;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -40,6 +44,11 @@ import java.util.List;
  * accepts and never answers cannot hold a pool thread for ever. {@code migrate} counts on
  * the default instance, where migrations run. PostgreSQL is the only database; an instance names no
  * {@code driver}. Each instance's health check is {@code database:<name>}.
+ *
+ * <p>Every statement run through an instance's data source is timed, and inside a trace it is a
+ * span unless {@code tracing.database} is false (tracing contract, sections 6.4 and 10). The pool's
+ * connections by state and the time callers waited for one are {@code fw_db_pool_connections} and
+ * {@code fw_db_pool_wait_duration_seconds}.
  */
 public final class DatabaseModule implements Module {
 
@@ -79,7 +88,13 @@ public final class DatabaseModule implements Module {
                   Database.class,
                   "database",
                   lookup,
-                  (name, section, l, built) -> createInstance(name, section));
+                  (name, section, l, built) ->
+                      createInstance(
+                          name,
+                          section,
+                          l.get(Config.class).get(TracingSettings.DATABASE),
+                          l.get(Metrics.class),
+                          l.get(MonotonicClock.class)));
           try {
             migrate(instances, lookup.contributions(MigrationSet.class));
           } catch (StartupException e) {
@@ -110,7 +125,8 @@ public final class DatabaseModule implements Module {
     Migrations.apply(target.name(), target.dataSource(), sets);
   }
 
-  private static Database createInstance(String name, InstanceConfig config) {
+  private static Database createInstance(
+      String name, InstanceConfig config, boolean spans, Metrics metrics, MonotonicClock clock) {
     String url = config.string("url");
     String username = config.string("username", "");
     Secret password = config.findSecret("password").orElse(Secret.of(""));
@@ -160,7 +176,13 @@ public final class DatabaseModule implements Module {
     hikari.setInitializationFailTimeout(-1);
 
     HikariDataSource pooled = new HikariDataSource(hikari);
-    Database db = new Database(name, pooled, migrate);
+    Database db;
+    try {
+      db = new Database(name, pooled, migrate, new StatementTracer(name, url, spans, metrics, clock, pooled));
+    } catch (RuntimeException e) {
+      pooled.close();
+      throw e;
+    }
     try {
       db.ping();
     } catch (SQLException | RuntimeException e) {

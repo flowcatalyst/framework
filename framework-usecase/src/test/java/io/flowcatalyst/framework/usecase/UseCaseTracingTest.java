@@ -163,6 +163,43 @@ class UseCaseTracingTest {
   }
 
   @Test
+  void theRunsStatementsHangBeneathTheUseCasesSpanAndCarryNoValue() {
+    Cmd command = new Cmd("thing-7f3a", "hunter2-bound-name");
+    TraceRig rig =
+        tracedRun(() -> assertThat(useCases.run(create(), cx, command)).isInstanceOf(UseCaseResult.Committed.class));
+    SpanData run = rig.named("usecase test-thing");
+    List<SpanData> statements = rig.spans().stream().filter(s -> s.name().startsWith("db ")).toList();
+
+    // the aggregate's insert, the outbox rows as one batch, and the commit: all of the run's
+    // transaction, each a CLIENT span beneath the run's span and none beneath the request's
+    assertThat(statements.stream().map(SpanData::name)).contains("db INSERT").endsWith("db COMMIT");
+    assertThat(statements)
+        .allSatisfy(
+            s -> {
+              assertThat(s.parent()).as(s.name()).isEqualTo(run.spanId());
+              assertThat(s.traceId()).isEqualTo(run.traceId());
+              assertThat(s.kind()).isEqualTo(Kind.CLIENT);
+              assertThat(s.status()).isEqualTo(Status.UNSET);
+              assertThat(TraceRig.str(s, "fw.db.instance")).isEqualTo("main");
+              assertThat(TraceRig.str(s, Attr.QUERY_TEXT)).isNotBlank();
+            });
+    SpanData outbox =
+        statements.stream()
+            .filter(s -> String.valueOf(TraceRig.str(s, Attr.QUERY_TEXT)).contains("outbox_messages"))
+            .findFirst()
+            .orElseThrow();
+    assertThat(TraceRig.integer(outbox, "db.operation.batch.size")).as("the outbox rows are one batch").isPositive();
+
+    // what was bound (the aggregate's id and name, the event's payload) is on no span
+    for (SpanData s : rig.spans()) {
+      for (Attr a : s.attrs()) {
+        assertThat(String.valueOf(a)).as(s.name() + " " + a.key()).doesNotContain("thing-7f3a").doesNotContain("hunter2");
+      }
+      assertThat(s.message()).doesNotContain("thing-7f3a").doesNotContain("hunter2");
+    }
+  }
+
+  @Test
   void anExpectedOutcomeIsAnAttributeAndNotAnError() {
     UseCase<Cmd, ThingEvent> refused =
         define(ConflictPolicy.fail(), (c, cmd) -> Decision.reject(UseCaseError.notFound("THING_NOT_FOUND", "There is no such thing.")));

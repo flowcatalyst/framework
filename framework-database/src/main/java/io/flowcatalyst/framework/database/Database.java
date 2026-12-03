@@ -8,16 +8,26 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import javax.sql.DataSource;
 
-/** One named database instance: a HikariCP pool over the PostgreSQL JDBC driver. */
+/**
+ * One named database instance: a HikariCP pool over the PostgreSQL JDBC driver.
+ *
+ * <p>Every statement run through {@link #dataSource()} is timed ({@code
+ * fw_db_query_duration_seconds}, {@code fw_db_query_errors_total}) and, inside a trace and with
+ * {@code tracing.database} on, is a {@code CLIENT} span beneath the active span, named {@code db
+ * {query}} (tracing contract, sections 6.4 and 10). The span carries the statement text as it was
+ * written, with its placeholders, and never a value bound to one.
+ */
 public final class Database implements AutoCloseable {
 
   private final String name;
-  private final HikariDataSource dataSource;
+  private final HikariDataSource pool;
+  private final DataSource dataSource;
   private final boolean migrate;
 
-  Database(String name, HikariDataSource dataSource, boolean migrate) {
+  Database(String name, HikariDataSource pool, boolean migrate, StatementTracer tracer) {
     this.name = name;
-    this.dataSource = dataSource;
+    this.pool = pool;
+    this.dataSource = new TracedDataSource(pool, tracer);
     this.migrate = migrate;
   }
 
@@ -32,6 +42,12 @@ public final class Database implements AutoCloseable {
 
   /**
    * The pooled data source. Connections must be closed to return them to the pool.
+   *
+   * <p>It is the pool behind a wrapper that times and traces what is run: the connections and
+   * statements it gives are wrappers too, and each passes every call on to the pool's own object.
+   * The driver and the pool are reached the JDBC way, {@code connection.unwrap(PGConnection.class)}
+   * and {@code dataSource.unwrap(HikariDataSource.class)}; what is run on an unwrapped object is
+   * not seen. A {@code ResultSet} is not wrapped.
    *
    * @return the data source
    */
@@ -106,6 +122,6 @@ public final class Database implements AutoCloseable {
   /** Closes the pool. */
   @Override
   public void close() {
-    dataSource.close();
+    pool.close();
   }
 }

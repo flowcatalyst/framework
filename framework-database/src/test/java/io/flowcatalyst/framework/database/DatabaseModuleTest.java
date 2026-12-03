@@ -12,6 +12,7 @@ import io.flowcatalyst.framework.core.StartupException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -54,6 +55,15 @@ class DatabaseModuleTest {
     return (StartupException) t;
   }
 
+  /** The pool behind the traced data source an instance hands out, reached the JDBC way. */
+  static HikariDataSource pool(Database db) {
+    try {
+      return db.dataSource().unwrap(HikariDataSource.class);
+    } catch (SQLException e) {
+      throw new AssertionError("the data source does not unwrap to its pool", e);
+    }
+  }
+
   private String instance(String name) {
     return "%s: { url: %s, username: %s, password: %s }"
         .formatted(name, pg.jdbcUrl(), pg.username(), pg.password());
@@ -76,7 +86,7 @@ class DatabaseModuleTest {
     try (App app = start(Map.of())) {
       Database db = app.get(Databases.class).defaultInstance();
       assertThat(db.name()).isEqualTo("main");
-      HikariDataSource pool = (HikariDataSource) db.dataSource();
+      HikariDataSource pool = pool(db);
       assertThat(pool.getMaximumPoolSize()).isEqualTo(3);
       assertThat(pool.getPoolName()).isEqualTo("fw-db-main");
       db.ping();
@@ -204,7 +214,7 @@ class DatabaseModuleTest {
   void closingTheApplicationClosesThePools() throws IOException {
     yaml("database:\n  instances:\n    " + instance("main") + "\n");
     App app = start(Map.of());
-    HikariDataSource pool = (HikariDataSource) app.get(Databases.class).defaultInstance().dataSource();
+    HikariDataSource pool = pool(app.get(Databases.class).defaultInstance());
     app.close();
     assertThat(pool.isClosed()).isTrue();
   }
@@ -230,7 +240,7 @@ class DatabaseModuleTest {
   void healthIsDownWhenThePoolIsClosed() throws IOException {
     yaml("database:\n  instances:\n    " + instance("main") + "\n");
     try (App app = start(Map.of())) {
-      ((HikariDataSource) app.get(Databases.class).defaultInstance().dataSource()).close();
+      pool(app.get(Databases.class).defaultInstance()).close();
       assertThat(app.health().check().results().get("database:main"))
           .isInstanceOf(HealthResult.Down.class);
     }
@@ -243,7 +253,7 @@ class DatabaseModuleTest {
     yaml("database:\n  instances:\n    " + instance("main") + "\n");
     try (App app = start(Map.of())) {
       Database db = app.get(Databases.class).defaultInstance();
-      HikariDataSource pool = (HikariDataSource) db.dataSource();
+      HikariDataSource pool = pool(db);
       assertThat(pool.getMaximumPoolSize()).isEqualTo(10);
       assertThat(pool.getMinimumIdle()).isEqualTo(1);
       assertThat(pool.getConnectionTimeout()).isEqualTo(5000);
@@ -269,8 +279,8 @@ class DatabaseModuleTest {
                 pg.jdbcUrl("other"), pg.username(), pg.password()));
     try (App app = start(Map.of("DATABASE_INSTANCES_SECOND_POOL_MAX", "2"))) {
       Databases dbs = app.get(Databases.class);
-      assertThat(((HikariDataSource) dbs.get("first").dataSource()).getMaximumPoolSize()).isEqualTo(7);
-      assertThat(((HikariDataSource) dbs.get("second").dataSource()).getMaximumPoolSize()).isEqualTo(2);
+      assertThat(pool(dbs.get("first")).getMaximumPoolSize()).isEqualTo(7);
+      assertThat(pool(dbs.get("second")).getMaximumPoolSize()).isEqualTo(2);
       assertThat(dbs.get("second").migrates()).isFalse();
     }
   }
@@ -285,7 +295,7 @@ class DatabaseModuleTest {
                 "DATABASE_INSTANCES_MAIN_POOL_MAX", "1",
                 "DATABASE_INSTANCES_MAIN_POOL_MIN_IDLE", "0",
                 "DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT", "250ms"))) {
-      assertThat(((HikariDataSource) app.get(Databases.class).defaultInstance().dataSource()).getConnectionTimeout())
+      assertThat(pool(app.get(Databases.class).defaultInstance()).getConnectionTimeout())
           .isEqualTo(250);
     }
     try (App app =
@@ -294,12 +304,12 @@ class DatabaseModuleTest {
                 "DATABASE_INSTANCES_MAIN_POOL_MAX", "1000",
                 "DATABASE_INSTANCES_MAIN_POOL_MIN_IDLE", "0",
                 "DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT", "5m"))) {
-      assertThat(((HikariDataSource) app.get(Databases.class).defaultInstance().dataSource()).getMaximumPoolSize())
+      assertThat(pool(app.get(Databases.class).defaultInstance()).getMaximumPoolSize())
           .isEqualTo(1000);
     }
     // min-idle may equal max
     try (App app = start(Map.of("DATABASE_INSTANCES_MAIN_POOL_MAX", "3", "DATABASE_INSTANCES_MAIN_POOL_MIN_IDLE", "3"))) {
-      assertThat(((HikariDataSource) app.get(Databases.class).defaultInstance().dataSource()).getMinimumIdle())
+      assertThat(pool(app.get(Databases.class).defaultInstance()).getMinimumIdle())
           .isEqualTo(3);
     }
     // just outside every bound fails, naming the key and where it came from

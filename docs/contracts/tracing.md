@@ -3,8 +3,8 @@
 Status: **approved 2026-12-03; built in Go and in Java.** Built in Go: the core package (`go/trace`), the core's
 settings, logger and tracer (`go/fw`), the spans of section 6.1, the trace context on outbox rows,
 the capture flag, the keep header, the database metrics, the profiling endpoints and the `fwvet`
-rule. Built in Java the same day: all of that but the database statement spans, the `fw_db_*`
-metrics, the profiling endpoints and the `fwvet` rule (section 15 says what differs and why). Not
+rule. Built in Java the same day: all of that but the profiling endpoints and the `fwvet` rule
+(section 15 says what differs and why). Not
 built: the platform's part (section 11), without which a delivery starts a new trace. Plan item N3. Proposed the same day; the owner's rulings,
 which settle every question the proposal left open, are in section 13. Go first, then Java.
 
@@ -222,9 +222,9 @@ A local part is **kept** when any of these holds:
 *Amended 2026-12-03, from the build.* A delivery is verified when its signature was checked or it
 presented the receivers' configured bearer token; an unsigned delivery accepted because
 `flowcatalyst.receivers.require-signature` is false proves nothing, and its flag is ignored. The
-default `http.cors.allowed-headers` do not name `traceparent`: a browser application that sends its
-own adds it there. The default was to change with the Java build, which shares that setting; it
-did not (section 15, "Left as it was").
+default `http.cors.allowed-headers` name `traceparent` and `tracestate`, and the default
+`http.cors.exposed-headers` name `traceparent`, in both languages (owner ruling 2026-12-03;
+[http](http.md) section 13.4).
 
 Rules 3 to 6 are known while the part runs, and such a part writes `sampled` (`01`) on its outgoing
 calls and outbox rows, so the services after it keep theirs. Rules 1 and 2 are known only at the
@@ -363,8 +363,9 @@ day) against the fields a logger was derived with (`With`) outside a group, so a
   fixed set from code) and `fw_db_query_errors_total{database,query}`. Pool gauges
   `fw_db_pool_connections{database,state}` (`idle`, `in_use`, `max`) and
   `fw_db_pool_wait_duration_seconds{database}`.
-- Built in Go 2026-12-03: every statement is timed whether or not it is traced, and
-  `fw_db_query_errors_total` counts what section 6.3 calls an error.
+- Built in Go and in Java 2026-12-03: every statement is timed whether or not it is traced, and
+  `fw_db_query_errors_total` counts what section 6.3 calls an error. (Java: section 15, "Database
+  statements".)
 - **Profiling** (built in Go 2026-12-03). `http.profiling.enabled` (default false) serves Go's `net/http/pprof` under
   `/debug/pprof/` behind the Prometheus endpoint's rule: `http.profiling.bearer-token` (a secret,
   required when enabled; compared as digests in constant time), `401` without it. Enabling it
@@ -463,6 +464,68 @@ is ignored. `App.builder().traceExporter(...)` is Go's `fw.WithTraceExporter`.
 `FlagsModule.builder().flag(...)` refuses the key. The module gives the switch to the tracer
 (`Tracer.captureWhen`), which asks it with the client's id where the `Context` is placed.
 
+**Database statements** (sections 6.4 and 10; owner ruling 2026-12-03: hand-written wrappers).
+Go has one seam, the tracer of the pgx pool. JDBC has none, so `framework-database` wraps what it
+hands out: `Database.dataSource()` returns the HikariCP pool behind `TracedDataSource`, whose
+connections are `TracedConnection`, whose statements are `TracedStatement`,
+`TracedPreparedStatement` and `TracedCallableStatement`. Each is a plain class that implements the
+JDBC interface and passes every method on to the pool's own object: no `java.lang.reflect.Proxy`, no
+bytecode, no library. Because the wrapping is where the data source is handed out, it sees every
+statement run through it: the use-case runner's transaction, the outbox insert, the repositories,
+the code generated from checked SQL, the framework's own modules, migrations and an application's
+own JDBC.
+
+- *The span* is Go's: `CLIENT`, named `db {query name}`, beneath the active span, with
+  `db.system.name` (`postgresql`), `fw.db.instance`, `db.query.text`, `db.namespace` and
+  `server.address`; on a failure `db.response.status_code` (the SQLSTATE), the message
+  `SQLSTATE {state}` or `statement failed`, and `error.type` (the exception's class). The text is
+  what was given to `prepareStatement` or `execute`, with its `?` placeholders. No setter's value is
+  kept by a wrapper or given to the code that makes the span, so a bound value cannot reach one; an
+  exception's own text, which the driver fills with the values, is never recorded. `db.namespace`
+  and `server.address` are read from the instance's JDBC URL (its database and its host, nothing
+  else of it); a URL that names several hosts gives no `server.address`.
+- *One span for each execution:* `execute`, `executeQuery`, `executeUpdate`, `executeLargeUpdate`.
+  The span ends when the call returns; rows are read from the driver's own `ResultSet`, which is
+  not wrapped, so reading costs nothing more. (With the driver's default fetch size the rows have
+  all arrived by then.)
+- *A batch is one span* for each `executeBatch` or `executeLargeBatch`, with
+  `db.operation.batch.size` (how many items; Go's pgx batches are not traced at all). A batch of
+  different statements added to a plain `Statement` is named for what they share, else `OTHER`,
+  and its text is the statements joined with `; `. An empty batch makes no span.
+- *The transaction's calls are statements:* `commit` is `db COMMIT`, `rollback` is `db ROLLBACK`,
+  `setSavepoint` is `db SAVEPOINT`, `releaseSavepoint` is `db RELEASE`, each with a fixed text and
+  never the savepoint's name. There is **no `db BEGIN`**: the driver sends `BEGIN` with the
+  transaction's first statement, inside that statement's span.
+- *What is an error* is section 6.3, read from the exception's SQLSTATE: class 40 and class 23 are
+  outcomes. Java has no cancelled context; the cancelled caller is a statement on which the
+  application called `Statement.cancel()` and which then ended with `57014`. A `57014` nobody asked
+  for (the server's `statement_timeout`, the driver's query time-out) is an error.
+- *The name* follows section 6.4: the `-- name:` comment, else the first keyword, else `OTHER`; a
+  JDBC call escape (`{call ...}`, `{? = call ...}`) is `CALL`. **Java's checked-SQL generator does
+  not write the `-- name:` comment into the text it generates**, so a generated query is named by
+  its first keyword (`db SELECT`) and not by its name (`db findHeader`), in the span and in the
+  `query` label. Writing the comment is a change to the generated text and belongs to the
+  checked-SQL contract; it is not made here.
+- *The metrics* are Go's, with the same names, labels, help and buckets, recorded whether or not
+  there is a span and whether or not `tracing.database` is on. `fw_db_pool_wait_duration_seconds`
+  is the time `getConnection` took, a failed attempt included. `fw_db_pool_connections` is read
+  from HikariCP's own `HikariPoolMXBean` when a connection is taken and when one goes back, as Go
+  reads its pool, so between those moments it does not follow what the pool does on its own (an
+  idle connection retired).
+- *`unwrap` and `isWrapperFor`* follow the JDBC rule: asked for an interface the wrapper implements
+  they answer for the wrapper, and for anything else they ask the pool's object, so
+  `connection.unwrap(PGConnection.class)` (the `LISTEN` of the push listener and of the flag store,
+  `COPY`) and `dataSource.unwrap(HikariDataSource.class)` work as before.
+  `Statement.getConnection()` answers with the wrapped connection. `Database.dataSource()` is no
+  longer an instance of `HikariDataSource`; code that cast it unwraps it.
+- *Not seen:* what runs on an object reached with `unwrap`; the pool's own work on a connection
+  (its check, its rollback of a connection returned with a transaction open); a commit made by
+  `setAutoCommit(true)`; anything run from a `DatabaseMetaData`, whose `getConnection()` is the
+  pool's, as is `ResultSet.getStatement()`. A data source an application builds itself is not the
+  framework's and is not wrapped.
+- *With `tracing.exporter: none`* a statement inside a request still makes a span that records
+  nothing, as in Go; `tracing.database: false` makes none.
+
 **What differs from Go.**
 
 - *A streamed response.* Java writes a streamed body after the handler has returned, so the request
@@ -480,17 +543,11 @@ is ignored. `App.builder().traceExporter(...)` is Go's `fw.WithTraceExporter`.
 
 **Not built in Java.**
 
-- *Database statement spans and the `fw_db_*` metrics* (sections 6.4 and 10). `tracing.database` is
-  declared and read by nothing. Go has one seam, the tracer of the pgx pool. Java has none: the
-  framework hands out a `javax.sql.DataSource`, and the runner, the outbox writer, the repositories
-  and the code generated from checked SQL call `java.sql.Connection.prepareStatement` directly. The
-  ways to get one, for the owner to rule on: generated queries calling a framework runtime helper
-  (sees named queries only); an execution API in `framework-database` that the framework's modules
-  and generated code call; wrapping the JDBC interfaces, by hand, by proxy or with a library (sees
-  everything, as Go does). The pool's gauges alone need none of these.
 - *The profiling endpoints and the `fwvet` rule* (sections 9 and 10): Go only, by ruling.
 - *`app.log.level` and `app.log.format`* (section 9): Go only.
 
-**Left as it was.** The default `http.cors.allowed-headers` do not name `traceparent` in either
-language: the list is one default shared with Go and pinned by the HTTP contract, and changing it
-belongs to that contract. A browser application that sends its own `traceparent` adds it there.
+**The CORS defaults** (owner ruling 2026-12-03; section 7 and [http](http.md) section 13.4). The
+default `http.cors.allowed-headers` end with `traceparent` and `tracestate`, and the default
+`http.cors.exposed-headers` end with `traceparent` (`CorsPolicy.DEFAULT_HEADERS`,
+`CorsPolicy.DEFAULT_EXPOSED`), so a browser application that sends its own trace context passes the
+preflight and can read the `traceparent` of the answer.
