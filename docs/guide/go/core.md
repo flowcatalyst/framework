@@ -429,4 +429,12 @@ statement's first keyword, so it is a fixed set.
 `InfoContext(ctx, ...)` so the line carries its trace and `Context` fields. The profiling endpoints
 are described with the [HTTP server](http.md).
 
-**What is not built:** the Java side, and the platform's part. Not run against a real collector.
+**Seeing traces.** Nothing has to be installed for the ids to travel: they are on every request,
+outbox row and log line with the default `tracing.exporter: none`. To see spans as a timeline, point
+`tracing.otlp.endpoint` at anything that accepts OTLP over HTTP: Jaeger, Grafana Tempo, an
+OpenTelemetry Collector or a hosted backend. A local Jaeger is one container
+(`docker run -p 4318:4318 -p 16686:16686 jaegertracing/jaeger`), with
+`TRACING_EXPORTER=otlp` and `TRACING_OTLP_ENDPOINT=http://127.0.0.1:4318`; its pages are on port
+16686. The exporter was checked against Jaeger 2.1.0.
+
+**What is not built:** the Java side, and the platform's part.
