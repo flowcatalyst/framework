@@ -224,6 +224,37 @@ CreateOrder body = request.json(CreateOrder.V);
   `queryLong`, `queryBool`, `queryEnum(name, Class, default)`, and `queryRequired(name)`; a bad
   value throws `ValidationException` naming the parameter.
 
+*Amended 2026-12-03 (owner ruling): the field's name and its getter.* The name given to `field` is
+text, and nothing ties it to the getter beside it; a line copied and half edited then checks one
+field, reports another and documents the wrong constraints. What each language does about it:
+
+- **Go** has `validate.FieldOf(func(b *Body) *V { return &b.Field }, rules...)`, the usual form. The
+  function returns the address of a field; the name is that field's JSON name (its `json` tag, or
+  the Go name when the tag gives none), found once when the spec is made by calling the function on
+  a zero value and comparing the address with each exported field of that type. No string is
+  written and the name cannot disagree with the value checked. It panics at declaration, as
+  `validate.Pattern` does for an expression that does not compile, when the function does not
+  return the address of exactly one exported field with a JSON name: a type that is not a struct,
+  `nil`, the address of anything else (a copy, a package variable, a field of a nested or embedded
+  struct), a field tagged `json:"-"`, a function that panics on a zero value, and a field of size
+  zero (its address can be another field's). `validate.Field(name, get, rules...)` stays for a value
+  that is not the field as it stands (a converted or a computed one); the OpenAPI emitter compares
+  its getter's type with the named field's ([OpenAPI](openapi.md) section 5.4).
+- **Java keeps the name as text.** Reading a record component's name from a method reference needs
+  `SerializedLambda` and a reflective call to a private generated method, which the framework does
+  not do (no reflection for wiring; it also fails under strong encapsulation and in a native image).
+  The type of the getter is erased, so the emitter cannot compare it either.
+- **Both refuse a field given twice**, at declaration: Go `validate.Of` panics when two specs have
+  one name; Java `field` throws `IllegalArgumentException` when called twice with one name, and
+  `nested` likewise. One name may be given once to `field` and once to `nested` in Java (required
+  through one, checked through the other); in Go both are rules of one spec. A copy whose getter
+  was edited and whose name was not is such a duplicate. Before this a field could be added twice
+  and appeared twice in `fields()`.
+
+A validator with a `FieldOf` spec copies the value to the heap once for each `Validate`, so that the
+function can be given its address; a validator of `Field` specs alone costs what it did. The lookup
+by reflection runs only when the spec is made.
+
 ## 8. Server (Jetty)
 
 *Note 2026-10-14 ([config and code](config-and-code.md), sections 3.4 and 11): the settings below are

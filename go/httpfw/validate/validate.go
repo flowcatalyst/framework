@@ -4,10 +4,15 @@
 // the OpenAPI document its minLength, pattern, minimum and the rest.
 //
 //	var addLine = validate.Of(
-//		validate.Field("sku", func(b AddLineBody) string { return b.SKU },
+//		validate.FieldOf(func(b *AddLineBody) *string { return &b.SKU },
 //			validate.NotBlank(), validate.MaxLength(64), validate.Pattern("[A-Z0-9][A-Z0-9-]*")),
-//		validate.Field("quantity", func(b AddLineBody) int32 { return b.Quantity }, validate.Range[int32](1, 10_000)),
+//		validate.FieldOf(func(b *AddLineBody) *int32 { return &b.Quantity }, validate.Range[int32](1, 10_000)),
 //	)
+//
+// [FieldOf] is the usual way to name a field: it takes the field's address, so the name in an error
+// and in the document is the JSON name of the field that is checked and cannot disagree with it.
+// [Field] takes the name as text, for a value that is not a field as it stands (a converted or a
+// computed one).
 //
 // All the errors of a body are collected, not the first. A rule on a zero value other than
 // [NotBlank] and [NotNull] passes only if the value satisfies it: absence is the optional field's
@@ -16,7 +21,7 @@ package validate
 
 import (
 	"fmt"
-	"reflect" //nolint:forbidigo // the type a Validator describes, for the OpenAPI emitter (the JSON edge)
+	"reflect" //nolint:forbidigo // the type a Validator describes and a field's JSON name (the JSON edge), at declaration only
 	"regexp"
 	"slices"
 	"strconv"
@@ -307,9 +312,13 @@ func Ptr[V any](r Rule[V]) Rule[*V] {
 
 // ---- validator -----------------------------------------------------------------------------------
 
-// FieldRules is one field of a validator described as data: its name and its rules' constraints.
+// FieldRules is one field of a validator described as data: its name, the type of the value its
+// rules check and its rules' constraints.
 type FieldRules struct {
-	Name        string
+	Name string
+	// Type is the type the field's getter returns. The OpenAPI emitter compares it with the type of
+	// the field of that name.
+	Type        reflect.Type
 	Constraints []Constraint
 }
 
@@ -321,34 +330,135 @@ type Described interface {
 	Fields() []FieldRules
 }
 
-// FieldSpec is one validated field of a T, made by [Field].
+// FieldSpec is one validated field of a T, made by [FieldOf] or [Field].
 type FieldSpec[T any] struct {
-	name  string
-	check func(root T, out *[]FieldError)
-	desc  []Constraint
+	name string
+	typ  reflect.Type
+	desc []Constraint
+	// One of the two is set. byPointer is FieldOf's: it reads the field through its address.
+	byValue   func(root T, out *[]FieldError)
+	byPointer func(root *T, out *[]FieldError)
 }
 
-// Field validates one field of T: name is the field's JSON name, get reads its value and the
-// rules check it, in order. Every rule runs; a field can fail several.
+// FieldOf validates one field of T, named by the field itself: get returns the address of a field
+// of the T it is given, and the rules check that field's value, in order. Every rule runs; a field
+// can fail several.
+//
+// The name in an error's path and in the OpenAPI document is the field's JSON name (its json tag,
+// or the Go name when the tag gives none), read once when the spec is made, so it cannot disagree
+// with the value that is checked. No string is written.
+//
+// FieldOf panics when get does not return the address of exactly one exported field of T that has
+// a JSON name: a programming error found when the package that declares the validator initialises,
+// as with [Pattern]. That is the case for a T that is not a struct, the address of anything else (a
+// local copy, a package variable, a field of a nested or embedded struct: validate those with
+// [Nested]), a field tagged json:"-", a getter that panics on a zero T, and a zero-size field,
+// whose address another field can share.
+func FieldOf[T, V any](get func(*T) *V, rules ...Rule[V]) FieldSpec[T] {
+	name := jsonNameOf(get)
+	return FieldSpec[T]{
+		name: name,
+		typ:  reflect.TypeFor[V](),
+		desc: describe(rules),
+		byPointer: func(root *T, out *[]FieldError) {
+			run(name, *get(root), rules, out)
+		},
+	}
+}
+
+// Field validates one field of T named as text: name is the field's JSON name, get reads the value
+// and the rules check it, in order. Every rule runs; a field can fail several.
+//
+// Prefer [FieldOf], which takes the name from the field. Field is for a value that is not the field
+// as it stands: a converted one (string(b.Step)), a computed one, or a helper that builds the specs
+// of several types from one getter. Nothing ties name to get here except the OpenAPI emitter, which
+// refuses a name that is not a field of T and a getter whose type the named field cannot have.
 func Field[T, V any](name string, get func(T) V, rules ...Rule[V]) FieldSpec[T] {
+	return FieldSpec[T]{
+		name: name,
+		typ:  reflect.TypeFor[V](),
+		desc: describe(rules),
+		byValue: func(root T, out *[]FieldError) {
+			run(name, get(root), rules, out)
+		},
+	}
+}
+
+func describe[V any](rules []Rule[V]) []Constraint {
 	desc := make([]Constraint, len(rules))
 	for i, r := range rules {
 		desc[i] = r.Describe()
 	}
-	return FieldSpec[T]{
-		name: name,
-		desc: desc,
-		check: func(root T, out *[]FieldError) {
-			value := get(root)
-			var found Violations
-			for _, r := range rules {
-				r.Check(value, &found)
-			}
-			for _, e := range found.entries {
-				*out = append(*out, FieldError{Field: join(name, e.Path), Code: e.Code, Message: e.Message})
-			}
-		},
+	return desc
+}
+
+// run checks one value against its rules and appends what they found under the field's name.
+func run[V any](name string, value V, rules []Rule[V], out *[]FieldError) {
+	var found Violations
+	for _, r := range rules {
+		r.Check(value, &found)
 	}
+	for _, e := range found.entries {
+		*out = append(*out, FieldError{Field: join(name, e.Path), Code: e.Code, Message: e.Message})
+	}
+}
+
+// jsonNameOf returns the JSON name of the field of T whose address get returns. It panics with the
+// reason when there is not exactly one.
+func jsonNameOf[T, V any](get func(*T) *V) string {
+	t := reflect.TypeFor[T]()
+	if t.Kind() != reflect.Struct {
+		panic(fmt.Sprintf("validate.FieldOf: %s is not a struct, so it has no field to name", t))
+	}
+	root := new(T)
+	got := addressFrom(get, root, t)
+	if got == nil {
+		panic(fmt.Sprintf("validate.FieldOf: the getter of %s returned nil; it must return the address of a field, such as &b.Name", t))
+	}
+	var names []string
+	value := reflect.ValueOf(root).Elem()
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !f.IsExported() || f.Type != reflect.TypeFor[V]() {
+			continue
+		}
+		if at, ok := reflect.TypeAssert[*V](value.Field(i).Addr()); !ok || at != got {
+			continue
+		}
+		tag := f.Tag.Get("json")
+		if tag == "-" {
+			panic(fmt.Sprintf("validate.FieldOf: the field %s of %s is tagged json:\"-\", so it is not in the body and has no name", f.Name, t))
+		}
+		name, _, _ := strings.Cut(tag, ",")
+		if name == "" {
+			name = f.Name
+		}
+		names = append(names, name)
+	}
+	switch len(names) {
+	case 1:
+		return names[0]
+	case 0:
+		panic(fmt.Sprintf("validate.FieldOf: the getter of %s does not return the address of one of its exported fields; "+
+			"write it as func(b *%s) *%s { return &b.Name }, and validate a nested struct's fields with validate.Nested",
+			t, t.Name(), reflect.TypeFor[V]()))
+	default:
+		panic(fmt.Sprintf("validate.FieldOf: the address the getter of %s returns is that of %d fields (%s): "+
+			"a field of size zero has no address of its own; name it with validate.Field",
+			t, len(names), strings.Join(names, ", ")))
+	}
+}
+
+// addressFrom calls the getter on a zero T. A getter that reaches through a nil pointer panics
+// there; the panic is passed on with what to write instead.
+func addressFrom[T, V any](get func(*T) *V, root *T, t reflect.Type) *V {
+	defer func() {
+		if r := recover(); r != nil {
+			panic(fmt.Sprintf("validate.FieldOf: the getter of %s panicked on a zero value (%v); "+
+				"it must only take the address of a field of the struct it is given, such as &b.Name", t, r))
+		}
+	}()
+	return get(root)
 }
 
 // Validator checks values of type T and describes its rules as data. Build one with [Of]; it is
@@ -357,8 +467,18 @@ type Validator[T any] struct {
 	fields []FieldSpec[T]
 }
 
-// Of returns the validator of the given fields.
+// Of returns the validator of the given fields. It panics when a field is given twice: all the
+// rules of one field go in one [FieldOf] or [Field], and a second spec with the name of the first
+// is a line that was copied and half edited.
 func Of[T any](fields ...FieldSpec[T]) *Validator[T] {
+	seen := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		if seen[f.name] {
+			panic(fmt.Sprintf("validate.Of: the field '%s' of %s is given twice; put all its rules in one FieldOf or Field",
+				f.name, reflect.TypeFor[T]()))
+		}
+		seen[f.name] = true
+	}
 	return &Validator[T]{fields: slices.Clone(fields)}
 }
 
@@ -368,8 +488,21 @@ func None[T any]() *Validator[T] { return &Validator[T]{} }
 // Validate returns every error found, in field order; nil when the value is valid.
 func (v *Validator[T]) Validate(value T) []FieldError {
 	var out []FieldError
+	// FieldOf reads through the value's address. The value is copied to the heap once, and only
+	// when a field needs it, so a validator of Field specs alone costs what it did.
+	var at *T
 	for _, f := range v.fields {
-		f.check(value, &out)
+		if f.byPointer == nil {
+			if f.byValue != nil {
+				f.byValue(value, &out)
+			}
+			continue
+		}
+		if at == nil {
+			at = new(T)
+			*at = value
+		}
+		f.byPointer(at, &out)
 	}
 	return out
 }
@@ -381,7 +514,7 @@ func (v *Validator[T]) Type() reflect.Type { return reflect.TypeFor[T]() }
 func (v *Validator[T]) Fields() []FieldRules {
 	out := make([]FieldRules, len(v.fields))
 	for i, f := range v.fields {
-		out[i] = FieldRules{Name: f.name, Constraints: slices.Clone(f.desc)}
+		out[i] = FieldRules{Name: f.name, Type: f.typ, Constraints: slices.Clone(f.desc)}
 	}
 	return out
 }

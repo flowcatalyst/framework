@@ -98,13 +98,13 @@ type CancelOrderBody struct {
 
 var (
 	placeOrderRules = validate.Of(
-		validate.Field("customer", func(b PlaceOrderBody) string { return b.Customer }, validate.NotBlank(), validate.MaxLength(200)))
+		validate.FieldOf(func(b *PlaceOrderBody) *string { return &b.Customer }, validate.NotBlank(), validate.MaxLength(200)))
 	addLineRules = validate.Of(
-		validate.Field("sku", func(b AddLineBody) string { return b.SKU }, validate.NotBlank(), validate.MaxLength(64), validate.Pattern("[A-Z0-9][A-Z0-9-]*")),
-		validate.Field("quantity", func(b AddLineBody) int32 { return b.Quantity }, validate.Range[int32](1, 10_000)),
-		validate.Field("unitPriceCents", func(b AddLineBody) int64 { return b.UnitPriceCents }, validate.Range[int64](0, 100_000_000)))
+		validate.FieldOf(func(b *AddLineBody) *string { return &b.SKU }, validate.NotBlank(), validate.MaxLength(64), validate.Pattern("[A-Z0-9][A-Z0-9-]*")),
+		validate.FieldOf(func(b *AddLineBody) *int32 { return &b.Quantity }, validate.Range[int32](1, 10_000)),
+		validate.FieldOf(func(b *AddLineBody) *int64 { return &b.UnitPriceCents }, validate.Range[int64](0, 100_000_000)))
 	cancelOrderRules = validate.Of(
-		validate.Field("reason", func(b CancelOrderBody) string { return b.Reason }, validate.NotBlank(), validate.MaxLength(500)))
+		validate.FieldOf(func(b *CancelOrderBody) *string { return &b.Reason }, validate.NotBlank(), validate.MaxLength(500)))
 )
 
 // ---- operations --------------------------------------------------------------------------------

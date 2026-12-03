@@ -1,6 +1,6 @@
 # Status
 
-Last verified against commit e4befd9 (2026-12-03). Update this line, this page and the matching page
+Last verified against commit add233b (2026-12-03). Update this line, this page and the matching page
 on the docs site (<https://docs.flowcatalyst.tech/framework/>, repository `flowcatalyst-docs`) with any
 change to public API or behaviour.
 
@@ -140,6 +140,17 @@ row of `implementation-plan.md`) or a milestone.
 
 ## Other things to know
 
+- **A validated field named by the field** (2026-12-03, owner ruling; [http contract](contracts/http.md)
+  section 7, [OpenAPI contract](contracts/openapi.md) section 5.4): Go `validate.FieldOf(func(b *Body) *V
+  { return &b.Field }, rules...)` takes the field's JSON name from the field whose address the
+  function returns, at declaration, and panics there when that is not exactly one exported field.
+  `validate.Field` stays for a converted or computed value, and the OpenAPI emitter now also refuses
+  a `Field` whose getter's type the named field cannot have (`FieldRules.Type`). A field given twice
+  is refused at declaration in both languages (Go `validate.Of` panics; Java `Validator.field` and
+  `nested` throw `IllegalArgumentException`; one name may be a `field` and a `nested`). **Java keeps
+  the name as text** (no `SerializedLambda`, by ruling) and cannot compare the getter's type. The
+  framework's own validators and the two Go examples use `FieldOf`; their OpenAPI documents are
+  unchanged. An application moves its plain field reads to `FieldOf` mechanically.
 - **Skills for coding agents** (2026-12-03): `skills/` holds ten `SKILL.md` files, one per task of
   an application developer (use case, HTTP operation, events and dispatch, long run, object store,
   protected field, MCP tool, schema, flags and settings, testing), for an application to copy into

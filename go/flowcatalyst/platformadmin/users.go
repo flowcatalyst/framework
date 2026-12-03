@@ -109,11 +109,11 @@ func (r ResendResult) String() string {
 
 var (
 	inviteRules = validate.Of(
-		validate.Field("email", func(b InviteBody) string { return b.Email },
+		validate.FieldOf(func(b *InviteBody) *string { return &b.Email },
 			validate.NotBlank(), validate.MaxLength(254), validate.Pattern(`[^@\s]+@[^@\s]+\.[^@\s]+`)),
-		validate.Field("name", func(b InviteBody) string { return b.Name }, validate.NotBlank(), validate.MaxLength(200)),
-		validate.Field("clientId", func(b InviteBody) string { return b.ClientID }, validate.NotBlank(), validate.MaxLength(100)),
-		validate.Field("roles", func(b InviteBody) []string { return b.Roles },
+		validate.FieldOf(func(b *InviteBody) *string { return &b.Name }, validate.NotBlank(), validate.MaxLength(200)),
+		validate.FieldOf(func(b *InviteBody) *string { return &b.ClientID }, validate.NotBlank(), validate.MaxLength(100)),
+		validate.FieldOf(func(b *InviteBody) *[]string { return &b.Roles },
 			validate.Size[string](1, 50), validate.Each(validate.NotBlank()), validate.Each(validate.MaxLength(100))))
 	resendRules = validate.None[ResendBody]()
 

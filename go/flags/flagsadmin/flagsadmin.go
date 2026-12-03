@@ -215,7 +215,7 @@ var (
 	updateRules   = validate.None[UpdateFlagBody]()
 	overrideRules = validate.None[ClientOverrideBody]()
 	simulateRules = validate.Of(
-		validate.Field("client", func(b SimulateBody) string { return b.Client }, validate.NotBlank(), validate.MaxLength(100)),
+		validate.FieldOf(func(b *SimulateBody) *string { return &b.Client }, validate.NotBlank(), validate.MaxLength(100)),
 	)
 )
 

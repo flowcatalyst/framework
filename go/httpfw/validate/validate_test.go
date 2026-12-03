@@ -2,6 +2,7 @@ package validate_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/flowcatalyst/framework/go/httpfw/validate"
@@ -170,5 +171,198 @@ func TestPatternIsWholeString(t *testing.T) {
 	w.Code = "ABC def"
 	if got := codes(widgetV.Validate(w)); !slices.Equal(got, []string{"code=PATTERN"}) {
 		t.Fatalf("want a pattern failure for a partial match, got %v", got)
+	}
+}
+
+// ---- FieldOf ---------------------------------------------------------------------------------------
+
+type place struct {
+	Name     string   `json:"name"`
+	Refs     []string `json:"refs,omitzero"`
+	Fleets   []line   `json:"fleets"`
+	FromDate string   `json:"fromDate"`
+	ToDate   string   `json:"toDate"`
+	Note     *string  `json:"note,omitzero"`
+	Untagged int32
+	Hidden   string `json:"-"`
+	Inner    *line  `json:"inner"`
+	MarkA    struct{}
+	MarkB    struct{}
+	private  string
+}
+
+var placeV = validate.Of(
+	validate.FieldOf(func(p *place) *string { return &p.Name }, validate.NotBlank()),
+	validate.FieldOf(func(p *place) *[]string { return &p.Refs }, validate.Size[string](0, 2)),
+	validate.FieldOf(func(p *place) *[]line { return &p.Fleets }, validate.Each(validate.Nested(lineV))),
+	validate.FieldOf(func(p *place) *string { return &p.FromDate }, validate.MinLength(10)),
+	validate.FieldOf(func(p *place) *string { return &p.ToDate }, validate.MaxLength(10)),
+	validate.FieldOf(func(p *place) **string { return &p.Note }, validate.Ptr(validate.MaxLength(3))),
+	validate.FieldOf(func(p *place) *int32 { return &p.Untagged }, validate.Range[int32](0, 9)),
+)
+
+func TestFieldOfNamesAFieldByItsJSONNameAndChecksThatField(t *testing.T) {
+	t.Parallel()
+	var names []string
+	for _, f := range placeV.Fields() {
+		names = append(names, f.Name+":"+f.Type.String())
+	}
+	want := []string{
+		"name:string", "refs:[]string", "fleets:[]validate_test.line", "fromDate:string", "toDate:string", "note:*string", "Untagged:int32",
+	}
+	if !slices.Equal(names, want) {
+		t.Fatalf("the names and types are %v, want %v", names, want)
+	}
+
+	if errs := placeV.Validate(place{Name: "n", FromDate: "2026-01-01", ToDate: "2026-01-02"}); len(errs) != 0 {
+		t.Fatalf("a valid value has errors: %v", errs)
+	}
+	bad := place{
+		Name: " ", Refs: []string{"a", "b", "c"}, Fleets: []line{{"x", 1}, {"", 1}}, FromDate: "short",
+		ToDate: "far too long a date", Note: new("long"), Untagged: 10,
+	}
+	got := codes(placeV.Validate(bad))
+	wantCodes := []string{
+		"name=NOT_BLANK", "refs=SIZE", "fleets[1].sku=NOT_BLANK", "fromDate=TOO_SHORT", "toDate=TOO_LONG", "note=TOO_LONG", "Untagged=OUT_OF_RANGE",
+	}
+	if !slices.Equal(got, wantCodes) {
+		t.Fatalf("got %v, want %v", got, wantCodes)
+	}
+}
+
+func TestFieldOfAndFieldMixInOneValidatorAndKeepTheirOrder(t *testing.T) {
+	t.Parallel()
+	v := validate.Of(
+		validate.Field("toDate", func(p place) string { return p.ToDate }, validate.NotBlank()),
+		validate.FieldOf(func(p *place) *string { return &p.Name }, validate.NotBlank()),
+		validate.Field("fromDate", func(p place) string { return p.FromDate }, validate.NotBlank()),
+	)
+	got := codes(v.Validate(place{}))
+	if want := []string{"toDate=NOT_BLANK", "name=NOT_BLANK", "fromDate=NOT_BLANK"}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestValidatingDoesNotChangeTheValueItIsGiven(t *testing.T) {
+	t.Parallel()
+	v := validate.Of(validate.FieldOf(func(p *place) *string { p.Name = "changed"; return &p.Name }, validate.NotBlank()))
+	given := place{Name: "kept"}
+	v.Validate(given)
+	if given.Name != "kept" {
+		t.Fatalf("the caller's value was changed to '%s'", given.Name)
+	}
+}
+
+var elsewhere string
+
+func TestFieldOfRefusesAGetterThatDoesNotNameOneField(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		declare func()
+		want    string
+	}{
+		{"a type that is not a struct", func() {
+			validate.FieldOf(func(s *string) *string { return s })
+		}, "string is not a struct"},
+		{"nil", func() {
+			validate.FieldOf(func(*place) *string { return nil })
+		}, "returned nil"},
+		{"a package variable", func() {
+			validate.FieldOf(func(*place) *string { return &elsewhere })
+		}, "does not return the address of one of its exported fields"},
+		{"a copy of the field", func() {
+			validate.FieldOf(func(p *place) *string { name := p.Name; return &name })
+		}, "does not return the address of one of its exported fields"},
+		{"an unexported field", func() {
+			validate.FieldOf(func(p *place) *string { return &p.private })
+		}, "does not return the address of one of its exported fields"},
+		{"a field of a nested struct, through a nil pointer", func() {
+			validate.FieldOf(func(p *place) *string { return &p.Inner.SKU })
+		}, "panicked on a zero value"},
+		{"a field kept out of the body", func() {
+			validate.FieldOf(func(p *place) *string { return &p.Hidden })
+		}, `the field Hidden of validate_test.place is tagged json:"-"`},
+		{"a field of size zero", func() {
+			validate.FieldOf(func(p *place) *struct{} { return &p.MarkB })
+		}, "is that of 2 fields (MarkA, MarkB)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := panicOf(c.declare)
+			if !strings.HasPrefix(got, "validate.FieldOf: ") || !strings.Contains(got, c.want) {
+				t.Fatalf("the panic is '%s', want one that says '%s'", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAFieldGivenTwiceIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, declare := range map[string]func(){
+		"two FieldOf of one field": func() {
+			validate.Of(
+				validate.FieldOf(func(p *place) *string { return &p.FromDate }, validate.NotBlank()),
+				validate.FieldOf(func(p *place) *string { return &p.FromDate }, validate.MaxLength(10)),
+			)
+		},
+		"a Field and a FieldOf of one name": func() {
+			validate.Of(
+				validate.Field("fromDate", func(p place) string { return p.ToDate }, validate.NotBlank()),
+				validate.FieldOf(func(p *place) *string { return &p.FromDate }, validate.MaxLength(10)),
+			)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got, want := panicOf(declare), "validate.Of: the field 'fromDate' of validate_test.place is given twice"; !strings.HasPrefix(got, want) {
+				t.Fatalf("the panic is '%s', want one that starts '%s'", got, want)
+			}
+		})
+	}
+}
+
+// panicOf runs f and returns the text it panicked with, or the empty string.
+func panicOf(f func()) (text string) {
+	defer func() {
+		if r := recover(); r != nil {
+			text, _ = r.(string)
+		}
+	}()
+	f()
+	return ""
+}
+
+// The same three rules over the same value, named as text and named by the field. FieldOf copies
+// the value to the heap once for each call of Validate; Field copies it once for each field.
+var (
+	benchByName = validate.Of(
+		validate.Field("name", func(p place) string { return p.Name }, validate.NotBlank(), validate.MaxLength(100)),
+		validate.Field("refs", func(p place) []string { return p.Refs }, validate.Size[string](0, 5)),
+		validate.Field("fromDate", func(p place) string { return p.FromDate }, validate.MinLength(10)),
+	)
+	benchByField = validate.Of(
+		validate.FieldOf(func(p *place) *string { return &p.Name }, validate.NotBlank(), validate.MaxLength(100)),
+		validate.FieldOf(func(p *place) *[]string { return &p.Refs }, validate.Size[string](0, 5)),
+		validate.FieldOf(func(p *place) *string { return &p.FromDate }, validate.MinLength(10)),
+	)
+	benchValue = place{Name: "depot", Refs: []string{"a", "b"}, FromDate: "2026-01-01"}
+)
+
+func BenchmarkValidateFieldsNamedAsText(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		if errs := benchByName.Validate(benchValue); errs != nil {
+			b.Fatal(errs)
+		}
+	}
+}
+
+func BenchmarkValidateFieldsNamedByFieldOf(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		if errs := benchByField.Validate(benchValue); errs != nil {
+			b.Fatal(errs)
+		}
 	}
 }

@@ -2,6 +2,8 @@ package io.flowcatalyst.framework.http;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
@@ -9,6 +11,11 @@ import org.jspecify.annotations.Nullable;
  * An explicit validation function for a request record, written by the record's author. It
  * collects every field error, not the first. Immutable: each builder call returns a new
  * validator.
+ *
+ * <p>A field's name is written as text and nothing ties it to the getter beside it, so read the two
+ * together: the name is the record component the getter reads. All the rules of one field go in one
+ * {@link #field} call; a second call with the same name is refused, because it is how a line that
+ * was copied and half edited shows itself.
  *
  * <pre>{@code
  * record CreateOrder(String customer, int quantity) {
@@ -49,11 +56,17 @@ public final class Validator<T> {
   private final Class<T> type;
   private final List<Step<T>> steps;
   private final List<FieldRules> fields;
+  // the names given to field and to nested so far; one name may be in both
+  private final Set<String> fieldNames;
+  private final Set<String> nestedNames;
 
-  private Validator(Class<T> type, List<Step<T>> steps, List<FieldRules> fields) {
+  private Validator(
+      Class<T> type, List<Step<T>> steps, List<FieldRules> fields, Set<String> fieldNames, Set<String> nestedNames) {
     this.type = type;
     this.steps = steps;
     this.fields = fields;
+    this.fieldNames = fieldNames;
+    this.nestedNames = nestedNames;
   }
 
   /**
@@ -64,22 +77,38 @@ public final class Validator<T> {
    * @return a validator with no rules
    */
   public static <T> Validator<T> of(Class<T> type) {
-    return new Validator<>(type, List.of(), List.of());
+    return new Validator<>(type, List.of(), List.of(), Set.of(), Set.of());
   }
 
   /**
-   * Adds the rules for one field.
+   * Adds the rules for one field. All the rules of a field go in one call.
    *
    * @param <V> the field type
-   * @param name the field name, used in error paths
+   * @param name the field name, used in error paths: the record component the getter reads
    * @param getter reads the field from the record
    * @param rules the rules, all run
    * @return a validator with the field added
+   * @throws IllegalArgumentException when {@code field} was already called with this name
    */
   @SafeVarargs
   public final <V> Validator<T> field(
       String name, Function<T, @Nullable V> getter, Rule<? super V>... rules) {
-    List<Rule<? super V>> copy = List.of(rules);
+    return add(name, getter, List.of(rules), false);
+  }
+
+  private <V> Validator<T> add(
+      String name, Function<T, @Nullable V> getter, List<Rule<? super V>> copy, boolean nested) {
+    Set<String> names = new TreeSet<>(nested ? nestedNames : fieldNames);
+    if (!names.add(name)) {
+      throw new IllegalArgumentException(
+          "the validator of "
+              + type.getSimpleName()
+              + " is given the "
+              + (nested ? "nested record" : "field")
+              + " '"
+              + name
+              + "' twice; put all its rules in one call");
+    }
     Step<T> step =
         (root, out) -> {
           V value = getter.apply(root);
@@ -95,34 +124,38 @@ public final class Validator<T> {
     for (Rule<? super V> rule : copy) {
       described.add(rule.describe());
     }
-    return with(step, new FieldRules(name, described));
+    List<Step<T>> list = new ArrayList<>(steps);
+    list.add(step);
+    List<FieldRules> all = new ArrayList<>(fields);
+    all.add(new FieldRules(name, described));
+    return new Validator<>(
+        type,
+        List.copyOf(list),
+        List.copyOf(all),
+        nested ? fieldNames : Set.copyOf(names),
+        nested ? Set.copyOf(names) : nestedNames);
   }
 
   /**
    * Adds a nested record, validated by its own validator; error paths read {@code address.street}.
-   * A null nested value passes (add {@link Rules#notNull()} through {@link #field} to require it).
+   * A null nested value passes (add {@link Rules#notNull()} through {@link #field} to require it:
+   * a name may be given once to {@code field} and once to {@code nested}).
    *
    * @param <V> the nested type
    * @param name the field name
    * @param getter reads the nested record
    * @param nested the nested record's validator
    * @return a validator with the field added
+   * @throws IllegalArgumentException when {@code nested} was already called with this name
    */
   public <V> Validator<T> nested(String name, Function<T, @Nullable V> getter, Validator<V> nested) {
-    return field(name, getter, Rules.valid(nested));
-  }
-
-  private Validator<T> with(Step<T> step, FieldRules field) {
-    List<Step<T>> list = new ArrayList<>(steps);
-    list.add(step);
-    List<FieldRules> described = new ArrayList<>(fields);
-    described.add(field);
-    return new Validator<>(type, List.copyOf(list), List.copyOf(described));
+    return add(name, getter, List.of(Rules.valid(nested)), true);
   }
 
   /**
-   * The rules of every field, as data, in the order they were added; a field added twice appears
-   * twice. The OpenAPI emitter reads them (contract section 5.4).
+   * The rules of every field, as data, in the order they were added; a name given to both {@link
+   * #field} and {@link #nested} appears twice. The OpenAPI emitter reads them (contract section
+   * 5.4).
    *
    * @return the fields
    */

@@ -383,6 +383,44 @@ func TestOneOfOutsideAnEnumIsAProblemAndInsideNarrowsIt(t *testing.T) {
 	}
 }
 
+func TestANamePairedWithAnotherFieldsGetterIsAProblem(t *testing.T) {
+	t.Parallel()
+	// the half-edited copy: the name of one field, the getter of another of a different type
+	swapped := validate.Of(validate.Field("mode", func(b ItemBody) []string { return b.Tags }, validate.Size[string](0, 3)))
+	wantProblem(t, input(bodyOp(swapped)),
+		"the validator of ItemBody checks 'mode' with a getter that returns []string, and the field is string")
+
+	// a getter that converts a named basic type is the field still
+	type body struct {
+		State  Status   `json:"state"`
+		States []Status `json:"states"`
+		Note   *string  `json:"note,omitzero"`
+	}
+	converted := validate.Of(
+		validate.Field("state", func(b body) string { return string(b.State) }, validate.NotBlank()),
+		validate.Field("states", func(b body) []Status { return b.States }, validate.Size[Status](0, 3)),
+		validate.Field("note", func(b body) *string { return b.Note }, validate.Ptr(validate.MaxLength(9))),
+	)
+	mustEmit(t, input(bodyOp(converted)))
+
+	// a pointer field read as its value is another type: the rule is validate.Ptr
+	deref := validate.Of(validate.Field("note", func(b body) string { return "" }, validate.MaxLength(9)))
+	wantProblem(t, input(bodyOp(deref)), "checks 'note' with a getter that returns string, and the field is *string")
+}
+
+func TestFieldOfGivesTheDocumentThatFieldGives(t *testing.T) {
+	t.Parallel()
+	byField := validate.Of(
+		validate.FieldOf(func(b *ItemBody) *string { return &b.Name }, validate.NotBlank(), validate.MaxLength(40)),
+		validate.FieldOf(func(b *ItemBody) *int32 { return &b.Count }, validate.Range[int32](1, 9)),
+		validate.FieldOf(func(b *ItemBody) *[]string { return &b.Tags }, validate.Size[string](0, 3), validate.Each(validate.MaxLength(8))),
+		validate.FieldOf(func(b *ItemBody) *string { return &b.Mode }, validate.OneOf("fast", "slow")),
+	)
+	if got, want := mustEmit(t, input(bodyOp(byField))), mustEmit(t, input(bodyOp(itemRules))); got != want {
+		t.Fatalf("the documents differ:\n%s\nand\n%s", got, want)
+	}
+}
+
 func TestTwoValidatorsGivingOneTypeDifferentConstraintsIsAProblem(t *testing.T) {
 	t.Parallel()
 	other := validate.Of(validate.Field("name", func(b ItemBody) string { return b.Name }, validate.MaxLength(3)))

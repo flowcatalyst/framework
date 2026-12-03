@@ -87,6 +87,12 @@ A request is checked in a fixed order before the handler runs: the context (`401
 - **The client comes from the `Context`**, never from the path, the query or the body, and every
   query filters on it. Answer another client's record as not found, so that its existence does not
   leak.
+- **In Go, name a validated field with `validate.FieldOf`**
+  (`validate.FieldOf(func(b *Body) *string { return &b.Name }, rules...)`), which takes the name
+  from the field. `validate.Field` writes the name as text beside a getter, and a copied line can
+  then check one field and report another: keep it for a converted or computed value. One spec per
+  field, in both languages: a second one with the same name is refused when the validator is
+  declared. In Java the name is text, so read it against the method reference beside it.
 - **Constraints live in the body's validator and nowhere else.** The document and the browser's form
   read the same rules, so a second copy drifts.
 - **Give the API its own view types.** Never return an aggregate: the document refuses types it

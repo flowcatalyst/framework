@@ -39,12 +39,18 @@ func (c *constraints) collect(v validate.Described, path string) {
 	c.seen[v] = true
 	t := v.Type()
 	fields := map[string][]validate.Constraint{}
-	names := fieldNames(t)
+	types := fieldTypes(t)
 	var order []string
 	for _, f := range v.Fields() {
-		if !slices.Contains(names, f.Name) {
+		typ, ok := types[f.Name]
+		if !ok {
 			c.problem("%s: the validator of %s checks '%s', which is not a field of the record", path, t.Name(), f.Name)
 			continue
+		}
+		if f.Type != nil && !sameShape(typ, f.Type) {
+			c.problem("%s: the validator of %s checks '%s' with a getter that returns %s, and the field is %s: "+
+				"the name and the getter are of different fields (validate.FieldOf takes the name from the field)",
+				path, t.Name(), f.Name, f.Type, typ)
 		}
 		for _, k := range f.Constraints {
 			c.nested(k, path+"."+f.Name)

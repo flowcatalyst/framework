@@ -132,23 +132,23 @@ type SetSlaPolicyBody struct {
 
 var (
 	openTicketRules = validate.Of(
-		validate.Field("subject", func(b OpenTicketBody) string { return b.Subject }, validate.NotBlank(), validate.MaxLength(SubjectMax)),
-		validate.Field("description", func(b OpenTicketBody) string { return b.Description }, validate.MaxLength(TextMax)),
-		validate.Field("priority", func(b OpenTicketBody) domain.Priority { return b.Priority },
+		validate.FieldOf(func(b *OpenTicketBody) *string { return &b.Subject }, validate.NotBlank(), validate.MaxLength(SubjectMax)),
+		validate.FieldOf(func(b *OpenTicketBody) *string { return &b.Description }, validate.MaxLength(TextMax)),
+		validate.FieldOf(func(b *OpenTicketBody) *domain.Priority { return &b.Priority },
 			validate.OneOf(domain.Low, domain.Normal, domain.High, domain.Urgent)))
 	assignRules = validate.Of(
-		validate.Field("assigneeId", func(b AssignBody) string { return b.AssigneeID }, validate.NotBlank(), validate.MaxLength(100)))
+		validate.FieldOf(func(b *AssignBody) *string { return &b.AssigneeID }, validate.NotBlank(), validate.MaxLength(100)))
 	transitionRules = validate.Of(
-		validate.Field("action", func(b TransitionBody) domain.Action { return b.Action },
+		validate.FieldOf(func(b *TransitionBody) *domain.Action { return &b.Action },
 			validate.OneOf(domain.Start, domain.Resolve, domain.Reopen, domain.Close)),
-		validate.Field("note", func(b TransitionBody) *string { return b.Note }, validate.Ptr(validate.MaxLength(TextMax))))
+		validate.FieldOf(func(b *TransitionBody) **string { return &b.Note }, validate.Ptr(validate.MaxLength(TextMax))))
 	commentRules = validate.Of(
-		validate.Field("body", func(b CommentBody) string { return b.Body }, validate.NotBlank(), validate.MaxLength(TextMax)))
+		validate.FieldOf(func(b *CommentBody) *string { return &b.Body }, validate.NotBlank(), validate.MaxLength(TextMax)))
 	setSLARules = validate.Of(
-		validate.Field("lowMinutes", func(b SetSlaPolicyBody) int32 { return b.LowMinutes }, validate.Range[int32](1, MinutesMax)),
-		validate.Field("normalMinutes", func(b SetSlaPolicyBody) int32 { return b.NormalMinutes }, validate.Range[int32](1, MinutesMax)),
-		validate.Field("highMinutes", func(b SetSlaPolicyBody) int32 { return b.HighMinutes }, validate.Range[int32](1, MinutesMax)),
-		validate.Field("urgentMinutes", func(b SetSlaPolicyBody) int32 { return b.UrgentMinutes }, validate.Range[int32](1, MinutesMax)))
+		validate.FieldOf(func(b *SetSlaPolicyBody) *int32 { return &b.LowMinutes }, validate.Range[int32](1, MinutesMax)),
+		validate.FieldOf(func(b *SetSlaPolicyBody) *int32 { return &b.NormalMinutes }, validate.Range[int32](1, MinutesMax)),
+		validate.FieldOf(func(b *SetSlaPolicyBody) *int32 { return &b.HighMinutes }, validate.Range[int32](1, MinutesMax)),
+		validate.FieldOf(func(b *SetSlaPolicyBody) *int32 { return &b.UrgentMinutes }, validate.Range[int32](1, MinutesMax)))
 )
 
 // ---- operations ------------------------------------------------------------------------------

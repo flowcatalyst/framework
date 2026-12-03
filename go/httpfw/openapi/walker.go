@@ -349,17 +349,45 @@ func (w *walker) fieldsOf(t reflect.Type, path string, report bool) []fieldInfo 
 	return out
 }
 
-// fieldNames are the JSON names of a struct's fields, for checking validators.
-func fieldNames(t reflect.Type) []string {
+// fieldTypes are the types of a struct's fields by JSON name, for checking validators.
+func fieldTypes(t reflect.Type) map[string]reflect.Type {
 	if t.Kind() != reflect.Struct {
 		return nil
 	}
 	var w walker
-	var out []string
+	out := map[string]reflect.Type{}
 	for _, f := range w.fieldsOf(t, "", false) {
-		out = append(out, f.name)
+		out[f.name] = f.typ
 	}
 	return out
+}
+
+// sameShape reports whether a getter returning got can be reading a field of type field: the same
+// type, or the same but for the names of basic types, which is what a conversion such as
+// string(b.Step) gives. It looks through pointers, slices, arrays and maps; two structs or two
+// interfaces are the same only when they are the same type.
+func sameShape(field, got reflect.Type) bool {
+	if field == got {
+		return true
+	}
+	if field.Kind() != got.Kind() {
+		return false
+	}
+	switch field.Kind() { //nolint:exhaustive // every kind not listed is the same only when the types are
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return true
+	case reflect.Pointer, reflect.Slice:
+		return sameShape(field.Elem(), got.Elem())
+	case reflect.Array:
+		return field.Len() == got.Len() && sameShape(field.Elem(), got.Elem())
+	case reflect.Map:
+		return sameShape(field.Key(), got.Key()) && sameShape(field.Elem(), got.Elem())
+	default:
+		return false
+	}
 }
 
 func (w *walker) structBody(t reflect.Type, path string) *node {

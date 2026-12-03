@@ -70,6 +70,11 @@ and read only when `APP_ENV` is `local` or `test`.
   - Keep `Governance = OPERATORS_ONLY` by default; `flagsadmin` / `framework-flags-admin` marks operator operations `operatorsOnly()` so start-up and `sync` refuse any `clientManaged` role granting `{app}:admin:flags:manage` (including wildcards).
 - **Multi-subscriber dispatch endpoints (`go/flowcatalyst`, `framework-flowcatalyst`):**
   - Each independent subscriber or cross-system process manager must register its own named dispatch endpoint (`POST {prefix}/dispatch/{endpoint}` via `flowcatalyst.OnDispatchNamed` / `receivers.onDispatch(endpoint, pattern, handler)`) with its own FlowCatalyst `Subscription` and dispatch pool. Never serially chain unrelated consumers inside one closure on `/fc/dispatch`.
+- **A validated field is named by the field, not by a string (`go/httpfw/validate`, `framework-http`; owner ruling 2026-12-03, `docs/contracts/http.md` section 7):**
+  - In Go write `validate.FieldOf(func(b *Body) *V { return &b.Field }, rules...)`: the name is the field's JSON name, read once at declaration. Use `validate.Field(name, get, ...)` only for a value that is not the field as it stands (a converted or computed one); the OpenAPI emitter refuses a name that is not a field and a getter whose type the named field cannot have.
+  - One spec per field: `validate.Of` panics on a name given twice, and Java's `Validator.field` throws on a second call with one name (a name may be given once to `field` and once to `nested`).
+  - Java keeps the name as text. Do not derive it from the method reference (`SerializedLambda`, a serializable functional interface, a probe instance): that is reflection for wiring and is refused by ruling.
+  - Where a string must agree with something declared elsewhere, prefer passing the declared value (a handle from `config.Declare`, `flags.Bool`, `longrun.NewKind`, an `Operation`) to writing the string a second time.
 - **Idempotent no-op use cases (`go/usecase`, `framework-usecase`):**
   - Return `usecase.NoChange[E]()` / `usecase.NoChangeBecause[E](reason)` (Go) or `Decision.noChange()` (Java) when `Execute` decides nothing needs to be written. Never disguise no-ops as `BusinessRule` errors (which pollute error metrics).
 - **Unbounded tables → Partition Manager (`go/partitions`, `framework-partitions`):**

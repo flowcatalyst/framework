@@ -341,6 +341,16 @@ class starting with `]`, and a pattern compiled with flags. Validator fields tha
 components are dump problems. Constraints are compared as documented: `custom` and `notNull` rules do
 not make two validators differ.
 
+*Amended 2026-12-03 (owner ruling; [http](http.md) section 7).* In Go a validator field carries the
+type its getter returns (`FieldRules.Type`), and the emitter compares it with the type of the field
+of that name: the same type, or the same but for the names of basic types (what a conversion such as
+`string(b.Step)` gives), looking through pointers, slices, arrays and maps; two structs are the same
+only when they are the same type. Anything else is a dump problem ("checks 'mode' with a getter that
+returns []string, and the field is string"): the name and the getter are of different fields. A
+pointer field read as its value is such a problem; the rule for it is `validate.Ptr`. Java cannot
+make this comparison (the getter's type is erased). A field named by `validate.FieldOf` passes by
+construction and gives the document a `Field` of the same name and rules gives.
+
 One component per type: two operations whose validators give the same type different constraints
 is a dump problem (give each its own body type, or share the validator). A type used both as a
 request body and in a response carries the body's constraints in both places (data the server

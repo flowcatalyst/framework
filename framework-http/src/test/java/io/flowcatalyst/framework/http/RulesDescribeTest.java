@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -48,15 +49,34 @@ class RulesDescribeTest {
     Validator<R> v =
         Validator.of(R.class)
             .field("a", R::a, Rules.notBlank(), Rules.maxLength(5))
-            .field("b", R::b, Rules.size(0, 2))
-            .field("a", R::a, Rules.minLength(1));
+            .field("b", R::b, Rules.size(0, 2));
 
     assertThat(v.fields())
         .containsExactly(
             new Validator.FieldRules("a", List.of(new Constraint.NotBlank(), new Constraint.MaxLength(5))),
-            new Validator.FieldRules("b", List.of(new Constraint.Size(0, 2))),
-            new Validator.FieldRules("a", List.of(new Constraint.MinLength(1))));
+            new Validator.FieldRules("b", List.of(new Constraint.Size(0, 2))));
     assertThat(Validator.of(R.class).nested("a", R::a, Validator.of(String.class)).fields().getFirst().constraints().getFirst())
         .isInstanceOf(Constraint.Valid.class);
+  }
+
+  @Test
+  void aFieldGivenTwiceIsRefusedAndOneNameMayBeAFieldAndANestedRecord() {
+    Validator<R> one = Validator.of(R.class).field("a", R::a, Rules.notBlank());
+
+    // the half-edited copy: the name of the first line, the getter of another field
+    assertThatThrownBy(() -> one.field("a", R::b, Rules.size(0, 2)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("the validator of R is given the field 'a' twice; put all its rules in one call");
+
+    // required through field, checked through nested: the one pairing of a name that is meant
+    Validator<String> inner = Validator.of(String.class);
+    Validator<R> both = one.nested("a", R::a, inner);
+    assertThat(both.fields()).extracting(Validator.FieldRules::name).containsExactly("a", "a");
+    assertThatThrownBy(() -> both.nested("a", R::a, inner))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("the validator of R is given the nested record 'a' twice; put all its rules in one call");
+
+    // the refusal leaves the validator it was called on as it was
+    assertThat(one.fields()).hasSize(1);
   }
 }

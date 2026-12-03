@@ -258,10 +258,10 @@ type EnsureResult struct {
 
 var (
 	passRules = validate.Of(
-		validate.Field("table", func(b PassBody) string { return b.Table }, validate.MaxLength(200)))
+		validate.FieldOf(func(b *PassBody) *string { return &b.Table }, validate.MaxLength(200)))
 	ensureRules = validate.Of(
-		validate.Field("from", func(b EnsureBody) time.Time { return b.From }, validate.Custom("NotNull", "must be given", func(t time.Time) bool { return !t.IsZero() })),
-		validate.Field("to", func(b EnsureBody) time.Time { return b.To }, validate.Custom("NotNull", "must be given", func(t time.Time) bool { return !t.IsZero() })))
+		validate.FieldOf(func(b *EnsureBody) *time.Time { return &b.From }, validate.Custom("NotNull", "must be given", func(t time.Time) bool { return !t.IsZero() })),
+		validate.FieldOf(func(b *EnsureBody) *time.Time { return &b.To }, validate.Custom("NotNull", "must be given", func(t time.Time) bool { return !t.IsZero() })))
 
 	tablePath    = httpfw.Path[string]("table")
 	limitQuery   = httpfw.Query[int32]("limit").Default(50)

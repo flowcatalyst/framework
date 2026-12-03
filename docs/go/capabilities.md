@@ -501,7 +501,7 @@ type CursorPage[T any] struct{ Items []T; HasMore bool; NextCursor *string }
 | `Handler` returns a `Response` or throws `HttpException` | `HandlerFunc` returns `error`; a `ServiceError` becomes its envelope, any other error 500; a panic 500 | errors are values |
 | `request.context()` throws without `requiresContext` | `HandleContext`; a missing resolver is a start-up problem | Go cannot make it a compile error without a generic router |
 | Jackson strict mapping | `encoding/json/v2`: case-sensitive names, duplicate names refused, `RejectUnknownMembers(true)` | strictness without struct tags beyond names |
-| `Validator.of(..).field(..)` | `validate.Field` with parse functions; parse-don't-validate into commands | explicit functions, no tag language |
+| `Validator.of(..).field(..)` | `validate.FieldOf` (the name from the field; `validate.Field` for a converted value), as built 2026-12-03; originally `validate.Field` with parse functions; parse-don't-validate into commands | explicit functions, no tag language |
 | `TestClient` | `httptest.NewRecorder` on the built handler; `httptest.NewServer` for socket tests | stdlib |
 | `http.request-timeout` (Jetty idle and read) | `http.Server` `ReadHeaderTimeout`, `ReadTimeout`, `IdleTimeout`; a total-request timeout middleware | closest equivalent; documented |
 
