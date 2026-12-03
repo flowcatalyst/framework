@@ -296,16 +296,14 @@ SDKs' drainers upgraded first because an old drainer posts an unknown type to th
     platform skips the per-recipient cap and the limits. The idempotency key, repeat protection, the
     suppression list, pausing (the surge pause included) and the sandbox still apply. An application
     cannot mark its own type essential in code.
+12. **The framework provides the document-link route** (owner, 2026-12-03) for a link that must
+    work without a sign-in (section 11): the token table, the one route, the redirect to
+    `objectstore.ReadURL`. Every application that mails a document needs the same thing and the
+    mistakes are security mistakes (a guessable token, a token that never expires, a different
+    answer for "unknown" and "expired"). It is specified and built with mail, not before. Until
+    then an application links only to routes behind its sign-in.
 
 ## 14. Open questions
 
-The seven questions of the proposal were answered on 2026-12-03 (rulings 5 to 11). One has come up
-since, from the object-store build:
-
-1. **Does the framework provide the document-link route** for a link that must work without a
-   sign-in (section 11), or does each application write it? What an application needs is small (a
-   token table, one route, `objectstore.ReadURL`), but every application that mails an invoice needs
-   the same thing and the mistakes are security mistakes (a guessable token, a token that never
-   expires, a different answer for "unknown" and "expired"). Recommended: the framework provides it,
-   decided and specified when mail is built. Until then an application links only to routes behind
-   its sign-in.
+None. The seven questions of the proposal were answered on 2026-12-03 (rulings 5 to 11), and the one
+the object-store build raised the same day is ruling 12.
