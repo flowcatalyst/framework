@@ -1,7 +1,11 @@
-// Package objectstore keeps named byte values by key (object-stores contract): put, get and
-// delete, nothing else, so every driver can honour it the same way. The drivers are the memory
-// driver and the folder driver here and the S3 driver in objectstore/s3store (compiled only when
-// imported). Stores are named in code and built by [Build], like lock stores.
+// Package objectstore keeps named byte values by key (object-stores contract). A [Store] puts, gets
+// and deletes whole values, the same on every driver. Beside that, for values that should not pass
+// through the application or do not fit in memory (contract sections 10 to 16): signed URLs
+// ([ReadURL], [WriteURL]), streaming ([Open], [Write]), listing ([List]) and multipart uploads
+// ([StartUpload], [PartURL], [CompleteUpload]). The drivers are the memory driver and the folder
+// driver here and the S3 driver in objectstore/s3store (compiled only when imported); the signed
+// URLs of the first two are routes of the application, in objectstore/objectroutes. Stores are
+// named in code and built by [Build], like lock stores.
 //
 //	d := objectstore.Declare(app)                                     // in main
 //	all, err := objectstore.Build(ctx, b, d,                          // in build

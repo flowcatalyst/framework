@@ -19,16 +19,20 @@ const limit = 4096
 
 func TestMemoryContract(t *testing.T) {
 	t.Parallel()
-	objectstoretest.Run(t, objectstoretest.Harness{Limit: limit, New: func(t *testing.T) objectstore.Store {
-		return startOne(t, "test", objectstore.Memory(objectstore.MaxBytes(limit)))
-	}})
+	s := serve(t, nil, objectstore.Memory(objectstore.MaxBytes(limit), objectstore.MaxStreamBytes(objectstoretest.RequiredStreamLimit)))
+	objectstoretest.Run(t, objectstoretest.Harness{
+		Limit: limit, StreamLimit: objectstoretest.RequiredStreamLimit, Client: s.client,
+		New: func(*testing.T) objectstore.Store { return s.store },
+	})
 }
 
 func TestFolderContract(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	s := startOne(t, "test", objectstore.Folder(dir, objectstore.MaxBytes(limit)))
-	objectstoretest.Run(t, objectstoretest.Harness{Limit: limit, New: func(*testing.T) objectstore.Store { return s }})
+	s := serve(t, nil, objectstore.Folder(t.TempDir(), objectstore.MaxBytes(limit), objectstore.MaxStreamBytes(objectstoretest.RequiredStreamLimit)))
+	objectstoretest.Run(t, objectstoretest.Harness{
+		Limit: limit, StreamLimit: objectstoretest.RequiredStreamLimit, Client: s.client,
+		New: func(*testing.T) objectstore.Store { return s.store },
+	})
 }
 
 // startOne builds one store named "t" in an application running with APP_ENV=env and returns it.

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -22,7 +23,17 @@ type Harness struct {
 	New func(t *testing.T) objectstore.Store
 	// Limit is the size limit of the stores New returns, at least 1 KiB.
 	Limit int
+	// StreamLimit is the stream limit of the stores New returns (MaxStreamBytes): exactly 12 MiB,
+	// which the multipart cases need. Zero leaves out the cases of signed URLs, streaming, listing
+	// and multipart uploads (contract sections 12 to 16), for a driver that has none of them.
+	StreamLimit int64
+	// Client sends a request to a signed URL of the store: a client that reaches the S3 service,
+	// or, for the memory and folder drivers, the application's signed routes.
+	Client *http.Client
 }
+
+// RequiredStreamLimit is the StreamLimit the suite's multipart cases are written for.
+const RequiredStreamLimit int64 = 12 << 20
 
 // key returns a key unique to this run.
 func key(t *testing.T, tail string) string {
@@ -61,6 +72,25 @@ func Run(t *testing.T, h Harness) {
 			c.run(t, h.New(t), h.Limit)
 		})
 	}
+	if h.StreamLimit == 0 {
+		return
+	}
+	if h.StreamLimit != RequiredStreamLimit || h.Client == nil {
+		t.Fatalf("the capability cases need StreamLimit %d and a Client", RequiredStreamLimit)
+	}
+	// The parallel cases finish inside this group, so that the clean-up case after it, which
+	// aborts every upload of the store, does not take theirs.
+	t.Run("capabilities", func(t *testing.T) {
+		for _, c := range capabilityCases {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				c.run(t, h.New(t), h)
+			})
+		}
+	})
+	t.Run("uploads started before a moment are aborted, later ones are kept", func(t *testing.T) {
+		abortBefore(t, h.New(t), h)
+	})
 }
 
 func mustPut(t *testing.T, s objectstore.Store, k string, v []byte) {

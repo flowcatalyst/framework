@@ -29,11 +29,13 @@ var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 type Option func(*settings)
 
 type settings struct {
-	prefix   string
-	region   string
-	endpoint string
-	maxBytes int
-	verify   bool
+	prefix    string
+	region    string
+	endpoint  string
+	maxBytes  int
+	maxStream int64
+	verify    bool
+	cleanup   bool
 }
 
 // Prefix puts all keys under a prefix inside the bucket, so several stores can share a bucket. It
@@ -51,6 +53,17 @@ func Endpoint(url string) Option { return func(s *settings) { s.endpoint = url }
 // MaxBytes sets the largest value accepted (at least 1; default [objectstore.DefaultMaxBytes]).
 func MaxBytes(n int) Option { return func(s *settings) { s.maxBytes = n } }
 
+// MaxStreamBytes sets the largest value a streamed write, a write URL or a multipart upload may
+// store (at least 1; default [objectstore.DefaultMaxStreamBytes], 5 GiB, which is also the most S3
+// takes in one PUT).
+func MaxStreamBytes(n int64) Option { return func(s *settings) { s.maxStream = n } }
+
+// UploadCleanup sets whether the module's clean-up loop aborts this store's abandoned multipart
+// uploads (default true; it needs s3:ListBucketMultipartUploads on the bucket and
+// s3:AbortMultipartUpload on its objects). Turn it off when the bucket has a lifecycle rule that
+// aborts incomplete multipart uploads, or when the role may not list them.
+func UploadCleanup(on bool) Option { return func(s *settings) { s.cleanup = on } }
+
 // VerifyAtStartup sets whether start-up checks the bucket with a HeadBucket call (default true;
 // it needs the s3:ListBucket permission, so turn it off if the role lacks it).
 func VerifyAtStartup(v bool) Option { return func(s *settings) { s.verify = v } }
@@ -58,8 +71,8 @@ func VerifyAtStartup(v bool) Option { return func(s *settings) { s.verify = v } 
 // Bucket is the factory of the S3 store for one bucket, which must already exist. A bucket name
 // S3 does not allow, a bad prefix or limit fail when the store is built, naming it.
 func Bucket(bucket string, opts ...Option) objectstore.StoreFactory {
-	return func(ctx context.Context, _ *fw.Boot, name string) (objectstore.Store, error) {
-		s := settings{maxBytes: objectstore.DefaultMaxBytes, verify: true}
+	return func(ctx context.Context, b *fw.Boot, name string) (objectstore.Store, error) {
+		s := settings{maxBytes: objectstore.DefaultMaxBytes, maxStream: objectstore.DefaultMaxStreamBytes, verify: true, cleanup: true}
 		for _, o := range opts {
 			o(&s)
 		}
@@ -75,6 +88,9 @@ func Bucket(bucket string, opts ...Option) objectstore.StoreFactory {
 		}
 		if s.maxBytes < 1 {
 			return nil, fmt.Errorf("MaxBytes must be at least 1, was %d", s.maxBytes)
+		}
+		if s.maxStream < 1 {
+			return nil, fmt.Errorf("MaxStreamBytes must be at least 1, was %d", s.maxStream)
 		}
 		var loadOpts []func(*config.LoadOptions) error
 		if s.region != "" {
@@ -98,17 +114,24 @@ func Bucket(bucket string, opts ...Option) objectstore.StoreFactory {
 				return nil, fmt.Errorf("S3 bucket '%s' cannot be reached (it must exist, and the role needs s3:ListBucket; or turn off VerifyAtStartup): %w", bucket, err)
 			}
 		}
-		return &store{name: name, client: client, bucket: bucket, prefix: prefix, maxBytes: s.maxBytes}, nil
+		return &store{
+			name: name, client: client, presign: s3.NewPresignClient(client), bucket: bucket, prefix: prefix,
+			maxBytes: s.maxBytes, maxStream: s.maxStream, cleanup: s.cleanup, clock: b.Clock(),
+		}, nil
 	}
 }
 
 // store keeps values as S3 objects. The SDK client holds nothing that needs closing.
 type store struct {
-	name     string
-	client   *s3.Client
-	bucket   string
-	prefix   string
-	maxBytes int
+	name      string
+	client    *s3.Client
+	presign   *s3.PresignClient // signs URLs with the client's credentials, region and endpoint
+	bucket    string
+	prefix    string
+	maxBytes  int
+	maxStream int64
+	cleanup   bool
+	clock     fw.Clock
 }
 
 func (s *store) Name() string { return s.name }

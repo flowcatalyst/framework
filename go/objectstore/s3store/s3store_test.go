@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -35,8 +37,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// fakeS3 is a small in-process S3 (path-style GET, PUT, DELETE and HEAD bucket) so the driver is
-// tested over a real HTTP wire with the real SDK.
+// fakeS3 is a small in-process S3 (path-style GET, PUT, DELETE and HEAD bucket, ListObjectsV2 and
+// the multipart calls; see fakes3_test.go) so the driver is tested over a real HTTP wire with the
+// real SDK. A request signed in its query string (a presigned URL) is verified with the SDK's own
+// Signature Version 4 signer, so a URL whose method, key, content type or length was changed is
+// refused as S3 refuses it.
 type fakeS3 struct {
 	bucket  string
 	srv     *httptest.Server
@@ -45,11 +50,13 @@ type fakeS3 struct {
 	mu      sync.Mutex
 	objects map[string][]byte
 	types   map[string]string // each object's Content-Type, as S3 keeps it
+	uploads map[string]*fakeUpload
+	nextID  int
 }
 
 func newFakeS3(t *testing.T, bucket string) *fakeS3 {
 	t.Helper()
-	f := &fakeS3{bucket: bucket, objects: map[string][]byte{}, types: map[string]string{}}
+	f := &fakeS3{bucket: bucket, objects: map[string][]byte{}, types: map[string]string{}, uploads: map[string]*fakeUpload{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -73,6 +80,16 @@ func (f *fakeS3) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := strings.TrimPrefix(strings.TrimPrefix(path, "/"+f.bucket), "/")
+	q := r.URL.Query()
+	if q.Has("X-Amz-Signature") {
+		if code := verifyPresigned(r); code != "" {
+			xmlError(w, 403, code, "the presigned request was refused")
+			return
+		}
+	}
+	if f.multipart(w, r, key, q) || f.list(w, r, key, q) {
+		return
+	}
 	switch r.Method {
 	case http.MethodHead:
 		w.WriteHeader(200)
@@ -97,6 +114,10 @@ func (f *fakeS3) handle(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		w.Header().Set("Content-Type", f.types[key])
 		f.mu.Unlock()
+		if d := q.Get("response-content-disposition"); d != "" {
+			w.Header().Set("Content-Disposition", d)
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(v)))
 		_, _ = w.Write(v)
 	case http.MethodDelete:
 		f.mu.Lock()
@@ -147,8 +168,11 @@ func TestContractAgainstFakeS3(t *testing.T) {
 	t.Parallel()
 	fake := newFakeS3(t, "test-bucket")
 	s := one(t, s3store.Bucket("test-bucket", s3store.Endpoint(fake.srv.URL), s3store.Region("us-east-1"),
-		s3store.Prefix("p/q"), s3store.MaxBytes(limit)))
-	objectstoretest.Run(t, objectstoretest.Harness{Limit: limit, New: func(*testing.T) objectstore.Store { return s }})
+		s3store.Prefix("p/q"), s3store.MaxBytes(limit), s3store.MaxStreamBytes(objectstoretest.RequiredStreamLimit)))
+	objectstoretest.Run(t, objectstoretest.Harness{
+		Limit: limit, StreamLimit: objectstoretest.RequiredStreamLimit, Client: fake.srv.Client(),
+		New: func(*testing.T) objectstore.Store { return s },
+	})
 }
 
 func TestFakeS3Specifics(t *testing.T) {
@@ -205,6 +229,108 @@ func TestFakeS3Specifics(t *testing.T) {
 	})
 }
 
+func TestFakeS3Capabilities(t *testing.T) {
+	t.Parallel()
+	fake := newFakeS3(t, "test-bucket")
+	s := one(t, s3store.Bucket("test-bucket", s3store.Endpoint(fake.srv.URL), s3store.Region("us-east-1"), s3store.Prefix("p/q")))
+	ctx := t.Context()
+
+	t.Run("a write URL has the length and the type among its signed headers", func(t *testing.T) {
+		u, err := objectstore.WriteURL(ctx, s, "a/b.jpg", objectstore.WriteURLOptions{ContentType: "image/jpeg", Size: 10, Expires: time.Hour})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			fake.srv.URL + "/test-bucket/p/q/a/b.jpg?", "X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost", "X-Amz-Expires=3600", "X-Amz-Algorithm=AWS4-HMAC-SHA256",
+		} {
+			if !strings.Contains(u.URL, want) {
+				t.Errorf("the URL lacks %s: %s", want, u.URL)
+			}
+		}
+		if u.Method != "PUT" || u.Headers["Content-Type"] != "image/jpeg" {
+			t.Errorf("%s %v", u.Method, u.Headers)
+		}
+		up, err := objectstore.StartUpload(ctx, s, "a/big.bin", objectstore.UploadOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := objectstore.PartURL(ctx, s, up, 3, objectstore.PartURLOptions{Size: 77})
+		if err != nil || !strings.Contains(p.URL, "X-Amz-SignedHeaders=content-length%3Bhost") || !strings.Contains(p.URL, "partNumber=3") {
+			t.Errorf("part URL: %v %v", p.URL, err)
+		}
+		if err := objectstore.AbortUpload(ctx, s, up); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("an object under the prefix whose name is not a key is left out of a listing", func(t *testing.T) {
+		for _, k := range []string{"l/a", "l/c"} {
+			if err := s.Put(ctx, k, []byte{1}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fake.mu.Lock()
+		fake.objects["p/q/l/b with a space"] = []byte{1}
+		fake.objects["p/q/l/b/"] = []byte{1}
+		fake.mu.Unlock()
+		var keys []string
+		after := ""
+		for range 10 {
+			page, err := objectstore.List(ctx, s, objectstore.ListOptions{Prefix: "l/", After: after, Limit: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range page.Entries {
+				keys = append(keys, e.Key)
+			}
+			if after = page.Next; after == "" {
+				break
+			}
+		}
+		if strings.Join(keys, " ") != "l/a l/c" {
+			t.Errorf("listed: %v", keys)
+		}
+	})
+	t.Run("a stream that fails after the first part leaves no upload behind", func(t *testing.T) {
+		broken := io.MultiReader(bytes.NewReader(make([]byte, 9<<20)), failingReader{})
+		err := objectstore.Write(ctx, s, "s/broken.bin", broken, objectstore.WriteOptions{})
+		check(t, err, "cannot write 's/broken.bin'")
+		fake.mu.Lock()
+		left := len(fake.uploads)
+		_, stored := fake.objects["p/q/s/broken.bin"]
+		fake.mu.Unlock()
+		if left != 0 || stored {
+			t.Errorf("uploads left: %d, stored: %v", left, stored)
+		}
+	})
+	t.Run("a server error is an ErrStore", func(t *testing.T) {
+		fake.failing.Store(1000)
+		defer fake.failing.Store(0)
+		_, err := objectstore.List(ctx, s, objectstore.ListOptions{})
+		check(t, err, "cannot list")
+		_, _, err = objectstore.Open(ctx, s, "x")
+		check(t, err, "cannot read 'x'")
+		_, err = objectstore.StartUpload(ctx, s, "x", objectstore.UploadOptions{})
+		check(t, err, "cannot start an upload to 'x'")
+		_, err = objectstore.AbortUploadsBefore(ctx, s, time.Unix(0, 0))
+		check(t, err, "cannot list the unfinished uploads")
+	})
+	t.Run("the clean-up loop can be told to leave a store to its lifecycle rule", func(t *testing.T) {
+		on, _ := s.(objectstore.Multiparter)
+		quiet := one(t, s3store.Bucket("test-bucket", s3store.Endpoint(fake.srv.URL), s3store.Region("us-east-1"), s3store.UploadCleanup(false)))
+		off, _ := quiet.(objectstore.Multiparter)
+		if on == nil || off == nil || !on.CleansUploads() || off.CleansUploads() {
+			t.Errorf("clean-up: default and off")
+		}
+		if _, err := build(t, objectstore.WithStore("b", s3store.Bucket("good-name", s3store.MaxStreamBytes(0)))); err == nil {
+			t.Error("stream limit 0 accepted")
+		}
+	})
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("the source broke") }
+
 func check(t *testing.T, err error, want string) {
 	t.Helper()
 	if !errors.Is(err, objectstore.ErrStore) || !strings.Contains(err.Error(), want) {
@@ -214,7 +340,9 @@ func check(t *testing.T, err error, want string) {
 
 // TestContractAgainstS3Service runs the same suite against a real S3-compatible service, only
 // when FW_S3_ENDPOINT is set (for example http://localhost:4566 for LocalStack). It makes a bucket
-// of its own and removes everything it created.
+// of its own and removes everything it created. LocalStack must run with
+// S3_SKIP_SIGNATURE_VALIDATION=0: by default it does not check a presigned URL's signature, and the
+// cases that expect a changed URL, length or content type to be refused then fail.
 func TestContractAgainstS3Service(t *testing.T) {
 	endpoint, ok := os.LookupEnv("FW_S3_ENDPOINT") //nolint:forbidigo // opt-in switch of this test only
 	if !ok || endpoint == "" {
@@ -261,6 +389,10 @@ func TestContractAgainstS3Service(t *testing.T) {
 			t.Errorf("delete bucket: %v", err)
 		}
 	})
-	s := one(t, s3store.Bucket(bucket, s3store.Endpoint(endpoint), s3store.Region("us-east-1"), s3store.Prefix("contract"), s3store.MaxBytes(limit)))
-	objectstoretest.Run(t, objectstoretest.Harness{Limit: limit, New: func(*testing.T) objectstore.Store { return s }})
+	s := one(t, s3store.Bucket(bucket, s3store.Endpoint(endpoint), s3store.Region("us-east-1"), s3store.Prefix("contract"),
+		s3store.MaxBytes(limit), s3store.MaxStreamBytes(objectstoretest.RequiredStreamLimit)))
+	objectstoretest.Run(t, objectstoretest.Harness{
+		Limit: limit, StreamLimit: objectstoretest.RequiredStreamLimit, Client: &http.Client{Timeout: time.Minute},
+		New: func(*testing.T) objectstore.Store { return s },
+	})
 }

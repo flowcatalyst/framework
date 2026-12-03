@@ -101,6 +101,7 @@ the same in every deployment.
 | `app.metrics.max-series` | `1000` | 1 to 100 000 |
 | `app.log.level` (Go only so far) | `info` | `debug`, `info`, `warn`, `error` |
 | `app.log.format` (Go only so far) | `json` | `json` or `text`; `text` fails unless `APP_ENV` is `local` or `test` |
+| `object-stores.*` (Go only so far; module `object-stores`) | see the [object stores contract](object-stores.md) section 13.5 | `object-stores.signed-urls.key` (secret; `<kid>:<base64url of 32 to 64 bytes>`, the current key first, then the previous one; without it a random key per process), `object-stores.signed-urls.public-base-url` (default `auth.public-base-url`), `object-stores.signed-urls.path` (default `/object-stores`), `object-stores.uploads.max-age` (default `24h`), `object-stores.uploads.cleanup-interval` (default `1h`). Which stores exist, their drivers, buckets, prefixes and limits stay code |
 | `mcp.*` (Go only so far; module `mcp`) | see the [MCP contract](mcp.md) section 7 | `mcp.enabled` (default `false`), `mcp.path`, `mcp.public-url`, `mcp.authorization-server`, `mcp.allowed-origins`, `mcp.max-result-bytes`. The tools, the instructions, the version and the limit are code |
 | `tracing.*` (Go and Java; the core claims `tracing` too) | see the [tracing contract](tracing.md) sections 6.4, 7 and 8 | `tracing.exporter` is `none`, `otlp` or `log`; `tracing.database` (default `true`) is a boolean, which Java declares and does not read yet (tracing contract section 15) |
 
