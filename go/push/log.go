@@ -56,9 +56,10 @@ type Follower struct {
 }
 
 // Log is the log driver (push contract section 4): where the relay appends pushes and every
-// instance's hub reads them. A1 ([PostgresLog], the default) keeps it in the table fw_push_log; A2
-// keeps it in a Redis stream. The hub, the relay and the HTTP layer only use this interface.
-// Implementations are safe for concurrent use.
+// instance's hub reads them. A1 ([PostgresLog], the default) keeps it in the table fw_push_log,
+// partitioned by day, with its counters in fw_push_log_head; A2 keeps it in a Redis stream. The
+// hub, the relay and the HTTP layer only use this interface. Implementations are safe for
+// concurrent use.
 type Log interface {
 	// Append logs rows (the relay's batch, in outbox id order) in that order, with ids above every
 	// id logged before, stamped at. tx is the relay's transaction, which deletes the rows from
@@ -72,15 +73,19 @@ type Log interface {
 	// Newest returns the newest limit entries (fewer when the log holds fewer), in id order: what a
 	// starting hub puts in its memory of recent pushes, in one read.
 	Newest(ctx context.Context, limit int) ([]Entry, error)
-	// Latest returns the highest id logged (0 when nothing was).
+	// Latest returns the highest id logged (0 when nothing was). It never falls, also when the
+	// log no longer keeps that entry.
 	Latest(ctx context.Context) (int64, error)
 	// Trimmed returns the highest id the log no longer keeps, or may no longer keep (0 when
-	// nothing was deleted): a reader after an id below it may have missed pushes and gets a reset.
-	// A1: the oldest id kept minus one (its ids have no gaps); A2: the stream's
-	// max-deleted-entry-id.
+	// nothing was removed): a reader after an id below it may have missed pushes and gets a reset.
+	// A1: the higher of the retention edge (fw_push_log_head.trimmed_id) and the oldest id the
+	// table holds minus one (its ids have no gaps), or the last id when the table holds no row;
+	// A2: the stream's max-deleted-entry-id.
 	Trimmed(ctx context.Context) (int64, error)
-	// Prune deletes the entries logged before before, always keeping the newest (so ids keep
-	// increasing), and returns how many it deleted.
+	// Prune removes the entries logged before before, always keeping the newest, and returns how
+	// many it removed. A removed entry is returned by no read from then on. A2 deletes; A1 moves
+	// its retention edge and leaves the rows to the partition manager, which drops whole
+	// partitions.
 	Prune(ctx context.Context, before time.Time) (int64, error)
 	// Follow blocks until ctx ends (then it returns nil), calling f.Grown whenever the log may
 	// have grown, once right after it starts following, and f.End for every [Log.End] of any

@@ -28,7 +28,8 @@ final class Relay {
   /**
    * Bounds one relay run, which is not interrupted when the application stops or the lock is lost:
    * it is let finish, because a run that a second relay overlaps is safe ({@code FOR UPDATE}, A1's
-   * primary key, A2's outbox ids) and an interrupted query costs the pool its connection.
+   * lock on the counter row of {@code fw_push_log_head}, A2's outbox ids) and an interrupted query
+   * costs the pool its connection.
    */
   static final long RUN_TIMEOUT_MILLIS = 10_000;
 
@@ -71,7 +72,9 @@ final class Relay {
 
   /**
    * One run: take up to {@code batch} rows in id order, append them to the log in that order,
-   * delete them, commit.
+   * delete them, commit. The rows are stamped with one instant, the application's clock when the
+   * run began; A1 writes them to the partition of that instant's day, which the partition manager
+   * created with the same clock (push contract, amendment 18 of section 17).
    *
    * @return how many rows it moved
    */

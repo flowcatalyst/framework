@@ -3,6 +3,10 @@
 // and a publish endpoint, listening on several ports at once. The load generator in ./loadgen
 // drives it; docs/push-load-test-results.md records a run.
 //
+// The postgres driver's log, fw_push_log, is a table partitioned by day: the demo registers it with
+// the partition manager (push.LogTable) and gives the built partitions to the push module
+// (push.LogPartitions), which does not start otherwise.
+//
 // A subscribe without credentials needs a ticket, so the generator fetches tickets from
 // GET /api/demo/ticket and subscribes the standard way (POST /api/push/subscriptions, then
 // GET /api/push/stream?st=...). Pushes are written with push.PublishAlone; the data carries the
@@ -11,7 +15,11 @@
 //
 // Configuration, all from the environment:
 //
-//	DEMO_DATABASE_URL    postgres:// URL of an existing database (required; ./pgdb starts one)
+//	DEMO_DATABASE_URL    postgres:// URL of an existing database (required; ./pgdb starts one). It is
+//	                     the database instance "main"; its pool is DATABASE_INSTANCES_MAIN_POOL_MAX
+//	                     (24 here)
+//	DEMO_CONFIG_DIR      a configuration directory of your own, which must name the database instance
+//	                     main (default: a temporary one that names it and nothing else)
 //	DEMO_PORT            first port (default 18100)
 //	DEMO_PORTS           how many consecutive ports serve the same routes (default 8): macOS gives one
 //	                     source address about 16k ephemeral ports per destination address:port
@@ -23,12 +31,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/pprof"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -40,6 +50,7 @@ import (
 	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/locks"
 	"github.com/flowcatalyst/framework/go/locks/dblock"
+	"github.com/flowcatalyst/framework/go/partitions"
 	"github.com/flowcatalyst/framework/go/push"
 )
 
@@ -76,33 +87,61 @@ func run() int {
 	setDefault(env, "PUSH_MAX_STREAMS", "250000")
 	setDefault(env, "PUSH_RELAY_INTERVAL", "100ms")
 	setDefault(env, "PUSH_STREAM_MAX_LIFETIME", "24h")
+	// the database is the instance "main" of the database module, as in an application: the
+	// partition manager takes its tables' databases from the configured instances
+	setDefault(env, "DATABASE_INSTANCES_MAIN_URL", dbURL)
+	setDefault(env, "DATABASE_INSTANCES_MAIN_POOL_MAX", "24")
+	configDir := env["DEMO_CONFIG_DIR"]
+	if configDir == "" {
+		dir, err := os.MkdirTemp("", "push-demo-config")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "push-demo:", err)
+			return 1
+		}
+		defer func() { _ = os.RemoveAll(dir) }()
+		// an instance exists once a file names it; its URL comes from the environment
+		yaml := "database:\n  instances:\n    main:\n      url: set-by-DATABASE_INSTANCES_MAIN_URL\n"
+		if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte(yaml), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, "push-demo:", err)
+			return 1
+		}
+		configDir = dir
+	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	app := fw.New("pushdemo", fw.WithEnvironment(env), fw.WithConfigDir(env["DEMO_CONFIG_DIR"]), fw.WithLogger(logger))
+	app := fw.New("pushdemo", fw.WithEnvironment(env), fw.WithConfigDir(configDir), fw.WithLogger(logger))
 	web := httpfw.Declare(app)
+	dbd := database.Declare(app)
+	partsDecl := partitions.Declare(app)
 	ld := locks.Declare(app)
 	pd := push.Declare(app)
 	pd.PublicTopic(topicRule)
 
 	build := func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
-		db, err := database.Open(ctx, "main", dbURL)
-		if err != nil {
-			return nil, err
-		}
 		// the shutdown's phases in the log (a load-test measurement): actions run in reverse order,
-		// so this one runs last, after the database closed
+		// so this one runs last, after the database module closed its pool, and the one registered
+		// after Connect runs just before the pool closes
+		var closing time.Time
 		b.OnShutdown("demo:mark-end", func(context.Context) error {
+			logger.Warn("demo: database closed", slog.Duration("took", time.Since(closing)))
 			logger.Warn("demo: shutdown actions done")
 			return nil
 		})
-		b.OnShutdown("db", func(context.Context) error {
-			start := time.Now()
-			db.Close()
-			logger.Warn("demo: database closed", slog.Duration("took", time.Since(start)))
+		dbs, err := database.Connect(ctx, b, dbd)
+		if err != nil {
+			return nil, err
+		}
+		b.OnShutdown("demo:db-closing", func(context.Context) error {
+			closing = time.Now()
 			return nil
 		})
+		db, ok := dbs.Default()
+		if !ok {
+			return nil, errors.New("no default database instance is configured")
+		}
 		if err := database.ApplyMigrations(ctx, db, []fw.MigrationSet{
 			{Module: dblock.ModuleID, Files: dblock.Migrations()},
+			{Module: partitions.ModuleID, Files: partitions.Migrations()},
 			{Module: push.ModuleID, Files: push.Migrations()},
 		}, logger); err != nil {
 			return nil, err
@@ -113,7 +152,13 @@ func run() int {
 		if err != nil {
 			return nil, err
 		}
-		pushes, err := pd.Build(ctx, b, db, lk, push.BasePath("/api"))
+		// the push log's partitions: created ahead and dropped by the partition manager, one
+		// replica at a time
+		parts, err := partitions.Build(ctx, b, partsDecl, dbs, partitions.WithTable(push.LogTable()), partitions.WithLocks(lk))
+		if err != nil {
+			return nil, err
+		}
+		pushes, err := pd.Build(ctx, b, db, lk, push.BasePath("/api"), push.LogPartitions(parts))
 		if err != nil {
 			return nil, err
 		}

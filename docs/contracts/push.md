@@ -16,7 +16,10 @@ host, per-application stream limits, the optional `client` member of the subscri
 `Drain`, `ExternalMigrations`, `PublishBatch`. Readers: `PushStream` in the platform's `field-js` and `field-react-native`; not yet one in the shared UI
 packages. Not yet: the load test on the target,
 the Java side of amendment 16 and of `push.driver=platform`. `push.driver=platform`, the publish sink
-for applications that use the gateway, is built in Go (2026-11-09, amendment 17 of section 17).**
+for applications that use the gateway, is built in Go (2026-11-09, amendment 17 of section 17).
+The A1 log is a table partitioned by day, with its ids from a counter row (2026-12-03, owner ruling,
+amendment 18 of section 17): built in Go and in Java (`framework-push`, the same day), so a Java
+host and a Go host of this version share a database again.**
 Drivers: `postgres` (A1) and
 `redis` (A2), behind one contract. A platform push gateway (A4) is sketched in section 12 so that
 nothing here rules it out.
@@ -108,7 +111,8 @@ for up to the lease, then arrive, none lost.
 **Why a relay.** Log ids must follow commit order: a client that has seen id 41 must never later
 be owed an id 40. A sequence assigned when the row is inserted does not give that, because two
 transactions can commit in the other order. The relay assigns log ids only to rows that are already
-committed, one writer at a time, so the log has no gaps and never reorders. A row whose transaction
+committed, one writer at a time (the lock admits one relay, and should two overlap the log's driver
+makes the second wait: section 4), so the log has no gaps and never reorders. A row whose transaction
 commits after the relay's read is simply picked up by a later run.
 
 A push therefore reaches a stream about one relay run plus one hub wake-up after its commit (target
@@ -122,23 +126,37 @@ topic, type, client, data, and the time it was logged. The driver decides where 
 
 | | A1 `postgres` (default) | A2 `redis` |
 |---|---|---|
-| log | table `fw_push_log` (below) on the default instance | the Redis stream `fw:push` on `push.redis-instance` |
-| id | `max(id) + 1`, assigned by the relay inside its transaction; `PRIMARY KEY (id)` refuses a second relay | the Redis entry id `ms-seq`, sent as `ms * 2^20 + seq` (seq below 2^20) |
+| log | table `fw_push_log` (below) on the default instance, partitioned by day on `logged_at`, with the one-row table `fw_push_log_head` | the Redis stream `fw:push` on `push.redis-instance` |
+| id | the next ids of the counter `fw_push_log_head.last_id`, taken by the relay inside its transaction with an `UPDATE` of that row; the row's lock makes a second relay wait for the first, so the ids are unique, have no gaps, follow commit order and never start again (amendment 18) | the Redis entry id `ms-seq`, sent as `ms * 2^20 + seq` (seq below 2^20) |
 | instances woken by | `pg_notify('fw_push_log', <highest id>)` in the relay's transaction | `XREAD BLOCK` on the stream |
-| retention | rows older than `push.retention` deleted by a loop | entries below the retention edge deleted by a loop with `XDEL` (not `XTRIM`: section 17.10) |
-| relay step | insert into the log and delete from the outbox, one transaction | `XADD` each row, then delete the rows; a crash between the two can add a row twice, so each entry carries the outbox id and the hub drops an outbox id it has already seen |
+| retention | a loop moves the retention edge `fw_push_log_head.trimmed_id` past the rows older than `push.retention`; no read returns a row at or below the edge. The rows themselves go when the partition manager drops their day's partition, once the day ended 24 h ago (amendment 18) | entries below the retention edge deleted by a loop with `XDEL` (not `XTRIM`: section 17.10) |
+| relay step | take the ids, insert into the log and delete from the outbox, one transaction | `XADD` each row, then delete the rows; a crash between the two can add a row twice, so each entry carries the outbox id and the hub drops an outbox id it has already seen |
 
 ```sql
+-- module push, V0002__partition_push_log.sql (V0001 created fw_push_log unpartitioned, with
+-- PRIMARY KEY (id) and an index on logged_at; amendment 18 has the whole migration)
+CREATE TABLE fw_push_log_head (
+    one        BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (one),   -- one row only
+    last_id    BIGINT NOT NULL,                                -- the highest id ever logged
+    trimmed_id BIGINT NOT NULL DEFAULT 0                       -- the highest id retention has removed
+);
 CREATE TABLE fw_push_log (
-    id         BIGINT PRIMARY KEY,
+    id         BIGINT NOT NULL,
     topic      VARCHAR(255) NOT NULL,
     type       VARCHAR(100) NOT NULL,
     client     VARCHAR(100),
     data       TEXT NOT NULL,
-    logged_at  TIMESTAMPTZ NOT NULL
-);
-CREATE INDEX fw_push_log_logged_at ON fw_push_log (logged_at);
+    logged_at  TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (id, logged_at)
+) PARTITION BY RANGE (logged_at);
+-- and CHECK (id > N), N being last_id when the table was created (0 on a new database)
 ```
+
+PostgreSQL requires the partition column in every unique key, so the primary key is `(id, logged_at)`
+and does not guard the id by itself: the counter row does. The table has no partition of its own and
+no DEFAULT partition: the application registers it with the partition manager (partitions contract;
+Go `partitions.WithTable(push.LogTable())` and `push.LogPartitions(parts)`), and the module refuses
+to start the `postgres` driver without that (amendment 18).
 
 `push.retention` defaults to 24 h and is configurable from 10 minutes up to 24 h, never more (owner, 2026-11-08). Each driver passes the same contract tests and
 conformance vectors (section 13); application code and clients cannot tell them apart.
@@ -473,11 +491,14 @@ Smallest calls made where the text was silent or could not be built as written:
    run listens on `fw_push_outbox` and drains the outbox until shutdown or the lock is lost; another
    instance retries every `push.relay.interval`. It takes rows with `SELECT ... ORDER BY id LIMIT n
    FOR UPDATE`, always from the head of the queue, never after a remembered id.
-3. **Retention (section 4)** never deletes the newest log row, so A1's `max(id) + 1` never starts again
-   at 1. **"Older than the oldest id kept" (section 7)** means: the log may have deleted a push after
-   the client's `Last-Event-ID`. A driver reports the highest id deleted (`Trimmed`; A1: the oldest id
-   kept minus one, its ids having no gaps; A2: the stream's `max-deleted-entry-id`), and the reset is
-   sent when `Last-Event-ID` is below it. A `Last-Event-ID` equal to the oldest id kept minus one
+3. **Retention (section 4)** never removes the newest log entry. (When this was written A1's id was
+   `max(id) + 1`, which would otherwise have started again at 1; since amendment 18 the ids come from
+   a counter row that never falls, and the rule stays as what every driver does.) **"Older than the
+   oldest id kept" (section 7)** means: the log may have removed a push after the client's
+   `Last-Event-ID`. A driver reports the highest id removed (`Trimmed`; A1: the higher of its
+   retention edge and the oldest id the table holds minus one, its ids having no gaps, or the last
+   id when the table holds no row, amendment 18; A2: the stream's `max-deleted-entry-id`), and the
+   reset is sent when `Last-Event-ID` is below it. A `Last-Event-ID` equal to the oldest id kept minus one
    loses nothing and is not reset. Replaying from the log checks this after each page it reads; a
    replay from memory (everything after `Last-Event-ID` still held) is never a reset.
 4. **Subscribe (6.1).** `topics` must hold 1 to `push.max-topics` entries (counted as sent);
@@ -542,7 +563,8 @@ Smallest calls made where the text was silent or could not be built as written:
      after a cancel request to PostgreSQL that it waits up to 15 s to be acknowledged; closing the
      pool waited for it (`shutdown action overran` on `db`). A log read or relay run under way at
      shutdown, or when the lock is lost, is now let finish, bounded by 10 s; a relay run that
-     overlaps the next relay's is safe (section 3: `FOR UPDATE`, A1's primary key, A2's outbox ids).
+     overlaps the next relay's is safe (section 3: `FOR UPDATE`; A1's lock on the counter row, which
+     was its primary key until amendment 18; A2's outbox ids).
      On the test Mac, closing tens of thousands of loopback connections at once also stalls the
      kernel for seconds; that is the machine's, not the module's.
    - **Memory per stream (section 8).** The stream buffer holds pointers to the pushes, each encoded
@@ -564,7 +586,9 @@ Smallest calls made where the text was silent or could not be built as written:
 14. **The Java build (P2a, 2026-11-09).** `framework-push` implements sections 1 to 11 and the amendments
     above; a Java host and a Go host on one database share the tables `fw_push_outbox` and
     `fw_push_log`, the channels `fw_push_outbox`, `fw_push_log` and `fw_push_end` (the same payloads),
-    the relay lock `svc:push-relay` and the migration history key `push`. Stream tokens are valid on
+    the relay lock `svc:push-relay` and the migration history key `push`. (Both must be of a version
+    with amendment 18 or both without: a module without `V0002` refuses to start on a database
+    where it was applied.) Stream tokens are valid on
     the hosts that share `push.stream.secret` only, as before. What the Java build settled:
     - **Layout.** One module, `framework-push`, holds the core and the A1 driver: the outbox is always
       on the default database and the relay is database-bound, so there is no database-free core to
@@ -697,9 +721,10 @@ Smallest calls made where the text was silent or could not be built as written:
       every stream at once (reason `drain`) and a subscribe or listen is `503 UNAVAILABLE` (8, 17.11).
       It is idempotent, and the module also calls it when the application shuts down.
       `DeclareWith(app, ExternalMigrations())` leaves the module's migration set out: the host
-      creates `fw_push_outbox` and `fw_push_log` itself, byte for byte as
-      `go/push/migrations/V0001__create_push_tables.sql`, and keeps them identical to it when the
-      module changes.
+      creates `fw_push_outbox`, `fw_push_log` and (since amendment 18) `fw_push_log_head` itself,
+      byte for byte as the files of `go/push/migrations` in their order (`V0001`, then `V0002`), and
+      keeps them identical to those when the module changes. With the `postgres` driver it also
+      registers `push.LogTable()` with its partition manager and gives `push.LogPartitions(parts)`.
     - **Batch publishing (2).** `Pushes.PublishBatch(ctx, tx, items ...Publication)` and
       `PublishBatchAlone(ctx, items...)` write pushes, each a `Publication{Context, Push}` with its
       own client, with one statement in the caller's transaction (or one of its own): all of the rows
@@ -770,3 +795,217 @@ Smallest calls made where the text was silent or could not be built as written:
       need the same `platform` driver value, a `PUSH` row writer in `framework-usecase` for
       `Plan.andPush` and `Pushes.publish`, `Pushes` without hub or routes, and the push category in
       the `flowcatalyst` module's sync.
+18. **The A1 log is a partitioned table (2026-12-03, owner ruling; built in Go and in Java).** `fw_push_log` only grows: every push is a row, kept for `push.retention`, and until now a
+    loop deleted the old rows every minute. The repository's rule is that such a table is
+    range-partitioned and registered with the partition manager, which drops whole partitions
+    (partitions contract). Two things stood in the way. The id was `max(id) + 1` and `PRIMARY KEY
+    (id)` refused a second relay, but PostgreSQL requires the partition column in every unique key,
+    and `(id, logged_at)` does not guard the id. And retention kept the newest row so that
+    `max(id) + 1` never started again at 1, but dropping partitions can empty the table. The answer
+    to both is a counter row. Nothing a client or an application sees changes: the ids, the wire
+    format, the channels `fw_push_outbox`, `fw_push_log` and `fw_push_end`, the `Log` interface, the
+    metrics, `push.retention`, the loops `push-relay` and `push-retention`, and the A2 driver are as
+    they were.
+    - **The tables.** `fw_push_log_head` holds exactly one row (`one` is its key, always true):
+      `last_id`, the highest id ever logged, and `trimmed_id`, the highest id retention has removed.
+      `fw_push_log` keeps its columns, is `PARTITION BY RANGE (logged_at)` with `PRIMARY KEY (id,
+      logged_at)` and no other index, and carries `CHECK (id > N)` (the migration, below). The DDL
+      is in section 4. The driver never creates the head row; the migration does. Without it append,
+      latest, trimmed and prune fail, `ReadAfter` reads as if the edge were 0 (`GREATEST` ignores
+      NULL) and `Newest` returns nothing.
+    - **Append** (the relay, inside its transaction, a batch of `n` rows in outbox id order, stamped
+      with one instant `at`, the application's clock read after the outbox rows were taken). Three statements:
+
+      ```sql
+      UPDATE fw_push_log_head
+      SET last_id = GREATEST(last_id, (SELECT coalesce(max(id), 0) FROM fw_push_log)) + $1   -- $1 = n
+      RETURNING last_id;
+      -- the batch's ids are last_id - n + 1 .. last_id, in the rows' order
+      INSERT INTO fw_push_log (id, topic, type, client, data, logged_at) ...;   -- client NULL for the platform client, logged_at = at for every row
+      SELECT pg_notify('fw_push_log', '<last_id>');
+      ```
+
+      The `UPDATE` locks the head row until the relay's transaction ends. A second relay waits
+      there and, when the first commits, continues from the first one's `last_id` (in READ
+      COMMITTED the waiting `UPDATE` is evaluated again on the committed row), so ids are unique,
+      have no gap and follow commit order. A relay that rolls back gives its ids back with the rest
+      of its transaction. `last_id` never falls, so ids never start again, also when the table is
+      empty. `GREATEST(last_id, max(id))` keeps the counter from falling behind the table: during a
+      rolling deploy a relay of the previous version still writes `max(id) + 1` without the counter.
+    - **Latest** is the counter, which stays when its row is gone:
+      `SELECT last_id FROM fw_push_log_head`.
+    - **Trimmed** is the higher of the retention edge and the id below the oldest row the table
+      still holds (the ids have no gaps, so everything below that row went with a partition); with
+      no row at all, everything up to `last_id` is gone:
+
+      ```sql
+      SELECT GREATEST(trimmed_id, coalesce((SELECT min(id) FROM fw_push_log) - 1, last_id))
+      FROM fw_push_log_head;
+      ```
+    - **ReadAfter(after, limit)** and **Newest(limit)** never return a row at or below the retention
+      edge: a row retention has removed is invisible, exactly as a deleted row was.
+
+      ```sql
+      SELECT id, topic, type, coalesce(client, ''), data, logged_at FROM fw_push_log
+      WHERE id > GREATEST($1::bigint, (SELECT trimmed_id FROM fw_push_log_head)) ORDER BY id LIMIT $2;
+
+      SELECT id, topic, type, client, data, logged_at FROM (
+        SELECT id, topic, type, coalesce(client, '') AS client, data, logged_at FROM fw_push_log
+        WHERE id > (SELECT trimmed_id FROM fw_push_log_head) ORDER BY id DESC LIMIT $1
+      ) newest ORDER BY id;
+      ```
+
+      Both are ordered scans of each partition's primary-key index, merged (checked with `EXPLAIN`
+      on PostgreSQL 18 with three million rows: no sort for `ReadAfter`, no scan of a whole
+      partition, no other index needed); at most about six partitions exist.
+    - **Prune(before)** deletes nothing. It moves `trimmed_id`, never back and never to the newest
+      row, and returns how far it moved. The ids have no gaps, so that is the number of pushes
+      removed. What it removes, in words:
+      1. every row logged before the UTC day `before` falls in (`logged_at <
+         date_trunc('day', before, 'UTC')`), whatever its id. Those are the rows of the partitions
+         that ended at or before `before`, and only such a partition can be dropped (a partition
+         is dropped 24 hours after its day ended, and `before` is at most 24 hours back), so
+         whatever a drop takes has been removed already;
+      2. within the day `before` falls in, the rows above the edge in id order, up to but not
+         including the first one logged at or after `before`. When that first row is the newest,
+         or no such row exists, the run ends below the newest row;
+      3. never the newest row (amendment 3): the edge is at most the newest id less one.
+
+      One statement:
+
+      ```sql
+      WITH head AS (SELECT trimmed_id FROM fw_push_log_head FOR UPDATE),
+           newest AS (SELECT coalesce(max(id), 0) AS id FROM fw_push_log)
+      UPDATE fw_push_log_head h
+      SET trimmed_id = GREATEST(head.trimmed_id, LEAST(newest.id - 1, GREATEST(
+          coalesce((SELECT max(l.id) FROM fw_push_log l
+                    WHERE l.logged_at < date_trunc('day', $1::timestamptz, 'UTC')), 0),
+          coalesce((SELECT min(l.id) FROM fw_push_log l
+                    WHERE l.id > head.trimmed_id AND l.logged_at >= $1), newest.id) - 1)))
+      FROM head, newest
+      RETURNING h.trimmed_id - head.trimmed_id;
+      ```
+
+      **Stamps out of id order.** `logged_at` is the clock of the relay's instance, so two relay
+      instances whose clocks differ can stamp a higher id earlier than a lower one. With stamps in
+      id order the rule is "everything logged before `before`, but the newest". Out of order, inside
+      the day `before` falls in, a row that is not old yet stops the run of rule 2: the older rows
+      above it stay readable until it has aged, which is the safe side (a push is kept a little
+      longer than `push.retention`, by no more than the clocks differ). Across midnight rule 1
+      wins: a young row whose id is below a row of an earlier day is removed with that day, early,
+      and its reader gets a reset, never a silent gap.
+
+      **Why the newest row is the snapshot's.** Every instance runs the loop `push-retention` (each
+      minute, `before` = the clock less `push.retention`), so prunes overlap each other and the
+      relay. `FOR UPDATE` makes each wait for the head row and read `trimmed_id` as committed,
+      which is what makes the returned numbers add up to the pushes removed: without it, prunes
+      that started together each report the whole move. The subqueries over `fw_push_log` still
+      read the statement's snapshot, taken before the wait. So "the newest row" is `max(id)` of
+      that snapshot and not the head row's `last_id`, although the row is locked: `last_id` may count rows a relay committed
+      during the wait, the snapshot does not hold them, and an edge bounded by `last_id - 1` would
+      pass rows the statement never looked at. A prune that overlapped a relay can therefore stop
+      one row short; the next one, a minute later, takes it.
+
+      **Cost.** An index probe in each partition and the index entries of the rows that became old
+      since the last prune: measured on PostgreSQL 18 with three million rows, two million of them
+      in the day before the edge's, 0.06 ms and 38 buffers.
+    - **Partitions.** The table is declared to the partition manager as: partitioned on the
+      `timestamptz` column `logged_at`, by day (UTC days, partitions `fw_push_log_pYYYYMMDD`), three
+      days created ahead, a partition dropped once its whole day ended at least 24 hours ago, on the
+      default database instance. Go: `push.LogTable()` returns that `partitions.Table` (`By:
+      partitions.ByColumn("logged_at")`, `Interval: partitions.Day`, `Ahead: 3`, `Retention:
+      partitions.DropAfter(24 * time.Hour)`); it takes no parameter. Retention is therefore logical
+      first and physical second: a row is invisible once it is older than `push.retention` (the
+      edge, at most 24 h, moved each minute), which keeps the owner's ruling "24 h at most" and the
+      behaviour of the other driver, and it exists for between 24 and 48 hours after it was logged
+      (longer by the wait between the partition manager's passes). The partition manager creates
+      the partitions at start-up, before the first append, with the application's clock, the same
+      clock the relay stamps `logged_at` with; its health check `partitions:fw_push_log` (critical)
+      is down when tomorrow's partition is missing. An append whose instant has no partition fails
+      (SQLSTATE `23514`), the relay's run rolls back and the pushes wait in `fw_push_outbox`.
+      When every partition that held a row has been dropped (no push for two days), the table is
+      empty: `Latest` is still `last_id`, `Trimmed` is `last_id`, and the next push gets
+      `last_id + 1`.
+    - **Start-up.** When `push.driver` is `postgres`, the module is given the built partition
+      manager (Go: the build option `push.LogPartitions(parts)`, `parts` being what
+      `partitions.Build` returned), and when none was given or its declared tables do not include
+      `fw_push_log` the build adds a start-up problem, module `push`, key `fw_push_log`: "the table
+      fw_push_log is not registered with the partition manager: add
+      partitions.WithTable(push.LogTable()) to partitions.Build, give the result to this Build with
+      push.LogPartitions(parts), and build the partitions before this module". The `redis` and
+      `platform` drivers need neither and are not checked. `Build`'s positional parameters and
+      `NewPostgresLog(db)` did not change. A host that creates the tables itself
+      (`ExternalMigrations`, amendment 16) registers the table the same way.
+    - **The migration** `V0002__partition_push_log.sql` (one transaction, like every migration
+      file), in this order: create `fw_push_log_head`; `LOCK TABLE fw_push_log IN ACCESS EXCLUSIVE
+      MODE`, so that no relay of the previous version logs between the next statement and the drop;
+      insert the head row with `last_id = coalesce(max(id), 0)` of the old table (`trimmed_id` 0);
+      drop the old table; create the partitioned one, with no partition and no DEFAULT partition;
+      add the constraint `fw_push_log_id_after_migration CHECK (id > N)`, N being the head's
+      `last_id` (so `id > 0` on a new database). N is known only when the file runs, so the last
+      statement is built in a `DO $$ ... EXECUTE format(...) $$` block; both migration runners run
+      it (Go sends the file as one simple-protocol request; Java's `Statement.execute` with escape
+      processing off was checked with the PostgreSQL JDBC driver 42.7.14, which does not split
+      inside the dollar quotes). **The old rows are not copied.**
+    - **What the upgrade means for connected clients.** The ids go on from the old table's highest.
+      The new table is empty, so `Trimmed` is `last_id`: a client that resumes from an id below it
+      gets `reset` with reason `retention` and reloads its state (section 7), once; a client that
+      had the newest push loses nothing and gets no reset. An instance of the new version holds no
+      push from before the upgrade in its memory either.
+    - **What it means for a rolling deploy.** An instance of the previous version that is still
+      running after the migration behaves as follows. Its relay computes `max(id) + 1`. On the
+      emptied table that is 1, which the `CHECK` refuses (N is at least 1 on a database that ever
+      logged a push): the run rolls back, the pushes stay in `fw_push_outbox`, and a relay of the
+      new version logs them when it takes the lock. Without the check they would be logged under
+      ids every client has already passed and never be delivered. Once the table holds a row of the
+      new version, the old relay's `max(id) + 1` is above N and above every id logged, and the next
+      new relay continues above it (`GREATEST`); two relays never interleave, because each holds
+      the locks of the outbox rows it took (`FOR UPDATE`) until it commits. Its retention still
+      deletes rows, which `Trimmed` reports (the oldest row kept minus one). Its hub reads the new
+      rows, but its `Trimmed` on the emptied table is 0: a client it serves from the log (one
+      further back than `push.recent` pushes) can miss pushes logged before the upgrade without a
+      reset. So stop the instances of the previous version soon after the migration ran, as a
+      rolling deploy does. A Go and a Java host on one database must both be of this version
+      (amendment 14).
+    - **Tests** (Go `go/push/pglog_test.go`, Java `PostgresLogTest`, beside the contract tests of
+      section 14, whose test methods pass unchanged on both drivers; only their helpers changed: the
+      vector loader stamps rows with the node's clock and sets `last_id`, and "delete up to" moves
+      `trimmed_id`): two relays appending at once get distinct ids without a gap in
+      commit order; no gap after a relay that rolled back and under many relays; `Prune` moves the
+      edge, hides the rows from `ReadAfter` and `Newest`, keeps the newest, never moves back and
+      deletes nothing; prunes that wait for a relay together count no removed push twice, pass no
+      row the relay committed meanwhile, and with the next prune add up to the pushes removed; with
+      stamps out of id order a young row stops the run inside the edge's day while earlier days go
+      whole; the ids do not start again
+      after every partition was dropped, and `Trimmed` on the empty table is the last id; `Trimmed`
+      follows a dropped partition when the edge is behind; the reads use each partition's primary
+      key; start-up refuses the `postgres` driver without the registration and names the fix;
+      pushes on both sides of midnight are read in order; the migration on a database with rows of
+      `V0001` carries the last id over, refuses the previous version's insert by the check, resets
+      a client that resumes from an old id and not one that had the newest push, and catches up
+      with a row the previous version wrote.
+    - **Java** ports the statements above as written; the table declaration (a `Table` of
+      `framework-partitions`: `Key.byColumn("logged_at")`, `Interval.DAY`, three ahead, dropped
+      after 24 hours); the start-up refusal, with the same module and key and the names of its own
+      build methods in the message (`Partitions.tables()` is what it checks); and the migration
+      file byte for byte (the checksum in `fw_schema_history` is shared, and a Go and a Java host
+      on one database apply it once).
+    - **Java, as built (2026-12-03, `framework-push`).** `PushModule.logTable()` is the declaration;
+      the application lists `PartitionsModule.builder().table(PushModule.logTable()).build()`. What
+      differs from Go:
+      - **No `LogPartitions`.** A Java module is not handed another module's service: the push
+        module looks `Partitions` up itself when it boots (`App.find`, empty when no module provides
+        it, so the `redis` driver needs no partition manager). The refusal is therefore a problem
+        of the boot step, reported once the settings' problems (found earlier, when the services
+        are built) are gone, not together with them: module `push`, key `fw_push_log`, "the table
+        fw_push_log is not registered with the partition manager: add
+        PartitionsModule.builder().table(PushModule.logTable()) to the application's modules
+        (framework-partitions), or the table to the PartitionsModule the application already has".
+        A log given with `Builder.log` is not checked, and Java has no `platform` driver.
+      - **Order.** The two modules may be listed in either order: the partition manager's start-up
+        pass runs when its service is built, every service is built before any module boots, and
+        the relay's loop starts only after every module has started. Both read the application's
+        one `InstantSource`.
+      - **Statements.** JDBC writes `?` for `$n`, so `Prune`'s cut-off is bound twice.
+        `PostgresLogTest` holds the tests listed above and compares the statements and the
+        migration files with Go's in this repository.

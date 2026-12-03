@@ -8,8 +8,9 @@ import java.util.function.BooleanSupplier;
 /**
  * The log driver (push contract, section 4): where the relay appends pushes and every instance's
  * hub reads them. A1 ({@link PostgresLog}, the default) keeps it in the table
- * {@code fw_push_log}; A2 keeps it in a Redis stream. The hub, the relay and the HTTP layer only
- * use this interface. Implementations are safe for concurrent use.
+ * {@code fw_push_log}, partitioned by day, with its ids from the counter row of
+ * {@code fw_push_log_head}; A2 keeps it in a Redis stream. The hub, the relay and the HTTP layer
+ * only use this interface. Implementations are safe for concurrent use.
  */
 public interface Log {
 
@@ -49,7 +50,8 @@ public interface Log {
   List<Entry> newest(int limit);
 
   /**
-   * The highest id logged.
+   * The highest id logged, also when the log no longer holds its entry (A1: the counter
+   * {@code last_id}, which stays when every partition was dropped).
    *
    * @return the id; 0 when nothing was logged
    * @throws LogException when the log fails
@@ -57,9 +59,10 @@ public interface Log {
   long latest();
 
   /**
-   * The highest id the log no longer keeps, or may no longer keep (0 when nothing was deleted): a
-   * reader after an id below it may have missed pushes and gets a reset. A1: the oldest id kept
-   * minus one (its ids have no gaps); A2: the stream's max-deleted-entry-id.
+   * The highest id the log no longer keeps, or may no longer keep (0 when nothing was removed): a
+   * reader after an id below it may have missed pushes and gets a reset. A1: the higher of its
+   * retention edge ({@code trimmed_id}) and the oldest id the table holds minus one (its ids have no
+   * gaps), or the last id when the table holds no row; A2: the stream's max-deleted-entry-id.
    *
    * @return the id
    * @throws LogException when the log fails
@@ -67,11 +70,13 @@ public interface Log {
   long trimmed();
 
   /**
-   * Deletes the entries logged before {@code before}, always keeping the newest (so ids keep
-   * increasing).
+   * Removes the entries logged before {@code before}, always keeping the newest: no read returns a
+   * removed entry. A2 deletes them; A1 moves its retention edge past them and deletes nothing (the
+   * partition manager drops their partition later), and inside the day of {@code before} it stops at
+   * the first entry that is not old yet (push contract, amendment 18 of section 17).
    *
    * @param before the cut-off
-   * @return how many entries it deleted
+   * @return how many entries it removed
    * @throws LogException when the log fails
    */
   long prune(Instant before);

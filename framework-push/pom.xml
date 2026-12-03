@@ -28,6 +28,12 @@
       <groupId>io.flowcatalyst.framework</groupId>
       <artifactId>framework-locks</artifactId>
     </dependency>
+    <!-- PushModule.logTable(): the A1 log's table is partitioned and registered with the partition
+         manager, which the postgres driver requires at start-up (push contract, amendment 18). -->
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-partitions</artifactId>
+    </dependency>
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
       <artifactId>framework-http</artifactId>

@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.push;
 
 import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.database.PostgresFixture;
 import java.util.List;
 import java.util.Map;
 import javax.sql.DataSource;
@@ -22,10 +23,22 @@ interface LogBackend extends AutoCloseable {
     return Map.of();
   }
 
-  /** Modules a node lists before the push module. */
+  /**
+   * Modules a node lists before the push module: A1 lists the partition manager with the log's
+   * table ({@link PushModule#logTable()}), which the postgres driver requires; A2 lists Redis and no
+   * partition manager.
+   */
   default List<Module> modules() {
     return List.of();
   }
+
+  /**
+   * What a log without an application around it ({@link #bare}) needs on the database, whose push
+   * tables exist: A1 has the partition manager create the partitions of the day of
+   * {@link TestNode#BEGIN}, which the relays of {@link BareDb} stamp. Nothing for a log outside the
+   * database.
+   */
+  default void prepare(PostgresFixture pg) {}
 
   /** Hands the driver to the push module's builder. */
   default void builder(PushModule.Builder builder) {}
@@ -38,7 +51,7 @@ interface LogBackend extends AutoCloseable {
     return this;
   }
 
-  /** Whether log ids have no gaps (A1: {@code max(id) + 1}; A2: the Redis entry ids). */
+  /** Whether log ids have no gaps (A1: the counter row of {@code fw_push_log_head}; A2: the Redis entry ids). */
   boolean contiguousIds();
 
   /**
@@ -50,12 +63,17 @@ interface LogBackend extends AutoCloseable {
   /** The client of each entry as the driver stores it, in id order. */
   List<String> storedClients(TestNode node);
 
-  /** Deletes the entries with an id up to {@code id}, as retention would (and what the driver then reports as trimmed). */
+  /**
+   * Removes the entries with an id up to {@code id}, as retention would (and what the driver then
+   * reports as trimmed): A1 moves the edge below which no row is read, A2 deletes.
+   */
   void deleteUpTo(TestNode node, long id);
 
   /**
    * Writes the replay vector's entries into the log with their ids; {@code trimmed} is the highest
-   * id retention deleted.
+   * id retention deleted (A2: the entry is added and deleted; A1: the rows start above it, and the
+   * head row gets the highest id as the relay's append would give it). A1 stamps the rows with the
+   * node's clock, whose day has a partition, whatever the entries say.
    */
   void load(TestNode node, List<Entry> entries, long trimmed);
 

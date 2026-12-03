@@ -22,33 +22,56 @@ import io.flowcatalyst.framework.http.jetty.JettyHttpModule;
 import io.flowcatalyst.framework.locks.LockGate;
 import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.metrics.Metrics;
+import io.flowcatalyst.framework.partitions.Interval;
+import io.flowcatalyst.framework.partitions.Key;
+import io.flowcatalyst.framework.partitions.Partitions;
+import io.flowcatalyst.framework.partitions.Retention;
+import io.flowcatalyst.framework.partitions.Table;
 import io.flowcatalyst.framework.usecase.Push;
 import io.flowcatalyst.framework.usecase.UseCases;
 import java.time.Duration;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * Push to clients (push contract): the settings {@code push.*}, the migration set (module
- * {@code push}: {@code fw_push_outbox} and {@code fw_push_log}, the same tables as the Go
- * framework's), the relay and retention loops, the hub, the health check {@code push:log} and the
- * three routes. List it after the database, locks, use case, HTTP and (for
- * {@link PushAuth#authModule()}) auth modules.
+ * {@code push}: {@code fw_push_outbox}, {@code fw_push_log}, partitioned by day on
+ * {@code logged_at} since {@code V0002}, and {@code fw_push_log_head}; the same files as the Go
+ * framework's, byte for byte), the relay and retention loops, the hub, the health check
+ * {@code push:log} and the three routes. List it after the database, locks, use case, HTTP and
+ * (for {@link PushAuth#authModule()}) auth modules.
  *
  * <pre>{@code
- * PushModule.builder()
- *     .application(new ApplicationCode("fulfil"))
- *     .authenticate(PushAuth.authModule())
- *     .topic("fulfil:order:{id}", "fulfil:order:view") // any order of the stream's client
- *     .topic("fulfil:user:{principal}") // only your own
- *     .build();
+ * App.builder()
+ *     .module(new DatabaseModule())
+ *     // ... locks, HTTP ...
+ *     .module(PartitionsModule.builder().table(PushModule.logTable()).build())
+ *     .module(
+ *         PushModule.builder()
+ *             .application(new ApplicationCode("fulfil"))
+ *             .authenticate(PushAuth.authModule())
+ *             .topic("fulfil:order:{id}", "fulfil:order:view") // any order of the stream's client
+ *             .topic("fulfil:user:{principal}") // only your own
+ *             .build());
  * }</pre>
  *
  * <p>Needs a lock instance for the relay's lock {@code svc:push-relay}.
+ *
+ * <p><b>The {@code postgres} driver needs the partition manager.</b> The log's rows go to the
+ * partition of the day they are logged in, and only the partition manager creates and drops those,
+ * so with {@code push.driver=postgres} (the default) the application lists
+ * {@code PartitionsModule} with {@link #logTable()} among its tables; without it, or with a
+ * partition manager that does not hold {@code fw_push_log}, start-up is refused with the problem
+ * {@code push} / {@code fw_push_log}, which says what to add (push contract, amendment 18 of
+ * section 17). The two modules may be listed in either order: the partition manager creates the
+ * partitions while the application's services are built, which is before any module boots, and the
+ * relay's loop starts only after every module has started. The {@code redis} driver and a driver
+ * given with {@link Builder#log} need no partition manager and are not checked.
  */
 public final class PushModule implements Module {
 
@@ -57,7 +80,10 @@ public final class PushModule implements Module {
 
   /** The log drivers (push contract section 4). */
   public enum Driver {
-    /** The table {@code fw_push_log} (A1, the default). */
+    /**
+     * The table {@code fw_push_log} (A1, the default), partitioned by day: register
+     * {@link PushModule#logTable()} with {@code PartitionsModule}.
+     */
     POSTGRES,
     /** A Redis stream (A2); give the driver with {@link Builder#redis} ({@code framework-push-redis}). */
     REDIS
@@ -164,6 +190,34 @@ public final class PushModule implements Module {
    */
   public static Builder builder() {
     return new Builder();
+  }
+
+  /**
+   * Declares {@code fw_push_log}, the A1 log's table, for the partition manager (push contract,
+   * amendment 18 of section 17): on the default database instance, partitioned on the
+   * {@code timestamptz} column {@code logged_at} by day (UTC days, partitions
+   * {@code fw_push_log_pYYYYMMDD}), three days created ahead, a partition dropped once its whole day
+   * ended at least 24 hours ago. It takes no retention: {@code push.retention} is at most 24 hours,
+   * and anything shorter is the edge the loop {@code push-retention} moves, below which no row is
+   * read. So a push is invisible once it is older than {@code push.retention} and its row exists for
+   * between 24 and 48 hours after it was logged (longer by the wait between the partition manager's
+   * passes).
+   *
+   * <p>Give it to {@code PartitionsModule.builder().table(...)}; with {@code push.driver=postgres}
+   * the module refuses to start otherwise.
+   *
+   * <pre>{@code
+   * .module(PartitionsModule.builder().table(PushModule.logTable()).build())
+   * }</pre>
+   *
+   * @return the declaration
+   */
+  public static Table logTable() {
+    return Table.named(PostgresLog.TABLE)
+        .by(Key.byColumn("logged_at"))
+        .interval(Interval.DAY)
+        .ahead(3)
+        .retention(Retention.dropAfter(Duration.ofHours(24)));
   }
 
   @Override
@@ -296,14 +350,43 @@ public final class PushModule implements Module {
     return pushes;
   }
 
+  /**
+   * Refuses the {@code postgres} driver when the log's table is not registered with the partition
+   * manager (push contract, amendment 18 of section 17): the relay would find no partition for its
+   * rows. Checked when the module boots, where another module's service is read without making that
+   * module mandatory ({@link App#find}); every service is built by then, the partition manager with
+   * its start-up pass among them, so a registered table has its partitions.
+   */
+  private void requireRegisteredLogTable(App app) {
+    if (b.log != null || app.config().get(DRIVER) != Driver.POSTGRES) {
+      return; // the redis driver and a driver of the application's own keep no partitioned table
+    }
+    Optional<Partitions> partitions = app.find(Partitions.class);
+    if (partitions.isPresent() && partitions.get().tables().contains(PostgresLog.TABLE)) {
+      return;
+    }
+    throw new StartupException(
+        List.of(
+            Problem.of(
+                ID,
+                PostgresLog.TABLE,
+                "the table "
+                    + PostgresLog.TABLE
+                    + " is not registered with the partition manager: add PartitionsModule.builder().table(PushModule.logTable()) to the"
+                    + " application's modules (framework-partitions), or the table to the PartitionsModule the application already has")));
+  }
+
   @Override
   public void boot(App app) {
+    requireRegisteredLogTable(app);
     Pushes pushes = app.get(Pushes.class);
     // the last id and the newest push.recent pushes, before anything is served
     pushes.hub().warm();
     app.find(UseCases.class).ifPresent(u -> u.pushMaxDataBytes(pushes.settings().maxDataBytes()));
     Background background = app.get(Background.class);
     background.loop(Relay.LOOP, LoopOptions.every(pushes.settings().relayInterval()).gatedBy(pushes.settings().relayGate()), pushes.relay()::run);
+    // retention: A1 moves the edge below which no row is read (its partitions are dropped by the
+    // partition manager), A2 deletes
     background.loop(
         "push-retention",
         LoopOptions.every(Duration.ofMinutes(1)),

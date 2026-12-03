@@ -319,7 +319,8 @@ func TestReplayVector(t *testing.T) {
 
 // loadLog writes the vector's log rows into the log with their ids; trimmed is the highest id the
 // log deleted (A2: the entry is added and deleted, which is what the stream's max-deleted-entry-id
-// records).
+// records; A1: the rows start above it, and the head row gets the highest id as the relay's append
+// would give it). A1's rows are stamped with the node's clock, whose day has a partition.
 func loadLog(t *testing.T, n *node, rows []any, trimmed int64) {
 	t.Helper()
 	rl, redisDriver := n.p.log.(*RedisStreamLog)
@@ -332,6 +333,7 @@ func loadLog(t *testing.T, n *node, rows []any, trimmed int64) {
 			t.Fatal(err)
 		}
 	}
+	var highest int64
 	for _, raw := range rows {
 		r := raw.(map[string]any)
 		data, _ := json.Marshal(r["data"])
@@ -349,7 +351,13 @@ func loadLog(t *testing.T, n *node, rows []any, trimmed int64) {
 			continue
 		}
 		if _, err := n.db.Pool().Exec(t.Context(), `INSERT INTO fw_push_log (id, topic, type, client, data, logged_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-			id, r["topic"], r["type"], client, string(data), begin); err != nil {
+			id, r["topic"], r["type"], client, string(data), n.clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+		highest = max(highest, id)
+	}
+	if !redisDriver {
+		if _, err := n.db.Pool().Exec(t.Context(), `UPDATE fw_push_log_head SET last_id = GREATEST(last_id, $1)`, highest); err != nil {
 			t.Fatal(err)
 		}
 	}

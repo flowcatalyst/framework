@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"github.com/flowcatalyst/framework/go/fwtest"
 	"github.com/flowcatalyst/framework/go/locks"
 	"github.com/flowcatalyst/framework/go/locks/dblock"
+	"github.com/flowcatalyst/framework/go/partitions"
 	"github.com/flowcatalyst/framework/go/push"
 	"github.com/flowcatalyst/framework/go/ui/fwui"
 	"github.com/flowcatalyst/framework/go/ui/views"
@@ -34,20 +37,28 @@ func TestLiveBridgePushesCoalescedDatastarMorphs(t *testing.T) {
 	t.Cleanup(db.Close)
 	if err := database.ApplyMigrations(t.Context(), db, []fw.MigrationSet{
 		{Module: dblock.ModuleID, Files: dblock.Migrations()},
+		{Module: partitions.ModuleID, Files: partitions.Migrations()},
 		{Module: push.ModuleID, Files: push.Migrations()},
 	}, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 
 	env := map[string]string{
-		"APP_ENV":             "test",
-		"PUSH_DRIVER":         "postgres",
-		"PUSH_STREAM_SECRET":  "0123456789abcdef0123456789abcdef",
-		"PUSH_TICKET_KEY":     "test-2026-a:5BgJptHbkz4uIeRqgLz3Ws_38Ovwi1uCpSdyW45yMdc",
-		"PUSH_RELAY_INTERVAL": "50ms",
+		"APP_ENV":                     "test",
+		"DATABASE_INSTANCES_MAIN_URL": dbURL,
+		"PUSH_DRIVER":                 "postgres",
+		"PUSH_STREAM_SECRET":          "0123456789abcdef0123456789abcdef",
+		"PUSH_TICKET_KEY":             "test-2026-a:5BgJptHbkz4uIeRqgLz3Ws_38Ovwi1uCpSdyW45yMdc",
+		"PUSH_RELAY_INTERVAL":         "50ms",
+	}
+	configDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(configDir, "application.yaml"), []byte("database:\n  instances:\n    main: { url: placeholder }\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
-	app := fw.New("orders", fw.WithEnvironment(env), fw.WithConfigDir(t.TempDir()), fw.WithOutput(io.Discard, io.Discard))
+	app := fw.New("orders", fw.WithEnvironment(env), fw.WithConfigDir(configDir), fw.WithOutput(io.Discard, io.Discard))
+	dbd := database.Declare(app)
+	partsDecl := partitions.Declare(app)
 	lkd := locks.Declare(app)
 	pd := push.Declare(app)
 	pd.Topic("orders:board:{id}", push.Requires("orders:board:view"))
@@ -64,7 +75,16 @@ func TestLiveBridgePushesCoalescedDatastarMorphs(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		pushes, err = pd.Build(ctx, b, db, lks)
+		// the postgres push log is a partitioned table: the partition manager is built first
+		dbs, err := database.Connect(ctx, b, dbd)
+		if err != nil {
+			return nil, err
+		}
+		parts, err := partitions.Build(ctx, b, partsDecl, dbs, partitions.WithTable(push.LogTable()))
+		if err != nil {
+			return nil, err
+		}
+		pushes, err = pd.Build(ctx, b, db, lks, push.LogPartitions(parts))
 		if err != nil {
 			return nil, err
 		}

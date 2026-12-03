@@ -1,6 +1,6 @@
 # Status
 
-Last verified against commit 415d97b (2026-12-03). Update this line, this page and the matching page
+Last verified against commit 0aea5b3 (2026-12-03). Update this line, this page and the matching page
 on the docs site (<https://docs.flowcatalyst.tech/framework/>, repository `flowcatalyst-docs`) with any
 change to public API or behaviour.
 
@@ -144,8 +144,21 @@ row of `implementation-plan.md`) or a milestone.
   contract](contracts/partitions.md) section 8a): `fw_dispatch_once` and `fw_idempotency_keys` are correct
   only through a unique key with no time in it, which a partitioned table cannot have, so they stay plain
   and are pruned by a batched `DELETE`; `outbox_messages` and `fw_push_outbox` are queues emptied on
-  delivery. The rule in `CLAUDE.md` now says so. `fw_push_log` is still a plain table pruned by a
-  `DELETE` each minute: how to partition it is an open decision.
+  delivery. The rule in `CLAUDE.md` now says so.
+- **The push log is a partitioned table** (2026-12-03, owner ruling; [push contract](contracts/push.md)
+  section 17, amendment 18; Go `go/push`, Java `framework-push`). `fw_push_log` is partitioned by day on
+  `logged_at`. Its ids come from a counter row (`fw_push_log_head.last_id`) that the relay updates in its
+  transaction, so they stay unique, gapless and in commit order without a unique key on the id, and never
+  start again when partitions are dropped. Retention moves an edge (`trimmed_id`) below which no row is
+  read, and the partition manager drops a day's partition 24 hours after the day ended; nothing is deleted
+  row by row. An application on the `postgres` driver registers the table (Go `push.LogTable()` with
+  `push.LogPartitions(parts)`, Java `PushModule.logTable()` on its `PartitionsModule`) or does not start;
+  the Java refusal is reported at boot, after the settings' problems, not with them. The migration `V0002`
+  is byte for byte the same in both languages and does not copy old rows: a client resuming from an older
+  id gets one `reset`. A Go and a Java host on one database must both be of this version. Not built: the
+  Rust driver (a port in progress still follows the unpartitioned design). A host that applies the push
+  migrations itself (`ExternalMigrations`, the platform's push gateway) must copy `V0002` and register
+  the table when it moves to this version.
 - **The address of a dispatch endpoint, and a test delivery to a named one** (2026-12-03, owner ruling;
   [flowcatalyst contract](contracts/flowcatalyst.md) section 4, "Named dispatch endpoints"): Go
   `Platform.DispatchTarget(endpoint)` and Java `Receivers.dispatchTarget(endpoint)` return the absolute

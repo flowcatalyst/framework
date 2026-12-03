@@ -39,8 +39,8 @@ FROM fw_push_outbox ORDER BY id LIMIT $1 FOR UPDATE`
 // once makes one run: take up to batch rows in id order, append them to the log in that order,
 // delete them, commit. It returns how many rows it moved. A run is not cancelled with ctx (shutdown,
 // or the lock lost): it is let finish, bounded by opTimeout, because a relay run that a second relay
-// overlaps is safe (FOR UPDATE makes it wait; A1's primary key and A2's outbox ids keep the log
-// right), and a cancelled query costs the pool its connection.
+// overlaps is safe (FOR UPDATE makes it wait; A1's row lock on fw_push_log_head and A2's outbox ids
+// keep the log right), and a cancelled query costs the pool its connection.
 func (r *relay) once(parent context.Context) (int, error) {
 	ctx, cancel := opContext(parent)
 	defer cancel()

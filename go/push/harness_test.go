@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -26,6 +27,7 @@ import (
 	"github.com/flowcatalyst/framework/go/locks"
 	"github.com/flowcatalyst/framework/go/locks/dblock"
 	"github.com/flowcatalyst/framework/go/metrics"
+	"github.com/flowcatalyst/framework/go/partitions"
 	"github.com/flowcatalyst/framework/go/redisfw"
 )
 
@@ -38,6 +40,7 @@ func TestMain(m *testing.M) {
 		defer db.Close()
 		return database.ApplyMigrations(ctx, db, []fw.MigrationSet{
 			{Module: dblock.ModuleID, Files: dblock.Migrations()},
+			{Module: partitions.ModuleID, Files: partitions.Migrations()},
 			{Module: ModuleID, Files: Migrations()},
 		}, slog.New(slog.DiscardHandler))
 	}))
@@ -95,6 +98,9 @@ type nodeConfig struct {
 	opts        []Option
 	// handler serves the routes through Pushes.Handler on an httptest server, with no httpfw server.
 	handler bool
+	// unregistered builds the postgres driver without the partition manager, and registeredElsewhere
+	// with one that does not hold the log's table: both are refused at start-up.
+	unregistered, registeredElsewhere bool
 }
 
 // The log drivers the contract tests run against.
@@ -143,6 +149,8 @@ type node struct {
 	clock   *fwtest.Clock
 	db      *database.DB
 	metrics *metrics.Registry
+	// parts is the partition manager of a node on the postgres driver, nil otherwise.
+	parts *partitions.Partitions
 	// migrationModules are the modules that declared a migration set.
 	migrationModules []string
 }
@@ -171,14 +179,16 @@ func tryNode(t *testing.T, url string, c nodeConfig) (*node, error) {
 		"PUSH_STREAM_SECRET": testSecret, "PUSH_TICKET_KEY": testKeyCurrent + "," + testKeyPrevious,
 		"PUSH_RELAY_INTERVAL": "50ms",
 	}
+	env["DATABASE_INSTANCES_MAIN_URL"] = url
 	configDir := t.TempDir()
+	yaml := "database:\n  instances:\n    main: { url: placeholder }\n"
 	if c.backend != nil && c.backend.driver == driverRedis {
 		env["PUSH_DRIVER"] = driverRedis
 		env["REDIS_INSTANCES_DEFAULT_URL"] = c.backend.redis.URL
-		yaml := "redis:\n  instances:\n    default: { url: placeholder }\n"
-		if err := os.WriteFile(filepath.Join(configDir, "application.yaml"), []byte(yaml), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		yaml += "redis:\n  instances:\n    default: { url: placeholder }\n"
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "application.yaml"), []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	maps.Copy(env, c.env)
 	maps.DeleteFunc(env, func(_, v string) bool { return v == "" }) // "" removes a variable
@@ -193,6 +203,8 @@ func tryNode(t *testing.T, url string, c nodeConfig) (*node, error) {
 	app := fw.New("test", fw.WithEnvironment(env), fw.WithConfigDir(configDir), fw.WithClock(clock),
 		fw.WithOutput(io.Discard, io.Discard), fw.WithLogger(slog.New(slog.NewTextHandler(logs, nil))))
 	web := httpfw.Declare(app)
+	dbd := database.Declare(app)
+	partsDecl := partitions.Declare(app)
 	ld := locks.Declare(app)
 	pd := DeclareWith(app, c.declareOpts...)
 	var rd *redisfw.Declared
@@ -207,11 +219,14 @@ func tryNode(t *testing.T, url string, c nodeConfig) (*node, error) {
 	n := &node{t: t, clock: clock}
 	var srv *httpfw.Server
 	run, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
-		db, err := database.Open(ctx, "main", url)
+		dbs, err := database.Connect(ctx, b, dbd)
 		if err != nil {
 			return nil, err
 		}
-		b.OnShutdown("db", func(context.Context) error { db.Close(); return nil })
+		db, ok := dbs.Default()
+		if !ok {
+			return nil, errors.New("no default database instance is configured")
+		}
 		lk, err := locks.Build(ctx, b, ld, locks.WithStore("main", func(context.Context, *fw.Boot) (locks.Store, error) {
 			return dblock.NewStore(db), nil
 		}))
@@ -219,6 +234,18 @@ func tryNode(t *testing.T, url string, c nodeConfig) (*node, error) {
 			return nil, err
 		}
 		opts := []Option{Authenticate(headerAuth)}
+		// the postgres driver's table is registered with the partition manager, which has the
+		// node's clock; the other drivers need none
+		if driver := env["PUSH_DRIVER"]; (driver == "" || driver == driverPostgres) && !c.unregistered {
+			var tables []partitions.Option
+			if !c.registeredElsewhere {
+				tables = append(tables, partitions.WithTable(LogTable()))
+			}
+			if n.parts, err = partitions.Build(ctx, b, partsDecl, dbs, tables...); err != nil {
+				return nil, err
+			}
+			opts = append(opts, LogPartitions(n.parts))
+		}
 		opts = append(opts, c.opts...)
 		if rd != nil {
 			clients, err := redisfw.Connect(ctx, b, rd)
@@ -521,12 +548,42 @@ func (n *node) settle(count int) []int64 {
 	return ids
 }
 
-// deleteLogUpTo deletes the log's entries with an id up to id, as retention would.
+// logParts builds the partition manager with the log's table on the database at url, outside a
+// node, and returns it: a test that drives PostgresLog or a relay itself gets the partitions of
+// the clock's day and the three after it, and more with Ensure or Pass. It stops with the test.
+func logParts(t *testing.T, url string, clock *fwtest.Clock) *partitions.Partitions {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "application.yaml"), []byte("database:\n  instances:\n    main: { url: placeholder }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := fw.New("test", fw.WithEnvironment(map[string]string{"APP_ENV": "test", "DATABASE_INSTANCES_MAIN_URL": url}),
+		fw.WithConfigDir(dir), fw.WithClock(clock), fw.WithOutput(io.Discard, io.Discard), fw.WithLogger(slog.New(slog.DiscardHandler)))
+	dbd := database.Declare(app)
+	pd := partitions.Declare(app)
+	var parts *partitions.Partitions
+	run, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
+		dbs, err := database.Connect(ctx, b, dbd)
+		if err != nil {
+			return nil, err
+		}
+		parts, err = partitions.Build(ctx, b, pd, dbs, partitions.WithTable(LogTable()))
+		return nil, err
+	})
+	if err != nil {
+		t.Fatalf("the partition manager: %v", err)
+	}
+	t.Cleanup(func() { _ = run.Shutdown() })
+	return parts
+}
+
+// deleteLogUpTo removes the log's entries with an id up to id, as retention would: A1 moves the
+// edge below which no row is read (the rows stay until their partition is dropped), A2 deletes.
 func deleteLogUpTo(t *testing.T, log Log, db *database.DB, id int64) {
 	t.Helper()
 	switch l := log.(type) {
 	case *PostgresLog:
-		if _, err := db.Pool().Exec(t.Context(), "DELETE FROM fw_push_log WHERE id <= $1", id); err != nil {
+		if _, err := db.Pool().Exec(t.Context(), "UPDATE fw_push_log_head SET trimmed_id = GREATEST(trimmed_id, $1)", id); err != nil {
 			t.Fatal(err)
 		}
 	case *RedisStreamLog:

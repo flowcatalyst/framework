@@ -3,10 +3,13 @@ package push
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +22,7 @@ import (
 	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/locks"
 	"github.com/flowcatalyst/framework/go/locks/dblock"
+	"github.com/flowcatalyst/framework/go/partitions"
 )
 
 // authNode is a node whose subscribes authenticate with the real auth module: sessions, bearer
@@ -45,23 +49,37 @@ func startAuthNode(t *testing.T) *authNode {
 		"AUTH_ISSUER": provider.Issuer(), "AUTH_CLIENT_ID": "app-client", "AUTH_PUBLIC_BASE_URL": authOrigin,
 		"AUTH_COOKIE_KEYS": "k1:" + base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("k", 32))),
 	}
-	app := fw.New("test", fw.WithEnvironment(maps.Clone(env)), fw.WithConfigDir(t.TempDir()), fw.WithClock(clock),
+	url := fwtest.NewDatabase(t).URL
+	env["DATABASE_INSTANCES_MAIN_URL"] = url
+	configDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(configDir, "application.yaml"), []byte("database:\n  instances:\n    main: { url: placeholder }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := fw.New("test", fw.WithEnvironment(maps.Clone(env)), fw.WithConfigDir(configDir), fw.WithClock(clock),
 		fw.WithOutput(io.Discard, io.Discard), fw.WithLogger(slog.New(slog.DiscardHandler)))
 	web := httpfw.Declare(app)
+	dbd := database.Declare(app)
+	partsDecl := partitions.Declare(app)
 	ad := auth.Declare(app, web, auth.DeclareFieldWorkers())
 	ld := locks.Declare(app)
 	pd := Declare(app)
 	pd.Topic("test:order:{id}", Requires("test:order:view"))
 	pd.Topic("test:field-worker:{principal}:jobs")
-	url := fwtest.NewDatabase(t).URL
 	n := &authNode{node: &node{t: t, clock: clock}, provider: provider, device: authtest.NewFieldDevice(authtest.DeviceClock(clock))}
 	var srv *httpfw.Server
 	run, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
-		db, err := database.Open(ctx, "main", url)
+		dbs, err := database.Connect(ctx, b, dbd)
 		if err != nil {
 			return nil, err
 		}
-		b.OnShutdown("db", func(context.Context) error { db.Close(); return nil })
+		db, ok := dbs.Default()
+		if !ok {
+			return nil, errors.New("no default database instance is configured")
+		}
+		parts, err := partitions.Build(ctx, b, partsDecl, dbs, partitions.WithTable(LogTable()))
+		if err != nil {
+			return nil, err
+		}
 		am, err := ad.Build(ctx, b, auth.SessionStore(auth.MemoryStoreFactory()), auth.Application(fw.MustApplicationCode("test")),
 			auth.FieldWorkers(), auth.Permissions(auth.ByRole(map[string][]string{"test:viewer": {"test:order:view"}})))
 		if err != nil {
@@ -76,7 +94,7 @@ func startAuthNode(t *testing.T) *authNode {
 		if err != nil {
 			return nil, err
 		}
-		p, err := pd.Build(ctx, b, db, lk, Authenticate(AuthModule(am)))
+		p, err := pd.Build(ctx, b, db, lk, Authenticate(AuthModule(am)), LogPartitions(parts))
 		if err != nil {
 			return nil, err
 		}

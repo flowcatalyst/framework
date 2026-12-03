@@ -112,6 +112,8 @@ func relayParts(t *testing.T, db *database.DB, b backend) (*relay, Log) {
 	return &relay{db: db, log: log, clock: fwtest.NewClock(begin), m: m, batch: 500, interval: time.Second}, log
 }
 
+// openDB opens the backend's database for a test without a node. The relays of [relayParts] stamp
+// the clock begin, so the A1 log gets its partitions for that day from the partition manager.
 func openDB(t *testing.T, b backend) *database.DB {
 	t.Helper()
 	db, err := database.Open(t.Context(), "main", b.dbURL)
@@ -119,6 +121,9 @@ func openDB(t *testing.T, b backend) *database.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
+	if b.driver == driverPostgres {
+		logParts(t, b.dbURL, fwtest.NewClock(begin))
+	}
 	return db
 }
 

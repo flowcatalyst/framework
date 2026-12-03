@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/flowcatalyst/framework/go/internal/dbtx"
 	"github.com/flowcatalyst/framework/go/internal/pushrow"
 	"github.com/flowcatalyst/framework/go/locks"
+	"github.com/flowcatalyst/framework/go/partitions"
 	"github.com/flowcatalyst/framework/go/usecase"
 )
 
@@ -37,7 +39,8 @@ var platformClient = fw.PlatformClient.String()
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-// Migrations returns the module's migration set: fw_push_outbox and fw_push_log.
+// Migrations returns the module's migration set: fw_push_outbox, fw_push_log (partitioned by day on
+// logged_at since V0002) and fw_push_log_head.
 func Migrations() fs.FS {
 	sub, err := fs.Sub(migrationFiles, "migrations")
 	if err != nil {
@@ -89,11 +92,12 @@ type declareOptions struct {
 	optionalTicketKey  bool
 }
 
-// ExternalMigrations leaves the module's migration set out: the host creates fw_push_outbox and
-// fw_push_log itself, byte for byte as go/push/migrations/V0001__create_push_tables.sql (a host
-// with migrations of its own, such as the platform gateway, copies the file into its set). The
-// module then applies nothing and does not check the tables; a missing table fails at the first
-// publish or log read.
+// ExternalMigrations leaves the module's migration set out: the host creates fw_push_outbox,
+// fw_push_log and fw_push_log_head itself, byte for byte as the files of go/push/migrations, in
+// their order (a host with migrations of its own, such as the platform gateway, copies the files
+// into its set). The module then applies nothing and does not check the tables; a missing table
+// fails at the first publish or log read. The host still registers [LogTable] with its partition
+// manager when push.driver is postgres.
 func ExternalMigrations() DeclareOption {
 	return func(o *declareOptions) { o.externalMigrations = true }
 }
@@ -203,6 +207,7 @@ type options struct {
 	base     string
 	redisLog func(ctx context.Context, b *fw.Boot, instance string) (Log, error)
 	multi    *multiApp
+	parts    *partitions.Partitions
 }
 
 // Authenticate sets how a subscribe request is authenticated: [AuthModule] for the auth module.
@@ -222,6 +227,29 @@ func BasePath(path string) Option { return func(o *options) { o.base = path } }
 // the default instance).
 func RedisLog(f func(ctx context.Context, b *fw.Boot, instance string) (Log, error)) Option {
 	return func(o *options) { o.redisLog = f }
+}
+
+// LogTable declares fw_push_log, the A1 log's table, for the partition manager (push contract
+// amendment 18): partitioned by day on logged_at, three days created ahead, a partition dropped
+// once its whole day ended 24 hours ago. It takes no retention: push.retention is at most 24 hours,
+// and anything shorter is the edge the push-retention loop moves, below which no row is read. Give
+// it to partitions.WithTable and the built partitions to [LogPartitions]; [Declared.Build] refuses
+// to start the postgres driver otherwise.
+//
+//	parts, err := partitions.Build(ctx, b, partsDecl, dbs, partitions.WithTable(push.LogTable()))
+//	pushes, err := pd.Build(ctx, b, db, lk, push.LogPartitions(parts))
+func LogTable() partitions.Table {
+	return partitions.Table{
+		Name: logTable, By: partitions.ByColumn("logged_at"), Interval: partitions.Day, Ahead: 3,
+		Retention: partitions.DropAfter(24 * time.Hour),
+	}
+}
+
+// LogPartitions gives the built partition manager, which must hold [LogTable]. It is required when
+// push.driver is postgres: the log's rows go to the partition of the day they are logged in, and
+// only the partition manager creates and drops those. The redis and platform drivers do not use it.
+func LogPartitions(parts *partitions.Partitions) Option {
+	return func(o *options) { o.parts = parts }
 }
 
 type settings struct {
@@ -257,9 +285,12 @@ type Pushes struct {
 // Build builds the module: db is the default database instance (the outbox, and the A1 log), lk
 // the lock instances (the relay is gated by svc:push-relay on the default one). It registers the
 // loops push-relay (gated, with the lease push.relay.lease; a relay that stops cleanly releases the
-// lock) and push-retention, the health check push:log, the hub (started with the
-// application, stopped at shutdown) and the routes. Every problem found is reported at once as a
-// *fw.StartupError.
+// lock) and push-retention (every minute it moves the log's retention edge to the clock less
+// push.retention), the health check push:log, the hub (started with the application, stopped at
+// shutdown) and the routes. With push.driver postgres, call it after partitions.Build and give it
+// [LogPartitions]: the table fw_push_log must be registered with the partition manager
+// ([LogTable]), and Build refuses to start without it. Every problem found is reported at once as
+// a *fw.StartupError.
 func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, lk *locks.Locks, opts ...Option) (*Pushes, error) {
 	o := options{app: b.AppName()}
 	for _, f := range opts {
@@ -338,6 +369,10 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, lk *l
 	if driver == DriverRedis && o.redisLog == nil {
 		bad("push.driver", "is redis, but Build was not given push.RedisLog(...)")
 	}
+	if driver == DriverPostgres && (o.parts == nil || !slices.Contains(o.parts.Tables(), logTable)) {
+		bad(logTable, "the table "+logTable+" is not registered with the partition manager: add partitions.WithTable(push.LogTable()) to partitions.Build, "+
+			"give the result to this Build with push.LogPartitions(parts), and build the partitions before this module")
+	}
 	if len(problems) > 0 || (keys == nil && o.multi == nil) {
 		return nil, &fw.StartupError{Problems: problems}
 	}
@@ -412,6 +447,8 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, lk *l
 		return nil
 	})
 	b.Loop(relayLoop, background.Options{Interval: interval, Gate: gate}, p.relay.run)
+	// retention: A1 moves the edge below which no row is read (its partitions are dropped by the
+	// partition manager), A2 deletes
 	b.Loop("push-retention", background.Options{Interval: time.Minute}, func(ctx context.Context, _ background.Tick) error {
 		_, err := log.Prune(ctx, p.clock.Now().Add(-p.cfg.retention))
 		return err
