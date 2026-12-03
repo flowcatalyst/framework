@@ -198,6 +198,14 @@ bound to them** (ruling 5): the text of a parameterised statement holds no custo
 do. A statement built by joining values into its text is a defect the checked-SQL rules already
 refuse. `tracing.database: false` turns the spans off and leaves the metrics.
 
+*Amended 2026-12-03, from the Java build.* **A batch is one statement**: one span and one timing for
+the whole batch, with `db.operation.batch.size` (how many statements were sent). Its name is the
+name its statements share, else `OTHER`; its text is their distinct texts in the order they were
+added, joined with `; `. An empty batch is nothing. A failed batch is failed by its first error. **A
+copy** (`CopyFrom` in Go) is one statement named `COPY`, whose text names the table and the columns
+and never a row. The Go build of the same morning traced neither, so the outbox insert, which is a
+batch, had no span and no timing; both were added the same day.
+
 ## 7. What is kept
 
 With an exporter configured, every local part is recorded in memory and the decision is made when
@@ -489,7 +497,7 @@ own JDBC.
   not wrapped, so reading costs nothing more. (With the driver's default fetch size the rows have
   all arrived by then.)
 - *A batch is one span* for each `executeBatch` or `executeLargeBatch`, with
-  `db.operation.batch.size` (how many items; Go's pgx batches are not traced at all). A batch of
+  `db.operation.batch.size` (how many items; section 6.4, which Go follows since the same day). A batch of
   different statements added to a plain `Statement` is named for what they share, else `OTHER`,
   and its text is the statements joined with `; `. An empty batch makes no span.
 - *The transaction's calls are statements:* `commit` is `db COMMIT`, `rollback` is `db ROLLBACK`,

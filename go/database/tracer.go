@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,8 +17,9 @@ import (
 )
 
 // tracer times every statement of one instance and, with tracing.database on, makes a CLIENT span
-// for it beneath the active span (tracing contract sections 6.4 and 10). It is pgx's query tracer
-// and pgxpool's acquire and release tracer.
+// for it beneath the active span (tracing contract sections 6.4 and 10). It is pgx's query tracer,
+// its batch tracer and its copy tracer, and pgxpool's acquire and release tracer. A batch
+// (SendBatch) is one statement, and so is a CopyFrom.
 type tracer struct {
 	database string
 	clock    fw.Clock
@@ -57,29 +59,45 @@ func newTracer(b *fw.Boot, name string) (*tracer, error) {
 
 type (
 	queryKey   struct{}
+	batchKey   struct{}
+	copyKey    struct{}
 	acquireKey struct{}
 )
 
-// statement is one statement between its start and its end.
+// AttrBatchSize is the attribute of a batch's span that says how many statements it sent.
+const AttrBatchSize = "db.operation.batch.size"
+
+// statement is one statement, one batch or one copy between its start and its end.
 type statement struct {
 	name  string
 	start time.Time
 	span  *trace.Span
+	// err is the first error of a batch's statements; ended guards a batch's end, which the driver
+	// can report from more than one place
+	err   error
+	ended bool
 }
 
-func (t *tracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	st := &statement{name: queryName(data.SQL), start: t.clock.Now()}
+// begin starts the clock and, with tracing.database on, the span of a statement named name whose
+// text is text. The text holds placeholders; the values bound to them are never given to it.
+func (t *tracer) begin(ctx context.Context, conn *pgx.Conn, name, text string, extra ...trace.Attr) (context.Context, *statement) {
+	st := &statement{name: name, start: t.clock.Now()}
 	if t.spans {
-		// The text holds placeholders; the values bound to them (data.Args) are never recorded.
-		attrs := []trace.Attr{
-			trace.String("db.system.name", "postgresql"), trace.String("fw.db.instance", t.database),
-			trace.String(trace.AttrQueryText, data.SQL),
-		}
+		attrs := make([]trace.Attr, 0, 5+len(extra))
+		attrs = append(attrs, trace.String("db.system.name", "postgresql"), trace.String("fw.db.instance", t.database),
+			trace.String(trace.AttrQueryText, text))
 		if cfg := conn.Config(); cfg != nil {
 			attrs = append(attrs, trace.String("db.namespace", cfg.Database), trace.String("server.address", cfg.Host))
 		}
+		attrs = append(attrs, extra...)
 		ctx, st.span = trace.StartKind(ctx, trace.Client, "db "+st.name, attrs...)
 	}
+	return ctx, st
+}
+
+func (t *tracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	// data.Args, the bound values, are never recorded
+	ctx, st := t.begin(ctx, conn, queryName(data.SQL), data.SQL)
 	return context.WithValue(ctx, queryKey{}, st)
 }
 
@@ -88,8 +106,89 @@ func (t *tracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQ
 	if !ok || st == nil {
 		return
 	}
+	t.finish(st, data.Err)
+}
+
+// TraceBatchStart starts one statement for a whole batch: its name is the name its statements
+// share, else OTHER; its text is their distinct texts in order. An empty batch is nothing.
+func (t *tracer) TraceBatchStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceBatchStartData) context.Context {
+	if data.Batch == nil || data.Batch.Len() == 0 {
+		return ctx
+	}
+	name, text := batchNameAndText(data.Batch)
+	ctx, st := t.begin(ctx, conn, name, text, trace.Int(AttrBatchSize, int64(data.Batch.Len())))
+	return context.WithValue(ctx, batchKey{}, st)
+}
+
+// TraceBatchQuery keeps the first error among a batch's statements: the batch's end does not
+// always carry it.
+func (t *tracer) TraceBatchQuery(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchQueryData) {
+	if st, ok := ctx.Value(batchKey{}).(*statement); ok && st != nil && st.err == nil {
+		st.err = data.Err
+	}
+}
+
+func (t *tracer) TraceBatchEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchEndData) {
+	st, ok := ctx.Value(batchKey{}).(*statement)
+	if !ok || st == nil || st.ended {
+		return
+	}
+	st.ended = true
+	err := data.Err
+	if err == nil {
+		err = st.err
+	}
+	t.finish(st, err)
+}
+
+// TraceCopyFromStart starts one statement named COPY for a CopyFrom. Its text names the table and
+// the columns; the rows are never recorded.
+func (t *tracer) TraceCopyFromStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceCopyFromStartData) context.Context {
+	columns := make([]string, len(data.ColumnNames))
+	for i, c := range data.ColumnNames {
+		columns[i] = pgx.Identifier{c}.Sanitize()
+	}
+	text := "COPY " + data.TableName.Sanitize() + " (" + strings.Join(columns, ", ") + ") FROM STDIN"
+	ctx, st := t.begin(ctx, conn, "COPY", text)
+	return context.WithValue(ctx, copyKey{}, st)
+}
+
+func (t *tracer) TraceCopyFromEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceCopyFromEndData) {
+	st, ok := ctx.Value(copyKey{}).(*statement)
+	if !ok || st == nil {
+		return
+	}
+	t.finish(st, data.Err)
+}
+
+// batchNameAndText names a batch and gives its text: the name its statements share (OTHER when
+// they differ), and their distinct texts in the order they were queued, joined by "; ".
+func batchNameAndText(b *pgx.Batch) (name, text string) {
+	var texts []string
+	for _, q := range b.QueuedQueries {
+		if q == nil {
+			continue
+		}
+		switch n := queryName(q.SQL); {
+		case name == "":
+			name = n
+		case name != n:
+			name = otherQuery
+		}
+		if !slices.Contains(texts, q.SQL) {
+			texts = append(texts, q.SQL)
+		}
+	}
+	if name == "" {
+		name = otherQuery
+	}
+	return name, strings.Join(texts, "; ")
+}
+
+// finish records a statement's duration and failure and ends its span.
+func (t *tracer) finish(st *statement, err error) {
 	t.durations.With(t.database, st.name).Record(t.clock.Now().Sub(st.start))
-	failed, state := failure(data.Err)
+	failed, state := failure(err)
 	if failed {
 		t.failures.With(t.database, st.name).Inc()
 	}
@@ -106,7 +205,7 @@ func (t *tracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQ
 		if state != "" {
 			message = "SQLSTATE " + state
 		}
-		st.span.FailWith(message, data.Err)
+		st.span.FailWith(message, err)
 	}
 	st.span.End()
 }

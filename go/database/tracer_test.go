@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/flowcatalyst/framework/go/database"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/fwtest"
@@ -146,6 +148,120 @@ func TestAStatementIsASpanWithItsTextAndNeverItsValues(t *testing.T) {
 	}
 	if _, count, ok := series(b, "fw_db_pool_wait_duration_seconds", "main"); !ok || count == 0 {
 		t.Errorf("fw_db_pool_wait_duration_seconds{main}: found %v, %d observations", ok, count)
+	}
+}
+
+func TestABatchAndACopyAreEachOneSpanAndOneTimingAndNeverTheirValues(t *testing.T) {
+	t.Parallel()
+	r, db, sink := tracedDB(t, nil)
+	b := r.Boot()
+	ctx, root := b.Tracer().Root(t.Context(), trace.Server, "POST /things")
+	const insert = "-- name: EchoBatch :exec\nSELECT $1::text"
+	batch := &pgx.Batch{}
+	batch.Queue(insert, "hunter2-batch-value")
+	batch.Queue(insert, "hunter2-other-value")
+	batch.Queue(insert, "hunter2-third-value")
+	if err := db.Pool().SendBatch(ctx, batch).Close(); err != nil {
+		t.Fatal(err)
+	}
+	// statements that differ: named OTHER, each text once
+	mixed := &pgx.Batch{}
+	mixed.Queue("SELECT $1::int", 4242)
+	mixed.Queue("SELECT $1::int", 4343)
+	mixed.Queue("-- name: EchoBatch :exec\nSELECT $1::text", "hunter2-mixed-value")
+	if err := db.Pool().SendBatch(ctx, mixed).Close(); err != nil {
+		t.Fatal(err)
+	}
+	// an empty batch is nothing
+	if err := db.Pool().SendBatch(ctx, &pgx.Batch{}).Close(); err != nil {
+		t.Fatal(err)
+	}
+	// a batch whose statement fails
+	bad := &pgx.Batch{}
+	bad.Queue("DELETE FROM no_such_table_for_the_batch WHERE name = $1", "hunter2-failing-value")
+	bad.Queue("DELETE FROM no_such_table_for_the_batch WHERE name = $1", "hunter2-failing-too")
+	if err := db.Pool().SendBatch(ctx, bad).Close(); err == nil {
+		t.Fatal("the batch with an unknown table succeeded")
+	}
+	// a copy, inside one transaction so that the temporary table is on its connection
+	tx, err := db.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "CREATE TEMP TABLE copied_things (id int, name text) ON COMMIT DROP"); err != nil {
+		t.Fatal(err)
+	}
+	rows := [][]any{{1, "hunter2-copied-value"}, {2, "hunter2-copied-too"}}
+	if n, err := tx.CopyFrom(ctx, pgx.Identifier{"copied_things"}, []string{"id", "name"}, pgx.CopyFromRows(rows)); err != nil || n != 2 {
+		t.Fatalf("copy: %d %v", n, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	root.End()
+	if err := r.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+
+	var batches, others, failed, copies []trace.SpanData
+	for _, sp := range sink.spans {
+		for _, a := range sp.Attrs {
+			if strings.Contains(a.Str(), "hunter2") || a.Str() == "4242" || a.Str() == "4343" {
+				t.Errorf("span %s carries a bound value in %s", sp.Name, a.Key)
+			}
+		}
+		size := int64(-1)
+		for _, a := range sp.Attrs {
+			if a.Key == database.AttrBatchSize {
+				size = a.Int64()
+			}
+		}
+		switch {
+		case sp.Name == "db EchoBatch" && size == 3:
+			batches = append(batches, sp)
+		case sp.Name == "db OTHER" && size == 3:
+			others = append(others, sp)
+		case sp.Name == "db DELETE" && size == 2:
+			failed = append(failed, sp)
+		case sp.Name == "db COPY":
+			copies = append(copies, sp)
+		case size >= 0:
+			t.Errorf("an unexpected batch span %s of %d", sp.Name, size)
+		}
+	}
+	if len(batches) != 1 || len(others) != 1 || len(failed) != 1 || len(copies) != 1 {
+		t.Fatalf("batch %d, mixed %d, failed %d, copy %d spans among %+v", len(batches), len(others), len(failed), len(copies), sink.spans)
+	}
+	text := func(sp trace.SpanData) string {
+		for _, a := range sp.Attrs {
+			if a.Key == trace.AttrQueryText {
+				return a.Str()
+			}
+		}
+		return ""
+	}
+	if s := batches[0]; s.Kind != trace.Client || s.Status != trace.Unset || s.Parent != root.Context().SpanID || text(s) != insert {
+		t.Errorf("the batch span: %+v %q", s, text(s))
+	}
+	if got, want := text(others[0]), "SELECT $1::int; "+insert; got != want {
+		t.Errorf("the mixed batch's text %q, want %q", got, want)
+	}
+	if s := failed[0]; s.Status != trace.Error || s.Message != "SQLSTATE 42P01" {
+		t.Errorf("the failed batch: %v %q", s.Status, s.Message)
+	}
+	if got, want := text(copies[0]), `COPY "copied_things" ("id", "name") FROM STDIN`; got != want {
+		t.Errorf("the copy's text %q, want %q", got, want)
+	}
+	for _, want := range []struct {
+		query string
+		count uint64
+	}{{"EchoBatch", 1}, {"OTHER", 1}, {"DELETE", 1}, {"COPY", 1}} {
+		if _, count, ok := series(b, "fw_db_query_duration_seconds", "main", want.query); !ok || count != want.count {
+			t.Errorf("fw_db_query_duration_seconds{main,%s}: found %v, %d observations, want %d", want.query, ok, count, want.count)
+		}
+	}
+	if v, _, ok := series(b, "fw_db_query_errors_total", "main", "DELETE"); !ok || v != 1 {
+		t.Errorf("fw_db_query_errors_total{main,DELETE} is %v (found %v), want 1 for the failed batch", v, ok)
 	}
 }
 
