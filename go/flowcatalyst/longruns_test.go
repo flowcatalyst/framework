@@ -244,34 +244,28 @@ func (lr *lrRig) job(i int) lrJob {
 	return jobs[i]
 }
 
-// deliver posts a job to path the way the platform does: the envelope of the outbox item, signed
-// at the application's time, with the job's id, its code and its client in the headers.
-func (lr *lrRig) deliver(j lrJob, path string) reply {
+// deliver posts a job to a dispatch endpoint ("" is the default one) the way the platform does: the
+// envelope of the outbox item, signed at the application's time, with the job's id, its code and
+// its client in the headers.
+func (lr *lrRig) deliver(j lrJob, endpoint string) reply {
 	lr.t.Helper()
 	job, err := fakeplatform.JobFromOutbox(j.payload)
 	if err != nil {
 		lr.t.Fatal(err)
 	}
-	now := lr.clock.Now()
-	body, err := job.Body(now)
+	req, err := fakeplatform.DeliverTo(lr.t.Context(), receivers, endpoint, fakeplatform.Signing{Secret: testSecret, At: lr.clock.Now()}, job)
 	if err != nil {
 		lr.t.Fatal(err)
 	}
-	ts := now.UTC().Format("2006-01-02T15:04:05.000Z")
-	got := lr.post(path, body, map[string]string{
-		"X-FlowCatalyst-Signature": fakeplatform.Signature(testSecret, ts, body),
-		"X-FlowCatalyst-Timestamp": ts,
-		"X-Dispatch-Job-Id":        job.ID,
-		"X-Event-Type":             job.Code,
-		"X-FlowCatalyst-Client":    "clt_" + job.Client + ":" + job.Client,
-	})
+	got := lr.postRequest(req)
 	if got.status == 200 && got.body == `{"ack":true}` {
 		lr.delivered[j.id] = true
 	}
 	return got
 }
 
-const lrEndpoint = "/fc/dispatch/long-runs"
+// lrEndpoint is the named dispatch endpoint of the runs' jobs.
+const lrEndpoint = longrun.EndpointName
 
 // call sends a request to the runs' routes as a caller.
 func (lr *lrRig) call(method, path, client, principal string) reply {
@@ -328,7 +322,7 @@ func TestALongRunIsStartedByAUseCaseRunOnItsOwnEndpointAndSurvivesARestart(t *te
 	}
 
 	// the work has an endpoint of its own: nothing is registered on the default one, which is not even served
-	if got := a.deliver(work, "/fc/dispatch"); got.status != 404 {
+	if got := a.deliver(work, ""); got.status != 404 {
 		t.Fatalf("the default endpoint: %d %s", got.status, got.body)
 	}
 	// the first delivery takes three steps (4s each, a budget of 10s), saves each checkpoint and
@@ -469,7 +463,8 @@ func TestServeLongRunsNeedsTheTargetBaseURLAndADisabledModuleStartsNoRun(t *test
 
 // ---- the event of a run that ended, and the local driver ---------------------------------------------
 
-const lrEndedEndpoint = "/fc/dispatch/export-ended"
+// lrEndedEndpoint is the named dispatch endpoint the application handles the end of a run on.
+const lrEndedEndpoint = "export-ended"
 
 func TestTheEndOfALongRunIsAnEventTypeOfTheApplicationThatItSubscribesToLikeItsOwn(t *testing.T) {
 	// what the application's handler was given
@@ -486,10 +481,10 @@ func TestTheEndOfALongRunIsAnEventTypeOfTheApplicationThatItSubscribesToLikeItsO
 		// handles it on a named endpoint of its own
 		define: func(d *flowcatalyst.Declared) {
 			d.Definitions("orders").Subscription(flowcatalyst.NewSubscription("export-ended", "An export ended",
-				lrEndedEndpoint, longrun.EndedType("orders")))
+				"/fc/dispatch/"+lrEndedEndpoint, longrun.EndedType("orders")))
 		},
 		register: func(fc *flowcatalyst.Platform) error {
-			return flowcatalyst.OnDispatchNamed(fc.Receivers(), "export-ended", longrun.EndedType("orders"),
+			return flowcatalyst.OnDispatchNamed(fc.Receivers(), lrEndedEndpoint, longrun.EndedType("orders"),
 				func(_ context.Context, cx fw.Context, d flowcatalyst.Delivery[longrun.Ended]) (flowcatalyst.DispatchResult, error) {
 					mu.Lock()
 					defer mu.Unlock()
@@ -561,20 +556,14 @@ func TestTheEndOfALongRunIsAnEventTypeOfTheApplicationThatItSubscribesToLikeItsO
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := lr.clock.Now()
-	body, err := job.Body(now)
-	if err != nil {
-		t.Fatal(err)
+	deliverEvent := func(endpoint string) reply {
+		req, err := fakeplatform.DeliverTo(t.Context(), receivers, endpoint, fakeplatform.Signing{Secret: testSecret, At: lr.clock.Now()}, job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lr.postRequest(req)
 	}
-	ts := now.UTC().Format("2006-01-02T15:04:05.000Z")
-	got := lr.post(lrEndedEndpoint, body, map[string]string{
-		"X-FlowCatalyst-Signature": fakeplatform.Signature(testSecret, ts, body),
-		"X-FlowCatalyst-Timestamp": ts,
-		"X-Dispatch-Job-Id":        job.ID,
-		"X-Event-Type":             job.Code,
-		"X-FlowCatalyst-Client":    "clt_acme:acme",
-	})
-	if got.status != 200 || got.body != `{"ack":true}` {
+	if got := deliverEvent(lrEndedEndpoint); got.status != 200 || got.body != `{"ack":true}` {
 		t.Fatalf("the event's delivery: %d %s", got.status, got.body)
 	}
 	mu.Lock()
@@ -587,13 +576,7 @@ func TestTheEndOfALongRunIsAnEventTypeOfTheApplicationThatItSubscribesToLikeItsO
 		t.Fatalf("the event the handler got: %+v, the run: %+v", e, run)
 	}
 	// the event is not a job of the runs: on the runs' own endpoint it names no run and does nothing
-	if got := lr.post(lrEndpoint, body, map[string]string{
-		"X-FlowCatalyst-Signature": fakeplatform.Signature(testSecret, ts, body),
-		"X-FlowCatalyst-Timestamp": ts,
-		"X-Dispatch-Job-Id":        job.ID,
-		"X-Event-Type":             job.Code,
-		"X-FlowCatalyst-Client":    "clt_acme:acme",
-	}); got.status != 200 || got.body != `{"ack":true}` {
+	if got := deliverEvent(lrEndpoint); got.status != 200 || got.body != `{"ack":true}` {
 		t.Fatalf("the event on the runs' endpoint: %d %s", got.status, got.body)
 	}
 	if after := lr.run(id); !after.UpdatedAt.Equal(run.UpdatedAt) {

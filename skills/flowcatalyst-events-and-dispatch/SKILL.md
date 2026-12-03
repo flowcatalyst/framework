@@ -36,9 +36,8 @@ Definitions and the sync: <https://docs.flowcatalyst.tech/framework/flowcatalyst
 ## The parts
 
 An event type is `application:domain:aggregate:action`, each segment `[a-z][a-z0-9-]*`. A job's code
-starts with the application's code, and its target is an absolute URL: for your own service, its
-public address and the receiver's path. A job reaches the handler registered for its code, as an
-event reaches the handler registered for its type.
+starts with the application's code, and its target is an absolute URL. A job reaches the handler
+registered for its code, as an event reaches the handler registered for its type.
 
 | Part | Go | Java |
 |---|---|---|
@@ -47,12 +46,18 @@ event reaches the handler registered for its type.
 | Job in a plan | `usecase.NewDispatchJob(code, targetURL, opts...)`, then `plan.Dispatch(job)` | `DispatchJob.builder(code, targetUrl)...build()`, then `plan.andDispatch(job)` |
 | Handler, default endpoint | `flowcatalyst.OnDispatch(fc.Receivers(), pattern, h)` | `receivers.onDispatch(pattern, h)` |
 | Handler, named endpoint | `flowcatalyst.OnDispatchNamed(fc.Receivers(), endpoint, pattern, h)` | `receivers.onDispatch(endpoint, pattern, h)` |
+| Target of a job to your own endpoint | `fc.DispatchTarget(endpoint)` | `receivers.dispatchTarget(endpoint)` |
 | Subscription | `flowcatalyst.NewSubscription(code, name, target, types...).InPool(pool)` | `Definition.Subscription.of(code, name, target, types...).inPool(pool)` |
 
 A named endpoint is the route `POST {flowcatalyst.receivers.path}/dispatch/{endpoint}` (the prefix
 is `/fc` by default); its name matches `[a-z0-9][a-z0-9._-]{0,63}`. A subscription's target is that
-path, resolved against `flowcatalyst.subscription-target-base-url`. In Go `d` is what
-`flowcatalyst.Declare(app)` returned and `fc` what `flowcatalyst.Build` returned.
+path, resolved against `flowcatalyst.subscription-target-base-url`. The target of a job (or a
+durable timer) to an endpoint of your own is what `Platform.DispatchTarget` (Java
+`Receivers.dispatchTarget`) returns: that base, the prefix and the name, or the default endpoint
+for an empty name. Ask for it once where the application is wired and give the use case the value;
+do not build the string yourself. It fails without the base URL, and nothing checks that a handler
+is registered on the name. In Go `d` is what `flowcatalyst.Declare(app)` returned and `fc` what
+`flowcatalyst.Build` returned.
 
 ## Answering a delivery
 

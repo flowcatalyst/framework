@@ -24,13 +24,19 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>{@link Delivery} builds what the platform sends for a job the application wrote to its outbox
  * ({@link Delivery#ofJob}) or for an event fanned out to a subscription ({@link Delivery#ofEvent}):
- * the job headers, the client header and the envelope; {@link #deliver} signs and sends it. {@link
- * #firingBody} and {@link #fire} do the same for a scheduled-job firing.
+ * the job headers, the client header and the envelope; {@link #deliver} signs and sends it, to the
+ * default dispatch endpoint or, given a name, to a named one. {@link #firingBody} and {@link #fire}
+ * do the same for a scheduled-job firing.
  *
  * <pre>{@code
  * String row = pg.query("SELECT payload FROM outbox_messages WHERE type = 'DISPATCH_JOB'");
  * TestResponse r = ReceiverTesting.deliver(client, SECRET, now, ReceiverTesting.Delivery.ofJob(row));
+ * TestResponse named = ReceiverTesting.deliver(client, SECRET, now, "reminders", ReceiverTesting.Delivery.ofJob(row));
  * }</pre>
+ *
+ * <p>Every helper posts under {@code /fc}, the default of {@code flowcatalyst.receivers.path}: an
+ * application that sets another path signs with {@link #headers} or {@link Delivery#headers} and
+ * posts to its own path.
  *
  * Published in the test-jar of {@code framework-flowcatalyst}, next to {@link FakePlatform}.
  */
@@ -151,7 +157,7 @@ public final class ReceiverTesting {
   }
 
   /**
-   * Signs a delivery and sends it to {@code POST /fc/dispatch}.
+   * Signs a delivery and sends it to {@code POST /fc/dispatch}, the default dispatch endpoint.
    *
    * @param client the application's routes
    * @param secret the signing secret the receiver is configured with
@@ -160,7 +166,35 @@ public final class ReceiverTesting {
    * @return the receiver's answer
    */
   public static TestResponse deliver(TestClient client, String secret, Instant now, Delivery delivery) {
-    TestClient.Call call = client.post("/fc/dispatch");
+    return deliver(client, secret, now, "", delivery);
+  }
+
+  /**
+   * Signs a delivery and sends it to {@code POST /fc/dispatch/{endpoint}}: a named dispatch endpoint,
+   * one registered with {@code receivers.onDispatch(endpoint, pattern, handler)}. The request is the
+   * one {@link #deliver(TestClient, String, Instant, Delivery)} sends, at the endpoint's own route.
+   *
+   * <p>The path prefix is {@code /fc}, the default of {@code flowcatalyst.receivers.path}, and is
+   * not read from the application's settings: with another path, sign with {@link Delivery#headers}
+   * and post to it.
+   *
+   * @param client the application's routes
+   * @param secret the signing secret the receiver is configured with
+   * @param now the application's clock's reading
+   * @param endpoint the endpoint's name, matching {@code [a-z0-9][a-z0-9._-]{0,63}}, or the empty
+   *     string for the default endpoint
+   * @param delivery what the platform sends
+   * @return the receiver's answer
+   * @throws IllegalArgumentException when the name is malformed
+   */
+  public static TestResponse deliver(
+      TestClient client, String secret, Instant now, String endpoint, Delivery delivery) {
+    String path = "/fc/dispatch";
+    if (!endpoint.isEmpty()) {
+      Receivers.requireEndpoint(endpoint);
+      path += "/" + endpoint;
+    }
+    TestClient.Call call = client.post(path);
     for (Map.Entry<String, String> h : delivery.headers(secret, now).entrySet()) {
       call = call.header(h.getKey(), h.getValue());
     }

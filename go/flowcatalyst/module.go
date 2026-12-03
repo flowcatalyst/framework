@@ -94,6 +94,34 @@ func (p *Platform) Catalog() *Catalog { return p.catalog }
 // Receivers returns the registry to register handlers in, before [Platform.Routes].
 func (p *Platform) Receivers() *Receivers { return p.recv }
 
+// DispatchTarget returns the absolute URL of a dispatch endpoint of this service, as the platform
+// must be given it: {flowcatalyst.subscription-target-base-url}{flowcatalyst.receivers.path}/dispatch/{endpoint}
+// for a named endpoint (the base without its trailing slashes), and .../dispatch, the default
+// endpoint, when endpoint is "". It is the target of a dispatch job or a durable timer the
+// application sends to an endpoint of its own: call it in the build function and hand the result
+// to the use case as a value, for usecase.NewDispatchJob.
+//
+// A name that breaks the rule of [OnDispatchNamed] is an error, and so is a service without
+// flowcatalyst.subscription-target-base-url: a job's target must be an absolute URL. The base is
+// used as it is configured; usecase.NewDispatchJob checks that the result is an http or https URL.
+// It works whether or not the module is enabled, and it does not look at the handlers: nothing ties
+// a job's target to a registered endpoint (owner ruling 2026-12-03), so a name no handler is
+// registered on gives a URL the platform is answered 404 at.
+func (p *Platform) DispatchTarget(endpoint string) (string, error) {
+	if endpoint != "" && !endpointRe.MatchString(endpoint) {
+		return "", fmt.Errorf("dispatch endpoint '%s' is malformed: use [a-z0-9][a-z0-9._-]{0,63}", clean(endpoint, 200))
+	}
+	if p.targetBase == "" {
+		return "", fmt.Errorf("%s is not set: a dispatch job's target must be an absolute URL, so set it to the address the platform reaches this service at",
+			p.s.targetBaseURL.Setting().Key())
+	}
+	path := p.s.rPath.Get(p.b) + "/dispatch"
+	if endpoint != "" {
+		path += "/" + endpoint
+	}
+	return p.resolveTarget(path), nil
+}
+
 // Build makes the module (flowcatalyst contract sections 1 to 4): the platform client, the
 // validated definitions, the receivers' registry, the `sync` command, the `flowcatalyst` and
 // `outbox` health checks (informational) and the purge of old Once records, and registers the
@@ -114,6 +142,11 @@ func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*
 		}
 	}
 	b.Command("sync", p.syncCommand)
+	// read whether or not the module is enabled: DispatchTarget composes a job's target from it
+	target, hasTarget := d.s.targetBaseURL.Lookup(b)
+	if hasTarget {
+		p.targetBase = target.String()
+	}
 	if !d.s.enabled.Get(b) {
 		if len(guarded) > 0 {
 			return nil, &fw.StartupError{Problems: guarded}
@@ -134,7 +167,6 @@ func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*
 			problems = append(problems, fw.Problem{Module: ModuleID, Key: d.s.application.Setting().Key(), Message: "must match [a-z][a-z0-9-]*"})
 		}
 	}
-	target, hasTarget := d.s.targetBaseURL.Lookup(b)
 	if len(problems) == 0 {
 		cat, ps := buildCatalog(d.reg.all(), app, hasTarget)
 		problems = append(problems, ps...)
@@ -143,9 +175,6 @@ func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*
 	problems = append(problems, guarded...)
 	if len(problems) > 0 {
 		return nil, &fw.StartupError{Problems: problems}
-	}
-	if hasTarget {
-		p.targetBase = target.String()
 	}
 	baseURL, _ := d.s.baseURL.Lookup(b)
 	secret, _ := d.s.clientSecret.Lookup(b)

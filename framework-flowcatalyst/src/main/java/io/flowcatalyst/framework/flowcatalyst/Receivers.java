@@ -1,6 +1,8 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.context.ClientId;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -8,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Where modules register handlers for what the platform delivers to this application, in
@@ -24,6 +27,9 @@ import java.util.regex.Pattern;
  * <p>Registration closes when the module's {@code started} hook runs; registering later throws
  * {@link IllegalStateException}. A duplicate or malformed registration throws at once, which
  * fails start-up.
+ *
+ * <p>{@link #dispatchTarget} gives the absolute URL of a dispatch endpoint of this service, for a
+ * dispatch job the application sends to an endpoint of its own.
  */
 public final class Receivers {
 
@@ -88,12 +94,99 @@ public final class Receivers {
   private final DispatchTable defaultDispatch = new DispatchTable();
   private final Map<String, DispatchTable> namedDispatch = new HashMap<>();
   private final Map<String, JobRegistration> jobs = new HashMap<>();
+  private final @Nullable String targetBase;
+  private final String receiversPath;
   private boolean sealed;
   private volatile boolean mounted;
   private volatile boolean ready;
 
-  /** Creates an empty registry. Normally provided by the module; public for tests. */
-  public Receivers() {}
+  /**
+   * Creates an empty registry. Normally provided by the module; public for tests. A registry made
+   * this way knows no base URL, so {@link #dispatchTarget} throws.
+   */
+  public Receivers() {
+    this(null, "/fc");
+  }
+
+  /**
+   * Creates an empty registry that knows where this service's receivers are reached.
+   *
+   * @param targetBase {@code flowcatalyst.subscription-target-base-url}, when set
+   * @param receiversPath {@code flowcatalyst.receivers.path}
+   */
+  Receivers(@Nullable URI targetBase, String receiversPath) {
+    String base = targetBase == null ? "" : targetBase.toString().trim().replaceAll("/+$", "");
+    this.targetBase = base.isEmpty() ? null : base;
+    this.receiversPath = receiversPath;
+  }
+
+  /**
+   * The absolute URL of a dispatch endpoint of this service, as the platform must be given it:
+   * {@code {flowcatalyst.subscription-target-base-url}{flowcatalyst.receivers.path}/dispatch/{endpoint}}
+   * for a named endpoint (the base without its trailing slashes), and {@code .../dispatch}, the
+   * default endpoint, when the name is empty. It is the target of a dispatch job the application
+   * sends to an endpoint of its own: ask for it in {@code boot} and give the result to the use case
+   * as a value, for {@code DispatchJob.builder(code, target)}.
+   *
+   * <pre>{@code
+   * Receivers receivers = app.get(Receivers.class);
+   * receivers.onDispatch("reminders", "orders:reminders:*", handler);
+   * URI target = receivers.dispatchTarget("reminders");
+   * }</pre>
+   *
+   * <p>The base is used as it is configured; {@code DispatchJob} checks that the result is an http
+   * or https URL. It works whether or not the module is enabled, before and after start-up, and it
+   * does not look at the handlers: nothing ties a job's target to a registered endpoint (owner
+   * ruling 2026-12-03), so a name no handler is registered on gives a URL the platform is answered
+   * 404 at.
+   *
+   * @param endpoint the endpoint's name, matching {@code [a-z0-9][a-z0-9._-]{0,63}}, or the empty
+   *     string for the default endpoint
+   * @return the URL to give a dispatch job as its target
+   * @throws IllegalArgumentException when the name is malformed
+   * @throws IllegalStateException when {@code flowcatalyst.subscription-target-base-url} is not set
+   *     (a job's target must be an absolute URL), or when it and {@code flowcatalyst.receivers.path}
+   *     do not make a URL
+   */
+  public URI dispatchTarget(String endpoint) {
+    if (!endpoint.isEmpty()) {
+      requireEndpoint(endpoint);
+    }
+    String base = targetBase;
+    if (base == null) {
+      throw new IllegalStateException(
+          FlowCatalystModule.SUBSCRIPTION_TARGET_BASE_URL.key()
+              + " is not set: a dispatch job's target must be an absolute URL, so set it to the"
+              + " address the platform reaches this service at");
+    }
+    String target = base + receiversPath + "/dispatch" + (endpoint.isEmpty() ? "" : "/" + endpoint);
+    try {
+      return new URI(target);
+    } catch (URISyntaxException e) {
+      throw new IllegalStateException(
+          FlowCatalystModule.SUBSCRIPTION_TARGET_BASE_URL.key()
+              + " and "
+              + FlowCatalystModule.RECEIVERS_PATH.key()
+              + " do not make a URL: "
+              + e.getReason(),
+          e);
+    }
+  }
+
+  /**
+   * Refuses a malformed name of a named dispatch endpoint.
+   *
+   * @param endpoint the name
+   * @throws IllegalArgumentException unless it matches {@code [a-z0-9][a-z0-9._-]{0,63}}
+   */
+  static void requireEndpoint(String endpoint) {
+    if (!ENDPOINT.matcher(endpoint).matches()) {
+      throw new IllegalArgumentException(
+          "dispatch endpoint '"
+              + LogSafe.clean(endpoint, 200)
+              + "' is malformed: use [a-z0-9][a-z0-9._-]{0,63}");
+    }
+  }
 
   /**
    * Registers a dispatch-job handler on the default endpoint ({@code POST {prefix}/dispatch}).
@@ -131,12 +224,7 @@ public final class Receivers {
    * @throws IllegalStateException after start-up
    */
   public void onDispatch(String endpoint, String pattern, DispatchHandler handler) {
-    if (!ENDPOINT.matcher(endpoint).matches()) {
-      throw new IllegalArgumentException(
-          "dispatch endpoint '"
-              + LogSafe.clean(endpoint, 200)
-              + "' is malformed: use [a-z0-9][a-z0-9._-]{0,63}");
-    }
+    requireEndpoint(endpoint);
     registerDispatch(endpoint, pattern, handler);
   }
 

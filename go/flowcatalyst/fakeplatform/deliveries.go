@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,8 +18,9 @@ import (
 
 // What the platform sends an application's receivers, signed as the platform signs it, for the
 // application's tests and launchers (flowcatalyst contract section 4): [Deliver] a dispatch job to
-// POST {receivers}/dispatch and [Fire] a scheduled job at POST {receivers}/scheduled-jobs. Each
-// builds the request; the test sends it. [JobFromOutbox] and [JobFromEvent] turn what the
+// POST {receivers}/dispatch, [DeliverTo] one to a named endpoint, POST {receivers}/dispatch/{endpoint},
+// and [Fire] a scheduled job at POST {receivers}/scheduled-jobs. Each builds the request; the test
+// sends it. [JobFromOutbox] and [JobFromEvent] turn what the
 // application wrote to its outbox into the job the platform would deliver.
 
 // Signing is how a delivery is signed: the receiver's signing secret, the time of the timestamp
@@ -108,11 +110,30 @@ func (j Job) clientID() string {
 	return "clt_" + j.Client
 }
 
-// Deliver builds the signed POST {receivers}/dispatch of a job, as the platform sends it: receivers
-// is the application's address and receiver path (for example "http://127.0.0.1:8123/fc"). A job
-// with a client carries X-FlowCatalyst-Client "{clientId}:{client}" (data-only included); one
-// without carries neither the header nor the envelope's client.
+// Deliver builds the signed POST {receivers}/dispatch of a job, as the platform sends it to the
+// default dispatch endpoint: receivers is the application's address and receiver path (for example
+// "http://127.0.0.1:8123/fc"). A job with a client carries X-FlowCatalyst-Client
+// "{clientId}:{client}" (data-only included); one without carries neither the header nor the
+// envelope's client. For a named endpoint use [DeliverTo].
 func Deliver(ctx context.Context, receivers string, s Signing, j Job) (*http.Request, error) {
+	return DeliverTo(ctx, receivers, "", s, j)
+}
+
+// endpointRe is the rule of a named dispatch endpoint (flowcatalyst.OnDispatchNamed).
+var endpointRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// DeliverTo builds the signed POST {receivers}/dispatch/{endpoint} of a job, as the platform sends
+// it to a named dispatch endpoint (one registered with flowcatalyst.OnDispatchNamed): the same
+// request as [Deliver], at the endpoint's own route. endpoint "" is the default endpoint; a name
+// that breaks the rule [a-z0-9][a-z0-9._-]{0,63} is an error, as it is when a handler is registered.
+func DeliverTo(ctx context.Context, receivers, endpoint string, s Signing, j Job) (*http.Request, error) {
+	target := strings.TrimRight(receivers, "/") + "/dispatch"
+	if endpoint != "" {
+		if !endpointRe.MatchString(endpoint) {
+			return nil, fmt.Errorf("fakeplatform.DeliverTo: dispatch endpoint %q is malformed: use [a-z0-9][a-z0-9._-]{0,63}", endpoint)
+		}
+		target += "/" + endpoint
+	}
 	if j.ID == "" || j.Code == "" {
 		return nil, errors.New("fakeplatform.Deliver: a job needs an ID and a Code")
 	}
@@ -120,7 +141,7 @@ func Deliver(ctx context.Context, receivers string, s Signing, j Job) (*http.Req
 	if err != nil {
 		return nil, err
 	}
-	req, err := signed(ctx, strings.TrimRight(receivers, "/")+"/dispatch", s, body)
+	req, err := signed(ctx, target, s, body)
 	if err != nil {
 		return nil, err
 	}

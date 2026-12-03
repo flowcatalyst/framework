@@ -82,6 +82,98 @@ func TestADeliveredJobRunsItsHandlerForItsClient(t *testing.T) {
 	}
 }
 
+func TestAJobDeliveredToANamedEndpointRunsThatEndpointsHandlerAndNotTheDefaultOnes(t *testing.T) {
+	type data struct {
+		ID string `json:"id"`
+	}
+	var got recorderOf[string]
+	handler := func(who string) func(context.Context, fw.Context, flowcatalyst.Delivery[data]) (flowcatalyst.DispatchResult, error) {
+		return func(_ context.Context, cx fw.Context, d flowcatalyst.Delivery[data]) (flowcatalyst.DispatchResult, error) {
+			got.add(strings.Join([]string{who, cx.Client().String(), d.Meta.JobID, d.Data.ID}, "|"))
+			return flowcatalyst.Ack{}, nil
+		}
+	}
+	r := startRig(t, rigOptions{register: func(fc *flowcatalyst.Platform) error {
+		// the same job code on the default endpoint and on two named ones
+		if err := flowcatalyst.OnDispatch(fc.Receivers(), "orders:things:notify", handler("default")); err != nil {
+			return err
+		}
+		if err := flowcatalyst.OnDispatchNamed(fc.Receivers(), "reminders", "orders:things:notify", handler("reminders")); err != nil {
+			return err
+		}
+		return flowcatalyst.OnDispatchNamed(fc.Receivers(), "notices", "orders:things:notify", handler("notices"))
+	}})
+
+	req, err := fakeplatform.DeliverTo(t.Context(), receivers, "reminders", signing, fakeplatform.Job{
+		ID: "dj_1", Code: "orders:things:notify", Client: "acme", Data: `{"id":"thg_1"}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.URL.String() != "http://orders.test/fc/dispatch/reminders" {
+		t.Fatalf("the request goes to %s", req.URL)
+	}
+	if res := r.postRequest(req); res.status != 200 || res.body != `{"ack":true}` {
+		t.Fatalf("delivery: %d %s", res.status, res.body)
+	}
+	if all := got.get(); len(all) != 1 || all[0] != "reminders|acme|dj_1|thg_1" {
+		t.Fatalf("handled %q: only the handler of the endpoint 'reminders' must run", all)
+	}
+
+	// no name is the default endpoint, as Deliver sends it
+	req, err = fakeplatform.DeliverTo(t.Context(), receivers+"/", "", signing, fakeplatform.Job{ID: "dj_2", Code: "orders:things:notify", Data: `{"id":"thg_2"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.URL.String() != "http://orders.test/fc/dispatch" {
+		t.Fatalf("the request goes to %s", req.URL)
+	}
+	if res := r.postRequest(req); res.status != 200 {
+		t.Fatalf("the default endpoint: %d %s", res.status, res.body)
+	}
+	if all := got.get(); len(all) != 2 || all[1] != "default|_platform|dj_2|thg_2" {
+		t.Fatalf("handled %q", all)
+	}
+
+	// an endpoint nothing is registered on is not served; signed with another secret, a delivery to
+	// a named endpoint is refused like any other
+	req, err = fakeplatform.DeliverTo(t.Context(), receivers, "nobody", signing, fakeplatform.Job{ID: "dj_3", Code: "orders:things:notify"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := r.postRequest(req); res.status != 404 {
+		t.Fatalf("an endpoint without handlers: %d %s", res.status, res.body)
+	}
+	bad, err := fakeplatform.DeliverTo(t.Context(), receivers, "notices", fakeplatform.Signing{Secret: "another", At: testNow}, fakeplatform.Job{ID: "dj_4", Code: "orders:things:notify"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := r.postRequest(bad); res.status != 401 || !strings.Contains(res.body, "INVALID_SIGNATURE") {
+		t.Fatalf("another secret: %d %s", res.status, res.body)
+	}
+	if len(got.get()) != 2 {
+		t.Fatalf("a refused delivery ran a handler: %q", got.get())
+	}
+}
+
+func TestADeliveryToAMalformedEndpointNameIsRefused(t *testing.T) {
+	t.Parallel()
+	job := fakeplatform.Job{ID: "dj_1", Code: "orders:things:notify"}
+	for _, name := range []string{"BadName", "a/b", "../scheduled-jobs", "-x", "a b", strings.Repeat("a", 65)} {
+		req, err := fakeplatform.DeliverTo(t.Context(), receivers, name, signing, job)
+		if err == nil || req != nil || !strings.Contains(err.Error(), "is malformed: use [a-z0-9][a-z0-9._-]{0,63}") {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	// the checks of Deliver hold for a named endpoint too
+	if _, err := fakeplatform.DeliverTo(t.Context(), receivers, "reminders", signing, fakeplatform.Job{Code: "orders:things:notify"}); err == nil {
+		t.Error("a job without an ID was built")
+	}
+	if _, err := fakeplatform.DeliverTo(t.Context(), receivers, "reminders", fakeplatform.Signing{}, job); err == nil {
+		t.Error("a delivery without a secret was built")
+	}
+}
+
 func TestAFiringRunsItsJob(t *testing.T) {
 	var got recorderOf[string]
 	r := startRig(t, rigOptions{register: func(fc *flowcatalyst.Platform) error {

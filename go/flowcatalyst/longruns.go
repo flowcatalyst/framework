@@ -60,8 +60,11 @@ func ServeLongRuns(p *Platform, runs *longrun.Runs) error {
 		return &fw.StartupError{Problems: problems}
 	}
 	app := p.client.app.String()
-	target := p.resolveTarget(p.s.rPath.Get(p.b) + "/dispatch/" + longrun.EndpointName)
-	if err := runs.DeliverTo(app, target); err != nil {
+	target, err := p.DispatchTarget(longrun.EndpointName)
+	if err == nil {
+		err = runs.DeliverTo(app, target)
+	}
+	if err != nil {
 		return &fw.StartupError{Problems: []fw.Problem{{Module: ModuleID, Key: p.s.targetBaseURL.Setting().Key(), Message: err.Error()}}}
 	}
 	p.declareLongRunEnded(app)

@@ -200,6 +200,44 @@ receivers.onDispatch("orders:billing:invoice:created", (ctx, delivery) -> Dispat
   `delivery.once(db, handlerName, work)` records `(handler, jobId)` in a framework table in the
   same transaction as the work and skips repeats (migration contributed by the module).
 
+### Named dispatch endpoints: `POST {prefix}/dispatch/{endpoint}`
+
+*Recorded 2026-12-03 from the build; this contract did not state it before.* A handler may be
+registered on a named endpoint instead of the default one: Go `flowcatalyst.OnDispatchNamed(receivers,
+endpoint, pattern, handler)` and `Receivers.OnDispatchRawNamed`, Java `receivers.onDispatch(endpoint,
+pattern, handler)`. The name matches `[a-z0-9][a-z0-9._-]{0,63}`; a malformed one is refused at
+registration (`dispatch endpoint '<name>' is malformed: use [a-z0-9][a-z0-9._-]{0,63}`). Each endpoint
+has its own pattern table, so one event type can have a handler on the default endpoint and on any
+number of named ones, and each independent subscriber or process manager has its own subscription,
+dispatch pool and retries. Everything else is the dispatch receiver's: the signature check and its
+secrets, the timeout, the results. An endpoint with no handler answers `404` before any signature
+work.
+
+**The address of an endpoint.** *Added 2026-12-03 (owner ruling).* One function in each language
+returns the absolute URL of a dispatch endpoint of this service, for the target of a dispatch job
+(in Go also a durable timer) that the application sends to itself: Go
+`(*flowcatalyst.Platform).DispatchTarget(endpoint string) (string, error)`, Java
+`Receivers.dispatchTarget(String endpoint)`, which returns a `java.net.URI`. The URL is
+`{flowcatalyst.subscription-target-base-url}{flowcatalyst.receivers.path}/dispatch/{endpoint}`, the
+base without its trailing slashes, and `.../dispatch`, the default endpoint, for the empty name. A
+malformed name is refused in the words of a registration (Go an error, Java
+`IllegalArgumentException`). With no base URL configured the call is refused naming the setting (Go
+an error, Java `IllegalStateException`), because a job's target must be an absolute URL; the base is
+otherwise used as configured, and the dispatch job's own check decides whether the result is an http
+or https URL. It works whether or not the module is enabled. The application asks once at wiring
+time and passes the result to its use case as a value: the write path does not depend on this
+module, and `NewDispatchJob` and `DispatchJob.builder` are unchanged. **No start-up check ties a
+job's target to a registered endpoint, by ruling:** the function does not look at the handlers, and a
+job sent to an endpoint that has none is answered `404` when the platform delivers it.
+
+**Delivering to a named endpoint in a test.** *Added 2026-12-03 (owner ruling).* The receivers' test
+helpers (section 4b) deliver to a named endpoint too: Go `fakeplatform.DeliverTo(ctx, receivers,
+endpoint, signing, job)` builds the signed `POST {receivers}/dispatch/{endpoint}` (`Deliver` is the
+same call with no name), and Java `ReceiverTesting.deliver(client, secret, now, endpoint, delivery)`
+posts to `/fc/dispatch/{endpoint}` (the Java helper's prefix is fixed at `/fc`, as for its other
+methods; it does not read `flowcatalyst.receivers.path`). Both refuse a malformed name and take the
+empty name as the default endpoint.
+
 ### Scheduled-job firings: `POST {prefix}/scheduled-jobs`
 
 Body (camelCase): `{jobId, jobCode, instanceId, scheduledFor?, firedAt, triggerKind, correlationId?,
@@ -541,8 +579,8 @@ re-scope a context from a client named in the payload. The receivers' test helpe
 platform sends, signed as it signs (section 4): a dispatch delivery (headers, envelope or data-only
 body, `X-FlowCatalyst-Client` when the job has a client) and a scheduled-job firing (the firing body),
 and turn an outbox row (`DISPATCH_JOB`, or an `EVENT` delivered to a subscription) into the job the
-platform would deliver. Go: package `fakeplatform` (`Signature`, `Deliver`, `Fire`, `JobFromOutbox`,
-`JobFromEvent`); Java: `ReceiverTesting` and `FakePlatform` in the module's test-jar.
+platform would deliver. Go: package `fakeplatform` (`Signature`, `Deliver`, `DeliverTo`, `Fire`,
+`JobFromOutbox`, `JobFromEvent`); Java: `ReceiverTesting` and `FakePlatform` in the module's test-jar.
 
 **What reaches the outbox** (write-path contract sections 6 and 7): each event's `causationId` is
 the job (or instance) id and its `contextData` holds `principalId` = the service principal and

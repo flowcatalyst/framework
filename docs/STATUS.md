@@ -1,6 +1,6 @@
 # Status
 
-Last verified against commit add233b (2026-12-03). Update this line, this page and the matching page
+Last verified against commit 3dbb51f (2026-12-03). Update this line, this page and the matching page
 on the docs site (<https://docs.flowcatalyst.tech/framework/>, repository `flowcatalyst-docs`) with any
 change to public API or behaviour.
 
@@ -140,6 +140,14 @@ row of `implementation-plan.md`) or a milestone.
 
 ## Other things to know
 
+- **The address of a dispatch endpoint, and a test delivery to a named one** (2026-12-03, owner ruling;
+  [flowcatalyst contract](contracts/flowcatalyst.md) section 4, "Named dispatch endpoints"): Go
+  `Platform.DispatchTarget(endpoint)` and Java `Receivers.dispatchTarget(endpoint)` return the absolute
+  URL of a named dispatch endpoint of the service (the default one for an empty name), for the target
+  of a dispatch job or a durable timer the service sends to itself. Nothing at start-up checks that a
+  handler is registered there, by ruling. The test helpers `fakeplatform.DeliverTo` and
+  `ReceiverTesting.deliver(client, secret, now, endpoint, delivery)` deliver a signed job to a named
+  endpoint. Site page: /framework/flowcatalyst/receivers/.
 - **A validated field named by the field** (2026-12-03, owner ruling; [http contract](contracts/http.md)
   section 7, [OpenAPI contract](contracts/openapi.md) section 5.4): Go `validate.FieldOf(func(b *Body) *V
   { return &b.Field }, rules...)` takes the field's JSON name from the field whose address the

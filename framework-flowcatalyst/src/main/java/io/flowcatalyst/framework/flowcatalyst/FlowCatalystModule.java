@@ -318,7 +318,15 @@ public final class FlowCatalystModule implements Module {
     app.declare(RECEIVERS_COMPLETION_RETRY_DELAY);
     app.declare(RECEIVERS_ONCE_RETENTION);
     app.declare(RECEIVERS_ONCE_PURGE_INTERVAL);
-    app.provide(Receivers.class, lookup -> new Receivers());
+    // the registry also answers where this service's dispatch endpoints are reached
+    // (Receivers.dispatchTarget), enabled or not
+    app.provide(
+        Receivers.class,
+        lookup -> {
+          Config config = lookup.get(Config.class);
+          return new Receivers(
+              config.find(SUBSCRIPTION_TARGET_BASE_URL).orElse(null), config.get(RECEIVERS_PATH));
+        });
     // The table behind DispatchDelivery.once; applied to the default database instance when the
     // database module is listed.
     MigrationSet.contribute(app, FlowCatalystModule.class, "db/migration/flowcatalyst");

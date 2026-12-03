@@ -88,7 +88,7 @@ void aRejectedCommandWritesNothing() {
 | The application, wired as in production | `fw.WithEnvironment(map)`, `fw.WithConfigDir(dir)`, `fw.WithClock(clock)` | `builder.environment(map)`, `builder.configDirectory(path)` |
 | HTTP without a port | `httpfw.Compile(tables, opts...)` or `Server.Handler()` with `net/http/httptest` | `TestClient`, `TestResponse` (main jar of `framework-http`) |
 | A signed-in caller | `authtest.Start(clock)`; the auth module's `Testing()`, then `Cookie(ctx, auth.User(...))` | `AuthTesting.of(app).cookie(principal)`; `TestOidcProvider` (test-jar of `framework-auth`) |
-| The platform | `fakeplatform.Start()`; `JobFromOutbox`, `JobFromEvent`, `Deliver`, `Fire` | `FakePlatform`, `ReceiverTesting` (test-jar of `framework-flowcatalyst`) |
+| The platform | `fakeplatform.Start()`; `JobFromOutbox`, `JobFromEvent`, `Deliver`, `DeliverTo`, `Fire` | `FakePlatform`, `ReceiverTesting` (test-jar of `framework-flowcatalyst`) |
 | The OpenAPI document | `fwtest.OpenAPI(t, web)` | `OpenApiTesting.assertCommitted`, `assertBuilds` |
 
 The contract suites (Go `locks/lockstest`, `objectstore/objectstoretest`, `auth/storetest`; Java
@@ -121,8 +121,8 @@ driver. Application code that takes a lock uses the memory lock store in its tes
 - **Sign a delivery with the application's clock.** The receiver refuses a timestamp outside its
   tolerance, so build the application with the same clock the test signs with.
 - **Build a delivery from the outbox row, not by hand.** It is then what the platform would send.
-  The helpers post to the default dispatch path. For a named endpoint, sign the same body yourself
-  (Go `Job.Body` and `fakeplatform.Signature`, Java `Delivery.headers` and `Delivery.body`).
+  For a named endpoint give its name: Go `fakeplatform.DeliverTo(ctx, receivers, endpoint, s, job)`,
+  Java `ReceiverTesting.deliver(client, secret, now, endpoint, delivery)`, which posts under `/fc`.
 - **A cookie request with an unsafe method sends `Sec-Fetch-Site: same-origin`.** The sessions
   guard refuses it otherwise, and the test would be testing the guard.
 - **Sign a caller in through the kit, never through a back door in the application.** The test
