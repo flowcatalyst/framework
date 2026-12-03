@@ -39,7 +39,7 @@ public final class UiAssets {
   public static final String CODE_EDITOR_SHA256 = "74b59f1db8170b490d4a76140dd2c8318d62581bb95362c1563da295f99ca49f";
 
   /** The sha256 of {@code fc-diagram.js} (hand-written, no build). */
-  public static final String DIAGRAM_SHA256 = "49aecf56c42fe89a9d28d1b9f4d727be09643611568d7f4978a5cc0b03be94d8";
+  public static final String DIAGRAM_SHA256 = "a2e44d19efabcc50964f8fbaeb7da7d43e3c553864e3bb94ba185c75ca23945c";
 
   private static final String JS = "text/javascript; charset=utf-8";
   private static final String TEXT = "text/plain; charset=utf-8";

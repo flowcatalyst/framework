@@ -10,7 +10,7 @@ notice there; the Go tests pin each file's sha256.
 |---|---|---|---|
 | `fc-code-editor.js` | CodeMirror 6 (JSON, YAML) as the `<fc-code-editor>` element | `codemirror/` (esbuild bundle) | `74b59f1db8170b490d4a76140dd2c8318d62581bb95362c1563da295f99ca49f` |
 | `LICENSE-codemirror.md` | licences of every package bundled into `fc-code-editor.js` | written by the same build | `f0a81fc1e83230c619368ff2edf4e99c61452481c1e3729afa33e64588e75dea` |
-| `fc-diagram.js` | the `<fc-diagram>` element, which loads `mermaid.min.js` on the first diagram | the file itself (hand-written, no build) | `49aecf56c42fe89a9d28d1b9f4d727be09643611568d7f4978a5cc0b03be94d8` |
+| `fc-diagram.js` | the `<fc-diagram>` element, which loads `mermaid.min.js` on the first diagram | the file itself (hand-written, no build) | `a2e44d19efabcc50964f8fbaeb7da7d43e3c553864e3bb94ba185c75ca23945c` |
 | `mermaid.min.js` | Mermaid 12.3.0, `dist/mermaid.min.js` of the npm package, unmodified | none (vendored) | `336df803d87a38b70a01e736e666c8f7601d2ce42f5e47c8fafe5d721074b9a3` |
 
 `fc-webauthn.js` (the FlowCatalyst platform's passkey glue) is not here: it is platform code and the
