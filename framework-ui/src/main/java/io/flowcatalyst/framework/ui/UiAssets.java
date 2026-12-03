@@ -36,7 +36,7 @@ public final class UiAssets {
   public static final String MERMAID_SHA256 = "336df803d87a38b70a01e736e666c8f7601d2ce42f5e47c8fafe5d721074b9a3";
 
   /** The sha256 of {@code fc-code-editor.js} as built by {@code ui-kit/islands/codemirror}. */
-  public static final String CODE_EDITOR_SHA256 = "74b59f1db8170b490d4a76140dd2c8318d62581bb95362c1563da295f99ca49f";
+  public static final String CODE_EDITOR_SHA256 = "409b5b50e1544b21cbc07b7d5a9bd36c8ac9fe2e5cbd29cf904b683278b49367";
 
   /** The sha256 of {@code fc-diagram.js} (hand-written, no build). */
   public static final String DIAGRAM_SHA256 = "a2e44d19efabcc50964f8fbaeb7da7d43e3c553864e3bb94ba185c75ca23945c";

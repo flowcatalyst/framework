@@ -15,6 +15,12 @@
 // a form reset, a dirty-form check and a Datastar signal all see the value
 // like any other field. The editor is not updated from the input afterwards
 // (a signal written elsewhere does not reach it).
+//
+// A page patch (Datastar's morph) keeps this element and puts the server's
+// markup back inside it: a textarea where the editor was. The browser does
+// not connect the element again for that, so the element watches its
+// children and builds the editor from the new textarea (the patched text;
+// the old editor, its undo history and its selection are dropped).
 import { Compartment, EditorState } from "@codemirror/state";
 import {
   EditorView,
@@ -75,13 +81,32 @@ const theme = EditorView.theme({
 class FCCodeEditor extends HTMLElement {
   #view;
   #input;
+  #host;
+  #form;
+  #observer;
   #initial = "";
   #readonly = new Compartment();
 
   connectedCallback() {
-    if (this.#view) return;
+    this.#observer ??= new MutationObserver(() => this.#mount());
+    this.#observer.observe(this, { childList: true });
+    this.#mount();
+  }
+
+  disconnectedCallback() {
+    this.#observer?.disconnect();
+  }
+
+  // Builds the editor from the textarea, if there is one: the server's at
+  // first, a patch's later. The element's own change (the textarea replaced
+  // by the input and the editor) arrives here too and finds no textarea.
+  #mount() {
     const area = this.querySelector("textarea");
     if (!area) return;
+    this.#view?.destroy();
+    this.#input?.remove();
+    this.#host?.remove();
+    this.#form?.removeEventListener("reset", this.#reset);
     const input = (this.#input = document.createElement("input"));
     input.type = "hidden";
     input.name = area.name;
@@ -89,7 +114,7 @@ class FCCodeEditor extends HTMLElement {
     for (const a of area.attributes) {
       if (a.name.startsWith("data-bind")) input.setAttribute(a.name, a.value);
     }
-    const host = document.createElement("div");
+    const host = (this.#host = document.createElement("div"));
     area.replaceWith(input, host);
     this.#initial = area.defaultValue;
     const label = area.getAttribute("aria-label");
@@ -123,7 +148,8 @@ class FCCodeEditor extends HTMLElement {
         ],
       }),
     });
-    this.closest("form")?.addEventListener("reset", this.#reset);
+    this.#form = this.closest("form");
+    this.#form?.addEventListener("reset", this.#reset);
   }
 
   static observedAttributes = ["readonly"];

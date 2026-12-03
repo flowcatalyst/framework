@@ -70,7 +70,7 @@ const MermaidSHA256 = "336df803d87a38b70a01e736e666c8f7601d2ce42f5e47c8fafe5d721
 // CodeEditorSHA256 is the sha256 of fc-code-editor.js as built by
 // ui-kit/islands/codemirror (reproducible for the pinned versions). A test
 // fails on a hand edit or an unrecorded rebuild.
-const CodeEditorSHA256 = "74b59f1db8170b490d4a76140dd2c8318d62581bb95362c1563da295f99ca49f"
+const CodeEditorSHA256 = "409b5b50e1544b21cbc07b7d5a9bd36c8ac9fe2e5cbd29cf904b683278b49367"
 
 // DiagramSHA256 is the sha256 of fc-diagram.js (hand-written, no build).
 const DiagramSHA256 = "a2e44d19efabcc50964f8fbaeb7da7d43e3c553864e3bb94ba185c75ca23945c"
