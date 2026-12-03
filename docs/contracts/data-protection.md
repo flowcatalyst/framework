@@ -1,6 +1,6 @@
 # Contract: data protection
 
-Status: **written 2026-12-03 for plan item N6. Not approved, not built.** One owner ruling is in
+Status: **written 2026-12-03 for plan item N6. Not approved, not built.** Seven owner rulings are in
 (section 13); the other points this contract decides are listed there for the owner to confirm.
 Security-sensitive: read the threat model (section 2) before changing anything here. Go first, then
 Java.
@@ -96,6 +96,16 @@ Algorithms, fixed for version 1; the standard library of both languages has all 
   not in the ring, and any sealed text when the client has no key at all, opens as **erased**
   (section 8), which is an expected outcome and not an error.
 
+**Against a quantum computer.** The stored form uses symmetric algorithms only: no RSA, no elliptic
+curve, nothing a quantum computer is known to break. The best known quantum attack on a symmetric
+key (Grover's search) halves its strength in bits, which is why the keys here are 256 bits: AES-256
+is the level the post-quantum standards themselves take as their strongest yardstick, and
+HMAC-SHA-256 and HKDF-SHA-256 with 256-bit keys stand the same way. The part that is exposed is
+outside this contract's format: the key **in transit** from AWS to the platform and from the
+platform to the application travels over TLS, whose key exchange is public-key cryptography. A
+recorded connection could be opened by a later quantum computer unless that connection used a
+hybrid post-quantum key exchange; section 15 asks the platform to make sure it does.
+
 The exact bytes are fixed by vectors in `conformance/protect/` (a key ring, a client, a field, a
 nonce, a plaintext, the sealed text; and the index values), so that a Go replica opens what a Java
 replica sealed.
@@ -132,20 +142,36 @@ value**: HMAC-SHA-256 of the normalised plaintext under the field's index key, w
 
 ## 7. Keys: provision, rotation
 
-- **Provision.** A client needs a key before its first protected write. The framework offers one
-  call that, under a fleet-wide lock for that client ([locks](locks.md)), reveals the secret and,
-  only when there is none, generates 32 random bytes and stores the ring through the secret store.
-  Two replicas provisioning at once therefore end with one key. An operator who wants the key in
-  AWS creates the secret there and sets the reference on the platform first; provisioning then
-  finds a key and writes nothing. It is meant to be called from tenant onboarding (plan item N5).
-  A store that cannot be written to (`env`, `file`) is provisioned by hand.
-- **A write without a key** fails with a typed outcome (`NO_KEY`). It is never stored in plaintext.
+- **Provision, on first use** (owner ruling 3). A client needs a key before its first protected
+  write, and the first protected write makes it: when the secret store answers that the client has
+  no key, the framework generates 32 random bytes and stores the ring, then seals. The same call
+  can be made ahead of time from tenant onboarding (plan item N5); nobody has to remember to.
+  - **Only a write creates a key.** An open never does: a value that cannot be opened is *erased*.
+  - **A key is never overwritten.** Overwriting a ring would turn everything sealed under it into
+    erased data, so creation must be "write only when absent". The platform is asked for exactly
+    that (ruling 4, section 15): two replicas, or two applications, creating at once end with one
+    key and the loser reads the winner's. Until the platform has it, the framework takes a
+    fleet-wide lock for that client ([locks](locks.md)), reveals again inside it and writes only
+    when there is still none.
+  - **"No key" must be certain.** A key is created only on the store's definite answer that the
+    secret does not exist. A store that could not be read, a reference that did not resolve and any
+    other failure are *unavailable*, and nothing is created.
+  - **An erased client gets no new key.** Destroying a key leaves a marker in its place (section
+    8), and a write for a client with the marker fails as `ERASED`. Without it, the first write
+    after an offboarding would quietly start the client again under a fresh key.
+  - An operator who wants the key in AWS creates the secret there and sets the reference on the
+    platform before the client's first write; the framework then finds a key and creates nothing.
+    A store that cannot be written to (`env`, `file`) is provisioned by hand.
+- **A write that cannot get a key** fails with a typed outcome (`NO_KEY`, `ERASED` or
+  *unavailable*). It is never stored in plaintext.
 - **Rotation.** A new key is put first in the ring and the old ones stay. New values are sealed
-  under the new key; old values still open. The application re-seals at its own pace (a sweep that
-  opens and seals each row whose `kid` is not the current one; the framework says whether a sealed
-  text needs it) and recomputes index values, and only then is the old key removed from the ring.
-  Removing a key that still has rows makes them read as erased, so the sweep's count is checked
-  first.
+  under the new key; old values still open. The application may re-seal rows at its own pace (a
+  sweep that opens and seals each row whose `kid` is not the current one; the framework says
+  whether a sealed text needs it) and recompute index values.
+- **Retiring a key** removes it from the ring, and everything still sealed under it then reads as
+  erased. Rows can be re-sealed first; **events cannot** (section 9): they are immutable, so an old
+  key stays in the ring for as long as events sealed under it must stay readable, which in practice
+  is the events' retention. A ring holds at most 16 keys.
 - **Caching.** Keys are cached in the process by the secret store's cache policy (default five
   minutes, never caching "not found"; platform-config section 3). A replica therefore notices a
   new ring within that time.
@@ -155,19 +181,23 @@ value**: HMAC-SHA-256 of the normalised plaintext under the field's index key, w
 Destroying a client's key makes every protected value of that client unreadable, in the live
 database, in every replica and in every backup, without touching a row.
 
-- **The call:** delete the client's secret through the secret store, then drop it from this
-  process's cache. Other replicas stop opening values within the cache time of section 7.
+- **The call:** replace the client's secret through the secret store with the marker
+  `erased:<instant>`, then drop the key from this process's cache. The key is gone; the marker is
+  not a secret. Other replicas stop opening values within the cache time of section 7.
+- **Writing afterwards** fails as `ERASED` (section 7). Taking a client back is a deliberate act:
+  an operator removes the marker, and the next write creates a new key. What was sealed under the
+  destroyed key stays erased.
 - **Reading afterwards:** every open gives **erased**. The application shows that as such; it is
   not an error and not a `500`.
 - **When it is complete.** Erasure is only as final as the last copy of the key:
   - *A value the platform stored:* gone from the platform at once, and from the platform's database
-    backups when those age out. The contract's answer to "by when" is the platform's backup
-    retention.
-  - *An AWS reference:* deleting the platform's secret removes the reference, not the AWS secret.
-    An operator deletes that in AWS; Secrets Manager keeps a deleted secret recoverable for 7 to 30
-    days unless deletion is forced.
+    backups when those age out: **30 days** (owner ruling 5; the platform's backup retention must
+    not be set longer without changing this figure).
+  - *An AWS reference:* the marker replaces the reference, not the AWS secret. An operator deletes
+    that in AWS; Secrets Manager keeps a deleted secret recoverable for 7 to 30 days unless deletion
+    is forced.
   The application's erasure record therefore carries two instants: when the key was destroyed here,
-  and the date after which no copy can exist.
+  and the date after which no copy can exist, which is 30 days later in both cases.
 - **What erasure does not cover:** fields that were not protected, index values (they are hashes
   under a key that is gone, and are deleted with the rows), copies the application sent elsewhere
   in plaintext (section 9), and the platform's own records about the client.
@@ -179,10 +209,20 @@ database, in every replica and in every backup, without touching a row.
 
 A protected field that leaves the database in plaintext is outside erasure. So:
 
-- An event and an audit row never carry the plaintext of a protected field. They carry the record's
-  id, or the sealed text when a subscriber inside the same application needs the value (it opens it
-  with the same key). Another application reads the value through the owning application's API,
-  under a permission.
+- An event and an audit row never carry the plaintext of a protected field.
+- **They may carry the sealed text** (owner ruling 6). An event then holds the value as it was when
+  the event happened, the platform's event store and every subscriber's copy hold only ciphertext,
+  and destroying the client's key erases those copies too, which an event with plaintext could
+  never offer.
+- **Who can open it.** Only the application that sealed it: the key is that application's secret,
+  and the platform reveals it to that application's service account alone. A subscriber inside the
+  same application opens the value directly. An actor in another application who is permitted to
+  see the value asks the owning application for it, through an operation of that application's API
+  under a permission of its own, by the record's id. Handing another application the key, or an
+  endpoint that opens any sealed text it is given, is not offered: the permission check must be the
+  owner's, on a record it knows.
+- An event's sealed text cannot be re-sealed, so it stays readable only while its key is in the
+  ring (section 7).
 - Logs, spans, metrics labels and error texts never carry it; the value type enforces this for
   formatting and logging, and review enforces it for `reveal`.
 - Push messages, mail bodies, exports and search indexes are copies: each is the application's to
@@ -197,8 +237,8 @@ secret store). The secret store, its cache and its driver are the secrets module
 Start-up problems, reported together: two fields with one label, a malformed label, no secrets
 module.
 
-Outcomes of seal and open, all typed: sealed or opened; `NO_KEY` (seal only); **erased** (open
-only); *unavailable* (the store could not be read: the caller answers `503` or retries; never a
+Outcomes of seal and open, all typed: sealed or opened; `NO_KEY` (seal only, and only with a store
+that cannot be written to); `ERASED` (seal, for a client whose key was destroyed); **erased** (open); *unavailable* (the store could not be read: the caller answers `503` or retries; never a
 fallback); *malformed* (a stored text that is not a sealed text of this field and client: a bug or
 tampering, logged at ERROR without the text).
 
@@ -222,41 +262,60 @@ tampering, logged at ERROR without the text).
 - Search beyond equality: ranges, sorting, partial matches, search across clients.
 - Tokenisation, format-preserving encryption, masking for display (an application formats what it
   reveals).
-- Protecting object-store content and files. A file's bytes are not a field; say so on the page
-  and leave it to a later contract.
+- Protecting object-store content and files (owner ruling 7). A file's bytes are not a field.
 - Key escrow and recovery of an erased client.
 
 ## 13. Rulings and decisions
 
-Owner ruling:
+Owner rulings (2026-12-03):
 
-1. **(2026-12-03) Key custody is the per-client secret that exists:** an AWS Parameter Store or
-   Secrets Manager reference, falling back to a value the platform stores encrypted. No key service.
+1. **Key custody is the per-client secret that exists:** an AWS Parameter Store or Secrets Manager
+   reference, falling back to a value the platform stores encrypted. No key service.
+2. **The platform announces a client's offboarding with a date** by which every application must
+   have destroyed that client's keys (plan item N5 carries it).
+3. **A key is created on first use**, by the first protected write, as well as from onboarding
+   (section 7).
+4. **The platform offers "create only if absent" for a secret**, and key creation uses it
+   (sections 7 and 15).
+5. **Thirty days** is the platform's backup retention for the purpose of erasure (section 8).
+6. **Sealed text may travel in events** and is opened only by the application that sealed it;
+   another application's actor reads the value through the owner's API (section 9).
+7. **Files in object stores are left out.**
 
 For the owner to confirm:
 
-2. One key ring per client holding the keys directly; a key derived per field; no data key per
+8. One key ring per client holding the keys directly; a key derived per field; no data key per
    record (sections 4 and 12).
-3. AES-256-GCM, HKDF-SHA-256 and HMAC-SHA-256, with the text form `fwp1.<kid>.<data>` (section 4).
-4. A missing key reads as *erased*, an expected outcome, and a write without a key fails; nothing
-   falls back to plaintext (sections 4, 7 and 8).
-5. Equality search by a keyed hash per client and field, with the warning about values of few
-   possibilities (section 6).
-6. Events and audit rows never carry a protected plaintext (section 9).
-7. Erasure is stated with two instants, because backups and AWS's recovery window keep a key alive
-   for a time (section 8).
-8. Provisioning writes the key through the platform as the application's service account, under a
-   framework lock (section 7).
+9. AES-256-GCM, HKDF-SHA-256 and HMAC-SHA-256, with the text form `fwp1.<kid>.<data>` (section 4).
+10. A missing key reads as *erased*, an expected outcome; a write that cannot get a key fails;
+    nothing falls back to plaintext (sections 4, 7 and 8).
+11. Equality search by a keyed hash per client and field, with the warning about values of few
+    possibilities (section 6).
+12. Events and audit rows never carry a protected plaintext (section 9).
+13. Erasure is stated with two instants (section 8).
+14. Destroying a key leaves a marker, so that a later write does not start an erased client again
+    under a new key; an operator removes the marker to take the client back (sections 7 and 8).
+15. A key stays in the ring while events sealed under it must stay readable; a ring holds at most
+    16 keys (sections 7 and 9).
 
 ## 14. Open questions
 
-1. Should the platform offer a **conditional create** for a secret (write only when absent)? The
-   framework's lock protects replicas of one application; a create that cannot overwrite would
-   protect against every other writer too.
-2. Should the platform announce a client's offboarding with a date by which keys must be destroyed
-   (plan item N5), so that every application of that client erases on the same day?
-3. What is the platform's backup retention, the figure section 8 depends on for a platform-stored
-   key?
-4. Should a protected field be allowed in an event as sealed text at all, or only ever as an id?
-   Sealed text in an event outlives the row it came from until the key is destroyed.
-5. Files in object stores: a later contract, or part of this one's second version?
+1. Should an application be able to read the age of a client's keys, to prompt a rotation, or is
+   rotation only ever an operator's decision?
+2. Is 30 days also the longest an AWS secret may stay recoverable after deletion, so that one date
+   holds for both kinds of custody?
+
+## 15. What the platform must provide
+
+Nothing blocks a first build: per-client secrets, their confinement to the application and its
+clients, the reveal call and external references exist. Wanted:
+
+1. **Create only if absent** on the set call for a secret (ruling 4): a write that fails when the
+   property exists, value or reference. The framework's lock is the stand-in until then and
+   protects only against replicas of the same application.
+2. **The offboarding announcement** with its date (ruling 2), specified with plan item N5.
+3. **Backup retention of at most 30 days** for the tables that hold secret values (ruling 5), or
+   this contract's figure changes.
+4. **A hybrid post-quantum key exchange on the connections a key travels over**: the platform's
+   own endpoint, and its calls to AWS Secrets Manager and Parameter Store (section 4). Go's TLS
+   offers one by default; whether each hop negotiates it is to be checked, not assumed.
