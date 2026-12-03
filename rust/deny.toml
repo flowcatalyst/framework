@@ -14,7 +14,16 @@ targets = [
 unmaintained = "all"
 unsound = "all"
 yanked = "deny"
-ignore = []
+# Only advisories with no fixed version anywhere, each with why it is accepted and when to look
+# again. Remove an entry as soon as its crate can be updated or replaced.
+ignore = [
+    # astral-tokio-tar is unmaintained (2026-11-03), no fixed release. It comes in only through
+    # testcontainers (0.27 and the latest, 0.28, both require it), so only through fw-test: test
+    # code and the cargo-fw developer tool, never an application. testcontainers uses it to copy
+    # files into a container, which fw-test does not do. Look again 2027-02-18, or when a
+    # testcontainers release drops it.
+    { id = "RUSTSEC-2026-0440", reason = "unmaintained, no fix; via testcontainers in fw-test only; review 2027-02-18" },
+]
 
 [licenses]
 confidence-threshold = 0.9
@@ -46,6 +55,9 @@ deny = [
     { crate = "native-tls", reason = "TLS is rustls" },
     { crate = "openssl", reason = "TLS is rustls" },
     { crate = "serde_yaml", reason = "unmaintained; use serde_norway" },
+    # Unmaintained (RUSTSEC-2026-0543); the framework's time is jiff (owner, 2026-11-18). It stays
+    # in Cargo.lock only as an optional dependency of serde_with that nothing turns on.
+    { crate = "chrono", reason = "unmaintained; use jiff" },
 ]
 
 [sources]

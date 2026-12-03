@@ -10,7 +10,7 @@ framework tables. The design is in [`docs/rust/`](../design.md); the plan and it
 web, platform, real-time push, i18n, and server-rendered UI crates: foundation and locks
 ([application and config](core.md), [database and Redis](database.md), [locks](locks.md)),
 [object stores](object-stores.md), the [write path](write-path.md) and
-[checked SQL](checked-sql.md), arbitrary-precision measure/money/units (`fw-measure`),
+[checked SQL](checked-sql.md) (moving code off `chrono`: [from chrono to jiff](from-chrono-to-jiff.md)), arbitrary-precision measure/money/units (`fw-measure`),
 HTTP/SPA/OpenAPI 3.1 (`fw-http`, `fw-openapi-derive`), GCRA rate limiting (`fw-ratelimit`),
 outbound HTTP client & circuit breaker (`fw-httpclient`), per-client secrets (`fw-secrets`),
 per-client settings (`fw-client-settings`), feature flags (`fw-flags`), PostgreSQL table
@@ -27,7 +27,7 @@ rust/
   Cargo.toml                 workspace: members, shared package fields, lint table, dependency versions
   rust-toolchain.toml        1.98.1, the platform's pin
   deny.toml                  licences (permissive only), advisories, crates.io only
-  clippy.toml                tests may unwrap, expect and panic
+  clippy.toml                tests may unwrap, expect and panic; wall time only from the Clock
   .cargo/config.toml         SQLX_OFFLINE=true
   crates/fw-core             lifecycle, modules, config, Context and ids, health, background loops, metrics
   crates/fw-db               PostgreSQL instances, the migration runner, Db and Tx

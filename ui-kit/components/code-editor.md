@@ -57,6 +57,8 @@ The editor's content element carries the label as `aria-label`. CodeMirror's own
 
 `fc-code-editor.js` (loaded by the page; it contains CodeMirror) defines the element. On connection it replaces the textarea with a hidden `<input>` carrying the textarea's `name` and `data-bind*` attributes (so Datastar binds the signal to the input) and the editor. Every change writes the text into the input and dispatches a bubbling `input` event on it. A form `reset` restores the initial text. The editor does not follow later writes to the input or the signal.
 
+The element builds the editor again when a page patch puts the template's markup back inside it. A morph keeps the `<fc-code-editor>` element and replaces the editor with the new textarea, so the browser does not connect the element a second time. The element watches its children (a `MutationObserver`) and, when a textarea appears, replaces it with a fresh hidden input and editor holding the patched text, read with the element's current `language` and `readonly`. The old editor's undo history and selection are dropped.
+
 ## Notes for a template author
 
 - Pass the initial text only as the textarea's content, never in an attribute or a script.

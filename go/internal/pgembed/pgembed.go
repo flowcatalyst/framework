@@ -1,6 +1,7 @@
-// Package pgembed starts an embedded PostgreSQL 18 server for tests and tools: on a free port in
-// a temporary directory, never on the platform's development ports (15432 for PostgreSQL, 8080
-// for HTTP). fwtest and sqlfw share it.
+// Package pgembed starts an embedded PostgreSQL server for tests and tools (version 18 unless
+// FW_EMBEDDED_POSTGRES_VERSION names another supported one): on a free port in a temporary
+// directory, never on the platform's development ports (15432 for PostgreSQL, 8080 for HTTP).
+// fwtest and sqlfw share it.
 package pgembed
 
 import (
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
@@ -70,11 +72,96 @@ func CheckURL(name, raw string) error {
 	return nil
 }
 
-// Start starts an embedded PostgreSQL 18 server on a free port in a temporary directory and
-// returns the postgres:// URL of its maintenance database "postgres" (user postgres, password
-// postgres). stop shuts the server down and removes the directory; call it exactly once.
+// EnvVersion names the variable that chooses the PostgreSQL major version of the embedded server:
+// one of the supported versions, see [Version]. Unset or empty is [DefaultVersion].
+const EnvVersion = "FW_EMBEDDED_POSTGRES_VERSION"
+
+// Version is a supported PostgreSQL major version of the embedded server.
+type Version string
+
+// The supported versions: the newest, which is the default, and the oldest the framework claims
+// to work on (the floor). Others the library could start are not claimed.
+const (
+	V17 Version = "17"
+	V18 Version = "18"
+)
+
+// DefaultVersion is the version used when [EnvVersion] is not set.
+const DefaultVersion = V18
+
+// Versions returns every supported version, oldest first.
+func Versions() []Version { return []Version{V17, V18} }
+
+// Major returns the version's major number, for messages and comparisons.
+func (v Version) Major() int {
+	switch v {
+	case V17:
+		return 17
+	case V18:
+		return 18
+	}
+	return 0 // a value outside the set; ParseVersion never returns one
+}
+
+// library returns the embedded-postgres version that carries v's binaries.
+func (v Version) library() (embeddedpostgres.PostgresVersion, bool) {
+	switch v {
+	case V17:
+		return embeddedpostgres.V17, true
+	case V18:
+		return embeddedpostgres.V18, true
+	}
+	return "", false
+}
+
+// ParseVersion reads a version setting: empty is [DefaultVersion], a supported major version is
+// itself, and anything else is an error naming [EnvVersion], the value and the accepted values.
+func ParseVersion(raw string) (Version, error) {
+	if raw == "" {
+		return DefaultVersion, nil
+	}
+	v := Version(raw)
+	switch v {
+	case V17, V18:
+		return v, nil
+	}
+	accepted := make([]string, 0, len(Versions()))
+	for _, a := range Versions() {
+		accepted = append(accepted, string(a))
+	}
+	return "", fmt.Errorf("%s is %q; accepted values are %s (unset is %s)",
+		EnvVersion, raw, strings.Join(accepted, ", "), DefaultVersion)
+}
+
+// ConfiguredVersion returns the version chosen by [EnvVersion], or an error when it is not a
+// supported one.
+func ConfiguredVersion() (Version, error) {
+	return ParseVersion(os.Getenv(EnvVersion)) //nolint:forbidigo // a test and tool helper reads its own setting from the environment
+}
+
+// Start starts an embedded PostgreSQL server of the version [ConfiguredVersion] gives (18 when
+// the variable is unset) and returns what [StartVersion] does.
 func Start(ctx context.Context) (string, func(), error) {
+	v, err := ConfiguredVersion()
+	if err != nil {
+		return "", nil, err
+	}
+	return StartVersion(ctx, v)
+}
+
+// StartVersion starts an embedded PostgreSQL server of version v on a free port in a temporary
+// directory and returns the postgres:// URL of its maintenance database "postgres" (user postgres,
+// password postgres). stop shuts the server down and removes the directory; call it exactly once.
+func StartVersion(ctx context.Context, v Version) (string, func(), error) {
 	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
+	lib, ok := v.library()
+	if !ok {
+		_, err := ParseVersion(string(v))
+		if err == nil {
+			err = fmt.Errorf("%s: version %q has no binaries", EnvVersion, v)
+		}
 		return "", nil, err
 	}
 	tmp, err := os.MkdirTemp("", "fw-pg-*")
@@ -87,14 +174,14 @@ func Start(ctx context.Context) (string, func(), error) {
 		return "", nil, err
 	}
 	var log bytes.Buffer // the server's own output, shown only when it fails to start
-	cfg := config(&log, port, tmp)
-	if bin, ok := sharedBinaries(); ok {
+	cfg := config(lib, &log, port, tmp)
+	if bin, ok := sharedBinaries(lib); ok {
 		cfg = cfg.BinariesPath(bin)
 	}
 	pg := embeddedpostgres.NewDatabase(cfg)
 	if err := pg.Start(); err != nil {
 		_ = os.RemoveAll(tmp)
-		return "", nil, fmt.Errorf("start embedded PostgreSQL 18 on port %d: %w\n%s", port, err, log.String())
+		return "", nil, fmt.Errorf("start embedded PostgreSQL %s on port %d: %w\n%s", v, port, err, log.String())
 	}
 	return fmt.Sprintf("postgres://postgres:postgres@127.0.0.1:%d/postgres", port), func() {
 		_ = pg.Stop()
@@ -102,12 +189,8 @@ func Start(ctx context.Context) (string, func(), error) {
 	}, nil
 }
 
-// version is the PostgreSQL the server runs; it is part of the name of the shared binaries'
-// directory, so changing it unpacks the new version beside the old.
-const version = embeddedpostgres.V18
-
-// config is the server's configuration: on port, with its data and runtime directories under tmp.
-func config(log *bytes.Buffer, port int, tmp string) embeddedpostgres.Config {
+// config is the server's configuration for version: on port, with its data and runtime directories under tmp.
+func config(version embeddedpostgres.PostgresVersion, log *bytes.Buffer, port int, tmp string) embeddedpostgres.Config {
 	// DefaultConfig reads os.Stdout, which jetgen may be replacing.
 	stdoutlock.Lock()
 	cfg := embeddedpostgres.DefaultConfig()
@@ -129,14 +212,15 @@ func config(log *bytes.Buffer, port int, tmp string) embeddedpostgres.Config {
 // The library unpacks the PostgreSQL archive into the runtime directory on every start, and every
 // test package starts a server of its own: under the race detector that unpack was most of what a
 // database test package took. The copy is in <user cache dir>/flowcatalyst-framework/pgembed/
-// postgres-<version>-<os>-<arch>; deleting it is always safe.
+// postgres-<full version, such as 17.5.0>-<os>-<arch>, so each version has its own and none collides;
+// deleting it is always safe.
 //
 // A cold cache is filled without a lock: this process unpacks into a directory of its own beside
 // the final one (by starting and stopping a throwaway server there, which is the only way the
 // library unpacks) and renames it into place. A rename is atomic, so the final directory is either
 // absent or complete, and when two processes unpack at once one rename wins and the other copy is
 // removed.
-func sharedBinaries() (string, bool) {
+func sharedBinaries(version embeddedpostgres.PostgresVersion) (string, bool) {
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return "", false
@@ -160,7 +244,7 @@ func sharedBinaries() (string, bool) {
 	}
 	var log bytes.Buffer
 	bin := filepath.Join(staging, "bin")
-	pg := embeddedpostgres.NewDatabase(config(&log, port, filepath.Join(staging, "run")).BinariesPath(bin))
+	pg := embeddedpostgres.NewDatabase(config(version, &log, port, filepath.Join(staging, "run")).BinariesPath(bin))
 	if err := pg.Start(); err != nil {
 		return "", false
 	}

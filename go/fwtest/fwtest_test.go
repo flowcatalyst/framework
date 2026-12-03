@@ -3,6 +3,7 @@ package fwtest
 import (
 	"context"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -144,5 +145,34 @@ func TestClock(t *testing.T) {
 	c.Set(start)
 	if got := c.Now(); !got.Equal(start) {
 		t.Errorf("after Set: %v", got)
+	}
+}
+
+// TestEmbeddedServerHonoursTheVersionSetting starts the helper's embedded server with
+// FW_EMBEDDED_POSTGRES_VERSION=17 and asks it for its version. It downloads the 17 binaries once
+// and takes a while, so it runs only when FW_TEST_NON_DEFAULT_POSTGRES is set.
+func TestEmbeddedServerHonoursTheVersionSetting(t *testing.T) {
+	if os.Getenv("FW_TEST_NON_DEFAULT_POSTGRES") == "" { //nolint:forbidigo // opt-in switch of this test only
+		t.Skip("FW_TEST_NON_DEFAULT_POSTGRES is not set")
+	}
+	t.Setenv(EnvDatabaseURL, "") // an existing server would be used instead of an embedded one
+	t.Setenv("FW_EMBEDDED_POSTGRES_VERSION", "17")
+	pg, err := newPostgres()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.stop()
+	ctx := t.Context()
+	conn, err := pgx.Connect(ctx, pg.urlFor("postgres"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	var num int
+	if err := conn.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&num); err != nil {
+		t.Fatal(err)
+	}
+	if num/10000 != 17 {
+		t.Errorf("server_version_num = %d, want a 17", num)
 	}
 }

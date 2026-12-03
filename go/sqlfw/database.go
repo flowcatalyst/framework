@@ -13,8 +13,8 @@ import (
 )
 
 // withDatabase runs fn with the URL of an empty database migrated by the framework's own runner:
-// $FW_SQL_DATABASE_URL when set, otherwise an embedded PostgreSQL 18 that is stopped and removed
-// when fn returns.
+// $FW_SQL_DATABASE_URL when set, otherwise an embedded PostgreSQL (18, or the version
+// $FW_EMBEDDED_POSTGRES_VERSION names) that is stopped and removed when fn returns.
 func (t *tool) withDatabase(ctx context.Context, fn func(dsn string) error) error {
 	raw := t.cfg.DatabaseURL
 	if raw == "" {
@@ -25,10 +25,13 @@ func (t *tool) withDatabase(ctx context.Context, fn func(dsn string) error) erro
 			return err
 		}
 	} else {
-		fmt.Fprintln(t.out, "starting an embedded PostgreSQL 18 ...")
+		v, err := pgembed.ConfiguredVersion()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(t.out, "starting an embedded PostgreSQL %s ...\n", v)
 		var stop func()
-		var err error
-		raw, stop, err = pgembed.Start(ctx)
+		raw, stop, err = pgembed.StartVersion(ctx, v)
 		if err != nil {
 			return err
 		}
