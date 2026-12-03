@@ -146,6 +146,19 @@
   --sidebar-accent-foreground: #ffffff;
   --sidebar-border: rgb(255 255 255 / 0.1);
   --sidebar-ring: #47a3f3;
+
+  /* Chart series colours (chart.md): eight categorical hues in a fixed order,
+     validated for colour-vision separation on --card in both themes. A chart
+     with more than eight series is refused; an application re-themes charts
+     by overriding these. */
+  --fc-chart-1: #257de0;
+  --fc-chart-2: #f47230;
+  --fc-chart-3: #00b894;
+  --fc-chart-4: #f2a600;
+  --fc-chart-5: #ee7fac;
+  --fc-chart-6: #008a17;
+  --fc-chart-7: #6a4ce2;
+  --fc-chart-8: #ec4647;
 }
 
 .dark {
@@ -193,4 +206,13 @@
 
   --sidebar: #0a1929;
   --sidebar-border: rgb(255 255 255 / 0.12);
+
+  --fc-chart-1: #338ced;
+  --fc-chart-2: #e76624;
+  --fc-chart-3: #00a888;
+  --fc-chart-4: #d28e05;
+  --fc-chart-5: #e24d8b;
+  --fc-chart-6: #0aac23;
+  --fc-chart-7: #9887ef;
+  --fc-chart-8: #eb6263;
 }

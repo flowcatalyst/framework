@@ -1,0 +1,10 @@
+{
+  "props": {
+    "id": "due",
+    "name": "due",
+    "min": "2026-12-01",
+    "max": "2026-12-31",
+    "required": true
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

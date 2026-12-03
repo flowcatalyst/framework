@@ -1,0 +1,25 @@
+{
+  "props": {
+    "id": "jump",
+    "signal": "jumpQuery",
+    "label": "Jump to a client",
+    "placeholder": "Search clients",
+    "emptyText": "No client matches",
+    "noShortcut": true,
+    "groups": [
+      {
+        "items": [
+          {
+            "label": "Acme Foods",
+            "href": "/clients/acme"
+          },
+          {
+            "label": "Bolt Logistics",
+            "href": "/clients/bolt"
+          }
+        ]
+      }
+    ]
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

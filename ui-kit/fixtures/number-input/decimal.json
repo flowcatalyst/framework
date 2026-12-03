@@ -1,0 +1,12 @@
+{
+  "props": {
+    "id": "rate",
+    "name": "rate",
+    "value": "2.5",
+    "min": "0",
+    "step": "0.5",
+    "placeholder": "0.0",
+    "class": "max-w-40"
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

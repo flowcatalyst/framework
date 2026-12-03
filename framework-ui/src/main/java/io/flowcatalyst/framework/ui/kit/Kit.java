@@ -5,8 +5,12 @@ import gg.jte.ContentType;
 import gg.jte.TemplateEngine;
 import io.flowcatalyst.framework.ui.i18n.Messages;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -1156,5 +1160,286 @@ public final class Kit {
    */
   public static Content tooltip(Props.Tooltip p, @Nullable Content trigger) {
     return component("tooltip", params(p, "trigger", trigger));
+  }
+
+  // ---- date, time, number and tag inputs, file upload, stepper, tree, context menu, command
+  // palette, timeline, calendar, charts (2026-12-03)
+
+  /**
+   * date-input.md: the browser's own date input.
+   *
+   * @param p props
+   * @return the component
+   */
+  public static Content dateInput(Props.DateInput p) {
+    return component("date_input", params(p));
+  }
+
+  /**
+   * time-input.md: the browser's own time input.
+   *
+   * @param p props
+   * @return the component
+   */
+  public static Content timeInput(Props.TimeInput p) {
+    return component("time_input", params(p));
+  }
+
+  /**
+   * number-input.md: the native number input between a decrease and an increase button.
+   *
+   * @param p props
+   * @return the component
+   */
+  public static Content numberInput(Props.NumberInput p) {
+    return component("number_input", params(p));
+  }
+
+  /**
+   * tag-input.md: free-text values under one name. Read what it posts with {@link #tagValues}.
+   *
+   * @param p props
+   * @return the component
+   * @throws IllegalArgumentException (while rendering) without a name
+   */
+  public static Content tagInput(Props.TagInput p) {
+    return component("tag_input", params(p));
+  }
+
+  /**
+   * The tags a tag input posted (tag-input.md, "What the form posts, and what the server does with
+   * it"): every value of the field's name, in order, split on commas, each part trimmed of
+   * white space (the Unicode White_Space property), empty parts dropped and a part already kept dropped (exact match, the
+   * first occurrence wins).
+   *
+   * @param posted every value posted under the tag input's name, or null for none
+   * @return the tags, unmodifiable
+   */
+  public static List<String> tagValues(@Nullable List<String> posted) {
+    if (posted == null) {
+      return List.of();
+    }
+    LinkedHashSet<String> kept = new LinkedHashSet<>();
+    for (String value : posted) {
+      if (value == null) {
+        continue;
+      }
+      for (String part : value.split(",", -1)) {
+        String tag = trimWhiteSpace(part);
+        if (!tag.isEmpty()) {
+          kept.add(tag);
+        }
+      }
+    }
+    return List.copyOf(kept);
+  }
+
+  // Trims the characters with the Unicode White_Space property, the set Go's strings.TrimSpace
+  // trims. String.strip() is a different set: it keeps a no-break space and removes U+001C to
+  // U+001F.
+  private static String trimWhiteSpace(String s) {
+    int start = 0;
+    int end = s.length();
+    while (start < end && whiteSpace(s.codePointAt(start))) {
+      start += Character.charCount(s.codePointAt(start));
+    }
+    while (end > start && whiteSpace(s.codePointBefore(end))) {
+      end -= Character.charCount(s.codePointBefore(end));
+    }
+    return s.substring(start, end);
+  }
+
+  private static boolean whiteSpace(int cp) {
+    return (cp >= 0x09 && cp <= 0x0D)
+        || cp == 0x20
+        || cp == 0x85
+        || cp == 0xA0
+        || cp == 0x1680
+        || (cp >= 0x2000 && cp <= 0x200A)
+        || cp == 0x2028
+        || cp == 0x2029
+        || cp == 0x202F
+        || cp == 0x205F
+        || cp == 0x3000;
+  }
+
+  /**
+   * file-upload.md: a drop zone around the browser's file input.
+   *
+   * @param p props
+   * @return the component
+   */
+  public static Content fileUpload(Props.FileUpload p) {
+    return component("file_upload", params(p));
+  }
+
+  /**
+   * stepper.md: where the user is in a fixed sequence of steps.
+   *
+   * @param p props
+   * @return the component
+   * @throws IllegalArgumentException (while rendering) for an unknown orientation
+   */
+  public static Content stepper(Props.Stepper p) {
+    return component("stepper", params(p));
+  }
+
+  /**
+   * tree.md: nested lists of native disclosures.
+   *
+   * @param p props
+   * @return the component
+   */
+  public static Content tree(Props.Tree p) {
+    return component("tree", params(p));
+  }
+
+  /**
+   * The {@code <li>} items of one level of a tree: what a tree renders inside its lists, and what
+   * the server sends to fill a branch that loads its children when it is first opened (tree.md,
+   * Behaviour c).
+   *
+   * @param nodes the nodes of the level
+   * @return the component
+   */
+  public static Content treeItems(List<Props.TreeNode> nodes) {
+    return component("tree_items", Map.of("nodes", nodes));
+  }
+
+  /**
+   * context-menu.md's menu. Open it with {@link #contextRegion}, or with {@link
+   * Markup#openContextMenu} on an element of your own.
+   *
+   * @param p props
+   * @return the component
+   */
+  public static Content contextMenu(Props.ContextMenu p) {
+    return component("context_menu", params(p));
+  }
+
+  /**
+   * context-menu.md's region: the content, in a {@code <div>} on which the secondary button (or
+   * the context-menu key) opens the menu.
+   *
+   * @param p props
+   * @param body the content
+   * @return the component
+   */
+  public static Content contextRegion(Props.ContextRegion p, @Nullable Content body) {
+    return component("context_region", params(p, "body", body));
+  }
+
+  /**
+   * command-palette.md: a modal dialog with a search box over the application's destinations and
+   * global actions.
+   *
+   * @param p props
+   * @return the component
+   */
+  public static Content commandPalette(Props.CommandPalette p) {
+    return component("command_palette", params(p));
+  }
+
+  /**
+   * The palette's list ({@code {id}-list}) alone: what the palette renders, and what the server
+   * sends to patch a list it searches itself (command-palette.md, Behaviour c). Only the id, the
+   * signal, the groups and the empty text are read.
+   *
+   * @param p props
+   * @return the component
+   */
+  public static Content commandPaletteList(Props.CommandPalette p) {
+    return component("command_palette_list", params(p));
+  }
+
+  /**
+   * timeline.md: what happened to one record, in order.
+   *
+   * @param p props
+   * @param bodies further content per entry, by the entry's value
+   * @return the component
+   * @throws IllegalArgumentException (while rendering) for an unknown tone
+   */
+  public static Content timeline(Props.Timeline p, Map<String, Content> bodies) {
+    return component("timeline", params(p, "bodies", bodies));
+  }
+
+  /**
+   * calendar.md: a month grid of links, or of radios in form mode.
+   *
+   * @param p props
+   * @return the component
+   * @throws IllegalArgumentException (while rendering) for a month that is not {@code YYYY-MM}, an
+   *     unknown week start, or link mode without the href function
+   */
+  public static Content calendar(Props.Calendar p) {
+    return component("calendar", params(p));
+  }
+
+  private static final Pattern MONTH = Pattern.compile("[0-9]{4}-(0[1-9]|1[0-2])");
+
+  /**
+   * Whether the text is a month a calendar can draw: {@code YYYY-MM}, year 0001 to 9999. Check a
+   * month that comes from a request with it, and answer 400 (or show the current month) when it is
+   * false.
+   *
+   * @param month the text
+   * @return true for a month {@link #calendar} accepts
+   */
+  public static boolean validMonth(@Nullable String month) {
+    return month != null && MONTH.matcher(month).matches() && !month.startsWith("0000");
+  }
+
+  /**
+   * The month a number of months after (or, negative, before) a month, as {@code YYYY-MM}: the
+   * month a calendar's {@code prevHref} and {@code nextHref} name.
+   *
+   * @param month the month, {@code YYYY-MM}
+   * @param by the months to move by
+   * @return the month, or null when {@code month} is not valid or the result is outside years
+   *     0001 to 9999
+   */
+  public static @Nullable String shiftMonth(@Nullable String month, int by) {
+    if (month == null || !validMonth(month)) {
+      return null;
+    }
+    long n = Long.parseLong(month.substring(0, 4)) * 12 + (Long.parseLong(month.substring(5)) - 1) + by;
+    if (n < 12 || n >= 10000 * 12) {
+      return null;
+    }
+    return String.format(Locale.ROOT, "%04d-%02d", n / 12, n % 12 + 1);
+  }
+
+  /**
+   * chart.md's bar chart.
+   *
+   * @param p props
+   * @return the component
+   * @throws IllegalArgumentException (while rendering) for what chart.md refuses
+   */
+  public static Content barChart(Props.BarChart p) {
+    return component("chart", params(p));
+  }
+
+  /**
+   * chart.md's line chart.
+   *
+   * @param p props
+   * @return the component
+   * @throws IllegalArgumentException (while rendering) for what chart.md refuses
+   */
+  public static Content lineChart(Props.LineChart p) {
+    return component("chart", params(p));
+  }
+
+  /**
+   * chart.md's sparkline; with no values it renders nothing.
+   *
+   * @param p props
+   * @return the component
+   * @throws IllegalArgumentException (while rendering) for what chart.md refuses
+   */
+  public static Content sparkline(Props.Sparkline p) {
+    return component("sparkline", params(p));
   }
 }

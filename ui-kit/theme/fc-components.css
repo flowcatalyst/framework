@@ -1493,3 +1493,531 @@
   .dark .fc-multiselect-panel { background: var(--popover); }
   .dark .fc-code-block { background: #0b1220; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06); }
 }
+
+/* The controls added 2026-12-03 (number input, tag input, file upload, stepper,
+   tree, context menu, command palette, timeline, calendar, charts). New
+   markup, written for the kit: every colour is a token, so there is no
+   separate dark block. */
+@layer components {
+  /* ------------------------------------- number input (number-input.md) */
+  .fc-number {
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+  }
+  .fc-number-input {
+    position: relative;
+    flex: 1;
+    text-align: center;
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+  .fc-number-input::-webkit-inner-spin-button,
+  .fc-number-input::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+  .fc-number-input:focus-visible { z-index: 1; }
+  .fc-number-step {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    border: 1px solid var(--input);
+    background: var(--subtle);
+    color: var(--fc-text);
+    cursor: pointer;
+  }
+  .fc-number-step:first-child { border-right: 0; border-radius: 2px 0 0 2px; }
+  .fc-number-step:last-child { border-left: 0; border-radius: 0 2px 2px 0; }
+  .fc-number-step:hover { background: var(--fc-hover); color: var(--fc-text-strong); }
+  .fc-number-step:disabled { opacity: 0.5; pointer-events: none; }
+
+  /* ------------------------------------------- tag input (tag-input.md) */
+  .fc-tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-height: 2.25rem;
+    padding: 4px 6px;
+    border: 1px solid var(--input);
+    border-radius: 2px;
+    background: var(--card);
+    cursor: text;
+  }
+  .fc-tags:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .fc-tags:has(.fc-tags-entry[aria-invalid="true"]) { border-color: var(--destructive); }
+  .fc-tags:has(.fc-tags-entry:disabled) { opacity: 0.5; pointer-events: none; }
+  /* The list's items are laid out as the control's own flex items (an empty
+     list then takes no room, and one gap separates tags and the entry). */
+  .fc-tags-list { display: contents; }
+  .fc-tags-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 2px 2px 2px 8px;
+    border-radius: 2px;
+    background: var(--fc-secondary-bg);
+    color: var(--fc-secondary-fg);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: default;
+  }
+  .fc-tags-item > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fc-tags-remove {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.375rem;
+    height: 1.375rem;
+    border-radius: 2px;
+    color: inherit;
+    cursor: pointer;
+  }
+  .fc-tags-remove:hover { background: var(--fc-secondary-bg-hover); }
+  .fc-tags-remove:focus-visible { outline: 2px solid var(--ring); }
+  .fc-tags-entry {
+    flex: 1;
+    min-width: 8rem;
+    padding: 2px 4px;
+    border: 0;
+    background: transparent;
+    font-size: 1rem;
+    color: var(--foreground);
+    outline: none;
+  }
+  .fc-tags-entry::placeholder { color: var(--muted-foreground); }
+
+  /* --------------------------------------- file upload (file-upload.md) */
+  .fc-upload {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 20px 16px;
+    border: 1px dashed var(--input);
+    border-radius: 8px;
+    background: var(--card);
+    text-align: center;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .fc-upload-over { border-color: var(--primary); background: var(--fc-primary-tint); }
+  .fc-upload:has(.fc-upload-input[aria-invalid="true"]) { border-color: var(--destructive); }
+  .fc-upload:has(.fc-upload-input:disabled) { opacity: 0.5; }
+  .fc-upload-icon { width: 1.75rem; height: 1.75rem; color: var(--muted-foreground); }
+  .fc-upload-title { margin: 0; font-size: 14px; font-weight: 500; color: var(--fc-text-strong); }
+  .fc-upload-hint { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+  .fc-upload-input {
+    max-width: 100%;
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--fc-text);
+  }
+  .fc-upload-input::file-selector-button {
+    margin-right: 10px;
+    padding: 4px 10px;
+    border: 1px solid var(--fc-outline-border);
+    border-radius: 2px;
+    background: var(--fc-surface);
+    color: var(--fc-text-strong);
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .fc-upload-input::file-selector-button:hover { background: var(--fc-hover); }
+  .fc-upload-input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+  /* ------------------------------------------------ stepper (stepper.md) */
+  .fc-stepper {
+    display: flex;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .fc-step { position: relative; flex: 1; min-width: 0; }
+  .fc-step-body {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 2px solid var(--border);
+    color: var(--muted-foreground);
+    text-decoration: none;
+  }
+  .fc-step[data-state="complete"] > .fc-step-body,
+  .fc-step[data-state="current"] > .fc-step-body { border-top-color: var(--primary); }
+  .fc-step-marker {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border: 1px solid var(--input);
+    border-radius: 999px;
+    background: var(--card);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted-foreground);
+  }
+  .fc-step[data-state="current"] .fc-step-marker { border-color: var(--primary); color: var(--primary); }
+  .fc-step[data-state="complete"] .fc-step-marker {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .fc-step-text { display: flex; flex-direction: column; min-width: 0; }
+  .fc-step-title { font-size: 1rem; font-weight: 600; color: var(--fc-text); }
+  .fc-step[data-state="complete"] .fc-step-title,
+  .fc-step[data-state="current"] .fc-step-title { color: var(--fc-text-strong); }
+  .fc-step-description { font-size: 12px; color: var(--muted-foreground); }
+  a.fc-step-body:hover .fc-step-title { text-decoration: underline; }
+  a.fc-step-body:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .fc-stepper-vertical { flex-direction: column; gap: 0; }
+  .fc-stepper-vertical .fc-step-body { padding: 0 0 16px; border-top: 0; }
+  .fc-stepper-vertical .fc-step:last-child .fc-step-body { padding-bottom: 0; }
+  .fc-stepper-vertical .fc-step:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    top: 1.75rem;
+    bottom: 0;
+    left: calc(0.875rem - 1px);
+    width: 2px;
+    background: var(--border);
+  }
+  .fc-stepper-vertical .fc-step[data-state="complete"]:not(:last-child)::before { background: var(--primary); }
+
+  /* ------------------------------------------------------ tree (tree.md) */
+  .fc-tree,
+  .fc-tree-group {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .fc-tree-group {
+    margin-left: calc(8px + 0.5rem);
+    padding-left: 6px;
+    border-left: 1px solid var(--border);
+  }
+  .fc-tree-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 1rem;
+    color: var(--fc-text);
+    text-decoration: none;
+  }
+  summary.fc-tree-row { list-style: none; cursor: pointer; }
+  summary.fc-tree-row::-webkit-details-marker { display: none; }
+  .fc-tree-leaf { padding-left: calc(8px + 1rem + 6px); }
+  summary.fc-tree-row:hover,
+  a.fc-tree-row:hover { background: var(--fc-hover); color: var(--fc-text-strong); }
+  .fc-tree-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+  .fc-tree-row[aria-current="page"],
+  .fc-tree-row:has(> .fc-tree-label[aria-current="page"]) {
+    background: var(--fc-primary-tint);
+    font-weight: 600;
+    color: var(--fc-text-strong);
+  }
+  .fc-tree-chevron {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    color: var(--muted-foreground);
+    transition: transform 0.15s;
+  }
+  .fc-tree-branch[open] > summary > .fc-tree-chevron { transform: rotate(90deg); }
+  .fc-tree-icon { flex: none; width: 1rem; height: 1rem; color: var(--muted-foreground); }
+  .fc-tree-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: inherit;
+    text-decoration: none;
+  }
+  a.fc-tree-label:hover { text-decoration: underline; }
+  a.fc-tree-label:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+  /* ------------------------------------ command palette (command-palette.md) */
+  .fc-command {
+    width: min(560px, calc(100vw - 32px));
+    max-height: min(480px, 70vh);
+    margin: 12vh auto auto;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: 0 20px 50px rgb(15 23 42 / 0.25);
+    overflow: hidden;
+  }
+  .fc-command::backdrop { background: var(--fc-mask); }
+  .fc-command-panel { display: flex; flex-direction: column; max-height: min(480px, 70vh); }
+  .fc-command-search {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    color: var(--muted-foreground);
+  }
+  .fc-command-input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    font-size: 14px;
+    color: var(--foreground);
+    outline: none;
+  }
+  .fc-command-input::placeholder { color: var(--muted-foreground); }
+  .fc-command-input::-webkit-search-cancel-button { display: none; }
+  .fc-command-list { padding: 6px; overflow-y: auto; }
+  .fc-command-heading {
+    margin: 0;
+    padding: 8px 8px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+  .fc-command-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px;
+    border-radius: 6px;
+    font-size: 14px;
+    color: var(--fc-text);
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .fc-command-item:hover,
+  .fc-command-item:focus-visible {
+    background: var(--fc-hover);
+    color: var(--fc-text-strong);
+    outline: none;
+  }
+  .fc-command-item:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+  .fc-command-label { flex: 1; min-width: 0; }
+  .fc-command-hint { flex: none; font-size: 12px; color: var(--muted-foreground); }
+  .fc-command-empty {
+    margin: 0;
+    padding: 16px 8px;
+    font-size: 13px;
+    text-align: center;
+    color: var(--muted-foreground);
+  }
+
+  /* ---------------------------------------------- timeline (timeline.md) */
+  .fc-timeline {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .fc-timeline-item {
+    position: relative;
+    display: flex;
+    gap: 12px;
+    padding-bottom: 16px;
+  }
+  .fc-timeline-item:last-child { padding-bottom: 0; }
+  .fc-timeline-item:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    top: 1.75rem;
+    bottom: 0;
+    left: calc(0.875rem - 1px);
+    width: 2px;
+    background: var(--border);
+  }
+  .fc-timeline-marker {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 999px;
+    background: var(--fc-secondary-bg);
+    color: var(--fc-secondary-fg);
+  }
+  .fc-timeline-item[data-tone="success"] > .fc-timeline-marker { background: var(--success); color: var(--success-foreground); }
+  .fc-timeline-item[data-tone="info"] > .fc-timeline-marker { background: var(--info); color: var(--info-foreground); }
+  .fc-timeline-item[data-tone="warn"] > .fc-timeline-marker { background: var(--warning); color: var(--warning-foreground); }
+  .fc-timeline-item[data-tone="danger"] > .fc-timeline-marker { background: var(--destructive); color: var(--destructive-foreground); }
+  .fc-timeline-content { min-width: 0; padding-top: 2px; }
+  .fc-timeline-title { margin: 0; font-size: 1rem; font-weight: 600; color: var(--fc-text-strong); }
+  .fc-timeline-meta { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+  .fc-timeline-description { margin: 4px 0 0; font-size: 1rem; color: var(--fc-text); }
+  .fc-timeline-body { margin-top: 6px; }
+
+  /* ---------------------------------------------- calendar (calendar.md) */
+  .fc-calendar {
+    display: inline-block;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--card);
+  }
+  .fc-calendar-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .fc-calendar-caption { font-size: 14px; font-weight: 600; color: var(--fc-text-strong); }
+  .fc-calendar-grid { border-collapse: collapse; }
+  .fc-calendar-grid th {
+    width: 2.75rem;
+    height: 2rem;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: center;
+    color: var(--muted-foreground);
+  }
+  .fc-calendar-grid td { padding: 1px; text-align: center; }
+  .fc-calendar-day {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: 6px;
+    font-size: 1rem;
+    color: var(--fc-text-strong);
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .fc-calendar-day:hover { background: var(--fc-hover); }
+  a.fc-calendar-day:focus-visible,
+  .fc-calendar-day:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .fc-calendar-today { box-shadow: inset 0 0 0 1px var(--input); font-weight: 700; }
+  .fc-calendar-day[aria-current="date"],
+  .fc-calendar-day:has(:checked) { background: var(--primary); color: var(--primary-foreground); }
+  .fc-calendar-day[aria-disabled="true"],
+  .fc-calendar-day:has(:disabled) {
+    background: transparent;
+    color: var(--muted-foreground);
+    text-decoration: line-through;
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  .fc-calendar-radio {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: inherit;
+  }
+  .fc-calendar-mark {
+    position: absolute;
+    bottom: 4px;
+    left: 50%;
+    width: 4px;
+    height: 4px;
+    margin-left: -2px;
+    border-radius: 999px;
+    background: var(--primary);
+  }
+  .fc-calendar-day[aria-current="date"] > .fc-calendar-mark,
+  .fc-calendar-day:has(:checked) > .fc-calendar-mark { background: currentColor; }
+
+  /* --------------------------------------------------- charts (chart.md) */
+  .fc-chart {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+  }
+  .fc-chart-title { font-size: 14px; font-weight: 600; color: var(--fc-text-strong); }
+  .fc-chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+    color: var(--fc-text);
+  }
+  .fc-chart-legend > li { display: inline-flex; align-items: center; gap: 6px; }
+  .fc-chart-s1 { --fc-chart-color: var(--fc-chart-1); }
+  .fc-chart-s2 { --fc-chart-color: var(--fc-chart-2); }
+  .fc-chart-s3 { --fc-chart-color: var(--fc-chart-3); }
+  .fc-chart-s4 { --fc-chart-color: var(--fc-chart-4); }
+  .fc-chart-s5 { --fc-chart-color: var(--fc-chart-5); }
+  .fc-chart-s6 { --fc-chart-color: var(--fc-chart-6); }
+  .fc-chart-s7 { --fc-chart-color: var(--fc-chart-7); }
+  .fc-chart-s8 { --fc-chart-color: var(--fc-chart-8); }
+  .fc-chart-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: var(--fc-chart-color);
+  }
+  .fc-chart-plot {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+  .fc-chart-grid { stroke: var(--border); stroke-width: 1; }
+  .fc-chart-axis { stroke: var(--input); stroke-width: 1; }
+  .fc-chart-tick,
+  .fc-chart-label {
+    fill: var(--muted-foreground);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .fc-chart-bar { fill: var(--fc-chart-color); }
+  .fc-chart-bar:hover { opacity: 0.85; }
+  .fc-chart-line {
+    fill: none;
+    stroke: var(--fc-chart-color);
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .fc-chart-area { fill: var(--fc-chart-color); opacity: 0.1; }
+  .fc-chart-dot { fill: var(--fc-chart-color); stroke: var(--card); stroke-width: 2; }
+  .fc-chart-hit { fill: transparent; }
+  .fc-chart-data > summary {
+    width: fit-content;
+    font-size: 12px;
+    color: var(--muted-foreground);
+    cursor: pointer;
+  }
+  .fc-chart-data table { margin-top: 6px; border-collapse: collapse; font-size: 12px; }
+  .fc-chart-data th,
+  .fc-chart-data td {
+    padding: 3px 12px 3px 0;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    color: var(--fc-text);
+  }
+  .fc-chart-data td { text-align: right; font-variant-numeric: tabular-nums; }
+  .fc-chart-empty { margin: 0; font-size: 13px; color: var(--muted-foreground); }
+  .fc-sparkline { display: inline-block; vertical-align: middle; overflow: visible; }
+  .fc-sparkline .fc-chart-line { stroke-width: 1.5; }
+}

@@ -264,3 +264,76 @@ check, the flash cookie and, for Go, compression.
 - sessions-and-login 7.2 rule 5: form routes, section 8 rule 2.
 - static-assets-and-spa 12 ruling 6: section 12.
 - *Added 2026-11-03* ([i18n.md](i18n.md)): every user-visible kit string is a `kit.` catalog message (the English text is unchanged); `local-time` formats with the page's `lang`, and `local-number`, `local-money`, `local-quantity` join the kit with their fixtures; flashes and field errors may come from the catalogs.
+
+## 16. Components added 2026-12-03
+
+The owner asked for the controls the docs site listed as missing from the server-rendered kit. Twelve specs and
+fifteen fixture directories (68 cases) were written first, proved in the gallery, then rendered in both
+implementations (section 2 rule 4).
+
+| Spec | Fixture directories | Go | Java |
+|---|---|---|---|
+| `date-input.md` | `date-input` | `kit.DateInput` | `Kit.dateInput` |
+| `time-input.md` | `time-input` | `kit.TimeInput` | `Kit.timeInput` |
+| `number-input.md` | `number-input` | `kit.NumberInput` | `Kit.numberInput` |
+| `tag-input.md` | `tag-input` | `kit.TagInput`, `kit.TagValues` | `Kit.tagInput`, `Kit.tagValues` |
+| `file-upload.md` | `file-upload` | `kit.FileUpload` | `Kit.fileUpload` |
+| `stepper.md` | `stepper` | `kit.Stepper` | `Kit.stepper` |
+| `tree.md` | `tree` | `kit.Tree`, `kit.TreeItems` | `Kit.tree`, `Kit.treeItems` |
+| `context-menu.md` | `context-menu`, `context-region` | `kit.ContextMenu`, `kit.ContextRegion`, `kit.OpenContextMenu` | `Kit.contextMenu`, `Kit.contextRegion`, `Markup.openContextMenu`, `Markup.showContextMenu` |
+| `command-palette.md` | `command-palette` | `kit.CommandPalette`, `kit.CommandPaletteList` | `Kit.commandPalette`, `Kit.commandPaletteList` |
+| `timeline.md` | `timeline` | `kit.Timeline` | `Kit.timeline` |
+| `calendar.md` | `calendar` | `kit.Calendar`, `kit.ValidMonth`, `kit.ShiftMonth` | `Kit.calendar`, `Kit.validMonth`, `Kit.shiftMonth` |
+| `chart.md` | `bar-chart`, `line-chart`, `sparkline` | `kit.BarChart`, `kit.LineChart`, `kit.Sparkline` | `Kit.barChart`, `Kit.lineChart`, `Kit.sparkline` (geometry in `ChartGeometry`) |
+
+Rules that these components add to the contract:
+
+1. **The server reads every value of a tag input's name**, splits each on commas, trims white space from the
+   parts (the Unicode `White_Space` property) and drops empty parts and repeats (`tag-input.md`). Each
+   implementation has the rule as a function (`kit.TagValues`, `Kit.tagValues`) that gives the same list for the
+   same values. The entry posts under the same name as the tags, so typed text is not lost and the control works
+   without script. The page's `max` is a convenience; the server enforces it.
+2. **A file upload travels in the form** (`multipart/form-data`, a form route, section 8 rule 2), bounded by the
+   route's body limit. What the page checks (`accept`, `maxBytes`) the handler checks again, and the bytes are
+   untrusted. A direct upload to an object store by signed URL is **not built** for server-rendered pages: the page
+   policy (section 6 rule 1: `connect-src 'self'`, `form-action 'self'`) does not allow it.
+3. **A context menu is never the only way to reach an action** (`context-menu.md`): it cannot be discovered and
+   iOS Safari opens none. Its items are `row-actions.md`'s, under that spec's rules.
+4. **A chart is SVG the server draws, with the geometry of `chart.md`** in integer arithmetic, so every
+   implementation produces the same picture to the digit; its numbers are always also in a table in the page. No
+   chart library and no island is loaded for it. A series' colour is a class (`fc-chart-s1` to `fc-chart-s8`, the
+   tokens `--fc-chart-1` to `--fc-chart-8`), never a `style` attribute.
+5. **The calendar reads no clock.** The page passes `today` (the viewer's day is the page's to decide), and
+   `month` is the only value that is refused when malformed; a month taken from a request is checked first.
+6. Refused, as section 3 rule 5 refuses a variant: an unknown stepper orientation, timeline tone or calendar week
+   start; a month that is not `YYYY-MM`; a calendar in link mode without an address function; a tag input without
+   a name; a chart with more than eight series, with a series whose values do not match the categories, with a
+   value that is not finite or beyond ±10,000,000,000, with a negative value when stacked, without a title, or
+   with a size out of range.
+
+**Where the implementations differ** (no fixture depends on any of these):
+
+- A value absent in Go is the zero value and in Java `null`: `kit.ShiftMonth` returns `""` and `Kit.shiftMonth`
+  `null` for a month it cannot shift. The calendar's address function is a `func(date string) string` in Go and a
+  `Function<String, String>` in Java.
+- The command palette's `data-filter-text` is lower-cased by the language's own function (`strings.ToLower`,
+  `toLowerCase(Locale.ROOT)`), which differ on a few characters (a capital dotted İ, a final sigma). The
+  multi-select has the same difference.
+
+**Decisions the build made; the owner has not ruled on them:**
+
+- Date and time are the browser's own inputs with the kit's input classes; the kit adds no date picker. The
+  calendar is a separate component for a month whose days carry state.
+- The tree is nested `<details>` and the context menu a popover of links and buttons: neither takes the ARIA
+  `tree` or `menu` role, as the dropdown menu and row actions do not, because the roles promise arrow-key
+  behaviour the kit does not add.
+- Charts are limited on purpose: bars (side by side or stacked), lines (with an optional area) and a sparkline;
+  one value axis that includes zero; at most eight series; nothing the user manipulates. A chart beyond that
+  belongs to the SPA.
+- The command palette opens on Ctrl+K and ⌘K by default (`noShortcut` turns that off).
+- Three icons joined the sprite: `minus`, `folder`, `calendar`.
+
+**Not built:** direct-to-store uploads, upload progress and previews; a range of days and more than one month in
+the calendar; arrow-key navigation, checkboxes and drag and drop in the tree; horizontal bars, pies, a second
+axis, a logarithmic axis and a tooltip of the kit's own in charts; recently used items and nested pages in the
+command palette; a failed state and free-order steps in the stepper.

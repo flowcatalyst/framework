@@ -1,0 +1,12 @@
+{
+  "props": {
+    "label": "One reading",
+    "values": [
+      42
+    ],
+    "width": 48,
+    "height": 16,
+    "class": "text-muted-foreground"
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

@@ -1,0 +1,19 @@
+{
+  "props": {
+    "id": "pickup",
+    "month": "2028-02",
+    "name": "pickupDate",
+    "selected": "2028-02-29",
+    "required": true,
+    "min": "2028-02-03",
+    "prevHref": "/book?month=2028-01",
+    "nextHref": "/book?month=2028-03",
+    "navAttrs": {
+      "data-on:click__prevent": "@get(el.href)"
+    },
+    "dayAttrs": {
+      "data-on:change": "el.form.requestSubmit()"
+    }
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

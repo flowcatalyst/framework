@@ -74,4 +74,50 @@ Scripted in system Chrome (headless, Playwright) against `gallery/` served over 
 | PASS | sidebar mobile: close button and backdrop close |
 | PASS | browser console: no errors/warnings |
 
+## Added 2026-12-03
+
+The section "Added 2026-12-03", checked on 2026-12-03 in Chrome with scripted events in the page (not the Playwright suite above), Datastar 1.0.5, light and dark. **37 passed, 0 failed**; the browser console had no errors or warnings.
+
+| Result | Check |
+|---|---|
+| PASS | number input: the buttons step by the input's step and dispatch `input` and `change` each time |
+| PASS | number input: stepping stops at `max` |
+| PASS | tag input: Enter adds what is typed, split on commas and trimmed, and clears the entry |
+| PASS | tag input: a value already in the list is not added twice |
+| PASS | tag input: a new tag posts under the control's name and its remove button is named "Remove {tag}" |
+| PASS | tag input: the remove button removes its tag |
+| PASS | tag input: Backspace in an empty entry removes the last tag |
+| PASS | tag input: Enter in an empty entry is not prevented (the form submits) |
+| PASS | tag input: a comma is prevented and adds the tag |
+| PASS | tag input: typed markup becomes text, not elements |
+| PASS | file upload: dragover is prevented and marks the zone; leaving unmarks it |
+| PASS | file upload: a drop on a single-file input sets the first file and dispatches `change` |
+| PASS | file upload: a drop on a `multiple` input sets every file |
+| PASS | file upload: a file above `maxBytes` makes the input invalid with the catalog's message |
+| PASS | file upload: choosing a file within the limit clears the error |
+| PASS | stepper: steps before the current one are complete and linked; the current one has `aria-current="step"` |
+| PASS | tree: the branches above the current page's node are open, the others closed |
+| PASS | context menu: `contextmenu` on the region is prevented and opens the popover at the pointer |
+| PASS | context menu: focus moves to the first item |
+| PASS | context menu: near the edge the menu is kept 8px inside the viewport |
+| PASS | command palette: Ctrl+K opens it as a modal with focus in the search box |
+| PASS | command palette: ⌘K opens it |
+| PASS | command palette: typing filters the items by label and keywords |
+| PASS | command palette: a heading hides while none of its items match |
+| PASS | command palette: "No matches" shows when nothing matches |
+| PASS | command palette: Arrow Down moves to the first and then the next visible item |
+| PASS | command palette: Arrow Up from the first item returns to the search box |
+| PASS | command palette: closing clears the search text |
+| PASS | command palette: a click on the mask closes it |
+| PASS | calendar (links): 31 day links for December 2026; the selected day has `aria-current="date"` |
+| PASS | calendar (links): today's name ends with ", Today" |
+| PASS | calendar (form): one radio per day under one name; the selected day is checked |
+| PASS | calendar (form): days before `min` are disabled |
+| PASS | calendar (form): choosing a day posts its date |
+| PASS | charts: series colours resolve in the light and in the dark theme, on bars, lines and legend swatches |
+| PASS | charts: the data table is present and closed until asked for |
+| PASS | browser console: no errors/warnings |
+
+Looked at, not scripted: the layout of every example in both themes (screenshots).
+
 Not covered: Firefox, Safari, screen readers, touch, a real backend (the Datastar action patterns were separately verified against a throwaway mock SSE server).

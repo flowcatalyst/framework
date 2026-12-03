@@ -1,0 +1,23 @@
+{
+  "props": {
+    "label": "Categories",
+    "nodes": [
+      {
+        "label": "Beverages",
+        "branch": true,
+        "id": "cat-7-children",
+        "attrs": {
+          "data-on:toggle__once": "el.open && @get('/ui/categories/7/children')"
+        }
+      },
+      {
+        "label": "Snacks",
+        "href": "/categories/9",
+        "attrs": {
+          "data-id": "9"
+        }
+      }
+    ]
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

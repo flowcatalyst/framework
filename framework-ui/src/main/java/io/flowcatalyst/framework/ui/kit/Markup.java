@@ -257,6 +257,31 @@ public final class Markup {
   }
 
   /**
+   * The expression that opens the context menu with this id where the pointer is, kept 8px inside
+   * the viewport, and focuses its first item (context-menu.md). An event from the keyboard has no
+   * pointer position, so the menu goes under the element the event came from.
+   *
+   * @param menu the menu's id
+   * @return the expression
+   */
+  public static String showContextMenu(String menu) {
+    return "const m = document.getElementById('"
+        + id(menu)
+        + "'); const r = evt.target.getBoundingClientRect(); const x = evt.clientX || r.left; const y = evt.clientY || r.bottom; m.matches(':popover-open') || m.showPopover(); m.style.left = Math.max(8, Math.min(x, window.innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = Math.max(8, Math.min(y, window.innerHeight - m.offsetHeight - 8)) + 'px'; const f = m.querySelector('a, button'); f && f.focus()";
+  }
+
+  /**
+   * The attribute that opens the context menu with this id on the element it is put on: for an
+   * element that cannot be wrapped in a context region, such as a table row.
+   *
+   * @param menu the menu's id
+   * @return the one attribute, for {@code attrs}
+   */
+  public static Map<String, Object> openContextMenu(String menu) {
+    return Map.of("data-on:contextmenu__prevent", showContextMenu(menu));
+  }
+
+  /**
    * Writes attributes from a map: {@code true} as a bare attribute, {@code false} and null omitted,
    * anything else as an escaped quoted value. Names are checked: a name that is not a plain
    * attribute name, or that starts with {@code on} (an inline event handler, which the page's

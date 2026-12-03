@@ -1,0 +1,35 @@
+{
+  "props": {
+    "id": "order-7-ctx",
+    "label": "Actions for order 7",
+    "items": [
+      {
+        "icon": "eye",
+        "label": "Open",
+        "href": "/orders/7"
+      },
+      {
+        "icon": "copy",
+        "label": "Copy reference",
+        "attrs": {
+          "data-on:click": "navigator.clipboard.writeText('ORD-7')"
+        }
+      },
+      {
+        "icon": "archive",
+        "label": "Archive",
+        "disabledReason": "Only a delivered order can be archived."
+      },
+      {
+        "icon": "trash-2",
+        "label": "Cancel order…",
+        "destructive": true,
+        "attrs": {
+          "data-on:click": "document.getElementById('dlg-confirm').showModal()",
+          "aria-haspopup": "dialog"
+        }
+      }
+    ]
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

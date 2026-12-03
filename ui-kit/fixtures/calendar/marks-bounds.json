@@ -1,0 +1,27 @@
+{
+  "props": {
+    "id": "slots",
+    "month": "2026-02",
+    "today": "2026-02-10",
+    "href": "/slots/{date}",
+    "min": "2026-02-10",
+    "max": "2026-02-24",
+    "disabledDates": [
+      "2026-02-14",
+      "2026-02-15"
+    ],
+    "weekStart": "sunday",
+    "marks": [
+      {
+        "date": "2026-02-12",
+        "label": "3 deliveries"
+      },
+      {
+        "date": "2026-02-20",
+        "label": "1 delivery"
+      }
+    ],
+    "nextHref": "/slots?month=2026-03"
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

@@ -198,3 +198,17 @@ Processes (2026-10-10):
 - `alert.md`'s default slot lands in the grid's first column (beside the icon) unless the content carries `col-start-2`, as the title and description do: a link in the slot wrapped one word per line. The spec should say so (or wrap the slot in the text column).
 - `textarea.md` sizes to its content (`field-sizing-content`), so `rows` has no effect: an editor-like field (the Mermaid source) needs a minimum height override (`[&]:min-h-60`). A `minRows`-style option, or honouring `rows` as the minimum, would cover it.
 - The served kit assets (kit.css, datastar.js, the sprite) are now compressed by the Go platform (Brotli 105 KB → 16.6 KB for kit.css); nothing changes kit-side.
+
+## Added 2026-12-03: eleven controls the kit lacked
+
+Date input, time input, number input, tag input, file upload, stepper, tree, context menu (menu and region), command palette, timeline, calendar and charts (bar chart, line chart, sparkline): twelve specs, fifteen fixture directories, 68 cases. They have no fc-web or Topcoat original; each was designed from the kit's own rules (the browser's control first, user data never in an expression, a signal name of its own) and proved in the gallery (section "Added 2026-12-03") before any renderer was written.
+
+Decisions the build made (owner to confirm; recorded in `docs/contracts/server-rendered-ui.md`):
+
+- **Date and time are the browser's inputs**, with the input's classes: no picker of the kit's own. The calendar is a separate component for a month whose days carry state, rendered by the server as links or as radios.
+- **Charts are SVG drawn by the server** with integer geometry (`chart.md`, Geometry), so three implementations agree to the digit and no chart library or island is loaded. Deliberately small: bars, lines, a sparkline; one axis that includes zero; at most eight series. The eight series colours (`--fc-chart-1` to `--fc-chart-8`, light and dark) were checked for colour-vision deficiencies against the card surface of each theme; adjacent colours stay apart for protan, deutan and normal vision in both themes. Four of the light set (the orange, teal, amber and pink, 2.05:1 to 2.88:1) are under 3:1 against white, which the legend and the always-present data table relieve; the dark set is at or above 3:1 throughout.
+- **Tree and context menu are not ARIA `tree` and `menu`**: nested `<details>` and a popover of links and buttons, as the kit's dropdown menu and row actions already are. The roles would promise arrow-key behaviour the kit does not add.
+- **The tag input has no `<template>` element**: the prototype of a tag is a hidden list, so the markup means the same to every HTML parser the conformance tests use.
+- **File upload goes through the form.** A direct upload to an object store with a signed URL is not possible from a server-rendered page under the page policy (`connect-src 'self'`, `form-action 'self'`), and is not built.
+
+Checked in Chrome against the gallery (Datastar 1.0.5): see `gallery/CHECKS.md`, "Added 2026-12-03". Not checked: Firefox, Safari (iOS Safari fires no `contextmenu` event, which `context-menu.md` says), screen readers, touch.

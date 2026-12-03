@@ -1,0 +1,39 @@
+{
+  "props": {
+    "title": "Open tickets",
+    "categories": [
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec"
+    ],
+    "categoryLabel": "Month",
+    "series": [
+      {
+        "label": "Billing",
+        "values": [
+          14,
+          18,
+          11,
+          9,
+          12,
+          7
+        ]
+      },
+      {
+        "label": "Delivery",
+        "values": [
+          22,
+          19,
+          27,
+          31,
+          18,
+          15
+        ]
+      }
+    ]
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

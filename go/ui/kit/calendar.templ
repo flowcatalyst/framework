@@ -1,0 +1,271 @@
+package kit
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/flowcatalyst/framework/go/ui/i18n"
+)
+
+// WeekStart is the first column of a calendar.
+type WeekStart string
+
+const (
+	WeekStartMonday   WeekStart = "monday"
+	WeekStartSunday   WeekStart = "sunday"
+	WeekStartSaturday WeekStart = "saturday"
+)
+
+// CalendarMark puts a dot on a day; Label is read with the day
+// ("3 deliveries").
+type CalendarMark struct {
+	// Date is YYYY-MM-DD.
+	Date  string `json:"date"`
+	Label string `json:"label"`
+}
+
+// CalendarProps mirrors calendar.md's Props table: one month as a grid the
+// server renders. With Name the days are radios of a form (form mode);
+// without it they are links built by Href (link mode). Every date is
+// YYYY-MM-DD text; the kit reads no clock.
+type CalendarProps struct {
+	// ID is required: the root's id (the patch target of a month change)
+	// and the base of {id}-caption.
+	ID string `json:"id"`
+	// Month is YYYY-MM and is required; anything else is refused. Check a
+	// month taken from a request with ValidMonth first.
+	Month string `json:"month"`
+	// Selected is the chosen day; Today is today for the viewer.
+	Selected string `json:"selected"`
+	Today    string `json:"today"`
+	// Min and Max bound the days that can be chosen; DisabledDates names
+	// further days that cannot.
+	Min           string         `json:"min"`
+	Max           string         `json:"max"`
+	DisabledDates []string       `json:"disabledDates"`
+	Marks         []CalendarMark `json:"marks"`
+	WeekStart     WeekStart      `json:"weekStart"`
+	// Name selects form mode: the days are radios of this name whose value
+	// is the date.
+	Name string `json:"name"`
+	// Href is the address of a day in link mode, from its YYYY-MM-DD. It is
+	// required unless Name is set.
+	Href func(date string) string `json:"-"`
+	// PrevHref and NextHref are the same page for the month before and
+	// after; an empty one renders its button disabled.
+	PrevHref string `json:"prevHref"`
+	NextHref string `json:"nextHref"`
+	// NavAttrs go on both month links; DayAttrs on every day link (link
+	// mode) or every radio (form mode).
+	NavAttrs templ.Attributes `json:"navAttrs"`
+	DayAttrs templ.Attributes `json:"dayAttrs"`
+	// Required and Disabled apply to the radios of form mode.
+	Required bool   `json:"required"`
+	Disabled bool   `json:"disabled"`
+	Class    string `json:"class"`
+}
+
+var monthPattern = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])$`)
+
+// ValidMonth reports whether s is a month a calendar can draw: YYYY-MM,
+// year 0001 to 9999. Check a month that comes from a request with it, and
+// answer 400 (or show the current month) when it is false.
+func ValidMonth(s string) bool {
+	return monthPattern.MatchString(s) && s[:4] != "0000"
+}
+
+// ShiftMonth is the month by months after (or, negative, before) month, as
+// YYYY-MM: the month a calendar's PrevHref and NextHref name. It returns ""
+// when month is not valid or the result is outside years 0001 to 9999.
+func ShiftMonth(month string, by int) string {
+	if !ValidMonth(month) {
+		return ""
+	}
+	year, _ := strconv.Atoi(month[:4])
+	m, _ := strconv.Atoi(month[5:])
+	n := year*12 + (m - 1) + by
+	if n < 12 || n >= 10000*12 {
+		return ""
+	}
+	return fmt.Sprintf("%04d-%02d", n/12, n%12+1)
+}
+
+// The catalog keys of the month and weekday names, by time.Month-1 and
+// time.Weekday (Sunday first).
+var (
+	monthKeys = [12]string{
+		"kit.calendar.month.january", "kit.calendar.month.february", "kit.calendar.month.march", "kit.calendar.month.april",
+		"kit.calendar.month.may", "kit.calendar.month.june", "kit.calendar.month.july", "kit.calendar.month.august",
+		"kit.calendar.month.september", "kit.calendar.month.october", "kit.calendar.month.november", "kit.calendar.month.december",
+	}
+	weekdayKeys = [7]string{
+		"kit.calendar.weekday.sunday", "kit.calendar.weekday.monday", "kit.calendar.weekday.tuesday", "kit.calendar.weekday.wednesday",
+		"kit.calendar.weekday.thursday", "kit.calendar.weekday.friday", "kit.calendar.weekday.saturday",
+	}
+	weekdayShortKeys = [7]string{
+		"kit.calendar.weekday_short.sunday", "kit.calendar.weekday_short.monday", "kit.calendar.weekday_short.tuesday", "kit.calendar.weekday_short.wednesday",
+		"kit.calendar.weekday_short.thursday", "kit.calendar.weekday_short.friday", "kit.calendar.weekday_short.saturday",
+	}
+	weekStarts = map[WeekStart]time.Weekday{WeekStartMonday: time.Monday, WeekStartSunday: time.Sunday, WeekStartSaturday: time.Saturday}
+)
+
+// calendarDay is one cell of the grid; the zero value is an empty cell.
+type calendarDay struct {
+	Day int
+	// Date is YYYY-MM-DD; Name the day's accessible name.
+	Date, Name, Classes string
+	Selected, Disabled  bool
+	Marked              bool
+}
+
+// calendarHead is one weekday column: the long and the two-letter name.
+type calendarHead struct{ Long, Short string }
+
+// calendarModel is what the template draws.
+type calendarModel struct {
+	Caption string
+	Heads   [7]calendarHead
+	Weeks   [][7]calendarDay
+}
+
+// model lays the month out. It refuses a month that is not YYYY-MM, an
+// unknown week start, and link mode without Href.
+func (p CalendarProps) model(ctx context.Context) calendarModel {
+	if !ValidMonth(p.Month) {
+		panic(fmt.Sprintf("kit: calendar: invalid month %q (want YYYY-MM, year 0001 to 9999; check a request's value with ValidMonth)", p.Month))
+	}
+	start, ok := weekStarts[orDefault(p.WeekStart, WeekStartMonday)]
+	if !ok {
+		panic(fmt.Sprintf("kit: unknown week start %q (contract section 3 rule 5: an unknown variant or size is refused)", string(p.WeekStart)))
+	}
+	if p.Name == "" && p.Href == nil {
+		panic("kit: calendar: Href is required in link mode (set Name for form mode) (calendar.md)")
+	}
+	year, _ := strconv.Atoi(p.Month[:4])
+	mon, _ := strconv.Atoi(p.Month[5:])
+	first := time.Date(year, time.Month(mon), 1, 0, 0, 0, 0, time.UTC)
+	days := time.Date(year, time.Month(mon)+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	lead := (int(first.Weekday()) - int(start) + 7) % 7
+	monthName := i18n.T(ctx, monthKeys[mon-1])
+	yearText := strconv.Itoa(year)
+
+	m := calendarModel{Caption: i18n.T(ctx, "kit.calendar.caption", i18n.Args{"month": monthName, "year": yearText})}
+	for i := range 7 {
+		wd := (int(start) + i) % 7
+		m.Heads[i] = calendarHead{Long: i18n.T(ctx, weekdayKeys[wd]), Short: i18n.T(ctx, weekdayShortKeys[wd])}
+	}
+	marks := map[string]string{}
+	for _, mk := range p.Marks {
+		marks[mk.Date] = mk.Label
+	}
+	form := p.Name != ""
+	var week [7]calendarDay
+	for d := 1; d <= days; d++ {
+		col := (lead + d - 1) % 7
+		date := fmt.Sprintf("%04d-%02d-%02d", year, mon, d)
+		day := calendarDay{Day: d, Date: date, Classes: "fc-calendar-day", Selected: date == p.Selected}
+		day.Disabled = (p.Min != "" && date < p.Min) || (p.Max != "" && date > p.Max) || slices.Contains(p.DisabledDates, date)
+		day.Name = i18n.T(ctx, "kit.calendar.day", i18n.Args{"weekday": m.Heads[col].Long, "day": strconv.Itoa(d), "month": monthName, "year": yearText})
+		if date == p.Today {
+			day.Classes = "fc-calendar-day fc-calendar-today"
+			day.Name += ", " + i18n.T(ctx, "kit.calendar.today")
+		}
+		if label, ok := marks[date]; ok {
+			day.Marked = true
+			day.Name += ", " + label
+		}
+		if day.Disabled && !form {
+			day.Name += ", " + i18n.T(ctx, "kit.calendar.unavailable")
+		}
+		week[col] = day
+		if col == 6 || d == days {
+			m.Weeks = append(m.Weeks, week)
+			week = [7]calendarDay{}
+		}
+	}
+	return m
+}
+
+templ calendarNav(href, label, icon string, attrs templ.Attributes) {
+	if href != "" {
+		<a class="fc-icon-btn" href={ SafeURL(href) } aria-label={ label } { Attrs(attrs)... }>
+			@Icon(IconProps{Name: icon, Class: "size-4"})
+		</a>
+	} else {
+		<button type="button" class="fc-icon-btn" aria-disabled="true" aria-label={ label }>
+			@Icon(IconProps{Name: icon, Class: "size-4"})
+		</button>
+	}
+}
+
+templ calendarDayBody(d calendarDay) {
+	<span aria-hidden="true">{ strconv.Itoa(d.Day) }</span>
+	<span class="fc-sr-only">{ d.Name }</span>
+	if d.Marked {
+		<span class="fc-calendar-mark" aria-hidden="true"></span>
+	}
+}
+
+// calendarCell is one day: a radio in form mode, a link in link mode, plain
+// text for a day that cannot be chosen.
+templ calendarCell(p CalendarProps, d calendarDay) {
+	if p.Name != "" {
+		<label class={ d.Classes }>
+			<input type="radio" class="fc-calendar-radio" name={ p.Name } value={ d.Date } checked?={ d.Selected } disabled?={ d.Disabled || p.Disabled } required?={ p.Required } { Attrs(p.DayAttrs)... }/>
+			@calendarDayBody(d)
+		</label>
+	} else if d.Disabled {
+		<span class={ d.Classes } aria-disabled="true">
+			@calendarDayBody(d)
+		</span>
+	} else {
+		<a
+			class={ d.Classes }
+			href={ SafeURL(p.Href(d.Date)) }
+			if d.Selected {
+				aria-current="date"
+			}
+			{ Attrs(p.DayAttrs)... }
+		>
+			@calendarDayBody(d)
+		</a>
+	}
+}
+
+// Calendar is calendar.md: a month grid of links, or of radios in form mode.
+templ Calendar(p CalendarProps) {
+	{{ m := p.model(ctx) }}
+	<div id={ ID(p.ID) } class={ cx("fc-calendar", p.Class) } role="group" aria-labelledby={ ID(p.ID) + "-caption" }>
+		<div class="fc-calendar-header">
+			@calendarNav(p.PrevHref, i18n.T(ctx, "kit.calendar.previous"), "chevron-left", p.NavAttrs)
+			<span id={ ID(p.ID) + "-caption" } class="fc-calendar-caption" aria-live="polite">{ m.Caption }</span>
+			@calendarNav(p.NextHref, i18n.T(ctx, "kit.calendar.next"), "chevron-right", p.NavAttrs)
+		</div>
+		<table class="fc-calendar-grid">
+			<thead>
+				<tr>
+					for _, h := range m.Heads {
+						<th scope="col" abbr={ h.Long }>{ h.Short }</th>
+					}
+				</tr>
+			</thead>
+			<tbody>
+				for _, week := range m.Weeks {
+					<tr>
+						for _, d := range week {
+							<td>
+								if d.Day != 0 {
+									@calendarCell(p, d)
+								}
+							</td>
+						}
+					</tr>
+				}
+			</tbody>
+		</table>
+	</div>
+}

@@ -1,0 +1,41 @@
+{
+  "props": {
+    "id": "docs-tree",
+    "label": "Documents",
+    "class": "max-w-xs",
+    "nodes": [
+      {
+        "label": "Contracts",
+        "href": "/docs/contracts",
+        "icon": "folder",
+        "open": true,
+        "children": [
+          {
+            "label": "Carrier agreement.pdf",
+            "href": "/docs/contracts/carrier",
+            "icon": "file"
+          },
+          {
+            "label": "Lease.pdf",
+            "href": "/docs/contracts/lease",
+            "icon": "file"
+          }
+        ]
+      },
+      {
+        "label": "Invoices",
+        "href": "/docs/invoices",
+        "icon": "folder",
+        "current": true,
+        "children": [
+          {
+            "label": "2026-11.pdf",
+            "href": "/docs/invoices/2026-11",
+            "icon": "file"
+          }
+        ]
+      }
+    ]
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

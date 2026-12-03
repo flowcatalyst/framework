@@ -1,0 +1,9 @@
+{
+  "props": {
+    "menu": "order-7-ctx"
+  },
+  "slots": {
+    "default": "<p tabindex=\"0\">Order 7</p>"
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

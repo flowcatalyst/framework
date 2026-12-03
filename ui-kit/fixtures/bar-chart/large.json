@@ -1,0 +1,21 @@
+{
+  "props": {
+    "title": "Revenue",
+    "categories": [
+      "2024",
+      "2025",
+      "2026"
+    ],
+    "series": [
+      {
+        "label": "Revenue",
+        "values": [
+          8200000,
+          9750000,
+          12400000
+        ]
+      }
+    ]
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

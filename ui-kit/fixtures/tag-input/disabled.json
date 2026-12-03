@@ -1,0 +1,11 @@
+{
+  "props": {
+    "id": "labels",
+    "name": "labels",
+    "values": [
+      "urgent"
+    ],
+    "disabled": true
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

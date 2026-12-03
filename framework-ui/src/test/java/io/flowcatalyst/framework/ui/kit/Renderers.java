@@ -60,6 +60,27 @@ final class Renderers {
       boolean embedded,
       @Nullable String cls) {}
 
+  /** calendar fixtures: {@code href} is a string with {@code {date}} (calendar.md, Props). */
+  record CalendarFixture(
+      String id,
+      String month,
+      @Nullable String selected,
+      @Nullable String today,
+      @Nullable String min,
+      @Nullable String max,
+      @Nullable List<String> disabledDates,
+      @Nullable List<Props.CalendarMark> marks,
+      @Nullable String weekStart,
+      @Nullable String name,
+      @Nullable String href,
+      @Nullable String prevHref,
+      @Nullable String nextHref,
+      @Nullable Map<String, Object> navAttrs,
+      @Nullable Map<String, Object> dayAttrs,
+      boolean required,
+      boolean disabled,
+      @Nullable String cls) {}
+
   static {
     r(
         "search-select",
@@ -213,6 +234,56 @@ final class Renderers {
     r("app-shell", Props.AppShell.class, (p, s) -> Kit.appShell(p, s.get("default")));
     r("app-sidebar", Props.AppShell.class, (p, s) -> Kit.appSidebar(p));
     r("user-menu", Props.AppShell.class, (p, s) -> Kit.userMenu(p));
+    r("date-input", Props.DateInput.class, (p, s) -> Kit.dateInput(p));
+    r("time-input", Props.TimeInput.class, (p, s) -> Kit.timeInput(p));
+    r("number-input", Props.NumberInput.class, (p, s) -> Kit.numberInput(p));
+    r("tag-input", Props.TagInput.class, (p, s) -> Kit.tagInput(p));
+    r("file-upload", Props.FileUpload.class, (p, s) -> Kit.fileUpload(p));
+    r("stepper", Props.Stepper.class, (p, s) -> Kit.stepper(p));
+    r("tree", Props.Tree.class, (p, s) -> Kit.tree(p));
+    r("context-menu", Props.ContextMenu.class, (p, s) -> Kit.contextMenu(p));
+    r("context-region", Props.ContextRegion.class, (p, s) -> Kit.contextRegion(p, s.get("default")));
+    r("command-palette", Props.CommandPalette.class, (p, s) -> Kit.commandPalette(p));
+    r(
+        "timeline",
+        Props.Timeline.class,
+        (p, s) -> {
+          Map<String, Content> bodies = new HashMap<>();
+          for (Props.TimelineItem it : p.itemList()) {
+            Content c = it.value() == null ? null : s.get(it.value());
+            if (c != null) {
+              bodies.put(it.value(), c);
+            }
+          }
+          return Kit.timeline(p, bodies);
+        });
+    r(
+        "calendar",
+        CalendarFixture.class,
+        (f, s) ->
+            Kit.calendar(
+                new Props.Calendar(
+                    f.id(),
+                    f.month(),
+                    f.selected(),
+                    f.today(),
+                    f.min(),
+                    f.max(),
+                    f.disabledDates(),
+                    f.marks(),
+                    f.weekStart(),
+                    f.name(),
+                    f.href() == null ? null : date -> f.href().replace("{date}", date),
+                    f.prevHref(),
+                    f.nextHref(),
+                    f.navAttrs(),
+                    f.dayAttrs(),
+                    f.required(),
+                    f.disabled(),
+                    f.cls())));
+    r("bar-chart", Props.BarChart.class, (p, s) -> Kit.barChart(p));
+    r("line-chart", Props.LineChart.class, (p, s) -> Kit.lineChart(p));
+    r("sparkline", Props.Sparkline.class, (p, s) -> Kit.sparkline(p));
   }
 
   private static Content nn(@Nullable Content c) {

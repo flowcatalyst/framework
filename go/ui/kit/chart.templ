@@ -1,0 +1,202 @@
+package kit
+
+import (
+	"context"
+	"strconv"
+
+	"github.com/flowcatalyst/framework/go/ui/i18n"
+)
+
+// BarChartProps mirrors chart.md's Props table for a bar chart: amounts per
+// category, drawn by the server as SVG, with a legend and the numbers in a
+// table.
+type BarChartProps struct {
+	// Title is required: the caption and the plot's accessible name.
+	Title string `json:"title"`
+	// HideTitle leaves the caption out (the page has a heading for it).
+	HideTitle  bool     `json:"hideTitle"`
+	ID         string   `json:"id"`
+	Categories []string `json:"categories"`
+	// Series holds at most 8, each with a value per category. A series
+	// keeps the colour of its position.
+	Series []ChartSeries `json:"series"`
+	// Stacked stacks the series of a category; negative values are refused.
+	Stacked bool `json:"stacked"`
+	// Width and Height are the drawing's coordinate space (defaults 480 and
+	// 200), not the element's size: the plot scales to its container.
+	Width  int `json:"width"`
+	Height int `json:"height"`
+	// DataLabel is the summary of the data table and CategoryLabel its first
+	// column heading; both default from the catalog.
+	DataLabel     string `json:"dataLabel"`
+	CategoryLabel string `json:"categoryLabel"`
+	Class         string `json:"class"`
+}
+
+// LineChartProps mirrors chart.md's Props table for a line chart: change
+// over an ordered axis.
+type LineChartProps struct {
+	Title      string        `json:"title"`
+	HideTitle  bool          `json:"hideTitle"`
+	ID         string        `json:"id"`
+	Categories []string      `json:"categories"`
+	Series     []ChartSeries `json:"series"`
+	// Area fills between each line and zero.
+	Area          bool   `json:"area"`
+	Width         int    `json:"width"`
+	Height        int    `json:"height"`
+	DataLabel     string `json:"dataLabel"`
+	CategoryLabel string `json:"categoryLabel"`
+	Class         string `json:"class"`
+}
+
+// chartShell is what the two charts share around the plot.
+type chartShell struct {
+	Title, ID, Class         string
+	HideTitle                bool
+	Series                   []ChartSeries
+	DataLabel, CategoryLabel string
+}
+
+func (s chartShell) title() string {
+	if s.Title == "" {
+		panic("kit: chart: Title (title) is required: it names the plot (chart.md)")
+	}
+	return s.Title
+}
+
+func seriesClass(base string, n int) string { return base + " fc-chart-s" + strconv.Itoa(n) }
+
+func viewBox(p chartPlot) string { return "0 0 " + strconv.Itoa(p.W) + " " + strconv.Itoa(p.H) }
+
+func textOr(ctx context.Context, v, key string) string {
+	if v != "" {
+		return v
+	}
+	return i18n.T(ctx, key)
+}
+
+// chartFigure is the figure around a plot: caption, legend, the SVG's frame
+// (ticks and category labels), the marks as children, and the data table.
+templ chartFigure(s chartShell, p chartPlot) {
+	{{ title := s.title() }}
+	<figure
+		class={ cx("fc-chart", s.Class) }
+		if s.ID != "" {
+			id={ ID(s.ID) }
+		}
+	>
+		if !s.HideTitle {
+			<figcaption class="fc-chart-title">{ title }</figcaption>
+		}
+		if p.Empty {
+			<p class="fc-chart-empty">{ i18n.T(ctx, "kit.chart.empty") }</p>
+		} else {
+			if len(s.Series) > 1 {
+				<ul class="fc-chart-legend">
+					for j, se := range s.Series {
+						<li><span class={ seriesClass("fc-chart-swatch", j+1) } aria-hidden="true"></span>{ se.Label }</li>
+					}
+				</ul>
+			}
+			<svg class="fc-chart-plot" viewBox={ viewBox(p) } role="img" aria-label={ title }>
+				for _, t := range p.Ticks {
+					if t.Zero {
+						<line class="fc-chart-axis" x1={ p.X0 } x2={ p.X1 } y1={ t.Y } y2={ t.Y }></line>
+					} else {
+						<line class="fc-chart-grid" x1={ p.X0 } x2={ p.X1 } y1={ t.Y } y2={ t.Y }></line>
+					}
+					<text class="fc-chart-tick" x="40" y={ t.Y } text-anchor="end" dominant-baseline="middle">{ t.Label }</text>
+				}
+				for _, l := range p.Labels {
+					<text class="fc-chart-label" x={ l.X } y={ p.LabelY } text-anchor="middle">{ l.Text }</text>
+				}
+				for _, b := range p.Bars {
+					if b.D != "" {
+						<path class={ seriesClass("fc-chart-bar", b.Series) } d={ b.D }><title>{ b.Tip }</title></path>
+					} else {
+						<rect class={ seriesClass("fc-chart-bar", b.Series) } x={ b.X } y={ b.Y } width={ b.W } height={ b.H }><title>{ b.Tip }</title></rect>
+					}
+				}
+				for _, l := range p.Lines {
+					if l.Area != "" {
+						<polygon class={ seriesClass("fc-chart-area", l.Series) } points={ l.Area }></polygon>
+					}
+					<polyline class={ seriesClass("fc-chart-line", l.Series) } points={ l.Points }></polyline>
+					for _, d := range l.Dots {
+						<g><circle class="fc-chart-hit" cx={ d.X } cy={ d.Y } r="10"></circle><circle class={ seriesClass("fc-chart-dot", l.Series) } cx={ d.X } cy={ d.Y } r="4"></circle><title>{ d.Tip }</title></g>
+					}
+				}
+			</svg>
+			<details class="fc-chart-data">
+				<summary>{ textOr(ctx, s.DataLabel, "kit.chart.show_data") }</summary>
+				<table>
+					<thead>
+						<tr>
+							<th scope="col">{ textOr(ctx, s.CategoryLabel, "kit.chart.category") }</th>
+							for _, se := range s.Series {
+								<th scope="col">{ textOr(ctx, se.Label, "kit.chart.value") }</th>
+							}
+						</tr>
+					</thead>
+					<tbody>
+						for _, row := range p.Rows {
+							<tr>
+								<th scope="row">{ row.Category }</th>
+								for _, v := range row.Values {
+									<td>{ v }</td>
+								}
+							</tr>
+						}
+					</tbody>
+				</table>
+			</details>
+		}
+	</figure>
+}
+
+// BarChart is chart.md's bar chart.
+templ BarChart(p BarChartProps) {
+	@chartFigure(chartShell{Title: p.Title, ID: p.ID, Class: p.Class, HideTitle: p.HideTitle, Series: p.Series, DataLabel: p.DataLabel, CategoryLabel: p.CategoryLabel},
+		barPlot(p.Categories, p.Series, p.Stacked, p.Width, p.Height))
+}
+
+// LineChart is chart.md's line chart.
+templ LineChart(p LineChartProps) {
+	@chartFigure(chartShell{Title: p.Title, ID: p.ID, Class: p.Class, HideTitle: p.HideTitle, Series: p.Series, DataLabel: p.DataLabel, CategoryLabel: p.CategoryLabel},
+		linePlot(p.Categories, p.Series, p.Area, p.Width, p.Height))
+}
+
+// SparklineProps mirrors chart.md's Props table for a sparkline: the shape
+// of a trend beside a number, with no axes.
+type SparklineProps struct {
+	// Values are drawn in order; with none, nothing is rendered.
+	Values []float64 `json:"values"`
+	// Label is the accessible name; without it the sparkline is hidden from
+	// assistive technology (the number beside it says it).
+	Label string `json:"label"`
+	// Width and Height are the element's size in CSS pixels (defaults 96
+	// and 24).
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Class  string `json:"class"`
+}
+
+// Sparkline is chart.md's sparkline.
+templ Sparkline(p SparklineProps) {
+	if len(p.Values) > 0 {
+		{{ s := newSparkPlot(p.Values, p.Width, p.Height) }}
+		<svg
+			class={ cx("fc-sparkline", p.Class) }
+			width={ s.W }
+			height={ s.H }
+			viewBox={ s.ViewBox }
+			if p.Label != "" {
+				role="img"
+				aria-label={ p.Label }
+			} else {
+				aria-hidden="true"
+			}
+		><polyline class="fc-chart-line fc-chart-s1" points={ s.Points }></polyline><circle class="fc-chart-dot fc-chart-s1" cx={ s.LastX } cy={ s.LastY } r="3"></circle></svg>
+	}
+}

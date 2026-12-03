@@ -1,0 +1,10 @@
+{
+  "props": {
+    "id": "photos",
+    "name": "photos",
+    "multiple": true,
+    "accept": "image/png,image/jpeg",
+    "hint": "PNG or JPEG"
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

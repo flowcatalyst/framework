@@ -1,0 +1,24 @@
+{
+  "props": {
+    "label": "Changes",
+    "class": "max-w-md",
+    "items": [
+      {
+        "value": "v2",
+        "title": "Address changed",
+        "at": "2026-12-01T10:00:00Z",
+        "meta": "Nomsa D."
+      },
+      {
+        "value": "v1",
+        "title": "Created",
+        "at": "2026-11-30T08:00:00Z",
+        "tone": "default"
+      }
+    ]
+  },
+  "slots": {
+    "v2": "<a href=\"/orders/7/changes/2\">View the change</a>"
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

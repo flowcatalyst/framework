@@ -63,6 +63,23 @@ class XssSweepTest {
   }
 
   /**
+   * A slot named by an item's {@code value} (a timeline entry's body) goes with the value: once the
+   * payload replaces the name, no entry has that slot, and a fixture may not fill a slot the
+   * component does not have. Where the value is validated (tabs, accordion) the render is refused
+   * either way.
+   */
+  private static void dropTheSlotAValueNames(JsonNode root, List<Object> path) {
+    if (!"value".equals(path.get(path.size() - 1)) || !(root.get("slots") instanceof ObjectNode slots)) {
+      return;
+    }
+    JsonNode cur = root.get("props");
+    for (Object k : path) {
+      cur = k instanceof Integer n ? cur.get(n) : cur.get((String) k);
+    }
+    slots.remove(cur.asString());
+  }
+
+  /**
    * Script and image elements plus event-handler and stray attributes: what a payload would add.
    * Markdown may keep a sanitised image (contract section 13), but never a script or a handler.
    */
@@ -101,6 +118,7 @@ class XssSweepTest {
             collect(original.get("props"), leaves, new ArrayList<>());
             for (List<Object> leaf : leaves) {
               JsonNode copy = original.deepCopy();
+              dropTheSlotAValueNames(copy, leaf);
               set(copy.get("props"), leaf, PAYLOAD);
               String where = component + "/" + json.getFileName() + " " + leaf;
               try {

@@ -1,0 +1,41 @@
+{
+  "props": {
+    "title": "Deliveries by outcome",
+    "stacked": true,
+    "categories": [
+      "Week 47",
+      "Week 48",
+      "Week 49"
+    ],
+    "series": [
+      {
+        "label": "On time",
+        "values": [
+          412,
+          388,
+          441
+        ]
+      },
+      {
+        "label": "Late",
+        "values": [
+          36,
+          0,
+          22
+        ]
+      },
+      {
+        "label": "Failed",
+        "values": [
+          4,
+          9,
+          2
+        ]
+      }
+    ],
+    "width": 640,
+    "height": 260,
+    "dataLabel": "Show the numbers"
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

@@ -92,3 +92,8 @@ menu
 sun
 moon
 monitor
+
+# number input, tree (2026-12-03)
+minus
+folder
+calendar

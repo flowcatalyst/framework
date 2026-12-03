@@ -13,7 +13,7 @@ A language-neutral port of the FlowCatalyst server-rendered UI components (the T
 
 - **Datastar:** 1.0.5 (stable, released 2026-11-09). Pinned in `gallery/*.html` as `https://cdn.jsdelivr.net/gh/starfederation/datastar@1.0.5/bundles/datastar.js`. All attribute names/separators in the specs are that release's (`data-on:click`, `data-attr:aria-current`, `data-signals:my-signal`, SSE events `datastar-patch-elements` / `datastar-patch-signals`).
 - **Tailwind CSS:** 4.3.5 standalone CLI; downloaded to `.bin/` by `build.sh`.
-- **Components:** 55 specs (31 Topcoat UI components + 24 hand-built/composite/new), see `components/README.md`.
+- **Components:** 83 specs (31 Topcoat UI components + 52 hand-built, composite and new), see `components/README.md`.
 
 ## Layout
 

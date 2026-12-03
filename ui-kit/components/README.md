@@ -75,3 +75,15 @@ Read `_conventions.md` first. One file per component; each has purpose, exact HT
 | [Textarea](textarea.md) | upstream Topcoat UI registry 0.9.0 | (a) native |
 | [Toggle and toggle group](toggle.md) | upstream Topcoat UI registry 0.9.0 | (a) native |
 | [Tooltip](tooltip.md) | fc-web themed copy | (a) CSS only |
+| [Date input](date-input.md) | new (2026-12-03) | (a) native `<input type="date">` |
+| [Time input](time-input.md) | new (2026-12-03) | (a) native `<input type="time">` |
+| [Number input (with step buttons)](number-input.md) | new (2026-12-03) | (a) native `<input type="number">`; (b) step buttons |
+| [Tag input](tag-input.md) | new (2026-12-03) | (a) inputs under one name; (b) adding and removing |
+| [File upload (drop zone)](file-upload.md) | new (2026-12-03) | (a) native `<input type="file">`; (b) drop, size check |
+| [Stepper](stepper.md) | new (2026-12-03) | (a) native |
+| [Tree](tree.md) | new (2026-12-03) | (a) nested `<details>`; (c) children loaded on open |
+| [Context menu (menu and region)](context-menu.md) | new (2026-12-03) | (a) native popover; (b) opened at the pointer |
+| [Command palette](command-palette.md) | new (2026-12-03) | (b) modal `<dialog>`, filter, keys; (c) server search |
+| [Timeline](timeline.md) | new (2026-12-03) | (a) native |
+| [Calendar (month grid)](calendar.md) | new (2026-12-03) | (a) links, or radios in form mode; (c) month patched |
+| [Charts: bar chart, line chart, sparkline](chart.md) | new (2026-12-03) | (a) server-rendered SVG |

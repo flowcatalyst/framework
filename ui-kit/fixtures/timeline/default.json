@@ -1,0 +1,35 @@
+{
+  "props": {
+    "label": "Order history",
+    "items": [
+      {
+        "title": "Delivered",
+        "at": "2026-12-03T09:15:00Z",
+        "meta": "Thabo N.",
+        "description": "Signed for at reception.",
+        "icon": "check",
+        "tone": "success"
+      },
+      {
+        "title": "Out for delivery",
+        "at": "2026-12-03T06:40:00Z",
+        "icon": "send",
+        "tone": "info"
+      },
+      {
+        "title": "Payment retried",
+        "at": "2026-12-02T14:05:10Z",
+        "meta": "Billing",
+        "description": "The first attempt was declined by the bank.",
+        "icon": "triangle-alert",
+        "tone": "warn"
+      },
+      {
+        "title": "Order placed",
+        "at": "2026-12-02T14:01:00Z",
+        "meta": "Web shop"
+      }
+    ]
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

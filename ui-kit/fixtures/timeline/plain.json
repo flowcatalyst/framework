@@ -1,0 +1,22 @@
+{
+  "props": {
+    "items": [
+      {
+        "title": "Contract signed",
+        "at": "2026-11-28T00:00:00Z",
+        "dateOnly": true
+      },
+      {
+        "title": "Kick-off",
+        "meta": "To be scheduled"
+      },
+      {
+        "title": "Cancelled",
+        "description": "The client withdrew.",
+        "icon": "x",
+        "tone": "danger"
+      }
+    ]
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

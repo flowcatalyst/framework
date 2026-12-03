@@ -5,6 +5,7 @@ import io.flowcatalyst.framework.ui.i18n.Messages;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -3204,6 +3205,1209 @@ public final class Props {
           + "?"
           + loginParam(Markup.or(loginParam, DEFAULT_LOGIN_PARAM))
           + "=' + encodeURIComponent(location.pathname + location.search))";
+    }
+  }
+
+  // ---- date, time, number and tag inputs, file upload (2026-12-03)
+
+  /**
+   * date-input.md: the browser's own date input. The values are {@code YYYY-MM-DD} and are not
+   * checked: the server parses what is submitted.
+   *
+   * @param id the id
+   * @param name the field name
+   * @param value the day; omitted when empty
+   * @param min the first day the picker offers
+   * @param max the last day the picker offers
+   * @param required required
+   * @param disabled disabled
+   * @param invalid sets {@code aria-invalid="true"}
+   * @param describedBy the id of the error or help text
+   * @param cls extra classes
+   * @param attrs attributes for the input
+   */
+  public record DateInput(
+      @Nullable String id,
+      @Nullable String name,
+      @Nullable String value,
+      @Nullable String min,
+      @Nullable String max,
+      boolean required,
+      boolean disabled,
+      boolean invalid,
+      @Nullable String describedBy,
+      @Nullable String cls,
+      @Nullable Map<String, Object> attrs) {}
+
+  /**
+   * time-input.md: the browser's own time input. The values are 24-hour {@code HH:MM} or {@code
+   * HH:MM:SS} and are not checked.
+   *
+   * @param id the id
+   * @param name the field name
+   * @param value the time; omitted when empty
+   * @param min the earliest time
+   * @param max the latest time
+   * @param step the seconds between allowed values ({@code 900} for quarter hours, {@code 1} to
+   *     show and submit seconds); absent is whole minutes
+   * @param required required
+   * @param disabled disabled
+   * @param invalid sets {@code aria-invalid="true"}
+   * @param describedBy the id of the error or help text
+   * @param cls extra classes
+   * @param attrs attributes for the input
+   */
+  public record TimeInput(
+      @Nullable String id,
+      @Nullable String name,
+      @Nullable String value,
+      @Nullable String min,
+      @Nullable String max,
+      @Nullable String step,
+      boolean required,
+      boolean disabled,
+      boolean invalid,
+      @Nullable String describedBy,
+      @Nullable String cls,
+      @Nullable Map<String, Object> attrs) {}
+
+  /**
+   * number-input.md: the native number input between a decrease and an increase button. The
+   * numbers are strings, so what the server wrote is what the browser reads ({@code 2.50} stays
+   * {@code 2.50}).
+   *
+   * @param id the input id, required
+   * @param name the field name
+   * @param value plain decimal text; omitted when empty
+   * @param min the minimum
+   * @param max the maximum
+   * @param step the browser's step ({@code 0.5}); absent is 1; never {@code any} (the buttons
+   *     cannot step it)
+   * @param placeholder the placeholder
+   * @param required required
+   * @param disabled disables the input and both buttons
+   * @param invalid sets {@code aria-invalid="true"} on the input
+   * @param describedBy {@code aria-describedby} on the input
+   * @param cls extra classes on the root
+   * @param attrs attributes for the input
+   */
+  public record NumberInput(
+      String id,
+      @Nullable String name,
+      @Nullable String value,
+      @Nullable String min,
+      @Nullable String max,
+      @Nullable String step,
+      @Nullable String placeholder,
+      boolean required,
+      boolean disabled,
+      boolean invalid,
+      @Nullable String describedBy,
+      @Nullable String cls,
+      @Nullable Map<String, Object> attrs) {
+
+    // Calls the input's own stepDown or stepUp (the step, the bounds and the rounding are the
+    // browser's), then dispatches input and change from the input, as typing would.
+    private static String stepExpr(String fn) {
+      return "const i = el.parentElement.querySelector('input'); i." + fn + "(); i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}))";
+    }
+
+    /** The decrease button's handler. */
+    public static final String STEP_DOWN_EXPR = stepExpr("stepDown");
+
+    /** The increase button's handler. */
+    public static final String STEP_UP_EXPR = stepExpr("stepUp");
+  }
+
+  /**
+   * tag-input.md: free-text values under one name. The entry carries the same name, so the server
+   * reads every value of {@code name} with {@link Kit#tagValues}.
+   *
+   * @param id required; the parts derive from it ({@code {id}-list}, {@code {id}-entry})
+   * @param name required: every value posts under it
+   * @param values the tags, in the order given
+   * @param placeholder the entry's placeholder
+   * @param max the most tags the page will add; 0 is no limit. The server enforces the limit
+   * @param maxLength the entry's {@code maxlength}; 0 is none
+   * @param disabled disables the entry, the hidden inputs and the remove buttons: nothing is posted
+   * @param invalid sets {@code aria-invalid="true"} on the entry
+   * @param describedBy {@code aria-describedby} on the entry
+   * @param cls extra classes on the root
+   * @param attrs attributes for the entry ({@code list}, {@code aria-label})
+   */
+  public record TagInput(
+      String id,
+      String name,
+      @Nullable List<String> values,
+      @Nullable String placeholder,
+      int max,
+      int maxLength,
+      boolean disabled,
+      boolean invalid,
+      @Nullable String describedBy,
+      @Nullable String cls,
+      @Nullable Map<String, Object> attrs) {
+
+    /** Serves every remove button, also those of tags added in the page, and focuses the entry. */
+    public static final String CLICK_EXPR =
+        "const b = evt.target.closest('.fc-tags-remove'); if (b) { b.closest('.fc-tags-item').remove(); el.dispatchEvent(new Event('input', {bubbles: true})) }; el.querySelector('.fc-tags-entry').focus()";
+
+    /**
+     * Turns Enter (with text) and a comma into a change event on the entry; Backspace in an empty
+     * entry removes the last tag.
+     */
+    public static final String KEY_EXPR =
+        "const t = evt.target; if (!evt.isComposing && t.matches('.fc-tags-entry')) { if (evt.key === ',' || (evt.key === 'Enter' && t.value.trim())) { evt.preventDefault(); t.dispatchEvent(new Event('change', {bubbles: true})) } else if (evt.key === 'Backspace' && !t.value) { const last = el.querySelector('.fc-tags-list > :last-child'); if (last) { last.remove(); el.dispatchEvent(new Event('input', {bubbles: true})) } } }";
+
+    /**
+     * The expression that adds what the entry holds: each part between commas, trimmed, unless it
+     * is in the list already or the list is full. The typed text reaches the page only through
+     * {@code textContent}, {@code value} and {@code setAttribute}.
+     *
+     * @return the expression
+     */
+    public String addExpr() {
+      return "const t = evt.target; if (t.matches('.fc-tags-entry')) { const list = el.querySelector('.fc-tags-list'); t.value.split(',').map(v => v.trim()).filter(Boolean).forEach(v => { if ([...list.querySelectorAll('input')].some(i => i.value === v) || (el.dataset.max && list.children.length >= Number(el.dataset.max))) { return } const item = el.querySelector('.fc-tags-proto > li').cloneNode(true); item.querySelector('span').textContent = v; const i = item.querySelector('input'); i.disabled = false; i.value = v; item.querySelector('button').setAttribute('aria-label', "
+          + Kit.jsMessage("kit.tags.remove", "label", "v")
+          + "); list.append(item) }); t.value = ''; el.dispatchEvent(new Event('input', {bubbles: true})) }";
+    }
+
+    /**
+     * The name every value posts under.
+     *
+     * @return the name
+     * @throws IllegalArgumentException when it is empty
+     */
+    public String fieldName() {
+      if (Markup.nz(name) == null) {
+        throw new IllegalArgumentException("kit: tag input: name is required: every value posts under it (tag-input.md)");
+      }
+      return name;
+    }
+
+    /**
+     * The tags, never null.
+     *
+     * @return the tags
+     */
+    public List<String> valueList() {
+      return values == null ? List.of() : values;
+    }
+  }
+
+  /**
+   * file-upload.md: a drop zone around the browser's file input. The form is {@code
+   * multipart/form-data} and its route a form route; everything the page checks, the server checks
+   * again.
+   *
+   * @param id the input id, required
+   * @param name the field name
+   * @param title the zone's line of text, default from the catalog
+   * @param hint what is accepted, in words ({@code PDF, up to 10 MB})
+   * @param accept the input's {@code accept}
+   * @param multiple several files
+   * @param required required
+   * @param disabled disabled
+   * @param invalid sets {@code aria-invalid="true"}
+   * @param describedBy the id of the error text, after the hint
+   * @param maxBytes adds the early size check; 0 is none. With it the control sets the input's
+   *     {@code data-on:change} itself
+   * @param cls extra classes on the root
+   * @param attrs attributes for the input
+   */
+  public record FileUpload(
+      String id,
+      @Nullable String name,
+      @Nullable String title,
+      @Nullable String hint,
+      @Nullable String accept,
+      boolean multiple,
+      boolean required,
+      boolean disabled,
+      boolean invalid,
+      @Nullable String describedBy,
+      long maxBytes,
+      @Nullable String cls,
+      @Nullable Map<String, Object> attrs) {
+
+    /** Marks the zone while a file is dragged over it. */
+    public static final String OVER_EXPR = "el.classList.add('fc-upload-over')";
+
+    /** Unmarks the zone when the pointer has left it. */
+    public static final String LEAVE_EXPR = "el.contains(evt.relatedTarget) || el.classList.remove('fc-upload-over')";
+
+    /**
+     * Gives the dropped files to the input (the first one to a single-file input) and dispatches
+     * change from it.
+     */
+    public static final String DROP_EXPR =
+        "el.classList.remove('fc-upload-over'); const i = el.querySelector('.fc-upload-input'); const f = evt.dataTransfer.files; if (!i.disabled && f.length) { if (i.multiple) { i.files = f } else { const d = new DataTransfer(); d.items.add(f[0]); i.files = d.files }; i.dispatchEvent(new Event('change', {bubbles: true})) }";
+
+    /** Refuses a chosen file above {@code data-max-bytes} with the message in {@code data-too-large}. */
+    public static final String CHECK_EXPR =
+        "const big = [...el.files].some(f => f.size > Number(el.dataset.maxBytes)); el.setCustomValidity(big ? el.dataset.tooLarge : ''); big && el.reportValidity()";
+
+    /**
+     * The zone's line of text: the prop, else the catalog's.
+     *
+     * @return the text
+     */
+    public String titleText() {
+      if (title != null && !title.isEmpty()) {
+        return title;
+      }
+      return Kit.t(multiple ? "kit.upload.title_multiple" : "kit.upload.title");
+    }
+
+    /**
+     * The input's aria-describedby: the hint (when there is one), then the error.
+     *
+     * @return the ids, or null when there are none
+     */
+    public @Nullable String describedByIds() {
+      if (Markup.nz(hint) == null) {
+        return Markup.nz(describedBy);
+      }
+      return Markup.cx(Markup.id(id) + "-hint", describedBy);
+    }
+  }
+
+  // ---- stepper, tree, context menu, command palette, timeline (2026-12-03)
+
+  /**
+   * One step of a stepper.
+   *
+   * @param value names the step; {@link Stepper#current} refers to it
+   * @param title the title
+   * @param description a line under the title
+   * @param href where a completed step links to; the current and the upcoming steps are never
+   *     links
+   */
+  public record Step(String value, String title, @Nullable String description, @Nullable String href) {}
+
+  /**
+   * stepper.md: where the user is in a fixed sequence of steps. The state of each step follows
+   * from {@code current}: the steps before it are complete, those after it upcoming.
+   *
+   * @param label the list's {@code aria-label}
+   * @param steps the steps, in order
+   * @param current the value of the current step; absent, or a value no step has, leaves every
+   *     step upcoming
+   * @param complete marks every step complete (the page after the last step)
+   * @param orientation horizontal (default) or vertical
+   * @param cls extra classes on the root
+   */
+  public record Stepper(
+      @Nullable String label,
+      @Nullable List<Step> steps,
+      @Nullable String current,
+      boolean complete,
+      @Nullable String orientation,
+      @Nullable String cls) {
+
+    /**
+     * The steps, never null.
+     *
+     * @return the steps
+     */
+    public List<Step> stepList() {
+      return steps == null ? List.of() : steps;
+    }
+
+    /**
+     * The root's classes.
+     *
+     * @return the classes
+     * @throws IllegalArgumentException for an unknown orientation
+     */
+    public String classes() {
+      boolean vertical = Classes.oneOf(orientation, "horizontal", "orientation", "horizontal", "vertical").equals("vertical");
+      return Markup.cx("fc-stepper", vertical ? "fc-stepper-vertical" : null, cls);
+    }
+
+    /**
+     * The index of the current step.
+     *
+     * @return the index, or -1 when there is none
+     */
+    public int currentIndex() {
+      if (current == null || current.isEmpty()) {
+        return -1;
+      }
+      List<Step> all = stepList();
+      for (int i = 0; i < all.size(); i++) {
+        if (current.equals(all.get(i).value())) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    /**
+     * The state of step i.
+     *
+     * @param i the step's index
+     * @param currentIndex the index of the current step, or -1
+     * @return complete, current or upcoming
+     */
+    public String state(int i, int currentIndex) {
+      if (complete || (currentIndex >= 0 && i < currentIndex)) {
+        return "complete";
+      }
+      return i == currentIndex ? "current" : "upcoming";
+    }
+  }
+
+  /**
+   * One node of a tree.
+   *
+   * @param label the label
+   * @param href makes the node's label a link
+   * @param icon a Lucide icon name, shown before the label
+   * @param current marks the node of the page being shown ({@code aria-current="page"}); every
+   *     branch above it is rendered open
+   * @param open renders the branch open
+   * @param children the nodes below
+   * @param branch renders a branch although there are no children, for children the server sends
+   *     when the branch is first opened
+   * @param id the id of the branch's group, a patch target
+   * @param attrs attributes for the {@code <details>} of a branch, and for the row of a leaf
+   */
+  public record TreeNode(
+      String label,
+      @Nullable String href,
+      @Nullable String icon,
+      boolean current,
+      boolean open,
+      @Nullable List<TreeNode> children,
+      boolean branch,
+      @Nullable String id,
+      @Nullable Map<String, Object> attrs) {
+
+    /**
+     * The children, never null.
+     *
+     * @return the children
+     */
+    public List<TreeNode> childList() {
+      return children == null ? List.of() : children;
+    }
+
+    /**
+     * Whether the node is rendered as a branch.
+     *
+     * @return true with children or with {@code branch}
+     */
+    public boolean isBranch() {
+      return branch || !childList().isEmpty();
+    }
+
+    /**
+     * Whether the node or a node below it is the current page's.
+     *
+     * @return true when it is
+     */
+    public boolean hasCurrent() {
+      if (current) {
+        return true;
+      }
+      for (TreeNode c : childList()) {
+        if (c.hasCurrent()) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Whether the branch starts open: asked for, or above the current page's node.
+     *
+     * @return true when it does
+     */
+    public boolean startsOpen() {
+      if (open) {
+        return true;
+      }
+      for (TreeNode c : childList()) {
+        if (c.hasCurrent()) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+
+  /**
+   * tree.md: nested lists of native disclosures, for a hierarchy the user browses and navigates.
+   *
+   * @param id the root's id, validated when given
+   * @param label the root's {@code aria-label}
+   * @param nodes the top level, in the order given
+   * @param cls extra classes on the root
+   */
+  public record Tree(
+      @Nullable String id, @Nullable String label, @Nullable List<TreeNode> nodes, @Nullable String cls) {
+
+    /**
+     * The top level, never null.
+     *
+     * @return the nodes
+     */
+    public List<TreeNode> nodeList() {
+      return nodes == null ? List.of() : nodes;
+    }
+  }
+
+  /**
+   * context-menu.md's menu: a popover of the actions for one record. A context menu is never the
+   * only way to reach an action. Open it with a {@link ContextRegion}, or with {@link
+   * Markup#openContextMenu} on an element of your own.
+   *
+   * @param id required; the region names it
+   * @param label the menu's accessible name ({@code Actions for order 7})
+   * @param items row-actions.md's actions, under its rules
+   */
+  public record ContextMenu(String id, @Nullable String label, @Nullable List<RowAction> items) {
+
+    /**
+     * The items, never null.
+     *
+     * @return the items
+     */
+    public List<RowAction> itemList() {
+      return items == null ? List.of() : items;
+    }
+
+    /**
+     * Whether item i is the first destructive item with an item before it.
+     *
+     * @param i the index
+     * @return true when a separator goes before it
+     */
+    public boolean separatorBefore(int i) {
+      List<RowAction> all = itemList();
+      if (i == 0 || !all.get(i).destructive()) {
+        return false;
+      }
+      for (RowAction a : all.subList(0, i)) {
+        if (a.destructive()) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /**
+     * The id of a disabled item's reason.
+     *
+     * @param i the item's index
+     * @return the id
+     */
+    public String hintId(int i) {
+      return Markup.id(id) + "-m" + i;
+    }
+  }
+
+  /**
+   * context-menu.md's region: the content, in a {@code <div>} on which the secondary button (or
+   * the context-menu key) opens the menu.
+   *
+   * @param menu the id of the {@link ContextMenu} to open, required
+   * @param cls classes for the div
+   * @param attrs attributes for the div
+   */
+  public record ContextRegion(String menu, @Nullable String cls, @Nullable Map<String, Object> attrs) {}
+
+  /**
+   * One item of a command palette.
+   *
+   * @param label the label
+   * @param href makes the item a link; without it the item is a button whose action is in {@code
+   *     attrs}
+   * @param icon a Lucide icon name
+   * @param hint a short note at the right (the section, a shortcut)
+   * @param keywords further words the item is found by
+   * @param attrs attributes for the link or button
+   */
+  public record CommandItem(
+      String label,
+      @Nullable String href,
+      @Nullable String icon,
+      @Nullable String hint,
+      @Nullable String keywords,
+      @Nullable Map<String, Object> attrs) {
+
+    /**
+     * What the search text is matched against: the label lower-cased, then, when there are
+     * keywords, a space and the keywords lower-cased.
+     *
+     * @return the text
+     */
+    public String filterText() {
+      String l = Markup.or(label, "").toLowerCase(java.util.Locale.ROOT);
+      if (keywords == null || keywords.isEmpty()) {
+        return l;
+      }
+      return l + " " + keywords.toLowerCase(java.util.Locale.ROOT);
+    }
+  }
+
+  /**
+   * A group of command palette items.
+   *
+   * @param label the heading; a group without one has no heading
+   * @param items the items
+   */
+  public record CommandGroup(@Nullable String label, @Nullable List<CommandItem> items) {
+
+    /**
+     * The items, never null.
+     *
+     * @return the items
+     */
+    public List<CommandItem> itemList() {
+      return items == null ? List.of() : items;
+    }
+  }
+
+  /**
+   * command-palette.md: a modal {@code <dialog>} with a search box over the application's
+   * destinations and global actions. Render one per page, in the layout, outside any form; open it
+   * from a visible button with {@link Markup#openModal} as well as by the shortcut.
+   *
+   * @param id required; {@code {id}-list} and {@code {id}-g{n}} derive from it
+   * @param signal holds the search text (camelCase, unique per page), required
+   * @param label the dialog's accessible name, default from the catalog
+   * @param placeholder the search box's placeholder and accessible name, default from the catalog
+   * @param groups the groups, in the order given
+   * @param emptyText shown when nothing matches, default from the catalog
+   * @param noShortcut leaves out the Ctrl+K listener
+   * @param inputAttrs attributes for the search input (a server search)
+   */
+  public record CommandPalette(
+      String id,
+      String signal,
+      @Nullable String label,
+      @Nullable String placeholder,
+      @Nullable List<CommandGroup> groups,
+      @Nullable String emptyText,
+      boolean noShortcut,
+      @Nullable Map<String, Object> inputAttrs) {
+
+    /** Opens and closes the palette on Ctrl+K or the Mac's command key with K. */
+    public static final String SHORTCUT_EXPR =
+        "if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === 'k') { evt.preventDefault(); el.open ? el.close() : el.showModal() }";
+
+    /**
+     * Moves between the visible items with the arrow keys and activates the first one on Enter in
+     * the search box.
+     */
+    public static final String KEY_EXPR =
+        "const items = [...el.querySelectorAll('.fc-command-item')].filter(i => i.style.display !== 'none'); const at = items.indexOf(document.activeElement); if (evt.key === 'ArrowDown') { evt.preventDefault(); (items[at + 1] || items[0])?.focus() } else if (evt.key === 'ArrowUp') { evt.preventDefault(); (at > 0 ? items[at - 1] : el.querySelector('.fc-command-input')).focus() } else if (evt.key === 'Enter' && evt.target.matches('.fc-command-input')) { evt.preventDefault(); items[0]?.click() }";
+
+    /** Closes the palette on a click on the mask or on an item. */
+    public static final String CLICK_EXPR = "(evt.target === el || evt.target.closest('.fc-command-item')) && el.close()";
+
+    /**
+     * The groups, never null.
+     *
+     * @return the groups
+     */
+    public List<CommandGroup> groupList() {
+      return groups == null ? List.of() : groups;
+    }
+
+    private String query() {
+      return "$" + Markup.signal(signal) + ".trim()";
+    }
+
+    private String anyMatch() {
+      return "[...el.parentElement.querySelectorAll('[data-filter-text]')].some(o => o.dataset.filterText.includes(" + query() + ".toLowerCase()))";
+    }
+
+    /**
+     * The expression that shows an item while the search text matches it.
+     *
+     * @return the expression
+     */
+    public String itemShow() {
+      return "!" + query() + " || el.dataset.filterText.includes(" + query() + ".toLowerCase())";
+    }
+
+    /**
+     * The expression that shows a heading while an item of its group matches.
+     *
+     * @return the expression
+     */
+    public String groupShow() {
+      return "!" + query() + " || " + anyMatch();
+    }
+
+    /**
+     * The expression that shows the "no matches" text.
+     *
+     * @return the expression
+     */
+    public String emptyShow() {
+      return query() + " && !" + anyMatch();
+    }
+
+    /**
+     * The expression that clears the search text when the dialog closes.
+     *
+     * @return the expression
+     */
+    public String closeExpr() {
+      return "$" + Markup.signal(signal) + " = ''";
+    }
+
+    /**
+     * The dialog's signal and, unless {@code noShortcut}, its shortcut listener.
+     *
+     * @return the attributes
+     */
+    public Map<String, Object> dialogAttrs() {
+      Map<String, Object> a = new java.util.LinkedHashMap<>();
+      a.put("data-signals:" + Markup.signalAttr(signal), "''");
+      if (!noShortcut) {
+        a.put("data-on:keydown__window", SHORTCUT_EXPR);
+      }
+      return a;
+    }
+
+    /**
+     * The attribute that binds the search box to the signal.
+     *
+     * @return the attributes
+     */
+    public Map<String, Object> bindAttrs() {
+      return Map.of("data-bind:" + Markup.signalAttr(signal), true);
+    }
+
+    /**
+     * The id of a group's heading.
+     *
+     * @param i the group's index
+     * @return the id
+     */
+    public String groupId(int i) {
+      return Markup.id(id) + "-g" + i;
+    }
+
+    /**
+     * The search box's placeholder and accessible name.
+     *
+     * @return the text
+     */
+    public String placeholderText() {
+      return Markup.or(placeholder, Kit.t("kit.command.placeholder"));
+    }
+
+    /**
+     * The dialog's accessible name.
+     *
+     * @return the text
+     */
+    public String labelText() {
+      return Markup.or(label, Kit.t("kit.command.label"));
+    }
+
+    /**
+     * The text shown when nothing matches.
+     *
+     * @return the text
+     */
+    public String emptyLabel() {
+      return Markup.or(emptyText, Kit.t("kit.command.no_matches"));
+    }
+  }
+
+  /**
+   * One entry of a timeline.
+   *
+   * @param value names the entry's body slot
+   * @param title what happened
+   * @param at when it happened; null shows no time
+   * @param dateOnly the date without the time
+   * @param meta who or what did it
+   * @param description a sentence of detail
+   * @param icon a Lucide icon name for the marker
+   * @param tone default, success, info, warn or danger: the marker's colour
+   */
+  public record TimelineItem(
+      @Nullable String value,
+      String title,
+      @Nullable Instant at,
+      boolean dateOnly,
+      @Nullable String meta,
+      @Nullable String description,
+      @Nullable String icon,
+      @Nullable String tone) {
+
+    /**
+     * The {@code data-tone} value.
+     *
+     * @return the tone, or null for the default one
+     * @throws IllegalArgumentException for an unknown tone
+     */
+    public @Nullable String toneAttr() {
+      String t = Classes.oneOf(tone, "default", "tone", "default", "success", "info", "warn", "danger");
+      return t.equals("default") ? null : t;
+    }
+  }
+
+  /**
+   * timeline.md: what happened to one record, in the order given. The bodies are slots by an
+   * entry's value.
+   *
+   * @param label the list's {@code aria-label}
+   * @param items the entries
+   * @param cls extra classes on the root
+   */
+  public record Timeline(@Nullable String label, @Nullable List<TimelineItem> items, @Nullable String cls) {
+
+    /**
+     * The entries, never null.
+     *
+     * @return the entries
+     */
+    public List<TimelineItem> itemList() {
+      return items == null ? List.of() : items;
+    }
+  }
+
+  // ---- calendar (2026-12-03)
+
+  /**
+   * A dot on a calendar day.
+   *
+   * @param date {@code YYYY-MM-DD}
+   * @param label read with the day ({@code 3 deliveries})
+   */
+  public record CalendarMark(String date, @Nullable String label) {}
+
+  /**
+   * calendar.md: one month as a grid the server renders. With {@code name} the days are radios of
+   * a form (form mode); without it they are links built by {@code href} (link mode). Every date is
+   * {@code YYYY-MM-DD} text; the kit reads no clock.
+   *
+   * @param id required: the root's id (the patch target of a month change) and the base of {@code
+   *     {id}-caption}
+   * @param month {@code YYYY-MM}, required; anything else is refused. Check a month taken from a
+   *     request with {@link Kit#validMonth} first
+   * @param selected the chosen day
+   * @param today today for the viewer
+   * @param min days before it cannot be chosen
+   * @param max days after it cannot be chosen
+   * @param disabledDates further days that cannot be chosen
+   * @param marks days with a dot
+   * @param weekStart monday (default), sunday or saturday: the first column
+   * @param name selects form mode: the days are radios of this name whose value is the date
+   * @param href the address of a day in link mode, from its {@code YYYY-MM-DD}; required unless
+   *     {@code name} is set
+   * @param prevHref the same page for the month before; absent renders the button disabled
+   * @param nextHref the same page for the month after; absent renders the button disabled
+   * @param navAttrs attributes for both month links
+   * @param dayAttrs attributes for every day link (link mode) or every radio (form mode)
+   * @param required form mode: {@code required} on every radio
+   * @param disabled form mode: every radio disabled
+   * @param cls extra classes on the root
+   */
+  public record Calendar(
+      String id,
+      String month,
+      @Nullable String selected,
+      @Nullable String today,
+      @Nullable String min,
+      @Nullable String max,
+      @Nullable List<String> disabledDates,
+      @Nullable List<CalendarMark> marks,
+      @Nullable String weekStart,
+      @Nullable String name,
+      @Nullable Function<String, String> href,
+      @Nullable String prevHref,
+      @Nullable String nextHref,
+      @Nullable Map<String, Object> navAttrs,
+      @Nullable Map<String, Object> dayAttrs,
+      boolean required,
+      boolean disabled,
+      @Nullable String cls) {
+
+    // The catalog keys of the month names (January first) and of the weekday names (Sunday first).
+    private static final List<String> MONTH_KEYS =
+        List.of(
+            "kit.calendar.month.january",
+            "kit.calendar.month.february",
+            "kit.calendar.month.march",
+            "kit.calendar.month.april",
+            "kit.calendar.month.may",
+            "kit.calendar.month.june",
+            "kit.calendar.month.july",
+            "kit.calendar.month.august",
+            "kit.calendar.month.september",
+            "kit.calendar.month.october",
+            "kit.calendar.month.november",
+            "kit.calendar.month.december");
+    private static final List<String> WEEKDAY_KEYS =
+        List.of(
+            "kit.calendar.weekday.sunday",
+            "kit.calendar.weekday.monday",
+            "kit.calendar.weekday.tuesday",
+            "kit.calendar.weekday.wednesday",
+            "kit.calendar.weekday.thursday",
+            "kit.calendar.weekday.friday",
+            "kit.calendar.weekday.saturday");
+    private static final List<String> WEEKDAY_SHORT_KEYS =
+        List.of(
+            "kit.calendar.weekday_short.sunday",
+            "kit.calendar.weekday_short.monday",
+            "kit.calendar.weekday_short.tuesday",
+            "kit.calendar.weekday_short.wednesday",
+            "kit.calendar.weekday_short.thursday",
+            "kit.calendar.weekday_short.friday",
+            "kit.calendar.weekday_short.saturday");
+
+    /**
+     * One cell of the grid.
+     *
+     * @param day the day of the month; 0 is an empty cell
+     * @param date {@code YYYY-MM-DD}
+     * @param name the day's accessible name
+     * @param classes the day's classes
+     * @param selected the chosen day
+     * @param disabled a day that cannot be chosen
+     * @param marked a day with a dot
+     */
+    public record Day(int day, String date, String name, String classes, boolean selected, boolean disabled, boolean marked) {
+      static final Day EMPTY = new Day(0, "", "", "", false, false, false);
+    }
+
+    /**
+     * One weekday column.
+     *
+     * @param longName the full name
+     * @param shortName the two letters
+     */
+    public record Head(String longName, String shortName) {}
+
+    /**
+     * What the template draws.
+     *
+     * @param caption the month and the year
+     * @param heads the seven weekday columns
+     * @param weeks the weeks that hold a day of the month, seven cells each
+     */
+    public record Model(String caption, List<Head> heads, List<List<Day>> weeks) {}
+
+    /**
+     * Whether the days are radios of a form.
+     *
+     * @return true with a name
+     */
+    public boolean form() {
+      return name != null && !name.isEmpty();
+    }
+
+    /**
+     * The address of a day in link mode.
+     *
+     * @param date {@code YYYY-MM-DD}
+     * @return the URL
+     * @throws IllegalArgumentException without the function
+     */
+    public @Nullable String dayHref(String date) {
+      if (href == null) {
+        throw new IllegalArgumentException("kit: calendar: href is required in link mode (set name for form mode) (calendar.md)");
+      }
+      return href.apply(date);
+    }
+
+    /**
+     * Lays the month out.
+     *
+     * @return the model
+     * @throws IllegalArgumentException for a month that is not {@code YYYY-MM}, an unknown week
+     *     start, or link mode without {@code href}
+     */
+    public Model model() {
+      if (!Kit.validMonth(month)) {
+        throw new IllegalArgumentException(
+            "kit: calendar: invalid month \""
+                + Markup.escape(String.valueOf(month))
+                + "\" (want YYYY-MM, year 0001 to 9999; check a request's value with Kit.validMonth)");
+      }
+      int start =
+          switch (Classes.oneOf(weekStart, "monday", "week start", "monday", "sunday", "saturday")) {
+            case "sunday" -> 0;
+            case "saturday" -> 6;
+            default -> 1;
+          };
+      boolean form = form();
+      if (!form && href == null) {
+        throw new IllegalArgumentException("kit: calendar: href is required in link mode (set name for form mode) (calendar.md)");
+      }
+      int year = Integer.parseInt(month.substring(0, 4));
+      int mon = Integer.parseInt(month.substring(5));
+      java.time.LocalDate first = java.time.LocalDate.of(year, mon, 1);
+      int days = first.lengthOfMonth();
+      int lead = (first.getDayOfWeek().getValue() % 7 - start + 7) % 7;
+      Messages msg = Messages.current();
+      String monthName = msg.t(MONTH_KEYS.get(mon - 1));
+      String yearText = Integer.toString(year);
+
+      List<Head> heads = new java.util.ArrayList<>();
+      for (int i = 0; i < 7; i++) {
+        int wd = (start + i) % 7;
+        heads.add(new Head(msg.t(WEEKDAY_KEYS.get(wd)), msg.t(WEEKDAY_SHORT_KEYS.get(wd))));
+      }
+      Map<String, String> labels = new java.util.HashMap<>();
+      if (marks != null) {
+        for (CalendarMark mk : marks) {
+          labels.put(mk.date(), Markup.or(mk.label(), ""));
+        }
+      }
+      List<List<Day>> weeks = new java.util.ArrayList<>();
+      Day[] week = emptyWeek();
+      for (int d = 1; d <= days; d++) {
+        int col = (lead + d - 1) % 7;
+        String date = String.format(java.util.Locale.ROOT, "%04d-%02d-%02d", year, mon, d);
+        boolean off =
+            (min != null && !min.isEmpty() && date.compareTo(min) < 0)
+                || (max != null && !max.isEmpty() && date.compareTo(max) > 0)
+                || (disabledDates != null && disabledDates.contains(date));
+        String dayName =
+            msg.t(
+                "kit.calendar.day",
+                Map.of("weekday", heads.get(col).longName(), "day", Integer.toString(d), "month", monthName, "year", yearText));
+        String classes = "fc-calendar-day";
+        if (date.equals(today)) {
+          classes = "fc-calendar-day fc-calendar-today";
+          dayName += ", " + msg.t("kit.calendar.today");
+        }
+        String label = labels.get(date);
+        if (label != null) {
+          dayName += ", " + label;
+        }
+        if (off && !form) {
+          dayName += ", " + msg.t("kit.calendar.unavailable");
+        }
+        week[col] = new Day(d, date, dayName, classes, date.equals(selected), off, label != null);
+        if (col == 6 || d == days) {
+          weeks.add(List.of(week));
+          week = emptyWeek();
+        }
+      }
+      return new Model(
+          msg.t("kit.calendar.caption", Map.of("month", monthName, "year", yearText)), List.copyOf(heads), List.copyOf(weeks));
+    }
+
+    private static Day[] emptyWeek() {
+      Day[] week = new Day[7];
+      java.util.Arrays.fill(week, Day.EMPTY);
+      return week;
+    }
+  }
+
+  // ---- charts (2026-12-03)
+
+  /**
+   * One series of a chart: a value per category.
+   *
+   * @param label the series' name (the legend and the table's column heading)
+   * @param values one number per category
+   */
+  public record ChartSeries(@Nullable String label, @Nullable List<Double> values) {
+
+    /**
+     * The values, never null.
+     *
+     * @return the values
+     */
+    public List<Double> valueList() {
+      return values == null ? List.of() : values;
+    }
+  }
+
+  /** What the bar chart and the line chart share around the plot (chart.md). */
+  public sealed interface Chart permits BarChart, LineChart {
+
+    /**
+     * The caption and the plot's accessible name.
+     *
+     * @return the title
+     */
+    String title();
+
+    /**
+     * Whether the caption is left out.
+     *
+     * @return true without a caption
+     */
+    boolean hideTitle();
+
+    /**
+     * The root's id.
+     *
+     * @return the id, or null
+     */
+    @Nullable String id();
+
+    /**
+     * The series.
+     *
+     * @return the series, or null
+     */
+    @Nullable List<ChartSeries> series();
+
+    /**
+     * The summary of the data table.
+     *
+     * @return the text, or null for the catalog's
+     */
+    @Nullable String dataLabel();
+
+    /**
+     * The data table's first column heading.
+     *
+     * @return the text, or null for the catalog's
+     */
+    @Nullable String categoryLabel();
+
+    /**
+     * Extra classes on the root.
+     *
+     * @return the classes, or null
+     */
+    @Nullable String cls();
+
+    /**
+     * Lays the chart out.
+     *
+     * @return the drawing
+     * @throws IllegalArgumentException for what chart.md refuses
+     */
+    ChartGeometry.Plot plot();
+
+    /**
+     * The title, which is required: it names the plot.
+     *
+     * @return the title
+     * @throws IllegalArgumentException when it is empty
+     */
+    default String chartTitle() {
+      String t = title();
+      if (Markup.nz(t) == null) {
+        throw new IllegalArgumentException("kit: chart: title is required: it names the plot (chart.md)");
+      }
+      return t;
+    }
+
+    /**
+     * The series, never null.
+     *
+     * @return the series
+     */
+    default List<ChartSeries> seriesList() {
+      List<ChartSeries> s = series();
+      return s == null ? List.of() : s;
+    }
+  }
+
+  /**
+   * chart.md's bar chart: amounts per category, drawn by the server as SVG, with a legend and the
+   * numbers in a table.
+   *
+   * @param title required: the caption and the plot's accessible name
+   * @param hideTitle leaves the caption out (the page has a heading for it)
+   * @param id the root's id, validated when given
+   * @param categories the labels of the category axis, in order
+   * @param series at most 8, each with a value per category; a series keeps the colour of its
+   *     position
+   * @param stacked stacks the series of a category; negative values are refused
+   * @param width the width of the drawing's coordinate space, 160 to 2000; 0 is 480
+   * @param height the height, 100 to 2000; 0 is 200
+   * @param dataLabel the summary of the data table, default from the catalog
+   * @param categoryLabel the table's first column heading, default from the catalog
+   * @param cls extra classes on the root
+   */
+  public record BarChart(
+      String title,
+      boolean hideTitle,
+      @Nullable String id,
+      @Nullable List<String> categories,
+      @Nullable List<ChartSeries> series,
+      boolean stacked,
+      int width,
+      int height,
+      @Nullable String dataLabel,
+      @Nullable String categoryLabel,
+      @Nullable String cls)
+      implements Chart {
+
+    @Override
+    public ChartGeometry.Plot plot() {
+      return ChartGeometry.barPlot(categories, series, stacked, width, height);
+    }
+  }
+
+  /**
+   * chart.md's line chart: change over an ordered axis.
+   *
+   * @param title required: the caption and the plot's accessible name
+   * @param hideTitle leaves the caption out
+   * @param id the root's id, validated when given
+   * @param categories the labels of the category axis, in order
+   * @param series at most 8, each with a value per category
+   * @param area fills between each line and zero
+   * @param width the width of the drawing's coordinate space, 160 to 2000; 0 is 480
+   * @param height the height, 100 to 2000; 0 is 200
+   * @param dataLabel the summary of the data table, default from the catalog
+   * @param categoryLabel the table's first column heading, default from the catalog
+   * @param cls extra classes on the root
+   */
+  public record LineChart(
+      String title,
+      boolean hideTitle,
+      @Nullable String id,
+      @Nullable List<String> categories,
+      @Nullable List<ChartSeries> series,
+      boolean area,
+      int width,
+      int height,
+      @Nullable String dataLabel,
+      @Nullable String categoryLabel,
+      @Nullable String cls)
+      implements Chart {
+
+    @Override
+    public ChartGeometry.Plot plot() {
+      return ChartGeometry.linePlot(categories, series, area, width, height);
+    }
+  }
+
+  /**
+   * chart.md's sparkline: the shape of a trend beside a number, with no axes.
+   *
+   * @param values drawn in order; with none, nothing is rendered
+   * @param label the accessible name; without it the sparkline is hidden from assistive technology
+   * @param width the element's width in CSS pixels, 16 to 2000; 0 is 96
+   * @param height the element's height, 8 to 2000; 0 is 24
+   * @param cls extra classes on the svg
+   */
+  public record Sparkline(
+      @Nullable List<Double> values, @Nullable String label, int width, int height, @Nullable String cls) {
+
+    /**
+     * Lays the sparkline out.
+     *
+     * @return the drawing, or null without values
+     * @throws IllegalArgumentException for what chart.md refuses
+     */
+    public ChartGeometry.@Nullable Spark plot() {
+      if (values == null || values.isEmpty()) {
+        return null;
+      }
+      return ChartGeometry.sparkline(values, width, height);
     }
   }
 }

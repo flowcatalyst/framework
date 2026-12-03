@@ -1,0 +1,620 @@
+package kit
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/flowcatalyst/framework/go/ui/i18n"
+)
+
+// Step is one step of a stepper (stepper.md, "step").
+type Step struct {
+	// Value names the step; StepperProps.Current refers to it.
+	Value       string `json:"value"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	// Href is where a completed step links to. The current and the upcoming
+	// steps are never links.
+	Href string `json:"href"`
+}
+
+// StepperProps mirrors stepper.md's Props table. The state of each step
+// follows from Current: the steps before it are complete, those after it
+// upcoming.
+type StepperProps struct {
+	// Label is the list's aria-label ("Checkout").
+	Label string `json:"label"`
+	Steps []Step `json:"steps"`
+	// Current is the Value of the current step; empty, or a value no step
+	// has, leaves every step upcoming.
+	Current string `json:"current"`
+	// Complete marks every step complete (the page after the last step).
+	Complete    bool        `json:"complete"`
+	Orientation Orientation `json:"orientation"`
+	Class       string      `json:"class"`
+}
+
+func (p StepperProps) classes() string {
+	if oneOf("orientation", p.Orientation, Horizontal, Horizontal, Vertical) == Vertical {
+		return cx("fc-stepper", "fc-stepper-vertical", p.Class)
+	}
+	return cx("fc-stepper", p.Class)
+}
+
+// currentIndex is the index of the current step, or -1.
+func (p StepperProps) currentIndex() int {
+	if p.Current == "" {
+		return -1
+	}
+	for i, s := range p.Steps {
+		if s.Value == p.Current {
+			return i
+		}
+	}
+	return -1
+}
+
+func (p StepperProps) state(i, current int) string {
+	switch {
+	case p.Complete || (current >= 0 && i < current):
+		return "complete"
+	case i == current:
+		return "current"
+	}
+	return "upcoming"
+}
+
+templ stepBody(i int, s Step, state string) {
+	<span class="fc-step-marker" aria-hidden="true">
+		if state == "complete" {
+			@Icon(IconProps{Name: "check", Class: "size-4"})
+		} else {
+			{ strconv.Itoa(i + 1) }
+		}
+	</span>
+	<span class="fc-step-text">
+		<span class="fc-step-title">{ s.Title }</span>
+		if s.Description != "" {
+			<span class="fc-step-description">{ s.Description }</span>
+		}
+	</span>
+	if state == "complete" {
+		<span class="fc-sr-only">{ i18n.T(ctx, "kit.stepper.completed") }</span>
+	}
+}
+
+// Stepper is stepper.md: where the user is in a fixed sequence of steps.
+templ Stepper(p StepperProps) {
+	<ol
+		class={ p.classes() }
+		if p.Label != "" {
+			aria-label={ p.Label }
+		}
+	>
+		for i, s := range p.Steps {
+			{{ state := p.state(i, p.currentIndex()) }}
+			<li
+				class="fc-step"
+				data-state={ state }
+				if state == "current" {
+					aria-current="step"
+				}
+			>
+				if state == "complete" && s.Href != "" {
+					<a class="fc-step-body" href={ SafeURL(s.Href) }>
+						@stepBody(i, s, state)
+					</a>
+				} else {
+					<span class="fc-step-body">
+						@stepBody(i, s, state)
+					</span>
+				}
+			</li>
+		}
+	</ol>
+}
+
+// TreeNode is one node of a tree (tree.md, "node").
+type TreeNode struct {
+	Label string `json:"label"`
+	// Href makes the node's label a link.
+	Href string `json:"href"`
+	// Icon is a Lucide icon name, shown before the label.
+	Icon string `json:"icon"`
+	// Current marks the node of the page being shown (aria-current="page").
+	// Every branch above it is rendered open.
+	Current bool `json:"current"`
+	// Open renders the branch open.
+	Open     bool       `json:"open"`
+	Children []TreeNode `json:"children"`
+	// Branch renders a branch although Children is empty, for children the
+	// server sends when the branch is first opened.
+	Branch bool `json:"branch"`
+	// ID is the id of the branch's group, a patch target.
+	ID string `json:"id"`
+	// Attrs go on the <details> of a branch, and on the row of a leaf.
+	Attrs templ.Attributes `json:"attrs"`
+}
+
+func (n TreeNode) isBranch() bool { return len(n.Children) > 0 || n.Branch }
+
+func (n TreeNode) hasCurrent() bool {
+	if n.Current {
+		return true
+	}
+	for _, c := range n.Children {
+		if c.hasCurrent() {
+			return true
+		}
+	}
+	return false
+}
+
+// open reports whether the branch starts open: asked for, or above the
+// current page's node.
+func (n TreeNode) open() bool {
+	if n.Open {
+		return true
+	}
+	for _, c := range n.Children {
+		if c.hasCurrent() {
+			return true
+		}
+	}
+	return false
+}
+
+// TreeProps mirrors tree.md's Props table.
+type TreeProps struct {
+	ID string `json:"id"`
+	// Label is the root's aria-label.
+	Label string     `json:"label"`
+	Nodes []TreeNode `json:"nodes"`
+	Class string     `json:"class"`
+}
+
+templ treeIcon(n TreeNode) {
+	if n.Icon != "" {
+		@Icon(IconProps{Name: n.Icon, Class: "fc-tree-icon"})
+	}
+}
+
+// TreeItems renders the <li> items of one level: what a tree renders inside
+// its lists, and what the server sends to fill a branch that loads its
+// children when it is first opened (tree.md, Behaviour c).
+templ TreeItems(nodes []TreeNode) {
+	for _, n := range nodes {
+		<li>
+			if n.isBranch() {
+				<details class="fc-tree-branch" open?={ n.open() } { Attrs(n.Attrs)... }>
+					<summary class="fc-tree-row">
+						@Icon(IconProps{Name: "chevron-right", Class: "fc-tree-chevron"})
+						@treeIcon(n)
+						if n.Href != "" {
+							<a
+								class="fc-tree-label"
+								href={ SafeURL(n.Href) }
+								if n.Current {
+									aria-current="page"
+								}
+							>{ n.Label }</a>
+						} else {
+							<span
+								class="fc-tree-label"
+								if n.Current {
+									aria-current="page"
+								}
+							>{ n.Label }</span>
+						}
+					</summary>
+					<ul
+						class="fc-tree-group"
+						if n.ID != "" {
+							id={ ID(n.ID) }
+						}
+					>
+						@TreeItems(n.Children)
+					</ul>
+				</details>
+			} else if n.Href != "" {
+				<a
+					class="fc-tree-row fc-tree-leaf"
+					href={ SafeURL(n.Href) }
+					if n.Current {
+						aria-current="page"
+					}
+					{ Attrs(n.Attrs)... }
+				>
+					@treeIcon(n)
+					<span class="fc-tree-label">{ n.Label }</span>
+				</a>
+			} else {
+				<span
+					class="fc-tree-row fc-tree-leaf"
+					if n.Current {
+						aria-current="page"
+					}
+					{ Attrs(n.Attrs)... }
+				>
+					@treeIcon(n)
+					<span class="fc-tree-label">{ n.Label }</span>
+				</span>
+			}
+		</li>
+	}
+}
+
+// Tree is tree.md: nested lists of native disclosures, for a hierarchy the
+// user browses and navigates.
+templ Tree(p TreeProps) {
+	<ul
+		class={ cx("fc-tree", p.Class) }
+		if p.ID != "" {
+			id={ ID(p.ID) }
+		}
+		if p.Label != "" {
+			aria-label={ p.Label }
+		}
+	>
+		@TreeItems(p.Nodes)
+	</ul>
+}
+
+// ContextMenuProps mirrors context-menu.md's Props table for the menu: a
+// popover of the actions for one record. A context menu is never the only
+// way to reach an action.
+type ContextMenuProps struct {
+	// ID is required; the region names it.
+	ID string `json:"id"`
+	// Label is the menu's accessible name ("Actions for order 7").
+	Label string `json:"label"`
+	// Items are row-actions.md's actions, under its rules.
+	Items []RowAction `json:"items"`
+}
+
+// separatorBefore reports whether item i is the first destructive item with
+// an item before it.
+func (p ContextMenuProps) separatorBefore(i int) bool {
+	if i == 0 || !p.Items[i].Destructive {
+		return false
+	}
+	for _, m := range p.Items[:i] {
+		if m.Destructive {
+			return false
+		}
+	}
+	return true
+}
+
+func (p ContextMenuProps) hintID(i int) string { return ID(p.ID) + "-m" + strconv.Itoa(i) }
+
+// ContextMenu is context-menu.md's menu. Open it with ContextRegion, or with
+// OpenContextMenu on an element of your own.
+templ ContextMenu(p ContextMenuProps) {
+	<div
+		id={ ID(p.ID) }
+		popover
+		class="fc-row-menu"
+		if p.Label != "" {
+			role="group"
+			aria-label={ p.Label }
+		}
+	>
+		for i, a := range p.Items {
+			if p.separatorBefore(i) {
+				<div role="separator" class="fc-menu-separator"></div>
+			}
+			if a.DisabledReason != "" {
+				<button type="button" class={ menuItemClasses(a) } aria-disabled="true" aria-label={ a.Label } aria-describedby={ p.hintID(i) }>
+					@Icon(IconProps{Name: a.Icon, Class: "size-[1rem]"})
+					<span>{ a.Label }<span id={ p.hintID(i) } class="fc-menu-hint">{ a.DisabledReason }</span></span>
+				</button>
+			} else if a.Href != "" {
+				<a href={ SafeURL(a.Href) } class={ menuItemClasses(a) } data-on:click__capture={ CloseMenu } { Attrs(a.Attrs)... }>
+					@Icon(IconProps{Name: a.Icon, Class: "size-[1rem]"})
+					<span>{ a.Label }</span>
+				</a>
+			} else {
+				<button type="button" class={ menuItemClasses(a) } data-on:click__capture={ CloseMenu } { Attrs(a.Attrs)... }>
+					@Icon(IconProps{Name: a.Icon, Class: "size-[1rem]"})
+					<span>{ a.Label }</span>
+				</button>
+			}
+		}
+	</div>
+}
+
+// contextOpenExpr opens the menu where the pointer is, kept 8px inside the
+// viewport, and focuses its first item. An event from the keyboard has no
+// pointer position, so the menu goes under the element the event came from.
+func contextOpenExpr(menu string) string {
+	return "const m = document.getElementById('" + ID(menu) + "'); const r = evt.target.getBoundingClientRect(); const x = evt.clientX || r.left; const y = evt.clientY || r.bottom; m.matches(':popover-open') || m.showPopover(); m.style.left = Math.max(8, Math.min(x, window.innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = Math.max(8, Math.min(y, window.innerHeight - m.offsetHeight - 8)) + 'px'; const f = m.querySelector('a, button'); f && f.focus()"
+}
+
+// OpenContextMenu is the attribute that opens the context menu with this id
+// on the element it is put on: for an element that cannot be wrapped in a
+// ContextRegion, such as a table row (TRProps.Attrs).
+func OpenContextMenu(menu string) templ.Attributes {
+	return templ.Attributes{"data-on:contextmenu__prevent": contextOpenExpr(menu)}
+}
+
+// ContextRegionProps mirrors context-menu.md's Props table for the region.
+type ContextRegionProps struct {
+	// Menu is the id of the ContextMenu to open.
+	Menu  string           `json:"menu"`
+	Class string           `json:"class"`
+	Attrs templ.Attributes `json:"attrs"`
+}
+
+// ContextRegion is context-menu.md's region: the children, in a <div> on
+// which the secondary button (or the context-menu key) opens the menu.
+templ ContextRegion(p ContextRegionProps) {
+	<div
+		if p.Class != "" {
+			class={ p.Class }
+		}
+		{ OpenContextMenu(p.Menu)... }
+		{ Attrs(p.Attrs)... }
+	>
+		{ children... }
+	</div>
+}
+
+// CommandItem is one item of a command palette (command-palette.md, "item").
+type CommandItem struct {
+	Label string `json:"label"`
+	// Href makes the item a link; without it the item is a button whose
+	// action is in Attrs.
+	Href string `json:"href"`
+	Icon string `json:"icon"`
+	// Hint is a short note at the right (the section, a shortcut).
+	Hint string `json:"hint"`
+	// Keywords are further words the item is found by.
+	Keywords string           `json:"keywords"`
+	Attrs    templ.Attributes `json:"attrs"`
+}
+
+func (it CommandItem) filterText() string {
+	if it.Keywords == "" {
+		return strings.ToLower(it.Label)
+	}
+	return strings.ToLower(it.Label) + " " + strings.ToLower(it.Keywords)
+}
+
+// CommandGroup is a group of items; a group without a Label has no heading.
+type CommandGroup struct {
+	Label string        `json:"label"`
+	Items []CommandItem `json:"items"`
+}
+
+// CommandPaletteProps mirrors command-palette.md's Props table.
+type CommandPaletteProps struct {
+	// ID is required; {id}-list and {id}-g{n} derive from it.
+	ID string `json:"id"`
+	// Signal holds the search text (camelCase, unique per page).
+	Signal string `json:"signal"`
+	// Label is the dialog's accessible name; Placeholder the search box's
+	// placeholder and accessible name. Both default from the catalog.
+	Label       string         `json:"label"`
+	Placeholder string         `json:"placeholder"`
+	Groups      []CommandGroup `json:"groups"`
+	// EmptyText is shown when nothing matches (default from the catalog).
+	EmptyText string `json:"emptyText"`
+	// NoShortcut leaves out the Ctrl+K / ⌘K listener.
+	NoShortcut bool `json:"noShortcut"`
+	// InputAttrs go on the search input (a server search).
+	InputAttrs templ.Attributes `json:"inputAttrs"`
+}
+
+const (
+	commandShortcutExpr = "if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === 'k') { evt.preventDefault(); el.open ? el.close() : el.showModal() }"
+	// commandKeyExpr moves between the visible items with the arrow keys and
+	// activates the first one on Enter in the search box.
+	commandKeyExpr = "const items = [...el.querySelectorAll('.fc-command-item')].filter(i => i.style.display !== 'none'); const at = items.indexOf(document.activeElement); if (evt.key === 'ArrowDown') { evt.preventDefault(); (items[at + 1] || items[0])?.focus() } else if (evt.key === 'ArrowUp') { evt.preventDefault(); (at > 0 ? items[at - 1] : el.querySelector('.fc-command-input')).focus() } else if (evt.key === 'Enter' && evt.target.matches('.fc-command-input')) { evt.preventDefault(); items[0]?.click() }"
+	// commandClickExpr closes the palette on a click on the mask or on an item.
+	commandClickExpr = "(evt.target === el || evt.target.closest('.fc-command-item')) && el.close()"
+)
+
+func (p CommandPaletteProps) query() string { return "$" + Signal(p.Signal) + ".trim()" }
+
+func (p CommandPaletteProps) anyMatch() string {
+	return "[...el.parentElement.querySelectorAll('[data-filter-text]')].some(o => o.dataset.filterText.includes(" + p.query() + ".toLowerCase()))"
+}
+
+func (p CommandPaletteProps) itemShow() string {
+	return "!" + p.query() + " || el.dataset.filterText.includes(" + p.query() + ".toLowerCase())"
+}
+
+func (p CommandPaletteProps) groupShow() string { return "!" + p.query() + " || " + p.anyMatch() }
+
+func (p CommandPaletteProps) emptyShow() string { return p.query() + " && !" + p.anyMatch() }
+
+func (p CommandPaletteProps) dialogAttrs() templ.Attributes {
+	a := templ.Attributes{"data-signals:" + SignalAttr(p.Signal): "''"}
+	if !p.NoShortcut {
+		a["data-on:keydown__window"] = commandShortcutExpr
+	}
+	return a
+}
+
+func (p CommandPaletteProps) groupID(i int) string { return ID(p.ID) + "-g" + strconv.Itoa(i) }
+
+func (p CommandPaletteProps) placeholder(ctx context.Context) string {
+	if p.Placeholder != "" {
+		return p.Placeholder
+	}
+	return i18n.T(ctx, "kit.command.placeholder")
+}
+
+func (p CommandPaletteProps) label(ctx context.Context) string {
+	if p.Label != "" {
+		return p.Label
+	}
+	return i18n.T(ctx, "kit.command.label")
+}
+
+func (p CommandPaletteProps) emptyText(ctx context.Context) string {
+	if p.EmptyText != "" {
+		return p.EmptyText
+	}
+	return i18n.T(ctx, "kit.command.no_matches")
+}
+
+templ commandItems(p CommandPaletteProps, items []CommandItem) {
+	for _, it := range items {
+		if it.Href != "" {
+			<a href={ SafeURL(it.Href) } class="fc-command-item" data-filter-text={ it.filterText() } data-show={ p.itemShow() } { Attrs(it.Attrs)... }>
+				@commandItemBody(it)
+			</a>
+		} else {
+			<button type="button" class="fc-command-item" data-filter-text={ it.filterText() } data-show={ p.itemShow() } { Attrs(it.Attrs)... }>
+				@commandItemBody(it)
+			</button>
+		}
+	}
+}
+
+templ commandItemBody(it CommandItem) {
+	if it.Icon != "" {
+		@Icon(IconProps{Name: it.Icon, Class: "size-4"})
+	}
+	<span class="fc-command-label">{ it.Label }</span>
+	if it.Hint != "" {
+		<span class="fc-command-hint">{ it.Hint }</span>
+	}
+}
+
+// CommandPaletteList is the palette's list ({id}-list) alone: what the
+// palette renders, and what the server sends to patch a list it searches
+// itself (command-palette.md, Behaviour c). Only ID, Signal, Groups and
+// EmptyText are read.
+templ CommandPaletteList(p CommandPaletteProps) {
+	<div id={ ID(p.ID) + "-list" } class="fc-command-list">
+		for i, g := range p.Groups {
+			if g.Label != "" {
+				<div role="group" aria-labelledby={ p.groupID(i) }>
+					<p id={ p.groupID(i) } class="fc-command-heading" data-show={ p.groupShow() }>{ g.Label }</p>
+					@commandItems(p, g.Items)
+				</div>
+			} else {
+				<div>
+					@commandItems(p, g.Items)
+				</div>
+			}
+		}
+		<p class="fc-command-empty" style="display: none" data-show={ p.emptyShow() }>{ p.emptyText(ctx) }</p>
+	</div>
+}
+
+// CommandPalette is command-palette.md: a modal <dialog> with a search box
+// over the application's destinations and global actions. Render one per
+// page, in the layout, outside any form; open it from a visible button with
+// OpenModal(id) as well as by the shortcut.
+templ CommandPalette(p CommandPaletteProps) {
+	<dialog id={ ID(p.ID) } class="fc-command" aria-label={ p.label(ctx) } { p.dialogAttrs()... } data-on:keydown={ commandKeyExpr } data-on:click={ commandClickExpr } data-on:close={ "$" + Signal(p.Signal) + " = ''" }>
+		<div class="fc-command-panel">
+			<div class="fc-command-search">
+				@Icon(IconProps{Name: "search", Class: "size-4"})
+				<input type="search" class="fc-command-input" placeholder={ p.placeholder(ctx) } aria-label={ p.placeholder(ctx) } autocomplete="off" autofocus { templ.Attributes{"data-bind:" + SignalAttr(p.Signal): true}... } { Attrs(p.InputAttrs)... }/>
+			</div>
+			@CommandPaletteList(p)
+		</div>
+	</dialog>
+}
+
+// TimelineTone colours a timeline entry's marker.
+type TimelineTone string
+
+const (
+	TimelineDefault TimelineTone = "default"
+	TimelineSuccess TimelineTone = "success"
+	TimelineInfo    TimelineTone = "info"
+	TimelineWarn    TimelineTone = "warn"
+	TimelineDanger  TimelineTone = "danger"
+)
+
+// TimelineItem is one entry of a timeline (timeline.md, "entry").
+type TimelineItem struct {
+	// Value names the entry's body in TimelineProps.Bodies.
+	Value string `json:"value"`
+	Title string `json:"title"`
+	// At is when it happened; the zero time shows no time.
+	At       time.Time `json:"at"`
+	DateOnly bool      `json:"dateOnly"`
+	// Meta is who or what did it.
+	Meta        string       `json:"meta"`
+	Description string       `json:"description"`
+	Icon        string       `json:"icon"`
+	Tone        TimelineTone `json:"tone"`
+}
+
+func (it TimelineItem) tone() TimelineTone {
+	return oneOf("tone", it.Tone, TimelineDefault, TimelineDefault, TimelineSuccess, TimelineInfo, TimelineWarn, TimelineDanger)
+}
+
+// TimelineProps mirrors timeline.md's Props table. The entries are rendered
+// in the order given.
+type TimelineProps struct {
+	// Label is the list's aria-label.
+	Label string         `json:"label"`
+	Items []TimelineItem `json:"items"`
+	Class string         `json:"class"`
+	// Bodies holds further content per entry, by the entry's Value.
+	Bodies map[string]templ.Component `json:"-"`
+}
+
+func (p TimelineProps) body(it TimelineItem) templ.Component {
+	if it.Value == "" {
+		return nil
+	}
+	return p.Bodies[it.Value]
+}
+
+// Timeline is timeline.md: what happened to one record, in order.
+templ Timeline(p TimelineProps) {
+	<ol
+		class={ cx("fc-timeline", p.Class) }
+		if p.Label != "" {
+			aria-label={ p.Label }
+		}
+	>
+		for _, it := range p.Items {
+			<li
+				class="fc-timeline-item"
+				if it.tone() != TimelineDefault {
+					data-tone={ string(it.tone()) }
+				}
+			>
+				<span class="fc-timeline-marker" aria-hidden="true">
+					if it.Icon != "" {
+						@Icon(IconProps{Name: it.Icon, Class: "size-4"})
+					}
+				</span>
+				<div class="fc-timeline-content">
+					<p class="fc-timeline-title">{ it.Title }</p>
+					if !it.At.IsZero() || it.Meta != "" {
+						<p class="fc-timeline-meta">
+							if !it.At.IsZero() {
+								@LocalTime(LocalTimeProps{At: it.At, DateOnly: it.DateOnly})
+							}
+							if !it.At.IsZero() && it.Meta != "" {
+								{ " · " }
+							}
+							{ it.Meta }
+						</p>
+					}
+					if it.Description != "" {
+						<p class="fc-timeline-description">{ it.Description }</p>
+					}
+					if body := p.body(it); body != nil {
+						<div class="fc-timeline-body">
+							@body
+						</div>
+					}
+				</div>
+			</li>
+		}
+	</ol>
+}

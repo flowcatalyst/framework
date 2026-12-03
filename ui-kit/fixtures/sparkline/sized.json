@@ -1,0 +1,14 @@
+{
+  "props": {
+    "label": "Latency trend",
+    "values": [
+      0.82,
+      0.79,
+      1.4,
+      0.95
+    ],
+    "width": 160,
+    "height": 32
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

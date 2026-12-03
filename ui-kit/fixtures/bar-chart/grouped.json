@@ -1,0 +1,43 @@
+{
+  "props": {
+    "id": "channel-chart",
+    "title": "Orders by channel",
+    "categories": [
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4"
+    ],
+    "categoryLabel": "Quarter",
+    "series": [
+      {
+        "label": "Web",
+        "values": [
+          1250,
+          1410,
+          1380,
+          1720
+        ]
+      },
+      {
+        "label": "Phone",
+        "values": [
+          640,
+          590,
+          505.5,
+          480
+        ]
+      },
+      {
+        "label": "Reps",
+        "values": [
+          310,
+          365,
+          402,
+          398
+        ]
+      }
+    ]
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

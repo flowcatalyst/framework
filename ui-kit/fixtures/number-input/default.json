@@ -1,0 +1,11 @@
+{
+  "props": {
+    "id": "qty",
+    "name": "qty",
+    "value": "3",
+    "min": "1",
+    "max": "99",
+    "step": "1"
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

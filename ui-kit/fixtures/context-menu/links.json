@@ -1,0 +1,22 @@
+{
+  "props": {
+    "id": "file-ctx",
+    "items": [
+      {
+        "icon": "download",
+        "label": "Download",
+        "href": "/files/3/download"
+      },
+      {
+        "icon": "external-link",
+        "label": "Open in a new tab",
+        "href": "/files/3",
+        "attrs": {
+          "target": "_blank",
+          "rel": "noopener"
+        }
+      }
+    ]
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

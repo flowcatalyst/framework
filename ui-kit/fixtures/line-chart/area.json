@@ -1,0 +1,28 @@
+{
+  "props": {
+    "title": "Balance",
+    "area": true,
+    "categories": [
+      "Mon",
+      "Tue",
+      "Wed",
+      "Thu",
+      "Fri"
+    ],
+    "series": [
+      {
+        "label": "Balance",
+        "values": [
+          0.5,
+          1.25,
+          -0.75,
+          0.2,
+          2
+        ]
+      }
+    ],
+    "width": 360,
+    "height": 160
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

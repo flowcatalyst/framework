@@ -1,0 +1,384 @@
+package kit
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/flowcatalyst/framework/go/ui/i18n"
+)
+
+// DateInputProps mirrors date-input.md's Props table: the browser's own date
+// input. Value, Min and Max are YYYY-MM-DD and are not checked: the server
+// parses what is submitted.
+type DateInputProps struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Value    string `json:"value"`
+	Min      string `json:"min"`
+	Max      string `json:"max"`
+	Required bool   `json:"required"`
+	Disabled bool   `json:"disabled"`
+	// Invalid sets aria-invalid="true".
+	Invalid bool `json:"invalid"`
+	// DescribedBy is the id of the error or help text (aria-describedby).
+	DescribedBy string           `json:"describedBy"`
+	Class       string           `json:"class"`
+	Attrs       templ.Attributes `json:"attrs"`
+}
+
+// TimeInputProps mirrors time-input.md's Props table: the browser's own time
+// input. Value, Min and Max are 24-hour HH:MM or HH:MM:SS.
+type TimeInputProps struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	Min   string `json:"min"`
+	Max   string `json:"max"`
+	// Step is the number of seconds between allowed values ("900" for quarter
+	// hours, "1" to show and submit seconds); empty is whole minutes.
+	Step        string           `json:"step"`
+	Required    bool             `json:"required"`
+	Disabled    bool             `json:"disabled"`
+	Invalid     bool             `json:"invalid"`
+	DescribedBy string           `json:"describedBy"`
+	Class       string           `json:"class"`
+	Attrs       templ.Attributes `json:"attrs"`
+}
+
+// nativeInput is the date and time inputs' shared markup: input.md's classes
+// on the browser's control.
+templ nativeInput(kind string, p TimeInputProps) {
+	<input
+		type={ kind }
+		class={ cx(inputClasses, p.Class) }
+		if p.ID != "" {
+			id={ p.ID }
+		}
+		if p.Name != "" {
+			name={ p.Name }
+		}
+		if p.Value != "" {
+			value={ p.Value }
+		}
+		if p.Min != "" {
+			min={ p.Min }
+		}
+		if p.Max != "" {
+			max={ p.Max }
+		}
+		if p.Step != "" {
+			step={ p.Step }
+		}
+		required?={ p.Required }
+		disabled?={ p.Disabled }
+		if p.Invalid {
+			aria-invalid="true"
+		}
+		if p.DescribedBy != "" {
+			aria-describedby={ p.DescribedBy }
+		}
+		{ Attrs(p.Attrs)... }
+	/>
+}
+
+// DateInput is date-input.md.
+templ DateInput(p DateInputProps) {
+	@nativeInput("date", TimeInputProps{ID: p.ID, Name: p.Name, Value: p.Value, Min: p.Min, Max: p.Max, Required: p.Required, Disabled: p.Disabled, Invalid: p.Invalid, DescribedBy: p.DescribedBy, Class: p.Class, Attrs: p.Attrs})
+}
+
+// TimeInput is time-input.md.
+templ TimeInput(p TimeInputProps) {
+	@nativeInput("time", p)
+}
+
+// NumberInputProps mirrors number-input.md's Props table. The numbers are
+// strings, so what the server wrote is what the browser reads ("2.50" stays
+// "2.50").
+type NumberInputProps struct {
+	// ID is required.
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	Min   string `json:"min"`
+	Max   string `json:"max"`
+	// Step is the browser's step ("0.5"); empty is 1. Never "any": the
+	// buttons cannot step it.
+	Step        string `json:"step"`
+	Placeholder string `json:"placeholder"`
+	Required    bool   `json:"required"`
+	// Disabled disables the input and both buttons.
+	Disabled    bool   `json:"disabled"`
+	Invalid     bool   `json:"invalid"`
+	DescribedBy string `json:"describedBy"`
+	// Class goes on the root; Attrs on the <input>.
+	Class string           `json:"class"`
+	Attrs templ.Attributes `json:"attrs"`
+}
+
+// numberStepExpr calls the input's own stepDown or stepUp (the step, the
+// bounds and the rounding are the browser's), then dispatches input and
+// change from the input, as typing would.
+func numberStepExpr(fn string) string {
+	return "const i = el.parentElement.querySelector('input'); i." + fn + "(); i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}))"
+}
+
+// NumberInput is number-input.md: the native number input between a decrease
+// and an increase button.
+templ NumberInput(p NumberInputProps) {
+	<div class={ cx("fc-number", p.Class) }>
+		<button type="button" class="fc-number-step" tabindex="-1" aria-label={ i18n.T(ctx, "kit.number.decrease") } disabled?={ p.Disabled } data-on:click={ numberStepExpr("stepDown") }>
+			@Icon(IconProps{Name: "minus", Class: "size-4"})
+		</button>
+		<input
+			type="number"
+			class={ inputClasses + " fc-number-input" }
+			id={ ID(p.ID) }
+			if p.Name != "" {
+				name={ p.Name }
+			}
+			if p.Value != "" {
+				value={ p.Value }
+			}
+			if p.Min != "" {
+				min={ p.Min }
+			}
+			if p.Max != "" {
+				max={ p.Max }
+			}
+			if p.Step != "" {
+				step={ p.Step }
+			}
+			if p.Placeholder != "" {
+				placeholder={ p.Placeholder }
+			}
+			required?={ p.Required }
+			disabled?={ p.Disabled }
+			if p.Invalid {
+				aria-invalid="true"
+			}
+			if p.DescribedBy != "" {
+				aria-describedby={ p.DescribedBy }
+			}
+			{ Attrs(p.Attrs)... }
+		/>
+		<button type="button" class="fc-number-step" tabindex="-1" aria-label={ i18n.T(ctx, "kit.number.increase") } disabled?={ p.Disabled } data-on:click={ numberStepExpr("stepUp") }>
+			@Icon(IconProps{Name: "plus", Class: "size-4"})
+		</button>
+	</div>
+}
+
+// TagInputProps mirrors tag-input.md's Props table: free-text values under
+// one name. The entry carries the same name, so the server reads every value
+// of Name, splits each on commas, trims, and drops empty parts and repeats.
+type TagInputProps struct {
+	// ID is required; the parts derive from it ({id}-list, {id}-entry).
+	ID string `json:"id"`
+	// Name is required: every value posts under it.
+	Name        string   `json:"name"`
+	Values      []string `json:"values"`
+	Placeholder string   `json:"placeholder"`
+	// Max is the most tags the page will add; 0 is no limit. The server
+	// enforces the limit.
+	Max int `json:"max"`
+	// MaxLength is the entry's maxlength; 0 is none.
+	MaxLength int `json:"maxLength"`
+	// Disabled disables the entry, the hidden inputs and the remove buttons:
+	// nothing is posted.
+	Disabled    bool   `json:"disabled"`
+	Invalid     bool   `json:"invalid"`
+	DescribedBy string `json:"describedBy"`
+	// Class goes on the root; Attrs on the entry (list, aria-label).
+	Class string           `json:"class"`
+	Attrs templ.Attributes `json:"attrs"`
+}
+
+const (
+	// tagsClickExpr serves every remove button, also those of tags added in
+	// the page, and puts focus in the entry.
+	tagsClickExpr = "const b = evt.target.closest('.fc-tags-remove'); if (b) { b.closest('.fc-tags-item').remove(); el.dispatchEvent(new Event('input', {bubbles: true})) }; el.querySelector('.fc-tags-entry').focus()"
+	// tagsKeyExpr turns Enter (with text) and a comma into a change event on
+	// the entry; Backspace in an empty entry removes the last tag.
+	tagsKeyExpr = "const t = evt.target; if (!evt.isComposing && t.matches('.fc-tags-entry')) { if (evt.key === ',' || (evt.key === 'Enter' && t.value.trim())) { evt.preventDefault(); t.dispatchEvent(new Event('change', {bubbles: true})) } else if (evt.key === 'Backspace' && !t.value) { const last = el.querySelector('.fc-tags-list > :last-child'); if (last) { last.remove(); el.dispatchEvent(new Event('input', {bubbles: true})) } } }"
+)
+
+// tagsAddExpr adds what the entry holds: each part between commas, trimmed,
+// unless it is in the list already or the list is full. The typed text
+// reaches the page only through textContent, value and setAttribute.
+func tagsAddExpr(ctx context.Context) string {
+	return "const t = evt.target; if (t.matches('.fc-tags-entry')) { const list = el.querySelector('.fc-tags-list'); t.value.split(',').map(v => v.trim()).filter(Boolean).forEach(v => { if ([...list.querySelectorAll('input')].some(i => i.value === v) || (el.dataset.max && list.children.length >= Number(el.dataset.max))) { return } const item = el.querySelector('.fc-tags-proto > li').cloneNode(true); item.querySelector('span').textContent = v; const i = item.querySelector('input'); i.disabled = false; i.value = v; item.querySelector('button').setAttribute('aria-label', " +
+		jsMessage(ctx, "kit.tags.remove", "label", "v") + "); list.append(item) }); t.value = ''; el.dispatchEvent(new Event('input', {bubbles: true})) }"
+}
+
+func (p TagInputProps) name() string {
+	if p.Name == "" {
+		panic("kit: tag input: Name (name) is required: every value posts under it (tag-input.md)")
+	}
+	return p.Name
+}
+
+// TagValues is the rule a server applies to what a tag input posts
+// (tag-input.md): every value posted under the input's name, in order, is
+// split on commas, each part trimmed, and empty parts and repeats dropped.
+// The entry posts under the same name as the tags, so this also reads what
+// the user typed and did not turn into a tag. Give it every value of the
+// name (r.Form[name]), not the first one.
+func TagValues(posted []string) []string {
+	var out []string
+	for _, v := range posted {
+		for part := range strings.SplitSeq(v, ",") {
+			if part = strings.TrimSpace(part); part != "" && !slices.Contains(out, part) {
+				out = append(out, part)
+			}
+		}
+	}
+	return out
+}
+
+// TagInput is tag-input.md.
+templ TagInput(p TagInputProps) {
+	<div
+		id={ ID(p.ID) }
+		class={ cx("fc-tags", p.Class) }
+		if p.Max > 0 {
+			data-max={ strconv.Itoa(p.Max) }
+		}
+		data-on:click={ tagsClickExpr }
+		data-on:keydown={ tagsKeyExpr }
+		data-on:change={ tagsAddExpr(ctx) }
+	>
+		<ul id={ ID(p.ID) + "-list" } class="fc-tags-list">
+			for _, v := range p.Values {
+				<li class="fc-tags-item">
+					<span>{ v }</span>
+					<input type="hidden" name={ p.name() } value={ v } disabled?={ p.Disabled }/>
+					<button type="button" class="fc-tags-remove" aria-label={ i18n.T(ctx, "kit.tags.remove", i18n.Args{"label": v}) } disabled?={ p.Disabled }>
+						@Icon(IconProps{Name: "x", Class: "size-3"})
+					</button>
+				</li>
+			}
+		</ul>
+		<input
+			type="text"
+			id={ ID(p.ID) + "-entry" }
+			class="fc-tags-entry"
+			name={ p.name() }
+			if p.Placeholder != "" {
+				placeholder={ p.Placeholder }
+			}
+			autocomplete="off"
+			if p.MaxLength > 0 {
+				maxlength={ strconv.Itoa(p.MaxLength) }
+			}
+			disabled?={ p.Disabled }
+			if p.Invalid {
+				aria-invalid="true"
+			}
+			if p.DescribedBy != "" {
+				aria-describedby={ p.DescribedBy }
+			}
+			{ Attrs(p.Attrs)... }
+		/>
+		<ul hidden class="fc-tags-proto">
+			<li class="fc-tags-item">
+				<span></span>
+				<input type="hidden" name={ p.name() } disabled/>
+				<button type="button" class="fc-tags-remove">
+					@Icon(IconProps{Name: "x", Class: "size-3"})
+				</button>
+			</li>
+		</ul>
+	</div>
+}
+
+// FileUploadProps mirrors file-upload.md's Props table: a drop zone around
+// the browser's file input. The form is multipart/form-data and its route a
+// form route; everything the page checks, the server checks again.
+type FileUploadProps struct {
+	// ID is required.
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Title is the zone's line of text (default from the catalog).
+	Title string `json:"title"`
+	// Hint says what is accepted, in words ("PDF, up to 10 MB").
+	Hint     string `json:"hint"`
+	Accept   string `json:"accept"`
+	Multiple bool   `json:"multiple"`
+	Required bool   `json:"required"`
+	Disabled bool   `json:"disabled"`
+	Invalid  bool   `json:"invalid"`
+	// DescribedBy is the id of the error text, after the hint.
+	DescribedBy string `json:"describedBy"`
+	// MaxBytes adds the early size check; 0 is none. With it the control sets
+	// the input's data-on:change itself.
+	MaxBytes int64 `json:"maxBytes"`
+	// Class goes on the root; Attrs on the <input>.
+	Class string           `json:"class"`
+	Attrs templ.Attributes `json:"attrs"`
+}
+
+const (
+	uploadOverExpr  = "el.classList.add('fc-upload-over')"
+	uploadLeaveExpr = "el.contains(evt.relatedTarget) || el.classList.remove('fc-upload-over')"
+	// uploadDropExpr gives the dropped files to the input (the first one to a
+	// single-file input) and dispatches change from it.
+	uploadDropExpr = "el.classList.remove('fc-upload-over'); const i = el.querySelector('.fc-upload-input'); const f = evt.dataTransfer.files; if (!i.disabled && f.length) { if (i.multiple) { i.files = f } else { const d = new DataTransfer(); d.items.add(f[0]); i.files = d.files }; i.dispatchEvent(new Event('change', {bubbles: true})) }"
+	// uploadCheckExpr refuses a chosen file above data-max-bytes with the
+	// message in data-too-large.
+	uploadCheckExpr = "const big = [...el.files].some(f => f.size > Number(el.dataset.maxBytes)); el.setCustomValidity(big ? el.dataset.tooLarge : ''); big && el.reportValidity()"
+)
+
+func (p FileUploadProps) title(ctx context.Context) string {
+	if p.Title != "" {
+		return p.Title
+	}
+	if p.Multiple {
+		return i18n.T(ctx, "kit.upload.title_multiple")
+	}
+	return i18n.T(ctx, "kit.upload.title")
+}
+
+func (p FileUploadProps) describedBy() string {
+	if p.Hint == "" {
+		return p.DescribedBy
+	}
+	return cx(ID(p.ID)+"-hint", p.DescribedBy)
+}
+
+// FileUpload is file-upload.md.
+templ FileUpload(p FileUploadProps) {
+	<div class={ cx("fc-upload", p.Class) } data-on:dragover__prevent={ uploadOverExpr } data-on:dragleave={ uploadLeaveExpr } data-on:drop__prevent={ uploadDropExpr }>
+		@Icon(IconProps{Name: "upload", Class: "fc-upload-icon"})
+		<p class="fc-upload-title">{ p.title(ctx) }</p>
+		if p.Hint != "" {
+			<p id={ ID(p.ID) + "-hint" } class="fc-upload-hint">{ p.Hint }</p>
+		}
+		<input
+			type="file"
+			id={ ID(p.ID) }
+			if p.Name != "" {
+				name={ p.Name }
+			}
+			class="fc-upload-input"
+			if p.Accept != "" {
+				accept={ p.Accept }
+			}
+			multiple?={ p.Multiple }
+			required?={ p.Required }
+			disabled?={ p.Disabled }
+			if p.Invalid {
+				aria-invalid="true"
+			}
+			if p.describedBy() != "" {
+				aria-describedby={ p.describedBy() }
+			}
+			if p.MaxBytes > 0 {
+				data-max-bytes={ strconv.FormatInt(p.MaxBytes, 10) }
+				data-too-large={ i18n.T(ctx, "kit.upload.too_large") }
+				data-on:change={ uploadCheckExpr }
+			}
+			{ Attrs(p.Attrs)... }
+		/>
+	</div>
+}

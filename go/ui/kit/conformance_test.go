@@ -239,6 +239,30 @@ var renderers = map[string]renderer{
 		p.Items = f.slot("items")
 		return DropdownMenu(p), err
 	},
+	"date-input":      simple(DateInput),
+	"time-input":      simple(TimeInput),
+	"number-input":    simple(NumberInput),
+	"tag-input":       simple(TagInput),
+	"file-upload":     simple(FileUpload),
+	"stepper":         simple(Stepper),
+	"tree":            simple(Tree),
+	"context-menu":    simple(ContextMenu),
+	"context-region":  simple(ContextRegion),
+	"command-palette": simple(CommandPalette),
+	"timeline": func(f *fixture) (templ.Component, error) {
+		p, err := decode[TimelineProps](f)
+		p.Bodies = map[string]templ.Component{}
+		for _, it := range p.Items {
+			if body := f.slot(it.Value); body != nil {
+				p.Bodies[it.Value] = body
+			}
+		}
+		return Timeline(p), err
+	},
+	"calendar":   calendarFixture,
+	"bar-chart":  simple(BarChart),
+	"line-chart": simple(LineChart),
+	"sparkline":  simple(Sparkline),
 }
 
 // notYet names fixture directories that have no templ renderer yet (contract
@@ -304,6 +328,22 @@ func searchSelect(f *fixture) (templ.Component, error) {
 		OptionAttrs: templ.Attributes(fp.OptionAttrs), Class: fp.Class,
 		Name: fp.Name, Required: fp.Required, Disabled: fp.Disabled, Invalid: fp.Invalid, DescribedBy: fp.DescribedBy, Embedded: fp.Embedded,
 	}), err
+}
+
+// calendarFixture renders a calendar fixture: href is a string in which
+// {date} stands for the day's date (calendar.md, Props), because the
+// component's own prop is a function.
+func calendarFixture(f *fixture) (templ.Component, error) {
+	type props struct {
+		CalendarProps
+		Href string `json:"href"`
+	}
+	fp, err := decode[props](f)
+	p := fp.CalendarProps
+	if fp.Href != "" {
+		p.Href = func(date string) string { return strings.ReplaceAll(fp.Href, "{date}", date) }
+	}
+	return Calendar(p), err
 }
 
 func permissionDenied(f *fixture) (templ.Component, error) {

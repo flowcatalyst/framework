@@ -1,0 +1,27 @@
+{
+  "props": {
+    "title": "Net stock movement",
+    "hideTitle": true,
+    "class": "max-w-xl",
+    "categories": [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May"
+    ],
+    "series": [
+      {
+        "label": "",
+        "values": [
+          120,
+          -45.5,
+          0,
+          0.004,
+          -210
+        ]
+      }
+    ]
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

@@ -47,7 +47,8 @@ class FixtureConformanceTest {
   static JsonNode rename(JsonNode n, String key) {
     if (n instanceof ObjectNode o) {
       ObjectNode out = MAPPER.createObjectNode();
-      boolean attrs = key.equals("attrs") || key.equals("inputAttrs") || key.equals("optionAttrs");
+      boolean attrs =
+          key.equals("attrs") || key.equals("inputAttrs") || key.equals("optionAttrs") || key.equals("navAttrs") || key.equals("dayAttrs");
       o.properties()
           .forEach(
               e -> {

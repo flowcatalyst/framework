@@ -1,0 +1,12 @@
+{
+  "props": {
+    "id": "labels",
+    "name": "labels",
+    "class": "max-w-md",
+    "attrs": {
+      "list": "label-suggestions",
+      "aria-label": "Labels"
+    }
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

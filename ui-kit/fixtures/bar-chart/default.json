@@ -1,0 +1,29 @@
+{
+  "props": {
+    "title": "Orders per day",
+    "categories": [
+      "Mon",
+      "Tue",
+      "Wed",
+      "Thu",
+      "Fri",
+      "Sat",
+      "Sun"
+    ],
+    "series": [
+      {
+        "label": "Orders",
+        "values": [
+          12,
+          18,
+          9,
+          24,
+          31,
+          7,
+          0
+        ]
+      }
+    ]
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

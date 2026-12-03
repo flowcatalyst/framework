@@ -1,0 +1,11 @@
+{
+  "props": {
+    "id": "doc",
+    "name": "doc",
+    "accept": ".pdf,application/pdf",
+    "hint": "PDF, up to 10 MB",
+    "maxBytes": 10485760,
+    "required": true
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}

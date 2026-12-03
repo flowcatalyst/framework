@@ -51,7 +51,7 @@ Language-neutral parameters (see `_conventions.md`, Props). Fixtures, from the u
 
 ### Numbers
 
-A number is this input with `type="number"` and its constraints as attributes: `min`, `max`, `step="1"` for whole numbers and `inputmode="numeric"` (passed through `attrs`). No separate component: the native control validates (the browser refuses a submit below `min`), and the server parses the value and answers a field error for anything else ("Enter a whole number."). PrimeVue's `InputNumber` grouping and spinner buttons are not reproduced. Fixture: `fixtures/input/number`.
+A number is this input with `type="number"` and its constraints as attributes: `min`, `max`, `step="1"` for whole numbers and `inputmode="numeric"` (passed through `attrs`). The native control validates (the browser refuses a submit below `min`), and the server parses the value and answers a field error for anything else ("Enter a whole number."). Grouping while typing is not reproduced. For a number the user adjusts in small steps (a quantity), `number-input.md` puts a decrease and an increase button beside this input (added 2026-12-03); a number that is only typed needs no more than this. Fixture: `fixtures/input/number`.
 
 ## Accessibility
 

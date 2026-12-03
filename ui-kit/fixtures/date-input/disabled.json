@@ -1,0 +1,9 @@
+{
+  "props": {
+    "id": "due",
+    "name": "due",
+    "value": "2026-12-24",
+    "disabled": true
+  },
+  "source": "written from the spec (2026-12-03); also in gallery/index.html, section 'Added 2026-12-03'"
+}
