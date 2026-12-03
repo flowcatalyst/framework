@@ -324,7 +324,10 @@ blocks this contract:
 3. `/.well-known/oauth-authorization-server` beside the OpenID configuration (clients fall back to
    the second today), and the `iss` parameter on the authorization response (RFC 9207).
 
-## 13. Decisions for the owner to confirm
+## 13. Decisions, confirmed by the owner 2026-12-03
+
+The owner was asked decisions 2 and 4 with their alternatives (the tools' own permissions being
+enough; service accounts only) and kept both as built. The rest were confirmed with them.
 
 The plan's N10 row fixed: tools from typed operations, named in code, read-only unless marked, rate
 limited, the same path as HTTP, the agent a platform principal. This contract adds:

@@ -259,9 +259,12 @@ database, in every replica and in every backup, without touching a row.
 - **What erasure does not cover:** fields that were not protected, index values (they are hashes
   under a key that is gone, and are deleted with the rows), copies the application sent elsewhere
   in plaintext (section 9), and the platform's own records about the client.
-- Rows are purged afterwards by the application's offboarding (plan item N5: export, then destroy
-  the key, then purge after the stated wait). The export step runs **before** the key is destroyed
-  and is the application's own code.
+- Rows are purged afterwards by the application's offboarding (plan item N5). *Amended 2026-12-03
+  (owner ruling, [client lifecycle](tenant-lifecycle.md) decision 17):* the order is export, then
+  the stated wait, then destroy the key **as the first step of the purge**, then purge the rows. The
+  key is not destroyed straight after the export, so that an offboarding cancelled during the wait
+  has lost nothing. The export step runs **before** the key is destroyed and is the application's
+  own code.
 
 ## 9. Events, audit rows, logs and other copies
 
@@ -348,7 +351,7 @@ Owner rulings (2026-12-03):
    another application's actor reads the value through the owner's API (section 9).
 7. **Files in object stores are left out.**
 
-For the owner to confirm:
+Confirmed by the owner 2026-12-03 (the go-ahead to build on them):
 
 8. One key ring per client holding the keys directly; a key derived per field; no data key per
    record (sections 4 and 12).
@@ -364,7 +367,9 @@ For the owner to confirm:
 15. A key stays in the ring while events sealed under it must stay readable; a ring holds at most
     16 keys (sections 7 and 9).
 
-Added by the Go build (2026-12-03), for the owner to confirm:
+Added by the Go build (2026-12-03) and accepted by the owner the same day. On decision 18 the
+owner was asked the alternatives (refuse the identifier form; hold real data until the platform has
+"create only if absent") and ruled: one form of the client id, by rule, for now.
 
 16. A protected value is UTF-8 text, a label has at most 100 characters, and the encodings are
     canonical (sections 3 and 4).

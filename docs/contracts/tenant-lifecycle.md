@@ -1,10 +1,9 @@
 # Contract: client lifecycle
 
-Status: **written 2026-12-03 for plan item N5 ("Tenant lifecycle"). Not approved, not built.** One
-owner ruling is carried from the [data protection](data-protection.md) contract (its ruling 2: the
-platform announces a client's offboarding with a date). Everything else this contract decides is
-listed in section 19 for the owner to confirm. It needs platform work before it can be built
-(section 18). Security-sensitive: it ends in the deletion of a client's data, so read section 14
+Status: **approved 2026-12-03 for plan item N5 ("Tenant lifecycle"), not built.** The owner ruled
+on every decision of section 19 the day it was written; one answer differs from what was proposed
+(the application's own floor is 30 days, not 7). It cannot be built until the platform provides
+what section 18 lists. Security-sensitive: it ends in the deletion of a client's data, so read section 14
 before changing anything here. Go first, then Java.
 
 The platform calls a tenant a **client**, and so does this contract from here on.
@@ -506,7 +505,7 @@ the export.
   must be **complete** by the date, a purge of many rows takes hours, and a failed one needs time to
   be put right.
 - **The application's own floor.** `purge_at` is never earlier than `offboarding_announced_at` plus
-  `client-lifecycle.min-wait` (default 7 days). An announcement whose date would need an earlier
+  `client-lifecycle.min-wait` (default 30 days; owner ruling). An announcement whose date would need an earlier
   purge is recorded with the failure `DATE_TOO_NEAR`, and the purge waits for an operator of the
   application to confirm it in the admin section. One mistaken or stolen account on the platform
   must not be able to erase a client within the hour.
@@ -653,7 +652,7 @@ Service settings (configuration), component `client-lifecycle`:
 | `client-lifecycle.suspended-defer` | duration | `15m` | The delay answered to a delivery for a held client. 1 minute to 24 hours |
 | `client-lifecycle.transition-attempts` | int | `5` | How often the reconcile starts a failed transition again before it waits for an operator. 1 to 100 |
 | `client-lifecycle.purge-lead` | duration | `72h` | How long before the platform's date the purge starts. 1 hour to 30 days |
-| `client-lifecycle.min-wait` | duration | `168h` | The shortest time between an announcement and a purge without an operator's confirmation. 0 to 90 days; `0` only when `APP_ENV` is `local` or `test` |
+| `client-lifecycle.min-wait` | duration | `720h` | The shortest time between an announcement and a purge without an operator's confirmation. 0 to 90 days; `0` only when `APP_ENV` is `local` or `test` |
 | `client-lifecycle.backup-retention` | duration | `720h` | The retention of the application's own database backups, used for the proof's date. 0 to 720 hours |
 | `client-lifecycle.export-link-expiry` | duration | `5m` | How long a signed URL of an export file is valid. 1 second to 1 hour |
 
@@ -912,7 +911,18 @@ Wanted, and not blocking:
 Also reported, as a finding: an application can today subscribe to `platform:admin:client:*` and
 receive the names, suspension reasons and note texts of clients it does not serve (section 3.1).
 
-## 19. Decisions for the owner to confirm
+## 19. Owner rulings (2026-12-03)
+
+Every decision below is ruled as recommended, except decision 15, where the owner chose a floor of
+**30 days**. The owner answered these as questions, each with its alternatives: 4 (no subscription
+to today's client events; the hourly reconcile until a scoped announcement exists), 6 (only an
+announced offboarding purges), 11 (deliveries for a held client are deferred), 12 (a suspended
+client's long run stops and its time limit keeps running), 13 (closed from the announcement), 14
+(the purge starts 72 hours before the date), 15 (the floor), 16 (a missing export stops the
+automatic purge), 17 (the key is destroyed as the first step of the purge, not straight after the
+export), 18 (the proof is kept for ever), 19 (a returning client is a new client) and 23 (a purge
+hook may keep rows for a stated legal basis). The others were accepted together as written. The
+alternatives stay in the text as the record of what was weighed.
 
 Carried, not for decision: the platform announces offboarding with a date (data protection, ruling
 2), and 30 days is the backup figure (ruling 5).
@@ -959,9 +969,10 @@ Carried, not for decision: the platform announces offboarding with a date (data 
     work until its contract ends announces on that day.
 14. **The purge starts `purge-lead` (72 hours) before the date**, so that it is complete by it.
     *Alternative:* start at the date. Recommended: the lead.
-15. **The application keeps a floor of its own**: no purge within 7 days of the announcement
-    without an operator of the application confirming. *Alternative:* trust the platform's date
-    alone. Recommended: the floor, because the act cannot be undone.
+15. **The application keeps a floor of its own**: no purge within 30 days of the announcement
+    without an operator of the application confirming. *Alternatives:* 7 days (what was proposed);
+    trust the platform's date alone. **Ruled: 30 days**, because the act cannot be undone; a client
+    that asks to leave sooner needs an operator of the application to confirm.
 16. **A missing export stops the automatic purge**; an operator can go on without it, on record.
     *Alternative:* the date wins and the purge runs regardless. Recommended: stop, and alert.
 17. **The order of the purge**: claim, `PURGING`, `BeforeErase` hooks, the key, the application's
@@ -1007,7 +1018,8 @@ Carried, not for decision: the platform announces offboarding with a date (data 
 5. **Does the platform refuse a token for a user of a suspended client?** No check was found.
 6. **Is an offboarding always of the whole client**, or also of one application for a client that
    stays with the others? Section 18 asks for both.
-7. **The minimum notice** the platform enforces, and whether 7 days is the right floor here.
+7. **The minimum notice** the platform enforces. (The application's own floor is ruled: 30 days,
+   decision 15.)
 8. **May a client's code be reused** after the client is deleted? The schema allows it. If the
    platform forbade it, `IDENTIFIER_REUSED` could never be a mistake.
 9. **An event when a long run ends** (long-running operations, open question 3). With it the module
