@@ -130,7 +130,7 @@ func run() int {
 		b.OnShutdown("demo:ports", func(ctx context.Context) error {
 			start := time.Now()
 			err := extra.stop(ctx)
-			logger.Warn("demo: further ports closed", slog.Duration("took", time.Since(start)))
+			logger.WarnContext(ctx, "demo: further ports closed", slog.Duration("took", time.Since(start)))
 			return err
 		})
 		dbg := &debugServer{addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(debug))}

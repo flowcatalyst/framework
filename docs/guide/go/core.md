@@ -1,4 +1,4 @@
-<!-- types: App, Declarer, Boot, BuildFunc, Serve, ServeFunc, Running, StartupError, InstancesHandle, MigrationSet, CommandFunc, Criticality, HealthCheck, HealthReport, HealthResult, Setting, Handle, Secret, Values, Instances, Instance, Section, Problem, Context, ClientResult, PanicError, Options, Tick, Gate, Ran, Skipped, Lost, Loops, Registry, Counter, Gauge, Timer -->
+<!-- types: App, Declarer, Boot, BuildFunc, Serve, ServeFunc, Running, StartupError, InstancesHandle, MigrationSet, CommandFunc, Criticality, HealthCheck, HealthReport, HealthResult, Setting, Handle, Secret, Values, Instances, Instance, Section, Problem, Context, ClientResult, PanicError, Options, Tick, Gate, Ran, Skipped, Lost, Loops, Registry, Counter, Gauge, Timer, LogLevel, LogFormat, TraceExporter, Tracer, Exporter, Fielder, Origin -->
 # Go: the application and config
 
 Packages `fw`, `config`, `background` and `metrics` are the Go counterpart of `framework-core`: the
@@ -163,6 +163,53 @@ check that the principal may act for the client; the use case's `Authorize` does
 Differences from Java: a slice instead of an ordered map; `ctx` done instead of thread interruption; a
 panic is recorded as failed (Java records only exceptions).
 
+### Several things at once
+
+`EachClient` runs one client after another on purpose. To do several independent things at the same
+time (price twenty lines, call three services for one page), write an `errgroup` out where you need
+it. The framework has **no helper** for this, by ruling
+([design](../../go/design.md) section 1.5): the lines a helper would hide are the decisions a reader
+needs to see. From `go/fw/concurrent_example_test.go`:
+
+```go
+func priceAll(ctx context.Context, skus []string) ([]int, error) {
+	prices := make([]int, len(skus)) // a slot per piece of work, so no lock is needed
+
+	g, ctx := errgroup.WithContext(ctx) // the first error cancels ctx for the rest
+	g.SetLimit(4)                       // always a limit: every piece may hold a connection
+	for i, sku := range skus {
+		g.Go(func() (err error) {
+			// A panic in a goroutine you start ends the whole process, not only this request,
+			// unless it is recovered here.
+			defer func() {
+				if p := recover(); p != nil {
+					err = fmt.Errorf("pricing %q panicked: %v", sku, p)
+				}
+			}()
+			prices[i], err = priceOf(ctx, sku)
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return prices, nil
+}
+```
+
+Four rules, each a line above:
+
+| Rule | Why |
+|---|---|
+| Set a limit | Outside a transaction every piece takes its own database connection. Ten pieces hold ten, and a few such requests empty the pool |
+| Recover in each goroutine | The framework recovers a panic in a handler, a use case, a job and a loop, but only on their own goroutine. A panic on one you started ends the process, and `errgroup` does not catch it |
+| A slot per piece | Each goroutine writes only its own element, so there is nothing to lock |
+| Never share a transaction | A transaction is one connection and cannot be used by two goroutines. Do not fan out inside a use case's `Execute` on its transaction: read what you need first, then decide |
+
+This form is all or nothing: the first error cancels the rest. When every item should report its own
+outcome and the others carry on, that is what `EachClient` does for clients; for other items collect
+an error per slot instead of returning it.
+
 ## Health
 
 `b.Health(name, fw.Critical or fw.Informational, check)`; each check runs with
@@ -183,10 +230,28 @@ b.Loop("sweeper", background.Options{Interval: 50 * time.Millisecond, Gate: gate
 ```
 
 A loop waits `InitialDelay`, runs, then waits `Interval` after the run ended (never overlapping).
-An error is logged and the loop continues; a **panic** is recovered, logged, and ends the loop with
-its health check down (Java's `Error`). A `Gate` decides each run: `Ran`, `Skipped` or `Lost`;
+An error is logged, with [the fields of an error](#an-error-on-a-log-line), and the loop continues;
+a **panic** is recovered, logged, and ends the loop with its health check down (Java's `Error`). A `Gate` decides each run: `Ran`, `Skipped` or `Lost`;
 `locks.Gate` admits only the holder of a lock. Metrics `fw_background_runs_total{loop,outcome}` and
 `fw_background_run_duration_seconds{loop}`.
+
+`Jitter` spreads the waits, so replicas started together do not all run at the same moment: each
+wait is `Interval` lengthened or shortened by a random amount up to `Jitter`, which must be less
+than `Interval`. The initial delay is not spread. From `go/background/jitter_test.go`, a loop that
+runs every 40 to 80 seconds:
+
+```go
+const interval, jitter = time.Minute, 20 * time.Second
+```
+
+```go
+e.register(t, "spread", background.Options{Interval: interval, Jitter: jitter, InitialDelay: time.Second},
+```
+
+A loop has **no last run at shutdown**. Loops stop first, before the server drains, so a last run
+would miss what the requests still in flight do. Register work that must happen once when the
+application stops (writing out what requests buffered, for example) with `b.OnShutdown`, which
+runs after the server drained. Java has neither `Jitter` nor a different rule here yet.
 
 ## Metrics
 
@@ -196,3 +261,172 @@ label and cardinality rules of the contract; `metrics.WritePrometheus` writes th
 byte for byte as the Java writer (numbers in Java's `Double.toString` form); `metrics.Handler`
 serves it, with an optional bearer token compared as digests. `app.metrics.driver` is `memory` or
 `noop`; `app.metrics.max-series` bounds each family.
+
+## Logging
+
+The application's logger writes one line per record to standard error. `b.Logger(module)` returns it
+with `module` on every line. Two settings apply to it:
+
+| Setting | Default | Values |
+|---|---|---|
+| `app.log.level` | `info` | `debug`, `info`, `warn`, `error`; read at start-up |
+| `app.log.format` | `json` | `json`, or `text` for a terminal. `text` is a start-up problem unless `APP_ENV` is `local` or `test` |
+
+A logger given in code (`fw.WithLogger`) is used as it is: the two settings do not apply to it.
+
+**A line logged with the request's context carries the request's fields without the call site
+adding them**: `trace_id` and `span_id` of the active span, and the fields of the `Context`
+(`client`, `correlation_id`, and the principal, application, causation and execution ids when
+present). `fw.WithLogContext(ctx, cx)` places a `Context`'s fields on `ctx`; from
+`go/fw/tracing_test.go`:
+
+```go
+cx := fw.ContextFor(fw.MustClientID("acme"))
+ctx, root := b.Tracer().Root(t.Context(), trace.Server, "GET /orders")
+ctx = fw.WithLogContext(ctx, cx)
+log := b.Logger("orders")
+
+log.InfoContext(ctx, "with the context")
+```
+
+That line holds `trace_id`, `span_id`, `client`, `correlation_id` and `module`. A line logged
+without the context (`log.Info`) gains none of them, and a line that also passes `cx.LogAttrs()`
+does not repeat a field. This is the only thing the framework reads from a `context.Context` value
+besides the active span: the `Context` itself stays an explicit argument, and no rule, permission
+or client is ever decided from `ctx`.
+
+**Not built yet:** the framework's own modules do not call `WithLogContext` or start a span, so
+today the fields appear only where application code does what the snippet does. The route, receiver
+and loop wiring is the next part of the [tracing contract](../../contracts/tracing.md).
+
+### An error on a log line
+
+Package `errlog` describes an error for a log line. The framework uses it wherever it logs a failure
+(the use-case runner, the HTTP error mapping, a dispatch or scheduled-job handler, a loop run, a turn
+of `EachClient`), so every failure reads the same, and an application uses the same call for its own
+lines. From `go/errlog/example_test.go` (`Args` is `Attrs` for the methods that take `...any`):
+
+```go
+	err := fmt.Errorf("reading rates.csv: %w", errors.New("unexpected end of file"))
+
+	log.LogAttrs(ctx, slog.LevelError, "import failed", errlog.Attrs(err)...)
+	log.ErrorContext(ctx, "import failed", errlog.Args(err)...)
+	// Output:
+	// level=ERROR msg="import failed" error="reading rates.csv: unexpected end of file" error_type=*errors.errorString
+	// level=ERROR msg="import failed" error="reading rates.csv: unexpected end of file" error_type=*errors.errorString
+```
+
+| Field | What it holds |
+|---|---|
+| `error` | the whole text, with the context added by `fmt.Errorf("...: %w", err)` on the way up |
+| `error_type` | the Go type that failed: the first error in the chain that is not such context, so `*pgconn.PgError` under "loading order 7" |
+| `error_kind`, `error_code` | from a `*usecase.Error` (`INTERNAL`, `RATES_UNAVAILABLE`); `error_code` also from a `*httpfw.Error` |
+| `error_origin` | where the error was made: the function, file and line that called `usecase.NotFound`, `httpfw.NewError` and the rest |
+| `error_cause`, `error_cause_type` | the cause an error carries outside its own text ([`WithCause`](write-path.md#errors-carry-a-cause-and-where-they-were-made)) |
+
+From `go/usecase/errlog_test.go`, the fields of an `INTERNAL` with a cause that was wrapped with
+context on its way up:
+
+```go
+	got := logFields(fmt.Errorf("pricing the line: %w", internal))
+	for k, want := range map[string]string{
+		errlog.KeyError:     "pricing the line: " + internal.Error(),
+		errlog.KeyType:      "*usecase.Error",
+		errlog.KeyKind:      "INTERNAL",
+		errlog.KeyCode:      "RATES_UNAVAILABLE",
+		errlog.KeyOrigin:    internal.Origin().String(),
+		errlog.KeyCause:     cause.Error(),
+		errlog.KeyCauseType: "*errors.errorString",
+	} {
+```
+
+An error type of your own adds its fields by implementing `errlog.Fielder` (`LogFields()
+[]slog.Attr`); give only what is safe to log, such as codes and ids, never a value a caller sent.
+`errlog.Here(1)` in its constructor records the `Origin`.
+
+**One failure is one `ERROR` line.** A failure is logged where the framework first catches it and
+the error then says so (`errlog.Reported(err)`): the runner logs every `INTERNAL` it returns, and
+the HTTP layer logs a `5xx` only when nobody did. An expected outcome (a `4xx`, a business rule,
+`NotFound`) is never an `ERROR`; it is on the [access line](http.md#what-is-logged-for-a-failed-request).
+This is Go only so far ([tracing contract](../../contracts/tracing.md) section 9, rules 7 and 8).
+
+## Tracing settings
+
+`b.Tracer()` is the application's `*trace.Tracer` (never global). With `tracing.exporter: none`, the
+default, it makes and propagates ids and records nothing. With an exporter, the spans of each
+request, delivery or run are recorded in memory and **kept** when one of them is an error, when the
+root lasted at least `tracing.slow-threshold`, or when the trace id falls inside
+`tracing.sample-ratio`; the rest are dropped.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `tracing.exporter` | `none` | `none`, `otlp`, or `log` (one DEBUG line per span; a start-up problem unless `APP_ENV` is `local` or `test`) |
+| `tracing.otlp.endpoint` | none | the collector's `http` or `https` URL, required by `otlp`; `/v1/traces` is used when it has no path |
+| `tracing.otlp.headers` | none | a secret: `Name=value` pairs separated by commas, sent with every export |
+| `tracing.sample-ratio` | `0.1` | a number from 0 to 1: the share of traces kept whatever happens in them |
+| `tracing.slow-threshold` | `2s` | `0` turns the rule off |
+| `tracing.queue-size` | `2048` | kept spans that wait to be exported; more are dropped and counted |
+| `tracing.max-spans` | `512` | spans recorded for one request, delivery or run |
+| `tracing.max-part-age` | `10m` | how long a long run's spans are held before they are decided |
+| `tracing.database` | `true` | whether each database statement is a span; statements are timed as metrics either way |
+
+`fw.WithTraceExporter(e)` sends the kept spans to a `trace.Exporter` given in code in place of the
+setting, and `fw.WithVersion(v)` names the `service.version` of the exported spans. Kept spans wait
+in a bounded queue that never blocks a request: they are sent in batches every 5 seconds, a failed
+export is tried twice more and then dropped, and what is left is sent as the last shutdown action.
+`fw_tracing_spans_total{result}`, `fw_tracing_parts_total{kept}` and
+`fw_tracing_export_duration_seconds` count it, and the informational health check `tracing` is down
+after three failed exports in a row.
+
+## What is traced
+
+The framework makes these spans itself; an application switches none of them on and cannot rename
+them. A span is an error only for something unexpected, and the message of a framework span is
+fixed text, never an error's own, because that text can repeat a bound value or an address.
+
+| Span | Name | Made by |
+|---|---|---|
+| A request | `{METHOD} {route pattern}` | `httpfw`. It continues the caller's `traceparent` and writes its own on every response. `5xx` and a panic are errors |
+| A use case | `usecase {name}` | the runner, one per `Run`, with `fw.usecase.outcome`; a conflict retry is an event. Only an internal failure is an error |
+| A statement | `db {query name}`, else `db {FIRST KEYWORD}` | the pool of `database.Connect`, with the statement text and **never the bound values** |
+| An outgoing call | `{METHOD} {service}` | `httpclient`, one per attempt; the attempt carries the span's `traceparent` |
+| A dispatch handler | `dispatch {pattern}`, or `dispatch {endpoint} {pattern}` | the receiver, inside the request's span |
+| A scheduled job | `job {code}` | the receiver's runner: a root that links to the request that delivered the firing |
+| A loop run | `loop {name}` | `b.Loop`: a root per run; a run its gate skipped makes none |
+| A client's turn | `client turn` | `fw.EachClient`, one per client; the turn's log lines carry its client |
+| A lock wait | `lock service`, `lock client` | `locks`, only when an acquire had to wait |
+
+Start a span of your own with `trace.Start(ctx, name, attrs...)` and end it with `End`; it does
+nothing on a context without a trace. `span.Fail(err)` marks it an error with the error's text, so
+keep customer data out of that text.
+
+**Across the outbox.** Every outbox row (event, dispatch job, push, audit) written inside a trace
+carries the trace context of the span that wrote it in the row's `headers` column, beside the
+payload and never in it. The platform does not read that column yet, so today a delivery starts a
+new trace and the two halves are joined by the correlation id. When the platform carries it, a
+delivery continues the producer's trace, and one that arrives more than an hour after its row was
+written starts a new trace that links back.
+
+**Keeping more.** Besides errors, slow work and the share, a part is kept when:
+
+- the feature flag `tracing-capture` is on for its client. The flags module declares the flag
+  (`flags.TracingCapture`; `flags.Declare` adds it and `flags.Build` hands it to the tracer). It is
+  off by default and for operators only. It has no expiry: `fw_tracing_capture_clients` and
+  `fw_tracing_capture_all` say what it is on for, so alert on one left on;
+- the request carries `X-Trace-Keep: 1` and its caller holds `{application}:admin:tracing:capture`;
+- a caller the application verified kept it: a delivery whose signature passed or that presented
+  the receivers' bearer token, or a request with a platform service token. Anyone else's `sampled`
+  flag is ignored.
+
+**Database metrics**, recorded whether or not tracing is on:
+`fw_db_query_duration_seconds{database,query}`, `fw_db_query_errors_total{database,query}` (not a
+cancelled caller, a retryable conflict or a constraint), `fw_db_pool_connections{database,state}`
+and `fw_db_pool_wait_duration_seconds{database}`. `query` is a generated query's name or the
+statement's first keyword, so it is a fixed set.
+
+**Log with the context.** `go vet -vettool=bin/fwvet` reports a `slog` `Info`, `Warn`, `Error` or
+`Debug` call made directly inside a function that has a `context.Context` parameter: use
+`InfoContext(ctx, ...)` so the line carries its trace and `Context` fields. The profiling endpoints
+are described with the [HTTP server](http.md).
+
+**What is not built:** the Java side, and the platform's part. Not run against a real collector.

@@ -13,11 +13,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/flowcatalyst/framework/go/database"
+	"github.com/flowcatalyst/framework/go/errlog"
 	"github.com/flowcatalyst/framework/go/event"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/internal/dbtx"
 	"github.com/flowcatalyst/framework/go/internal/pushrow"
 	"github.com/flowcatalyst/framework/go/metrics"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 // The step codes of INTERNAL failures (write-path contract section 4).
@@ -100,80 +102,92 @@ func sleep(ctx context.Context, d time.Duration) error {
 // errConflict marks an attempt that met a conflict (stale aggregate, 40001, 40P01).
 var errConflict = errors.New("conflict")
 
-func run[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Context, cmd C, joined *database.Tx) (E, *Error) {
+func run[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Context, cmd C, joined *database.Tx) (E, bool, string, *Error) {
 	var zero E
 	r := d.runner
 	if cx.IsZero() {
-		r.log.Error("BUG: use case run with the zero Context", slog.String("usecase", d.name))
-		return zero, internal("NO_CONTEXT", fw.ErrZeroContext)
+		r.log.ErrorContext(ctx, "BUG: use case run with the zero Context", slog.String("usecase", d.name))
+		return zero, false, "", logged("NO_CONTEXT", fw.ErrZeroContext)
 	}
 	log := r.log.With(slog.String("usecase", d.name)).With(attrsAny(cx.LogAttrs())...)
+	if c, ok := trace.FromContext(ctx); ok { // the run's lines are logged without ctx, so say which trace they belong to
+		log = log.With(slog.String("trace_id", c.TraceID.String()), slog.String("span_id", c.SpanID.String()))
+	}
 	for attempt := 1; ; attempt++ {
-		ev, err := attemptOnce(ctx, d, cx, cmd, log, joined)
+		ev, noChange, reason, err := attemptOnce(ctx, d, cx, cmd, log, joined)
 		if !errors.Is(err, errConflict) {
 			var ue *Error
 			if err != nil {
 				ue, _ = AsError(err)
 			}
-			return ev, ue
+			return ev, noChange, reason, ue
 		}
 		if attempt >= d.policy.attempts {
-			log.Info("use case conflicted; giving up", slog.Int("attempt", attempt), slog.Int("attempts", d.policy.attempts))
-			return zero, staleAggregate()
+			log.InfoContext(ctx, "use case conflicted; giving up", slog.Int("attempt", attempt), slog.Int("attempts", d.policy.attempts))
+			return zero, false, "", staleAggregate()
 		}
-		log.Debug("use case conflicted; running again", slog.Int("attempt", attempt))
+		log.DebugContext(ctx, "use case conflicted; running again", slog.Int("attempt", attempt))
+		trace.SpanFromContext(ctx).Event("retry", trace.Int("attempt", int64(attempt)))
 		factor := 0.5 + rand.Float64() //nolint:gosec // jitter needs no cryptographic randomness
 		if err := r.wait(ctx, time.Duration(float64(d.policy.backoff)*factor)); err != nil {
-			return zero, internal("INTERRUPTED", err)
+			return zero, false, "", internal("INTERRUPTED", err)
 		}
 	}
 }
 
-// attemptOnce runs one attempt. It returns the event, a *Error, or errConflict.
-func attemptOnce[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Context, cmd C, log *slog.Logger, joined *database.Tx) (ev E, err error) {
+// attemptOnce runs one attempt. It returns the event (or noChange=true), a *Error, or errConflict.
+func attemptOnce[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Context, cmd C, log *slog.Logger, joined *database.Tx) (ev E, noChange bool, reason string, err error) {
 	var zero E
 	step := stepValidate
 	defer func() {
 		if p := recover(); p != nil {
 			log.Error("use case panicked", slog.String("step", step), slog.Any("panic", p))
-			ev, err = zero, internal(step, fmt.Errorf("panic: %v", p))
+			ev, noChange, reason, err = zero, false, "", logged(step, fmt.Errorf("panic: %v", p))
 		}
 	}()
 	if err := d.uc.Validate(ctx, cx, cmd); err != nil {
-		return zero, failure(log, step, err)
+		return zero, false, "", failure(log, step, err)
 	}
 	step = stepAuthorize
 	grant, err := d.uc.Authorize(ctx, cx, Valid[C]{cmd: cmd, ok: true})
 	if err != nil {
-		return zero, failure(log, step, err)
+		return zero, false, "", failure(log, step, err)
 	}
 	if !grant.ok {
-		log.Warn("Authorize returned the zero Grant without an error; refusing")
-		return zero, Authorization(MustErrorCode("NOT_AUTHORIZED"), "Not authorized.")
+		log.WarnContext(ctx, "Authorize returned the zero Grant without an error; refusing")
+		return zero, false, "", Authorization(MustErrorCode("NOT_AUTHORIZED"), "Not authorized.")
 	}
 	plan, err := d.uc.run(ctx, cx, Authorized[C]{cmd: cmd, ok: true}, d.runner.db, &step)
 	if err != nil {
-		return zero, failure(log, step, err)
+		return zero, false, "", failure(log, step, err)
 	}
 	if plan == nil {
-		log.Error("BUG: Execute returned no plan and no error")
-		return zero, internal(step, errors.New("no plan"))
+		log.ErrorContext(ctx, "BUG: Execute returned no plan and no error")
+		return zero, false, "", logged(step, errors.New("no plan"))
+	}
+	if plan.noChange {
+		if len(plan.steps) > 0 || len(plan.events) > 0 || len(plan.jobs) > 0 {
+			log.ErrorContext(ctx, "BUG: a NoChange plan must not carry steps, events or dispatch jobs")
+			return zero, false, "", logged(step, errors.New("no-change plan carries writes"))
+		}
+		return zero, true, plan.reason, nil
 	}
 	for _, e := range plan.events {
 		if e == nil || e.Metadata().IsZero() {
-			log.Error("BUG: a planned event has no metadata (use an event.Factory)")
-			return zero, internal(step, errors.New("event without metadata"))
+			log.ErrorContext(ctx, "BUG: a planned event has no metadata (use an event.Factory)")
+			return zero, false, "", logged(step, errors.New("event without metadata"))
 		}
 	}
 	aggregates, appends := 0, 0
 	for _, s := range plan.steps {
 		if s == nil {
-			return zero, internal(step, errors.New("nil step"))
+			log.ErrorContext(ctx, "BUG: the plan has a nil step")
+			return zero, false, "", logged(step, errors.New("nil step"))
 		}
 		if p, ok := s.(pushStep); ok {
 			if err := d.runner.checkPush(p); err != nil {
-				log.Error("BUG: a push breaks the push contract (section 1)", slog.String("error", err.Error()))
-				return zero, internal("INVALID_PUSH", err)
+				log.ErrorContext(ctx, "BUG: a push breaks the push contract (section 1)", slog.String("error", err.Error()))
+				return zero, false, "", logged("INVALID_PUSH", err)
 			}
 			continue
 		}
@@ -184,19 +198,21 @@ func attemptOnce[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx
 		}
 		aggregates++
 		if client != cx.Client() {
-			log.Error("BUG: the plan writes an aggregate of another client", slog.String("aggregate_client", client.String()))
-			return zero, internal("CROSS_CLIENT_WRITE", nil)
+			log.ErrorContext(ctx, "BUG: the plan writes an aggregate of another client", slog.String("aggregate_client", client.String()))
+			return zero, false, "", logged("CROSS_CLIENT_WRITE", nil)
 		}
 	}
 	if aggregates == 0 && appends > 0 {
-		log.Error("BUG: a plan of appends only: usecase.Append writes rows that belong to an aggregate change, " +
+		log.ErrorContext(ctx, "BUG: a plan of appends only: usecase.Append writes rows that belong to an aggregate change, "+
 			"and the audit row names that aggregate; add its Insert, Update or Delete to the plan")
-		return zero, internal("APPEND_ONLY_PLAN", errors.New("a plan of appends only"))
+		return zero, false, "", logged("APPEND_ONLY_PLAN", errors.New("a plan of appends only"))
 	}
 	if joined != nil {
-		return persistJoined(ctx, d, cx, cmd, plan, log, &step, joined)
+		ev, err = persistJoined(ctx, d, cx, cmd, plan, log, &step, joined)
+		return ev, false, "", err
 	}
-	return persist(ctx, d, cx, cmd, plan, log, &step)
+	ev, err = persist(ctx, d, cx, cmd, plan, log, &step)
+	return ev, false, "", err
 }
 
 func persist[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Context, cmd C, plan *Plan[E], log *slog.Logger, step *string) (E, error) {
@@ -227,9 +243,10 @@ func persist[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.
 	return plan.first, nil
 }
 
-// failure classifies an error from a step: a *Error is the result; a serialization failure or
-// deadlock is a conflict; a unique violation is CONFLICT / UNIQUE_VIOLATION; anything else is
-// INTERNAL with the step's code, the cause logged and never shown.
+// failure classifies an error from a step: a *Error is the result (an INTERNAL one is logged here,
+// with its cause); a serialization failure or deadlock is a conflict; a unique violation is
+// CONFLICT / UNIQUE_VIOLATION; anything else is INTERNAL with the step's code, the cause logged
+// (errlog.Attrs: its text, its Go type) and never shown.
 func failure(log *slog.Logger, step string, err error) error {
 	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
 		switch pg.Code {
@@ -246,10 +263,15 @@ func failure(log *slog.Logger, step string, err error) error {
 		}
 	}
 	if ue, ok := AsError(err); ok {
-		return ue
+		if ue.kind != KindInternal || ue.reported {
+			return ue
+		}
+		// an INTERNAL the application made: logged here, once, with its cause and where it was made
+		log.Error("use case failed", append([]any{slog.String("step", step)}, errlog.Args(err)...)...)
+		return ue.asReported()
 	}
-	log.Error("use case failed", slog.String("step", step), slog.String("error", err.Error()))
-	return internal(step, err)
+	log.Error("use case failed", append([]any{slog.String("step", step)}, errlog.Args(err)...)...)
+	return logged(step, err)
 }
 
 func staleAggregate() *Error {

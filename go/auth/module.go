@@ -319,10 +319,10 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, opts ...Option) (*Modu
 
 	secure := strings.EqualFold(base.Scheme, "https")
 	if !secure {
-		log.Warn("SESSIONS OVER PLAIN HTTP (" + baseText + "): development only; cookies are sent without Secure and without the __Host- prefix")
+		log.WarnContext(ctx, "SESSIONS OVER PLAIN HTTP ("+baseText+"): development only; cookies are sent without Secure and without the __Host- prefix")
 	}
 	if strings.HasPrefix(strings.ToLower(issuer), "http://") {
-		log.Warn("the platform (" + issuer + ") is reached over plain http: development only")
+		log.WarnContext(ctx, "the platform ("+issuer+") is reached over plain http: development only")
 	}
 	var store Store
 	if o.cookieSessions {
@@ -360,7 +360,7 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, opts ...Option) (*Modu
 		replay := o.field.replay
 		if replay == nil {
 			replay = NewMemoryFieldReplayCache(b.Clock())
-			log.Warn("FIELD WORKERS: the proof replay cache is in memory. With more than one replica, a captured proof can be replayed against another replica inside the 11-minute window. Pass auth.FieldReplay(authredis.NewReplayCache(...)) when you run more than one.")
+			log.WarnContext(ctx, "FIELD WORKERS: the proof replay cache is in memory. With more than one replica, a captured proof can be replayed against another replica inside the 11-minute window. Pass auth.FieldReplay(authredis.NewReplayCache(...)) when you run more than one.")
 		}
 		fieldTokens = &FieldTokens{
 			platform: p, clock: b.Clock(), appCode: o.application.String(), baseURL: strings.TrimRight(baseText, "/"),
@@ -392,7 +392,7 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, opts ...Option) (*Modu
 		failures: o.failures, postLogout: postLogout, clock: b.Clock(), log: log, field: fieldRT,
 	}
 	if !store.Revocable() {
-		log.Info("session store keeps nothing on the server: logout cannot revoke a copied session cookie")
+		log.InfoContext(ctx, "session store keeps nothing on the server: logout cannot revoke a copied session cookie")
 	}
 
 	limit := o.rateLimit

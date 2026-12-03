@@ -3,12 +3,14 @@ package httpfw
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/flowcatalyst/framework/go/errlog"
 	"github.com/flowcatalyst/framework/go/internal/javafmt"
 )
 
@@ -70,32 +72,60 @@ func writeUnavailable(w http.ResponseWriter, seconds int) {
 }
 
 // Error is an HTTP failure with the envelope's four parts. Return it from a handler (or wrap it
-// with %w) and the error-mapping middleware answers it. It implements [ServiceError].
+// with %w) and the error-mapping middleware answers it. It implements [ServiceError]. It also
+// records where it was made ([Error.Origin]), for the log and never for the caller.
 type Error struct {
 	status  int
 	code    string
 	message string
 	details []Detail
+	origin  errlog.Origin
 }
 
 // NewError returns an Error. Details keep the order given.
 func NewError(status int, code, message string, details ...Detail) *Error {
-	return &Error{status: status, code: code, message: message, details: slices.Clone(details)}
+	return newError(status, code, message, details)
+}
+
+// newError is called by the exported constructors only, so the origin is two frames up: the
+// function that called NewError, Validation and the rest.
+func newError(status int, code, message string, details []Detail) *Error {
+	return &Error{status: status, code: code, message: message, details: slices.Clone(details), origin: errlog.Here(2)}
 }
 
 // Validation is a 400 VALIDATION failure.
-func Validation(message string) *Error { return NewError(http.StatusBadRequest, "VALIDATION", message) }
+func Validation(message string) *Error {
+	return newError(http.StatusBadRequest, "VALIDATION", message, nil)
+}
 
 // Unauthenticated is a 401 UNAUTHENTICATED failure (what a ContextResolver returns).
 func Unauthenticated(message string) *Error {
-	return NewError(http.StatusUnauthorized, "UNAUTHENTICATED", message)
+	return newError(http.StatusUnauthorized, "UNAUTHENTICATED", message, nil)
 }
 
 // Forbidden is a 403 failure with the given code.
-func Forbidden(code, message string) *Error { return NewError(http.StatusForbidden, code, message) }
+func Forbidden(code, message string) *Error {
+	return newError(http.StatusForbidden, code, message, nil)
+}
 
 // NotFound is a 404 NOT_FOUND failure.
-func NotFound(message string) *Error { return NewError(http.StatusNotFound, "NOT_FOUND", message) }
+func NotFound(message string) *Error {
+	return newError(http.StatusNotFound, "NOT_FOUND", message, nil)
+}
+
+// Origin returns where the error was made: the function and line that called NewError,
+// Validation and the rest.
+func (e *Error) Origin() errlog.Origin { return e.origin }
+
+// LogFields implements errlog.Fielder: the code and the origin. The message and the details are
+// for the caller and are not repeated here.
+func (e *Error) LogFields() []slog.Attr {
+	attrs := []slog.Attr{slog.String(errlog.KeyCode, e.code)}
+	if !e.origin.IsZero() {
+		attrs = append(attrs, slog.String(errlog.KeyOrigin, e.origin.String()))
+	}
+	return attrs
+}
 
 func (e *Error) Error() string { return strconv.Itoa(e.status) + " " + e.code + ": " + e.message }
 

@@ -40,6 +40,8 @@ const (
 	// CategoryPush is the push gateway's topic rules and ticket keys; only with
 	// push.driver=platform and [WithPushes].
 	CategoryPush
+	// CategoryFlags is the application's code-declared feature flags; only with [WithFlags].
+	CategoryFlags
 )
 
 func (c Category) String() string {
@@ -62,6 +64,8 @@ func (c Category) String() string {
 		return "DOCS"
 	case CategoryPush:
 		return "PUSH"
+	case CategoryFlags:
+		return "FLAGS"
 	}
 	return "UNKNOWN"
 }
@@ -259,12 +263,17 @@ func (p *Platform) Sync(ctx context.Context, mode SyncMode) (SyncReport, error) 
 			out := sy.Sync(ctx, set, opts)
 			res = fromSDK(st, st.pick(out))
 		}
-		p.log.Info("sync " + res.Describe())
+		p.log.InfoContext(ctx, "sync "+res.Describe())
 		report.Categories = append(report.Categories, res)
 	}
 	if p.pushes != nil && p.pushes.UsesPlatform() {
 		res := p.syncPush(ctx, mode)
-		p.log.Info("sync " + res.Describe())
+		p.log.InfoContext(ctx, "sync "+res.Describe())
+		report.Categories = append(report.Categories, res)
+	}
+	if p.flags != nil {
+		res := p.syncFlags(ctx, mode)
+		p.log.InfoContext(ctx, "sync "+res.Describe())
 		report.Categories = append(report.Categories, res)
 	}
 	if report.HasFailures() {

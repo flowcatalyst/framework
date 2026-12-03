@@ -77,6 +77,18 @@ func NewServer(b *fw.Boot, d *Declared, tables []*Routes, opts ...Option) (*Serv
 			return nil
 		})
 	}
+	if d.profiling.Get(b) {
+		t, ok := d.profilingToken.Lookup(b)
+		if !ok || strings.TrimSpace(t.Reveal()) == "" {
+			// profiles show memory and goroutines: never served to whoever can reach the port
+			return nil, &fw.StartupError{Problems: []fw.Problem{{
+				Module: ModuleID, Key: d.profilingToken.Setting().Key(),
+				Message: "is required when " + d.profiling.Setting().Key() + " is true",
+			}}}
+		}
+		mountProfiling(own, t)
+		log.Warn("the profiling endpoints are enabled", slog.String("path", profilingPath))
+	}
 	all := append(append([]*Routes(nil), tables...), own)
 	c := d.cors
 	crossOrigin := newCORS(c.origins.Get(b), c.methods.Get(b), c.headers.Get(b), c.exposed.Get(b), c.maxAge.Get(b))
@@ -84,6 +96,9 @@ func NewServer(b *fw.Boot, d *Declared, tables []*Routes, opts ...Option) (*Serv
 		withCORS(crossOrigin),
 		WithEnvironment(b.Environment()), WithMaxBodyBytes(d.maxBody.Get(b)), WithLogger(log), WithClock(b.Clock()),
 		WithMetrics(b.Metrics()), WithDeclared(d.declaredOperations()...), WithDrain(s.drain),
+	}
+	if keep, err := fw.ParsePermission(b.AppName() + ":admin:tracing:capture"); err == nil {
+		base = append(base, WithTracing(b.Tracer(), b.PlaceContext, keep))
 	}
 	disp, err := Compile(all, append(base, opts...)...)
 	if docProblems := d.documentProblems(); len(docProblems) > 0 {
@@ -125,7 +140,7 @@ func (s *Server) listen(ctx context.Context) error {
 	}
 	s.listener = ln
 	s.started.Store(true)
-	s.log.Info("HTTP server listening on " + ln.Addr().String())
+	s.log.InfoContext(ctx, "HTTP server listening on "+ln.Addr().String())
 	return nil
 }
 
@@ -196,7 +211,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		f(shutdown)
 	}
 	if err := s.srv.Shutdown(shutdown); err != nil {
-		s.log.Warn("requests still running after the grace period; closing them", slog.Duration("grace", s.grace))
+		s.log.WarnContext(ctx, "requests still running after the grace period; closing them", slog.Duration("grace", s.grace))
 		_ = s.srv.Close()
 	}
 	<-errc //nolint:errcheck // waits for the serving goroutine; after Shutdown its result is http.ErrServerClosed

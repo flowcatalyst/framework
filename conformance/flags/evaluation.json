@@ -1,0 +1,590 @@
+{
+  "description": "Language-neutral conformance vectors for feature flag key/variant rules and deterministic 4-step evaluation (docs/contracts/flags.md sections 2 and 4). Values are strictly BOOL or closed ENUM.",
+  "howToRun": "1) Run keyCases and enumValueCases against flag key and enum variant validators. 2) For each evalCase, construct the declared flag(s) and Snapshot, evaluate against evalCtx, and compare value, reason, and ruleId (empty string when omitted). 3) For each exposedCase, call EvaluateClientExposed and compare the returned map exactly.",
+  "keyCases": [
+    { "key": "locating.enabled", "valid": true },
+    { "key": "a", "valid": true },
+    { "key": "haul-link.auto_dispatch-2", "valid": true },
+    { "key": "", "valid": false },
+    { "key": "UpperCase", "valid": false },
+    { "key": "1starts-with-digit", "valid": false },
+    { "key": "_starts-with-underscore", "valid": false },
+    { "key": "has space", "valid": false },
+    { "key": "has/slash", "valid": false },
+    { "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "valid": false }
+  ],
+  "enumValueCases": [
+    { "value": "standard", "valid": true },
+    { "value": "v2.0-beta_1", "valid": true },
+    { "value": "VROOM", "valid": true },
+    { "value": "", "valid": false },
+    { "value": "-leading-dash", "valid": false },
+    { "value": "has space", "valid": false },
+    { "value": "has:colon", "valid": false }
+  ],
+  "evalCases": [
+    {
+      "name": "absent_from_snapshot_returns_code_default_bool",
+      "flag": { "key": "samples.enabled", "valueType": "BOOL", "defaultValue": false },
+      "state": null,
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": false, "reason": "CODE_DEFAULT", "ruleId": "" }
+    },
+    {
+      "name": "absent_from_snapshot_returns_code_default_enum",
+      "flag": { "key": "routing.solver", "valueType": "ENUM", "allowedValues": ["standard", "integral", "vroom"], "defaultValue": "standard" },
+      "state": null,
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": "standard", "reason": "CODE_DEFAULT", "ruleId": "" }
+    },
+    {
+      "name": "master_kill_switch_overrides_client_and_rules_bool",
+      "flag": { "key": "google.fallback", "valueType": "BOOL", "defaultValue": true },
+      "state": {
+        "key": "google.fallback",
+        "valueType": "BOOL",
+        "killed": true,
+        "defaultValue": true,
+        "salt": "s1",
+        "rules": [
+          { "id": "r1", "clauses": [{ "attribute": "tier", "op": "eq", "values": ["ANCHOR"] }], "value": true }
+        ],
+        "clientOverrides": {
+          "clt_0ACME": { "clientIdentifier": "acme", "value": true }
+        }
+      },
+      "evalCtx": { "client": "acme", "tier": "ANCHOR" },
+      "expect": { "value": false, "reason": "KILLED", "ruleId": "" }
+    },
+    {
+      "name": "master_kill_switch_returns_code_default_for_enum",
+      "flag": { "key": "routing.solver", "valueType": "ENUM", "allowedValues": ["standard", "vroom"], "defaultValue": "standard" },
+      "state": {
+        "key": "routing.solver",
+        "valueType": "ENUM",
+        "killed": true,
+        "defaultValue": "vroom",
+        "salt": "s1",
+        "clientOverrides": {
+          "clt_0ACME": { "clientIdentifier": "acme", "value": "vroom" }
+        }
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": "standard", "reason": "KILLED", "ruleId": "" }
+    },
+    {
+      "name": "client_override_matched_by_canonical_id",
+      "flag": { "key": "locating.enabled", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "locating.enabled",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "s1",
+        "clientOverrides": {
+          "clt_0ACME": { "clientIdentifier": "acme", "value": true }
+        }
+      },
+      "evalCtx": { "client": "clt_0ACME" },
+      "expect": { "value": true, "reason": "CLIENT_OVERRIDE", "ruleId": "" }
+    },
+    {
+      "name": "client_override_matched_by_client_identifier_alias",
+      "flag": { "key": "locating.enabled", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "locating.enabled",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "s1",
+        "clientOverrides": {
+          "clt_0ACME": { "clientIdentifier": "acme", "value": true }
+        }
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": true, "reason": "CLIENT_OVERRIDE", "ruleId": "" }
+    },
+    {
+      "name": "client_sub_rule_beats_client_override_value",
+      "flag": { "key": "gate.new-flow", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "gate.new-flow",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "s1",
+        "clientOverrides": {
+          "clt_0ACME": {
+            "clientIdentifier": "acme",
+            "value": false,
+            "subRules": [
+              {
+                "id": "pilot-site",
+                "clauses": [
+                  { "attribute": "attr.site", "op": "in", "values": ["jhb", "cpt"] }
+                ],
+                "value": true
+              }
+            ]
+          }
+        }
+      },
+      "evalCtx": { "client": "acme", "attrs": { "site": "cpt" } },
+      "expect": { "value": true, "reason": "CLIENT_RULE", "ruleId": "pilot-site" }
+    },
+    {
+      "name": "client_sub_rule_miss_falls_back_to_client_override_value",
+      "flag": { "key": "gate.new-flow", "valueType": "BOOL", "defaultValue": true },
+      "state": {
+        "key": "gate.new-flow",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": true,
+        "salt": "s1",
+        "clientOverrides": {
+          "clt_0ACME": {
+            "clientIdentifier": "acme",
+            "value": false,
+            "subRules": [
+              {
+                "id": "pilot-site",
+                "clauses": [
+                  { "attribute": "attr.site", "op": "eq", "values": ["jhb"] }
+                ],
+                "value": true
+              }
+            ]
+          }
+        }
+      },
+      "evalCtx": { "client": "acme", "attrs": { "site": "dbn" } },
+      "expect": { "value": false, "reason": "CLIENT_OVERRIDE", "ruleId": "" }
+    },
+    {
+      "name": "client_override_without_value_falls_through_to_global_rules",
+      "flag": { "key": "beta.feature", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "beta.feature",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "s1",
+        "rules": [
+          {
+            "id": "anchor-dogfood",
+            "clauses": [{ "attribute": "tier", "op": "eq", "values": ["ANCHOR"] }],
+            "value": true
+          }
+        ],
+        "clientOverrides": {
+          "clt_0ACME": {
+            "clientIdentifier": "acme",
+            "locked": true,
+            "value": null,
+            "subRules": [
+              {
+                "id": "pilot-site",
+                "clauses": [{ "attribute": "attr.site", "op": "eq", "values": ["jhb"] }],
+                "value": true
+              }
+            ]
+          }
+        }
+      },
+      "evalCtx": { "client": "acme", "tier": "ANCHOR", "attrs": { "site": "dbn" } },
+      "expect": { "value": true, "reason": "GLOBAL_RULE", "ruleId": "anchor-dogfood" }
+    },
+    {
+      "name": "global_rules_ordered_first_match_wins_and_clauses_anded",
+      "flag": { "key": "routing.solver", "valueType": "ENUM", "allowedValues": ["standard", "integral", "vroom"], "defaultValue": "standard" },
+      "state": {
+        "key": "routing.solver",
+        "valueType": "ENUM",
+        "killed": false,
+        "defaultValue": "standard",
+        "salt": "s1",
+        "rules": [
+          {
+            "id": "r1",
+            "clauses": [
+              { "attribute": "tier", "op": "eq", "values": ["ANCHOR"] },
+              { "attribute": "attr.region", "op": "prefix", "values": ["za-"] }
+            ],
+            "value": "vroom"
+          },
+          {
+            "id": "r2",
+            "clauses": [
+              { "attribute": "tier", "op": "eq", "values": ["ANCHOR"] }
+            ],
+            "value": "integral"
+          }
+        ]
+      },
+      "evalCtx": { "client": "acme", "tier": "ANCHOR", "attrs": { "region": "eu-west" } },
+      "expect": { "value": "integral", "reason": "GLOBAL_RULE", "ruleId": "r2" }
+    },
+    {
+      "name": "operator_neq_and_not_in_fail_closed_when_attribute_missing",
+      "flag": { "key": "op.test", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "op.test",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "s1",
+        "rules": [
+          {
+            "id": "r-neq",
+            "clauses": [{ "attribute": "attr.site", "op": "neq", "values": ["legacy"] }],
+            "value": true
+          },
+          {
+            "id": "r-notin",
+            "clauses": [{ "attribute": "attr.site", "op": "not_in", "values": ["legacy", "old"] }],
+            "value": true
+          }
+        ]
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": false, "reason": "GLOBAL_DEFAULT", "ruleId": "" }
+    },
+    {
+      "name": "operator_neq_and_not_in_match_when_attribute_present",
+      "flag": { "key": "op.test", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "op.test",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "s1",
+        "rules": [
+          {
+            "id": "r-notin",
+            "clauses": [{ "attribute": "attr.site", "op": "not_in", "values": ["legacy", "old"] }],
+            "value": true
+          }
+        ]
+      },
+      "evalCtx": { "client": "acme", "attrs": { "site": "jhb" } },
+      "expect": { "value": true, "reason": "GLOBAL_RULE", "ruleId": "r-notin" }
+    },
+    {
+      "name": "operator_role_set_valued_matching",
+      "flag": { "key": "role.test", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "role.test",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "s1",
+        "rules": [
+          {
+            "id": "r-role",
+            "clauses": [
+              { "attribute": "role", "op": "in", "values": ["haul:supervisor", "haul:admin"] },
+              { "attribute": "role", "op": "not_in", "values": ["haul:suspended"] }
+            ],
+            "value": true
+          }
+        ]
+      },
+      "evalCtx": { "client": "acme", "roles": ["haul:planner", "haul:supervisor"] },
+      "expect": { "value": true, "reason": "GLOBAL_RULE", "ruleId": "r-role" }
+    },
+    {
+      "name": "operator_role_not_in_rejects_when_excluded_role_present",
+      "flag": { "key": "role.test", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "role.test",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "s1",
+        "rules": [
+          {
+            "id": "r-role",
+            "clauses": [
+              { "attribute": "role", "op": "not_in", "values": ["haul:suspended"] }
+            ],
+            "value": true
+          }
+        ]
+      },
+      "evalCtx": { "client": "acme", "roles": ["haul:planner", "haul:suspended"] },
+      "expect": { "value": false, "reason": "GLOBAL_DEFAULT", "ruleId": "" }
+    },
+    {
+      "name": "operator_semver_gte_and_lt_with_prerelease_and_v_prefix",
+      "flag": { "key": "mobile.flow", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "mobile.flow",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "s1",
+        "rules": [
+          {
+            "id": "semver-range",
+            "clauses": [
+              { "attribute": "attr.registryVersion", "op": "semver_gte", "values": ["1.4.0"] },
+              { "attribute": "attr.registryVersion", "op": "semver_lt", "values": ["2.0.0"] }
+            ],
+            "value": true
+          }
+        ]
+      },
+      "evalCtx": { "client": "acme", "attrs": { "registryVersion": "v1.4.0+build.9" } },
+      "expect": { "value": true, "reason": "GLOBAL_RULE", "ruleId": "semver-range" }
+    },
+    {
+      "name": "operator_semver_prerelease_is_less_than_release",
+      "flag": { "key": "mobile.flow", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "mobile.flow",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "s1",
+        "rules": [
+          {
+            "id": "semver-min",
+            "clauses": [
+              { "attribute": "attr.registryVersion", "op": "semver_gte", "values": ["1.4.0"] }
+            ],
+            "value": true
+          }
+        ]
+      },
+      "evalCtx": { "client": "acme", "attrs": { "registryVersion": "1.4.0-rc.1" } },
+      "expect": { "value": false, "reason": "GLOBAL_DEFAULT", "ruleId": "" }
+    },
+    {
+      "name": "operator_semver_invalid_version_returns_false",
+      "flag": { "key": "mobile.flow", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "mobile.flow",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "s1",
+        "rules": [
+          {
+            "id": "semver-min",
+            "clauses": [
+              { "attribute": "attr.registryVersion", "op": "semver_gte", "values": ["1.4.0"] }
+            ],
+            "value": true
+          }
+        ]
+      },
+      "evalCtx": { "client": "acme", "attrs": { "registryVersion": "not-a-semver" } },
+      "expect": { "value": false, "reason": "GLOBAL_DEFAULT", "ruleId": "" }
+    },
+    {
+      "name": "rollout_sha256_client_bucket_7_matches_8_percent",
+      "flag": { "key": "rollout.test", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "rollout.test",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "salt1",
+        "rules": [
+          { "id": "pct8", "clauses": [], "rollout": { "percent": 8, "bucketBy": "client" }, "value": true }
+        ]
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": true, "reason": "GLOBAL_RULE", "ruleId": "pct8" }
+    },
+    {
+      "name": "rollout_sha256_client_bucket_7_misses_7_percent",
+      "flag": { "key": "rollout.test", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "rollout.test",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "salt1",
+        "rules": [
+          { "id": "pct7", "clauses": [], "rollout": { "percent": 7, "bucketBy": "client" }, "value": true }
+        ]
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": false, "reason": "GLOBAL_DEFAULT", "ruleId": "" }
+    },
+    {
+      "name": "rollout_sha256_principal_bucket_96_matches_97_misses_96",
+      "flag": { "key": "rollout.test", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "rollout.test",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "salt1",
+        "rules": [
+          { "id": "p96", "clauses": [], "rollout": { "percent": 96, "bucketBy": "principal" }, "value": true },
+          { "id": "p97", "clauses": [], "rollout": { "percent": 97, "bucketBy": "principal" }, "value": true }
+        ]
+      },
+      "evalCtx": { "client": "acme", "principal": "prn_01A" },
+      "expect": { "value": true, "reason": "GLOBAL_RULE", "ruleId": "p97" }
+    },
+    {
+      "name": "rollout_sha256_attr_site_bucket_83_matches_84",
+      "flag": { "key": "rollout.test", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "rollout.test",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "salt1",
+        "rules": [
+          { "id": "s84", "clauses": [], "rollout": { "percent": 84, "bucketBy": "attr.site" }, "value": true }
+        ]
+      },
+      "evalCtx": { "client": "acme", "attrs": { "site": "jhb" } },
+      "expect": { "value": true, "reason": "GLOBAL_RULE", "ruleId": "s84" }
+    },
+    {
+      "name": "rollout_empty_salt_bucket_45_matches_46",
+      "flag": { "key": "rollout.test", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "rollout.test",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "",
+        "rules": [
+          { "id": "es45", "clauses": [], "rollout": { "percent": 45 }, "value": true },
+          { "id": "es46", "clauses": [], "rollout": { "percent": 46 }, "value": true }
+        ]
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": true, "reason": "GLOBAL_RULE", "ruleId": "es46" }
+    },
+    {
+      "name": "rollout_missing_bucket_identity_fails_closed",
+      "flag": { "key": "rollout.test", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "rollout.test",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "salt1",
+        "rules": [
+          { "id": "p99", "clauses": [], "rollout": { "percent": 99, "bucketBy": "principal" }, "value": true }
+        ]
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": false, "reason": "GLOBAL_DEFAULT", "ruleId": "" }
+    },
+    {
+      "name": "rollout_0_never_matches_and_100_always_matches",
+      "flag": { "key": "rollout.test", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "rollout.test",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": false,
+        "salt": "salt1",
+        "rules": [
+          { "id": "p0", "clauses": [], "rollout": { "percent": 0, "bucketBy": "principal" }, "value": true },
+          { "id": "p100", "clauses": [], "rollout": { "percent": 100, "bucketBy": "principal" }, "value": true }
+        ]
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": true, "reason": "GLOBAL_RULE", "ruleId": "p100" }
+    },
+    {
+      "name": "global_default_override_beats_code_default",
+      "flag": { "key": "samples.enabled", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "samples.enabled",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": true,
+        "salt": "s1"
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": true, "reason": "GLOBAL_DEFAULT", "ruleId": "" }
+    },
+    {
+      "name": "null_global_default_uses_code_default",
+      "flag": { "key": "samples.enabled", "valueType": "BOOL", "defaultValue": true },
+      "state": {
+        "key": "samples.enabled",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": null,
+        "salt": "s1"
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": true, "reason": "CODE_DEFAULT", "ruleId": "" }
+    },
+    {
+      "name": "invalid_enum_variant_in_snapshot_falls_back_safely",
+      "flag": { "key": "routing.solver", "valueType": "ENUM", "allowedValues": ["standard", "vroom"], "defaultValue": "standard" },
+      "state": {
+        "key": "routing.solver",
+        "valueType": "ENUM",
+        "killed": false,
+        "defaultValue": "retired-solver",
+        "salt": "s1"
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": "standard", "reason": "FALLBACK_ERROR", "ruleId": "" }
+    },
+    {
+      "name": "wrong_json_type_for_bool_falls_back_safely",
+      "flag": { "key": "locating.enabled", "valueType": "BOOL", "defaultValue": false },
+      "state": {
+        "key": "locating.enabled",
+        "valueType": "BOOL",
+        "killed": false,
+        "defaultValue": "yes",
+        "salt": "s1"
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": { "value": false, "reason": "FALLBACK_ERROR", "ruleId": "" }
+    }
+  ],
+  "exposedCases": [
+    {
+      "name": "only_client_exposed_flags_are_returned",
+      "flags": [
+        { "key": "handover.pickup-pin", "valueType": "BOOL", "defaultValue": false, "exposeToClient": true },
+        { "key": "routing.solver", "valueType": "ENUM", "allowedValues": ["standard", "vroom"], "defaultValue": "standard", "exposeToClient": true },
+        { "key": "internal.kill-switch", "valueType": "BOOL", "defaultValue": true, "exposeToClient": false }
+      ],
+      "snapshot": {
+        "revision": "7",
+        "flags": [
+          {
+            "key": "handover.pickup-pin",
+            "valueType": "BOOL",
+            "killed": false,
+            "clientOverrides": { "clt_0ACME": { "clientIdentifier": "acme", "value": true } }
+          },
+          {
+            "key": "routing.solver",
+            "valueType": "ENUM",
+            "killed": false,
+            "defaultValue": "vroom"
+          },
+          {
+            "key": "internal.kill-switch",
+            "valueType": "BOOL",
+            "killed": false,
+            "defaultValue": true
+          }
+        ]
+      },
+      "evalCtx": { "client": "acme" },
+      "expect": {
+        "handover.pickup-pin": true,
+        "routing.solver": "vroom"
+      }
+    }
+  ]
+}

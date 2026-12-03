@@ -1,9 +1,10 @@
 <!-- types: Kit, Props, Markup, JsonPretty, MarkdownHtml, Views, Patches, UiAssets, UiModule, ViewCsp, Theme, Flash, Classes, AppShells, ShellBrand, Datastar, TestClient, RouteOptions, CsrfGuard, Response -->
 # Server-rendered pages with JTE (optional)
 
-> **Optional, and secondary to the Nuxt UI package.** The framework's UI is the shared Nuxt UI package
-> (`@flowcatalyst/ui`, [static assets and the SPA](static-assets-and-spa.md)). `framework-ui` is for an
-> application that wants server-rendered pages without a JavaScript build. Nothing else in the framework
+> **The server-rendered kit is the frameworks' default UI** (owner ruling 2026-11-17, the Go implementation
+> first; it reverses the ruling of 2026-10-14, under which this page called the module secondary to the Nuxt
+> UI package). `framework-ui` is its Java implementation, still a module an application chooses; the Nuxt UI
+> package (`@flowcatalyst/ui`, [static assets and the SPA](static-assets-and-spa.md)) is the second option. Nothing else in the framework
 > depends on it and the Nuxt UI demo (`examples/orders-demo`) does not use it; `examples/orders-demo-jte`
 > is its own entry point. Built 2026-10-16 on owner approval (M-UI).
 

@@ -37,7 +37,7 @@ func register(fc *flowcatalyst.Platform, db *database.DB) error {
 			if err != nil {
 				return nil, err // a transient failure: the platform retries
 			}
-			slog.Info("order-placed delivery", "job", d.Meta.JobID, "order", d.Data.OrderID, "first_time", res.Ran(), "principal", principal.String(), "causation", cause.String())
+			slog.InfoContext(ctx, "order-placed delivery", "job", d.Meta.JobID, "order", d.Data.OrderID, "first_time", res.Ran(), "principal", principal.String(), "causation", cause.String())
 			return flowcatalyst.Ack{}, nil
 		})
 	if err != nil {

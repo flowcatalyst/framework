@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/flowcatalyst/framework/go/config"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 // App is an application being declared. Capability packages declare what they need through it
@@ -44,8 +45,12 @@ type appOptions struct {
 	clock     Clock
 	configDir string
 	logger    *slog.Logger
+	ownLogger bool // no logger was given: app.log.level and app.log.format apply
 	stdout    io.Writer
 	stderr    io.Writer
+
+	version       string
+	traceExporter trace.Exporter
 }
 
 // WithEnvironment makes the application read env instead of the process environment (tests).
@@ -59,8 +64,20 @@ func WithClock(c Clock) Option { return func(o *appOptions) { o.clock = c } }
 // WithConfigDir sets the configuration directory (default "config").
 func WithConfigDir(dir string) Option { return func(o *appOptions) { o.configDir = dir } }
 
-// WithLogger sets the application's logger (default: JSON lines on standard error).
+// WithLogger sets the application's logger (default: JSON lines on standard error, at
+// app.log.level, in app.log.format). A logger given here is used as it is, so those two settings do
+// not apply to it; its lines still gain the fields of the context they are logged with.
 func WithLogger(l *slog.Logger) Option { return func(o *appOptions) { o.logger = l } }
+
+// WithVersion names the version of the application that is running (a release, a commit): the
+// service.version of its exported spans.
+func WithVersion(v string) Option { return func(o *appOptions) { o.version = v } }
+
+// WithTraceExporter sends the application's kept spans to e in place of what tracing.exporter
+// names: the way to use an exporter that is not the framework's own.
+func WithTraceExporter(e trace.Exporter) Option {
+	return func(o *appOptions) { o.traceExporter = e }
+}
 
 // WithOutput sets where commands print (stdout) and where start-up problems are reported
 // (stderr). The defaults are the process's standard output and error.
@@ -87,7 +104,10 @@ func New(name string, opts ...Option) *App {
 		a.opts.stderr = os.Stderr
 	}
 	if a.opts.logger == nil {
-		a.opts.logger = slog.New(slog.NewJSONHandler(a.opts.stderr, nil))
+		a.opts.ownLogger = true
+		a.opts.logger = newLogger(a.opts.stderr, LogInfo, LogJSON) // until the configuration is read
+	} else {
+		a.opts.logger = ContextFields(a.opts.logger)
 	}
 	if !isSlug(name) {
 		a.problems = append(a.problems, Problem{Message: fmt.Sprintf("application name %s must match [a-z][a-z0-9-]*", quote(name))})
@@ -263,6 +283,9 @@ type coreSettings struct {
 	informational config.Handle[[]string]
 	metricsDriver config.Handle[MetricsDriver]
 	maxSeries     config.Handle[int]
+	logLevel      config.Handle[LogLevel]
+	logFormat     config.Handle[LogFormat]
+	tracing       tracingSettings
 }
 
 func declareCore(d *Declarer) coreSettings {
@@ -281,6 +304,12 @@ func declareCore(d *Declarer) coreSettings {
 		maxSeries: config.Declare(d, config.Int("app.metrics.max-series",
 			"Most series one metric may hold (1 to 100000); further label combinations are dropped.").
 			WithDefault(1000).Checked(config.Between(1, 100_000))),
+		logLevel: config.Declare(d, config.Enum("app.log.level",
+			"Lowest level the framework's logger writes: debug, info, warn or error.",
+			LogDebug, LogInfo, LogWarn, LogError).WithDefault(LogInfo)),
+		logFormat: config.Declare(d, config.Enum("app.log.format",
+			"Format of the framework's log lines: json, or text (local and test only).", LogJSON, LogText).WithDefault(LogJSON)),
+		tracing: declareTracing(d),
 	}
 }
 

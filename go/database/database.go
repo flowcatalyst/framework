@@ -161,6 +161,11 @@ func Connect(ctx context.Context, b *fw.Boot, d *Declared) (*Databases, error) {
 		if err != nil {
 			return nil, fmt.Errorf("database instance '%s': %w", name, err)
 		}
+		tr, err := newTracer(b, name)
+		if err != nil {
+			return nil, fmt.Errorf("database instance '%s': %w", name, err)
+		}
+		cfg.ConnConfig.Tracer = tr // every statement is timed and, with tracing.database, a span
 		pool, err := pgxpool.NewWithConfig(ctx, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("database instance '%s': %w", name, err)

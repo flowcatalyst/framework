@@ -86,7 +86,7 @@ func (l *Lock) AcquireFunnel(ctx context.Context, k Key, slots int, lease, maxWa
 	if err := checkFunnel(k, slots); err != nil {
 		return nil, err
 	}
-	return l.retryTry(ctx, maxWait, func() (Acquisition, error) { return l.TryAcquireFunnel(ctx, k, slots, lease) })
+	return l.retryTry(ctx, k, maxWait, func() (Acquisition, error) { return l.TryAcquireFunnel(ctx, k, slots, lease) })
 }
 
 // WithFunnel runs action while holding one slot of the funnel on k, exactly as [With] does for

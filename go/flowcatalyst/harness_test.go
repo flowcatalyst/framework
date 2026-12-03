@@ -24,6 +24,7 @@ import (
 	"github.com/flowcatalyst/framework/go/fwtest"
 	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/locks"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 const (
@@ -65,6 +66,8 @@ type rigOptions struct {
 	// lockFactory replaces the memory lock store; clock replaces the fake clock.
 	lockFactory locks.StoreFactory
 	clock       fw.Clock
+	// exporter turns tracing on: the application exports to it and the dispatcher makes spans.
+	exporter trace.Exporter
 }
 
 func baseEnv(p *fakePlatform) map[string]string {
@@ -119,8 +122,14 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 	if o.clock != nil {
 		appClock = o.clock
 	}
-	app := fw.New("orders", fw.WithEnvironment(env), fw.WithConfigDir(dir), fw.WithClock(appClock),
-		fw.WithOutput(r.out, r.out), fw.WithLogger(slog.New(r.logs)))
+	appOpts := []fw.Option{
+		fw.WithEnvironment(env), fw.WithConfigDir(dir), fw.WithClock(appClock),
+		fw.WithOutput(r.out, r.out), fw.WithLogger(slog.New(r.logs)),
+	}
+	if o.exporter != nil {
+		appOpts = append(appOpts, fw.WithTraceExporter(o.exporter))
+	}
+	app := fw.New("orders", appOpts...)
 	var dbDecl *database.Declared
 	if o.dbURL != "" {
 		dbDecl = database.Declare(app)
@@ -180,7 +189,11 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 			if err != nil {
 				return nil, err
 			}
-			disp, err := httpfw.Compile([]*httpfw.Routes{routes}, httpfw.WithClock(r.clock))
+			compileOpts := []httpfw.Option{httpfw.WithClock(r.clock)}
+			if o.exporter != nil {
+				compileOpts = append(compileOpts, httpfw.WithTracing(b.Tracer(), b.PlaceContext, fw.Permission{}))
+			}
+			disp, err := httpfw.Compile([]*httpfw.Routes{routes}, compileOpts...)
 			if err != nil {
 				return nil, err
 			}

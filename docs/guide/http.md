@@ -1,4 +1,4 @@
-<!-- types: MetricsEndpoint, ServiceError, Routes, Handler, Method, RouteOptions, Request, Response, StreamBody, Middleware, Next, Pipeline, Validator, Rules, Rule, Violations, FieldError, ValidationException, HttpException, HttpErrors, ContextResolver, TestClient, TestResponse, Json, Datastar, ServerSentEventGenerator, PatchElementsOptions, PatchSignalsOptions, ElementPatchMode, Namespace, ClientDisconnectedException, Unavailability, DrainSignal, JettyHttpModule, HttpServer, Dispatcher, EventStreams, SseEvent, CorsPolicy, Idempotency, IdempotencyStore, MemoryIdempotencyStore, IdempotencyScope, IdempotencyRecord, StoredAnswer, IdempotencyDatabaseModule, DatabaseIdempotencyStore -->
+<!-- types: MetricsEndpoint, ServiceError, ErrorLog, ErrorFields, ErrorOrigin, Routes, Handler, Method, RouteOptions, Request, Response, StreamBody, Middleware, Next, Pipeline, Validator, Rules, Rule, Violations, FieldError, ValidationException, HttpException, HttpErrors, ContextResolver, TestClient, TestResponse, Json, Datastar, ServerSentEventGenerator, PatchElementsOptions, PatchSignalsOptions, ElementPatchMode, Namespace, ClientDisconnectedException, Unavailability, DrainSignal, JettyHttpModule, HttpServer, Dispatcher, EventStreams, SseEvent, CorsPolicy, Idempotency, IdempotencyStore, MemoryIdempotencyStore, IdempotencyScope, IdempotencyRecord, StoredAnswer, IdempotencyDatabaseModule, DatabaseIdempotencyStore -->
 # HTTP
 
 Two artifacts:
@@ -222,6 +222,121 @@ at `WARN`. Modules register a detector with `Unavailability` (in `framework-core
 module registers one for the circuit breaker's `CIRCUIT_OPEN`
 ([Calling other services](http-client.md#circuit-breaker)).
 
+### What is logged for a failed request
+
+A failure line names the request by its correlation id, method and matched route pattern (never the
+path, the query or a body) and the error by [the fields of an error](#an-error-on-a-log-line).
+
+| The request ended with | Line |
+|---|---|
+| an expected outcome (a status below 500) | none of its own; the access line gains `error_code` and `error_origin` |
+| a `5xx` its maker already logged (a use case's `INTERNAL`) | none of its own; the access line gains `error_code`, and `error_origin` when the error has one |
+| a thrown `HttpException` with a status of 500 or more | `ERROR` `request failed (correlation id ...)` |
+| a `5xx` `ServiceError` nobody logged, answered with `HttpErrors.of` or `Outcome.failed` | `ERROR` `request failed (correlation id ...)` |
+| any other exception | `ERROR` `unhandled exception (correlation id ...)`, answered `500 INTERNAL` |
+| a failure an `Unavailability` detector recognises | `WARN` `service unavailable (correlation id ...)` |
+| an envelope the handler built itself with `HttpErrors.error`, `notFound` and the other helpers | none, whatever the status: the handler answered, and logs what it wants; the access line gains `error_code` and `error_origin` |
+
+So a `409` that surprises you is found from its one line: `error_code` says which rule refused and
+`error_origin` the method and line that refused. An `HttpException` records where it was made
+(`origin()`, an `ErrorOrigin`: the method that called the constructor of it or of a subclass); it has
+no stack trace, so this is what says where it came from. `HttpErrors.error` and its helpers and
+`Outcome.failed(status, code, message)` record their caller the same way, and `HttpErrors.of(error)`
+takes the origin the error carries (a `UseCaseError` has one). None of this is sent: the response
+carries it to the framework's middleware and no further.
+
+From `FailedRequestLogTest`, a handler that refuses:
+
+```java
+    routes.post(
+        "/orders/{id}/cancel",
+        r -> {
+          throw new HttpException(409, "ORDER_NOT_OPEN", "The order is cancelled and cannot change.");
+        });
+```
+
+called with `POST /orders/ord_1/cancel?token=secret`. Its access line, as slf4j-simple prints it in
+the test run (key-value pairs first, then the message the line always had):
+
+```text
+[main] INFO io.flowcatalyst.framework.http.access - error_code=ORDER_NOT_OPEN error_origin=http.FailedRequestLogTest.lambda$sendEveryKindOfRequestOnce$1 (FailedRequestLogTest.java:51) POST /orders/{id}/cancel 409 0ms cid=a5454b96-7648-4378-9b8a-2b7931789312
+```
+
+and an exception nobody handled, logged once at `ERROR` (its stack trace follows the line):
+
+```java
+    routes.get(
+        "/rates",
+        r -> {
+          throw new IllegalStateException(
+              "loading the rates", new ConnectException("dial 10.0.0.7:443: connection refused"));
+        });
+```
+
+```text
+[main] ERROR io.flowcatalyst.framework.http.FrameworkMiddleware - correlation_id=3cb94bc4-cf89-46da-a95e-d588b6f3189f method=GET route=/rates error=loading the rates: dial 10.0.0.7:443: connection refused error_type=java.lang.IllegalStateException unhandled exception (correlation id 3cb94bc4-cf89-46da-a95e-d588b6f3189f)
+```
+
+**One failure is one `ERROR` line.** The use-case runner logs every `INTERNAL` it returns and marks
+it reported ([write path](write-path.md#what-an-error-carries-for-the-log)); the error mapping asks
+`ServiceError.reported()` before it logs a `5xx`, so the runner's error is answered without a second
+line. An error type of your own that logs itself can say the same by overriding `reported()`.
+
+### An error on a log line
+
+`ErrorLog` (in `framework-core`) describes an error for a log line. The framework uses it wherever it
+logs a failure (the use-case runner, the HTTP error mapping, a dispatch or scheduled-job handler, a
+loop run, a turn of `PerClient.each`), so every failure reads the same, and an application uses the
+same call for its own lines. From `ErrorLogTest`:
+
+```java
+      ErrorLog.add(LOG.atError(), new RuntimeException("nightly import", ImportException.of("rates.csv")))
+          .log("import of {} failed", "rates.csv");
+```
+
+```text
+[main] ERROR io.flowcatalyst.framework.core.ErrorLogTest - error=nightly import: import of rates.csv failed error_type=io.flowcatalyst.framework.core.ErrorLogTest$ImportException error_code=IMPORT_FAILED error_origin=core.ErrorLogTest.aLineCarriesTheFieldsAndTheThrowable (ErrorLogTest.java:176) import of rates.csv failed
+```
+
+`ErrorLog.add` puts the fields on the line as SLF4J key-value pairs and gives the exception to the
+logger as before, so the stack trace is still printed. How the pairs are written is the logging
+backend's business: a JSON encoder writes them as fields, Logback's pattern layout needs `%kvp`, and
+slf4j-simple, which the tests use, writes `key=value` in front of the message, as above.
+`ErrorLog.fields(failure)` returns the same fields as a map.
+
+| Field | What it holds |
+|---|---|
+| `error` | the whole text: the exception's message and the messages of its causes, outermost first, joined with `": "`. For a `ServiceError` value, its message |
+| `error_type` | the class that failed: the first in the cause chain that is not only context around another exception, so the database's exception under `new RuntimeException("loading order 7", e)`. Context is an exception that has a cause and whose class is exactly `RuntimeException`, `Exception`, `ExecutionException`, `CompletionException` or `UncheckedIOException` |
+| `error_kind` | a `UseCaseError`'s kind (`INTERNAL`) |
+| `error_code` | the code of a `UseCaseError`, an `HttpException` or any `ServiceError` |
+| `error_origin` | where the error was made, as `ErrorOrigin` prints it: `orders.CancelOrder.execute (CancelOrder.java:41)`, the last element of the package, the class, the method, the file and the line |
+| `error_cause`, `error_cause_type` | the cause an error value carries outside its own message ([`withCause`](write-path.md#what-an-error-carries-for-the-log)) |
+
+An exception type of your own adds its fields by implementing `ErrorFields`; give only what is safe
+to log, such as codes and ids, never a value a caller sent. `ErrorOrigin.outside(Type.class)` in its
+constructor records where it was made: the first method on the stack that does not belong to the
+given types or to a subtype, so a subclass's constructor and a static factory on the type are
+skipped. It reads a few frames with `StackWalker` and builds no stack trace. From `ErrorLogTest`:
+
+```java
+    ImportException(String message, @Nullable Throwable cause) {
+      super(message, cause);
+      this.origin = ErrorOrigin.outside(ImportException.class);
+    }
+```
+
+```java
+    public Map<String, String> errorFields() {
+      Map<String, String> fields = new LinkedHashMap<>();
+      fields.put(ErrorLog.CODE, "IMPORT_FAILED");
+      if (origin != null) {
+        fields.put(ErrorLog.ORIGIN, origin.toString());
+      }
+      return fields;
+    }
+```
+
 ## Middleware
 
 One abstraction, `Middleware<I, O>` in `io.flowcatalyst.framework.pipeline`, not HTTP-specific:
@@ -243,8 +358,9 @@ routes.use(
 
 A middleware may short-circuit by returning without calling `next`. The framework installs, outermost
 first and not removable: **(1)** correlation id, **(2)** error mapping, **(3)** access log (method,
-path template, status, duration, correlation id; never query strings or bodies). Yours run inside
-those. Context resolution runs after the global middleware and before route middleware.
+path template, status, duration, correlation id, and for a request that ended with an error
+`error_code` and `error_origin`; never query strings or bodies). Yours run inside those. Context
+resolution runs after the global middleware and before route middleware.
 
 ## A route's own body limit
 

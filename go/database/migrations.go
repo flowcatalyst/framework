@@ -176,7 +176,7 @@ func migrate(ctx context.Context, conn *pgxpool.Conn, db *DB, order []string, fi
 }
 
 func apply(ctx context.Context, conn *pgxpool.Conn, f migrationFileInfo, log *slog.Logger) error {
-	log.Info("applying migration", slog.String("file", f.fileName), slog.String("migration_module", f.module))
+	log.InfoContext(ctx, "applying migration", slog.String("file", f.fileName), slog.String("migration_module", f.module))
 	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		// The simple protocol runs a file of several statements as one request, without arguments.
 		if _, err := tx.Conn().PgConn().Exec(ctx, f.sql).ReadAll(); err != nil {

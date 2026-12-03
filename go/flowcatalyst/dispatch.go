@@ -17,8 +17,10 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/flowcatalyst/framework/go/errlog"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/httpfw"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 const (
@@ -49,6 +51,16 @@ type receiverDeps struct {
 	ready     *atomic.Bool
 	log       *slog.Logger
 	route     string
+	// place puts a run's Context on the active span and on the log lines of ctx (fw.Boot's
+	// PlaceContext); nil in a receiver built without one.
+	place func(ctx context.Context, cx fw.Context) context.Context
+}
+
+func (d *receiverDeps) placed(ctx context.Context, cx fw.Context) context.Context {
+	if d.place == nil {
+		return ctx
+	}
+	return d.place(ctx, cx)
 }
 
 // refuse checks the signature and bearer gate; a refusal is the 401 envelope, logged with the
@@ -61,6 +73,9 @@ func (d *receiverDeps) refuse(r *http.Request, body func() ([]byte, error)) erro
 	if f != "" {
 		d.log.Warn(fmt.Sprintf("flowcatalyst: refused a delivery to %s: %s (correlation %s)", d.route, f, httpfw.CorrelationID(r)))
 		return httpfw.NewError(http.StatusUnauthorized, "UNAUTHENTICATED", "the delivery could not be authenticated", httpfw.Detail{Key: "reason", Value: string(f)})
+	}
+	if d.gate.proves(r.Header) {
+		httpfw.TrustCaller(r) // the platform sent it: a trace the producer keeps is kept here too
 	}
 	return nil
 }
@@ -78,9 +93,10 @@ func bodyOnce(r *http.Request) func() ([]byte, error) {
 	}
 }
 
-// dispatchReceiver is POST {prefix}/dispatch.
+// dispatchReceiver is POST {prefix}/dispatch or POST {prefix}/dispatch/{endpoint}.
 type dispatchReceiver struct {
 	receiverDeps
+	endpoint string
 	timeout  time.Duration
 	inFlight *sync.WaitGroup
 }
@@ -129,9 +145,9 @@ func (d *dispatchReceiver) handle(w http.ResponseWriter, r *http.Request) error 
 		return httpfw.NewError(http.StatusBadRequest, "CLIENT_MISMATCH",
 			"the "+clientHeader+" header and the envelope's clientCode name different clients")
 	}
-	h := d.recv.dispatchHandler(eventType)
+	h := d.recv.dispatchHandlerFor(d.endpoint, eventType)
 	if h == nil {
-		d.log.Warn(fmt.Sprintf("flowcatalyst: no dispatch handler for %s (job %s); rejected", eventType, jobID))
+		d.log.Warn(fmt.Sprintf("flowcatalyst: no dispatch handler for %s on %s (job %s); rejected", eventType, d.route, jobID))
 		return reject(w, Reject{Reason: "no handler for " + eventType})
 	}
 	// never run a handler without the application's service principal (owner ruling 2026-10-12)
@@ -187,10 +203,15 @@ type handlerOutcome struct {
 func (d *dispatchReceiver) run(w http.ResponseWriter, r *http.Request, h *dispatchHandler, cx fw.Context, meta DeliveryMeta, data jsontext.Value, hasData bool) error {
 	// the handler is not cancelled when the platform hangs up: only its timeout ends it
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	// the Context goes on the request's span and the log lines; the handler is a CONSUMER span
+	// inside it (tracing contract section 6.1)
+	ctx, span := trace.StartKind(d.placed(ctx, cx), trace.Consumer, h.span,
+		trace.String("fw.dispatch.job_id", meta.JobID), trace.String("fw.dispatch.event_type", meta.EventType))
 	done := make(chan handlerOutcome, 1)
 	d.inFlight.Go(func() {
 		defer cancel()
 		var out handlerOutcome
+		defer func() { endDispatch(span, out) }()
 		func() {
 			defer func() {
 				if p := recover(); p != nil {
@@ -211,10 +232,30 @@ func (d *dispatchReceiver) run(w http.ResponseWriter, r *http.Request, h *dispat
 		return d.respond(w, meta, out)
 	case <-timer.C:
 		cancel()
+		span.FailWith("the handler did not finish in time", nil)
+		span.End()
 		d.log.Error(fmt.Sprintf("flowcatalyst: dispatch handler for %s did not finish within %v (job %s, correlation %s); cancelled it and answered 503, the platform retries",
 			meta.EventType, d.timeout, meta.JobID, meta.CorrelationID))
 		return unavailable("the handler did not finish in time")
 	}
+}
+
+// endDispatch records how a handler ended. A handler that returned an error or panicked is an
+// error, named by the error's type and never by its text; an ack, a deferral and a rejection are
+// outcomes.
+func endDispatch(span *trace.Span, out handlerOutcome) {
+	switch out.result.(type) {
+	case Ack:
+		span.SetAttr(trace.String("fw.dispatch.result", "ack"))
+	case Defer:
+		span.SetAttr(trace.String("fw.dispatch.result", "defer"))
+	case Reject:
+		span.SetAttr(trace.String("fw.dispatch.result", "reject"))
+	}
+	if out.err != nil {
+		span.FailWith("the handler failed", out.err)
+	}
+	span.End()
 }
 
 func (d *dispatchReceiver) respond(w http.ResponseWriter, meta DeliveryMeta, out handlerOutcome) error {
@@ -223,7 +264,7 @@ func (d *dispatchReceiver) respond(w http.ResponseWriter, meta DeliveryMeta, out
 		return unavailable("the handler failed")
 	}
 	if out.err != nil {
-		d.log.Error(fmt.Sprintf("flowcatalyst: dispatch handler for %s failed (job %s, correlation %s): %v; answered 503, the platform retries", meta.EventType, meta.JobID, meta.CorrelationID, out.err))
+		d.log.Error(fmt.Sprintf("flowcatalyst: dispatch handler for %s failed (job %s, correlation %s): %v; answered 503, the platform retries", meta.EventType, meta.JobID, meta.CorrelationID, out.err), errlog.Args(out.err)...)
 		return unavailable("the handler failed")
 	}
 	switch res := out.result.(type) {

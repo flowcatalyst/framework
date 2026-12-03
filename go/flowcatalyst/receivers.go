@@ -23,8 +23,9 @@ import (
 var PlatformClientID = fw.PlatformClient
 
 var (
-	segmentRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	jobCodeRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,186}$`)
+	segmentRe  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	endpointRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	jobCodeRe  = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,186}$`)
 )
 
 // DispatchResult is what a dispatch handler decided: [Ack], [Defer] or [Reject].
@@ -173,16 +174,36 @@ func (f *Firing) Log(level LogLevel, message string) {
 
 // Receivers holds the handlers an application registers for the platform's deliveries. Register
 // them in the build function, before [Platform.Routes] seals the registry.
+//
+// Handlers registered with [OnDispatch] or [Receivers.OnDispatchRaw] are served at
+// POST {flowcatalyst.receivers.path}/dispatch. When multiple independent subscriptions or process
+// managers in the same application listen to the same event types, register each on its own named
+// endpoint with [OnDispatchNamed] or [Receivers.OnDispatchRawNamed] — mounted at
+// POST {flowcatalyst.receivers.path}/dispatch/{endpoint} — so each has its own FlowCatalyst
+// subscription, dispatch pool, retry budget, and DLQ.
 type Receivers struct {
-	mu            sync.Mutex
-	sealed        bool
-	dispatchExact map[string]*dispatchHandler
-	dispatchFam   map[string]*dispatchHandler
-	jobs          map[string]*jobHandler
+	mu       sync.Mutex
+	sealed   bool
+	dispatch *dispatchTable
+	named    map[string]*dispatchTable
+	jobs     map[string]*jobHandler
+}
+
+type dispatchTable struct {
+	exact map[string]*dispatchHandler
+	fam   map[string]*dispatchHandler
+}
+
+func newDispatchTable() *dispatchTable {
+	return &dispatchTable{exact: map[string]*dispatchHandler{}, fam: map[string]*dispatchHandler{}}
 }
 
 func newReceivers() *Receivers {
-	return &Receivers{dispatchExact: map[string]*dispatchHandler{}, dispatchFam: map[string]*dispatchHandler{}, jobs: map[string]*jobHandler{}}
+	return &Receivers{
+		dispatch: newDispatchTable(),
+		named:    map[string]*dispatchTable{},
+		jobs:     map[string]*jobHandler{},
+	}
 }
 
 // ErrSealed is returned when a handler is registered after the receivers were opened.
@@ -194,13 +215,31 @@ func (r *Receivers) seal() {
 	r.mu.Unlock()
 }
 
-// OnDispatch registers a typed dispatch handler for an event type pattern: an exact type, a family
+// OnDispatch registers a typed dispatch handler on the default endpoint
+// (POST {flowcatalyst.receivers.path}/dispatch) for an event type pattern: an exact type, a family
 // ending in ":*" on a segment boundary ("orders:*" does not match "orders"), or "*". The most
-// specific wins; a duplicate is an error. The delivery's data is decoded into a T before the
-// handler runs; data that does not decode answers Reject (the payload can never succeed). Use
-// jsontext.Value as T for the raw JSON.
+// specific wins; a duplicate on the same endpoint is an error. To register multiple independent
+// subscribers or process managers for the same event type, use [OnDispatchNamed]. The delivery's
+// data is decoded into a T before the handler runs; data that does not decode answers Reject (the
+// payload can never succeed). Use jsontext.Value as T for the raw JSON.
 func OnDispatch[T any](r *Receivers, pattern string, h func(ctx context.Context, cx fw.Context, d Delivery[T]) (DispatchResult, error)) error {
-	return r.registerDispatch(pattern, &dispatchHandler{run: func(ctx context.Context, cx fw.Context, meta DeliveryMeta, data jsontext.Value, hasData bool) (DispatchResult, error) {
+	return r.registerDispatch("", pattern, wrapTypedDispatch(h))
+}
+
+// OnDispatchNamed registers a typed dispatch handler on the named endpoint
+// POST {flowcatalyst.receivers.path}/dispatch/{endpoint}. Each named endpoint maintains its own
+// pattern table, allowing any number of independent FlowCatalyst subscriptions and process
+// managers in the same application to subscribe to the same event types without chaining handlers
+// in code. endpoint must match ^[a-z0-9][a-z0-9._-]{0,63}$.
+func OnDispatchNamed[T any](r *Receivers, endpoint, pattern string, h func(ctx context.Context, cx fw.Context, d Delivery[T]) (DispatchResult, error)) error {
+	if !endpointRe.MatchString(endpoint) {
+		return fmt.Errorf("dispatch endpoint '%s' is malformed: use [a-z0-9][a-z0-9._-]{0,63}", clean(endpoint, 200))
+	}
+	return r.registerDispatch(endpoint, pattern, wrapTypedDispatch(h))
+}
+
+func wrapTypedDispatch[T any](h func(ctx context.Context, cx fw.Context, d Delivery[T]) (DispatchResult, error)) *dispatchHandler {
+	return &dispatchHandler{run: func(ctx context.Context, cx fw.Context, meta DeliveryMeta, data jsontext.Value, hasData bool) (DispatchResult, error) {
 		d := Delivery[T]{Meta: meta, HasData: hasData}
 		if hasData {
 			if err := json.Unmarshal(data, &d.Data); err != nil {
@@ -208,16 +247,25 @@ func OnDispatch[T any](r *Receivers, pattern string, h func(ctx context.Context,
 			}
 		}
 		return h(ctx, cx, d)
-	}})
+	}}
 }
 
-// OnDispatchRaw registers an untyped dispatch handler: see [OnDispatch].
+// OnDispatchRaw registers an untyped dispatch handler on the default endpoint: see [OnDispatch].
 func (r *Receivers) OnDispatchRaw(pattern string, h DispatchFunc) error {
 	return OnDispatch(r, pattern, h)
 }
 
+// OnDispatchRawNamed registers an untyped dispatch handler on the named endpoint
+// POST {flowcatalyst.receivers.path}/dispatch/{endpoint}: see [OnDispatchNamed].
+func (r *Receivers) OnDispatchRawNamed(endpoint, pattern string, h DispatchFunc) error {
+	return OnDispatchNamed(r, endpoint, pattern, h)
+}
+
 type dispatchHandler struct {
-	run func(ctx context.Context, cx fw.Context, meta DeliveryMeta, data jsontext.Value, hasData bool) (DispatchResult, error)
+	// span is the name of the handler's span: "dispatch {pattern}", or "dispatch {endpoint}
+	// {pattern}" on a named endpoint; set when the handler is registered.
+	span string
+	run  func(ctx context.Context, cx fw.Context, meta DeliveryMeta, data jsontext.Value, hasData bool) (DispatchResult, error)
 }
 
 func typeName[T any]() string {
@@ -225,7 +273,7 @@ func typeName[T any]() string {
 	return fmt.Sprintf("%T", zero)
 }
 
-func (r *Receivers) registerDispatch(pattern string, h *dispatchHandler) error {
+func (r *Receivers) registerDispatch(endpoint, pattern string, h *dispatchHandler) error {
 	family := pattern == "*" || strings.HasSuffix(pattern, ":*")
 	key := pattern
 	if family {
@@ -243,11 +291,24 @@ func (r *Receivers) registerDispatch(pattern string, h *dispatchHandler) error {
 	if r.sealed {
 		return ErrSealed
 	}
-	target := r.dispatchExact
+	h.span = "dispatch " + pattern
+	tbl := r.dispatch
+	if endpoint != "" {
+		h.span = "dispatch " + endpoint + " " + pattern
+		tbl = r.named[endpoint]
+		if tbl == nil {
+			tbl = newDispatchTable()
+			r.named[endpoint] = tbl
+		}
+	}
+	target := tbl.exact
 	if family {
-		target = r.dispatchFam
+		target = tbl.fam
 	}
 	if _, dup := target[key]; dup {
+		if endpoint != "" {
+			return fmt.Errorf("a dispatch handler for '%s' on endpoint '%s' is already registered", pattern, endpoint)
+		}
 		return fmt.Errorf("a dispatch handler for '%s' is already registered", pattern)
 	}
 	target[key] = h
@@ -280,10 +341,11 @@ type jobHandler struct {
 	run  func(ctx context.Context, cx fw.Context, f *Firing) (JobResult, error)
 }
 
-func (r *Receivers) dispatchHandler(eventType string) *dispatchHandler {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if h, ok := r.dispatchExact[eventType]; ok {
+func (t *dispatchTable) match(eventType string) *dispatchHandler {
+	if t == nil {
+		return nil
+	}
+	if h, ok := t.exact[eventType]; ok {
 		return h
 	}
 	prefix := eventType
@@ -293,11 +355,42 @@ func (r *Receivers) dispatchHandler(eventType string) *dispatchHandler {
 			break
 		}
 		prefix = prefix[:i]
-		if h, ok := r.dispatchFam[prefix]; ok {
+		if h, ok := t.fam[prefix]; ok {
 			return h
 		}
 	}
-	return r.dispatchFam[""]
+	return t.fam[""]
+}
+
+func (t *dispatchTable) hasHandlers() bool {
+	return t != nil && len(t.exact)+len(t.fam) > 0
+}
+
+func (t *dispatchTable) patterns() []string {
+	if t == nil {
+		return nil
+	}
+	var out []string
+	for k := range t.exact {
+		out = append(out, k)
+	}
+	for k := range t.fam {
+		if k == "" {
+			out = append(out, "*")
+		} else {
+			out = append(out, k+":*")
+		}
+	}
+	return sorted(out)
+}
+
+func (r *Receivers) dispatchHandlerFor(endpoint, eventType string) *dispatchHandler {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if endpoint == "" {
+		return r.dispatch.match(eventType)
+	}
+	return r.named[endpoint].match(eventType)
 }
 
 func (r *Receivers) jobHandler(code string) *jobHandler {
@@ -306,10 +399,36 @@ func (r *Receivers) jobHandler(code string) *jobHandler {
 	return r.jobs[code]
 }
 
+func (r *Receivers) hasDefaultDispatch() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.dispatch.hasHandlers()
+}
+
+func (r *Receivers) namedEndpoints() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]string, 0, len(r.named))
+	for name, tbl := range r.named {
+		if tbl.hasHandlers() {
+			out = append(out, name)
+		}
+	}
+	return sorted(out)
+}
+
 func (r *Receivers) hasDispatch() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.dispatchExact)+len(r.dispatchFam) > 0
+	if r.dispatch.hasHandlers() {
+		return true
+	}
+	for _, tbl := range r.named {
+		if tbl.hasHandlers() {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Receivers) hasJobs() bool {
@@ -343,18 +462,17 @@ func (r *Receivers) jobCodes() []string {
 func (r *Receivers) dispatchPatterns() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var out []string
-	for k := range r.dispatchExact {
-		out = append(out, k)
+	out := r.dispatch.patterns()
+	names := make([]string, 0, len(r.named))
+	for name := range r.named {
+		names = append(names, name)
 	}
-	for k := range r.dispatchFam {
-		if k == "" {
-			out = append(out, "*")
-		} else {
-			out = append(out, k+":*")
+	for _, name := range sorted(names) {
+		for _, pat := range r.named[name].patterns() {
+			out = append(out, name+":"+pat)
 		}
 	}
-	return sorted(out)
+	return out
 }
 
 // clean makes text safe for a log line or a response message: control, format, line and paragraph

@@ -17,10 +17,12 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/flowcatalyst/framework/go/errlog"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/internal/javafmt"
 	"github.com/flowcatalyst/framework/go/locks"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 const (
@@ -67,7 +69,8 @@ func (j *jobReceiver) handle(w http.ResponseWriter, r *http.Request) error {
 			firing.JobCode, firing.InstanceID, noPrincipal, err))
 		return unavailable(noPrincipal)
 	}
-	if !j.runner.start(firing, h, principal) {
+	origin, _ := trace.FromContext(r.Context())
+	if !j.runner.start(firing, h, principal, origin) {
 		return unavailable("the application is stopping")
 	}
 	httpfw.Bytes(w, http.StatusAccepted, "application/json", []byte(`{"ok":true}`))
@@ -176,6 +179,10 @@ type jobRunner struct {
 	cancel     context.CancelFunc
 	wg         sync.WaitGroup
 	stopping   atomic.Bool
+	// tracer makes the root span of each run and place puts the run's Context on it; both may be
+	// nil.
+	tracer *trace.Tracer
+	place  func(ctx context.Context, cx fw.Context) context.Context
 }
 
 func newJobRunner(ctx context.Context, p *PlatformClient, app fw.ApplicationCode, l *locks.Locks, defTimeout, lease, retryDelay time.Duration, log *slog.Logger) *jobRunner {
@@ -184,7 +191,8 @@ func newJobRunner(ctx context.Context, p *PlatformClient, app fw.ApplicationCode
 }
 
 // start runs a firing in the background; false when the runner is stopping.
-func (j *jobRunner) start(f *Firing, h *jobHandler, principal fw.PrincipalID) bool {
+// origin is the span of the request that delivered the firing; the run links back to it.
+func (j *jobRunner) start(f *Firing, h *jobHandler, principal fw.PrincipalID, origin trace.SpanContext) bool {
 	if j.stopping.Load() {
 		return false
 	}
@@ -194,7 +202,7 @@ func (j *jobRunner) start(f *Firing, h *jobHandler, principal fw.PrincipalID) bo
 				j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s ended unexpectedly: %v\n%s", f.JobCode, f.InstanceID, p, debug.Stack()))
 			}
 		}()
-		j.run(f, h, principal)
+		j.run(f, h, principal, origin)
 	})
 	return true
 }
@@ -222,14 +230,22 @@ type outcome struct {
 	alreadyReported bool
 }
 
-func (j *jobRunner) run(f *Firing, h *jobHandler, principal fw.PrincipalID) {
+func (j *jobRunner) run(f *Firing, h *jobHandler, principal fw.PrincipalID, origin trace.SpanContext) {
 	// contract section 4b: the service principal acts; the delivered instance is the cause
 	cx, err := deliveryContext(PlatformClientID, principal, j.app, f.CorrelationID, f.InstanceID)
 	if err != nil {
 		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s was not run: %v", f.JobCode, f.InstanceID, err))
 		return
 	}
-	reportCtx := context.WithoutCancel(j.ctx)
+	// a run outlives the 202 that accepted it, so it is a root of its own that links to that
+	// request (tracing contract section 6.1); it is kept when the request was
+	ctx, span := j.tracer.Root(j.ctx, trace.Consumer, "job "+f.JobCode, trace.LinkedTo(origin, true),
+		trace.WithAttrs(trace.String("fw.job.code", f.JobCode), trace.String("fw.job.instance_id", f.InstanceID)))
+	defer span.End()
+	if j.place != nil {
+		ctx = j.place(ctx, cx)
+	}
+	reportCtx := context.WithoutCancel(ctx)
 	f.log = func(level LogLevel, message string) {
 		if err := j.platform.LogJobInstance(reportCtx, f.InstanceID, level, message); err != nil {
 			j.log.Warn(fmt.Sprintf("flowcatalyst: could not append to the log of scheduled job %s instance %s: %T", f.JobCode, f.InstanceID, err))
@@ -239,9 +255,9 @@ func (j *jobRunner) run(f *Firing, h *jobHandler, principal fw.PrincipalID) {
 	if timeout <= 0 {
 		timeout = j.defTimeout
 	}
-	rep := &report{j: j, f: f, ctx: reportCtx}
+	rep := &report{j: j, f: f, ctx: reportCtx, span: span}
 	if f.Concurrent {
-		rep.complete(j.invoke(j.ctx, h, cx, f, timeout, rep))
+		rep.complete(j.invoke(ctx, h, cx, f, timeout, rep))
 		return
 	}
 	if h.opts.AlwaysConcurrent {
@@ -266,7 +282,7 @@ func (j *jobRunner) run(f *Firing, h *jobHandler, principal fw.PrincipalID) {
 		rep.complete(failureOutcome("the overlap lock could not be taken; the job did not run"))
 		return
 	}
-	res, err := locks.With(j.ctx, lock, key, j.lease, 0, func(actionCtx context.Context, lease locks.Lease) (outcome, error) {
+	res, err := locks.With(ctx, lock, key, j.lease, 0, func(actionCtx context.Context, lease locks.Lease) (outcome, error) {
 		f.fence, f.hasFence = lease.Fence(), true
 		return j.invoke(actionCtx, h, cx, f, timeout, rep), nil
 	})
@@ -319,7 +335,7 @@ func (j *jobRunner) invoke(parent context.Context, h *jobHandler, cx fw.Context,
 		cancel()
 		return failureOutcome("interrupted: the application is stopping")
 	case <-timer.C:
-		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s did not finish within %v (correlation %s); cancelled it", f.JobCode, f.InstanceID, timeout, f.CorrelationID))
+		j.log.ErrorContext(parent, fmt.Sprintf("flowcatalyst: scheduled job %s instance %s did not finish within %v (correlation %s); cancelled it", f.JobCode, f.InstanceID, timeout, f.CorrelationID))
 		// report now; keep the lock (the caller's With refreshes it) until the handler stops
 		rep.complete(failureOutcome("timed out after " + human(timeout)))
 		cancel()
@@ -337,7 +353,7 @@ func (j *jobRunner) settle(f *Firing, out handlerResult) outcome {
 		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s panicked (correlation %s): %v", f.JobCode, f.InstanceID, f.CorrelationID, out.pan))
 		return failureOutcome("the handler panicked")
 	case out.err != nil:
-		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s failed (correlation %s): %v", f.JobCode, f.InstanceID, f.CorrelationID, out.err))
+		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s failed (correlation %s): %v", f.JobCode, f.InstanceID, f.CorrelationID, out.err), errlog.Args(out.err)...)
 		return failureOutcome(describeError(out.err))
 	}
 	switch r := out.res.(type) {
@@ -407,10 +423,30 @@ type report struct {
 	j    *jobRunner
 	f    *Firing
 	ctx  context.Context
+	span *trace.Span
 	sent atomic.Bool
+	seen atomic.Bool
+}
+
+// record puts the first outcome of a run on its span. A run that failed is an error; one that
+// was skipped because another run holds its lock is an outcome.
+func (r *report) record(o outcome) {
+	if o.alreadyReported || !r.seen.CompareAndSwap(false, true) {
+		return
+	}
+	switch {
+	case o.status != CompletionFailure:
+		r.span.SetAttr(trace.String("fw.job.outcome", "success"))
+	case bytes.Contains(o.result, []byte(`"skipped":true`)):
+		r.span.SetAttr(trace.String("fw.job.outcome", "skipped"))
+	default:
+		r.span.SetAttr(trace.String("fw.job.outcome", "failure"))
+		r.span.FailWith("the job failed", nil)
+	}
 }
 
 func (r *report) complete(o outcome) {
+	r.record(o)
 	if o.alreadyReported || !r.f.TracksCompletion || !r.sent.CompareAndSwap(false, true) {
 		return
 	}

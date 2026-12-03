@@ -24,6 +24,15 @@ app.get(Background.class)
 - **Schedule:** wait `initialDelay` (default zero), run, then wait `interval` after the run ended
   (fixed delay; runs never overlap), and so on. `interval` is 10 ms to 24 h. Waiting uses real time
   and ends early when the loop is stopped.
+- **Jitter** (added 2026-12-03; built in Go as `Options.Jitter` and in Java as
+  `LoopOptions.jitter`): with `jitter` set,
+  each wait between runs is `interval` lengthened or shortened by a random amount up to `jitter`,
+  so replicas started together do not run in step. Zero, the default, means every wait is
+  `interval`. It must be less than `interval`. The initial delay is not spread.
+- **No run of its own at shutdown** (ruling 2026-12-03). Loops stop first, before the server
+  drains, so a last run of a loop would miss what the requests still in flight do. Work that must
+  happen once when the application stops, such as writing out what requests buffered, is a
+  shutdown action (`OnShutdown`), which runs after the server drained.
 - **The task** is `void run(LoopTick tick) throws Exception`. `LoopTick` gives `loop()` (the name),
   `run()` (1, 2, ...), `fencingToken()` (`OptionalLong`, present when a lock gate admitted the run)
   and `stopping()` (true once shutdown began; long tasks should check it and return).

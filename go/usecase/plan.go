@@ -129,17 +129,33 @@ func exactlyOne(n int64, err error, op string, e Entity) (bool, error) {
 }
 
 // Plan is what a use case decided to write: the steps in order, the events (the first is the
-// use case's result) and dispatch jobs. Every plan carries an event.
+// use case's result) and dispatch jobs. A plan from [NewPlan] carries at least one event; a plan
+// from [NoChange] or [NoChangeBecause] records an idempotent no-op with nothing written.
 type Plan[E event.Event] struct {
-	first  E
-	events []event.Event
-	steps  []Step
-	jobs   []DispatchJob
+	first    E
+	events   []event.Event
+	steps    []Step
+	jobs     []DispatchJob
+	noChange bool
+	reason   string
 }
 
 // NewPlan returns a plan whose result is first, with the writes in order.
 func NewPlan[E event.Event](first E, steps ...Step) *Plan[E] {
 	return &Plan[E]{first: first, events: []event.Event{first}, steps: steps}
+}
+
+// NoChange returns a plan for an idempotent no-op: Validate and Authorize succeeded, Execute
+// decided nothing needs to change, so the runner begins no transaction, writes no aggregate,
+// event, or audit row, and records fw_usecase_runs_total{outcome="no_change"}.
+func NoChange[E event.Event]() *Plan[E] {
+	return &Plan[E]{noChange: true}
+}
+
+// NoChangeBecause is [NoChange] with a caller-visible reason (returned by
+// [Committed.NoChangeReason]).
+func NoChangeBecause[E event.Event](reason string) *Plan[E] {
+	return &Plan[E]{noChange: true, reason: reason}
 }
 
 // Emit adds another event, written to the outbox after the earlier ones.

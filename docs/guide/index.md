@@ -12,6 +12,33 @@ It is for a developer, or an AI agent, building one service on top of it. You do
 read the framework's code. The pages here say how to use it; the specifications are the
 [contracts](reference/contracts.md), which are written before the code.
 
+## Why this framework exists, and who it is for
+
+A business rarely runs one application. It runs an order service, a warehouse application, an
+invoicing service and many more, built by different teams at different times. Left alone they drift
+apart: each signs people in differently, models permissions differently, publishes events in its
+own shape and is operated in its own way. The FlowCatalyst platform is the core that holds them
+together: identity and sign-in, roles and permissions, events, subscriptions, dispatch and
+scheduled jobs, and one place for operators to see and control the work of every application.
+
+This framework is the other half: the code **inside** each application that works with the platform
+the same way every time. It is for businesses that build **many** applications on FlowCatalyst and
+need them to behave as one system: cohesive, under operational control, secure by design, with
+identity, authentication and authorisation first-class in every application rather than added later.
+
+It is **not** a general-purpose application framework. It is not a Spring Boot or a Laravel: it does
+not try to cover every kind of application, and it does not offer a choice of databases, ORMs or
+wiring styles. Where many services must behave alike, its opinion is fixed: every request and job
+carries the client it acts for, every change goes through a use case that writes its event and audit
+row in one transaction, PostgreSQL is the only database, and configuration is read once at start-up.
+An application that will never run with FlowCatalyst is better served by a general-purpose framework.
+
+It is written so that a coding agent can write most of an application's code and a person can read
+it: one way to do each thing (a use case for every change, checked SQL for every static query),
+explicit wiring with no reflection, scanning or container, expected outcomes as sealed result types,
+specifications written before the code, and the documentation changed in the same commit as the
+behaviour it describes.
+
 **Read [STATUS.md](STATUS.md) first.** The framework is pre-release: nothing is published yet,
 there is no UI module, and there are several smaller gaps. This guide
 describes what is built and says plainly where something is not.

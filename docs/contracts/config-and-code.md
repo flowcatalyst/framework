@@ -99,8 +99,14 @@ the same in every deployment.
 | `app.health.critical`, `app.health.informational` | empty | string lists; a name in both fails (problem on `app.health.informational`); a name matching no check after every `started` hook is a WARN |
 | `app.metrics.driver` | `memory` | `memory` or `noop` |
 | `app.metrics.max-series` | `1000` | 1 to 100 000 |
+| `app.log.level` (Go only so far) | `info` | `debug`, `info`, `warn`, `error` |
+| `app.log.format` (Go only so far) | `json` | `json` or `text`; `text` fails unless `APP_ENV` is `local` or `test` |
+| `tracing.*` (Go only so far; the core claims `tracing` too) | see the [tracing contract](tracing.md) sections 6.4, 7 and 8 | `tracing.exporter` is `none`, `otlp` or `log`; `tracing.database` (default `true`) is a boolean |
 
-Code: nothing. The metrics driver is a singleton service setting, so it is configuration.
+Code: nothing is required. The metrics driver is a singleton service setting, so it is configuration.
+Optional, in Go: a logger (`fw.WithLogger`, which the two log settings then do not apply to), a trace
+exporter that is not the framework's own (`fw.WithTraceExporter`), the running version
+(`fw.WithVersion`).
 
 ### 3.2 database (`database.instances.<n>`, connection instances)
 
@@ -143,6 +149,8 @@ range-checked (as in 3.2).
 | `http.metrics.enabled` | `false` | a boolean |
 | `http.metrics.path` | `/metrics` | literal segments |
 | `http.metrics.bearer-token` | none (secret) | |
+| `http.profiling.enabled` (Go only) | `false` | a boolean; [tracing contract](tracing.md) section 10 |
+| `http.profiling.bearer-token` (Go only) | none (secret) | required when profiling is enabled |
 
 Code: nothing (`new JettyHttpModule()`).
 

@@ -323,10 +323,10 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, lk *l
 	}
 	if platform {
 		if o.auth != nil {
-			b.Logger(ModuleID).Warn("push: push.driver=platform serves no routes; Authenticate(...) is not used")
+			b.Logger(ModuleID).WarnContext(ctx, "push: push.driver=platform serves no routes; Authenticate(...) is not used")
 		}
 		if o.redisLog != nil {
-			b.Logger(ModuleID).Warn("push: push.driver=platform keeps no log; RedisLog(...) is not used")
+			b.Logger(ModuleID).WarnContext(ctx, "push: push.driver=platform keeps no log; RedisLog(...) is not used")
 		}
 	}
 	var gate *locks.Gate
@@ -397,7 +397,7 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, lk *l
 		select {
 		case <-p.hub.following:
 		case <-wait.C:
-			logger.Warn("push: the hub does not follow the log yet; it polls every push.relay.interval meanwhile")
+			logger.WarnContext(ctx, "push: the hub does not follow the log yet; it polls every push.relay.interval meanwhile")
 		case <-ctx.Done():
 			return ctx.Err()
 		}

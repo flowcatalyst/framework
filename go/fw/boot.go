@@ -13,6 +13,7 @@ import (
 	"github.com/flowcatalyst/framework/go/background"
 	"github.com/flowcatalyst/framework/go/config"
 	"github.com/flowcatalyst/framework/go/metrics"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 // Boot is what the application's build function receives: the configured values, the clock,
@@ -24,6 +25,8 @@ type Boot struct {
 	values  *config.Values
 	ids     *Ids
 	metrics *metrics.Registry
+	tracer  *trace.Tracer
+	capture atomic.Pointer[func(Context) bool]
 	loops   *background.Loops
 	health  *health
 	ready   atomic.Bool
@@ -121,6 +124,13 @@ func (b *Boot) Ids() *Ids { return b.ids }
 
 // Metrics returns the application's metrics registry.
 func (b *Boot) Metrics() *metrics.Registry { return b.metrics }
+
+// Tracer returns the application's tracer (tracing contract). With tracing.exporter none it makes
+// and propagates ids and records nothing.
+func (b *Boot) Tracer() *trace.Tracer { return b.tracer }
+
+// TraceStatements reports tracing.database: whether each database statement is a span.
+func (b *Boot) TraceStatements() bool { return b.app.core.tracing.database.Get(b) }
 
 // Logger returns the application's logger for a module: every line carries module=<module>.
 func (b *Boot) Logger(module string) *slog.Logger {
@@ -237,9 +247,11 @@ func (a *App) newBoot() (*Boot, error) {
 		}
 	}
 	maxSeries := a.core.maxSeries.Get(b)
+	problems = append(problems, a.observabilityProblems(b)...)
 	if len(problems) > 0 {
 		return nil, &StartupError{Problems: problems}
 	}
+	a.configureLogging(b)
 	mopts := []metrics.Option{metrics.WithMaxSeries(maxSeries), metrics.WithLogger(b.Logger("metrics"))}
 	if a.core.metricsDriver.Get(b) == MetricsNoop {
 		mopts = append(mopts, metrics.Noop())
@@ -258,6 +270,9 @@ func (a *App) newBoot() (*Boot, error) {
 		timeout:       a.core.healthTimeout.Get(b),
 		critical:      critical,
 		informational: informational,
+	}
+	if err := a.buildTracing(b); err != nil {
+		return nil, &StartupError{Problems: []Problem{{Module: coreModule, Key: "tracing.exporter", Message: err.Error()}}}
 	}
 	return b, nil
 }

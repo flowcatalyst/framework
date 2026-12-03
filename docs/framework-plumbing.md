@@ -157,6 +157,12 @@ FlowCatalyst.
 | **HTTP client** | typed request and response, retries, timeouts | — | Process | Ships with a fake that records and scripts responses. |
 | **Observability** | logs, metrics, traces, health checks | OpenTelemetry | Process | On by default. Context fields attached automatically. |
 
+*Amended 2026-12-03 (owner ruling): mail has **no drivers in the process**. An application writes a
+mail to its outbox and the platform sends it; the only local driver is a log, for development and
+tests. The `metered` wrapper below is therefore not built for mail: the platform applies the limits
+after it accepts a message. See [`contracts/mail.md`](contracts/mail.md). The rule behind it: the
+platform takes only what is genuinely shared or needs central control.*
+
 ### Metering, in more detail
 
 Outbound mail and messages share one flow, so limits and counts are uniform:

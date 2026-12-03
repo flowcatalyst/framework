@@ -60,7 +60,7 @@ Go's strength is that most problems have one obvious solution. The framework kee
 | HTTP | `net/http`, the Go 1.22+ `ServeMux` patterns (`"POST /orders/{id}/lines"`), handlers as functions | chi, gin, echo, huma |
 | logging | `log/slog`, a `*slog.Logger` handed out by the application | a logging facade, a global logger |
 | cancellation, deadlines | `context.Context` | framework tokens |
-| concurrency | goroutines, `errgroup`, channels where they fit | futures, executors, actor libraries |
+| concurrency | goroutines, `errgroup`, channels where they fit | futures, executors, actor libraries, a task or fan-out helper (`Run`, `Both`, `Map`; section 1.5) |
 | errors | values: `error`, `errors.Is`/`errors.As`, `%w` | panics for expected outcomes |
 | optional settings of a constructor | functional options (`locks.WithDatabases(dbs)`) | config structs with zero-value traps, builders with ten setters |
 | wiring | one explicit build function, typed handles (section 1.2) | a DI container, `reflect`, struct tags, code generation for wiring |
@@ -187,6 +187,37 @@ contract's mechanics carry over unchanged, which is not true for Rust.
 
 No framework-invented async abstraction: a capability that runs something in the background starts
 a goroutine through `Boot` (so it is tracked and stopped), and an API that waits takes a `ctx`.
+
+**No fan-out helper (owner ruling 2026-12-03).** Doing several things at once is an `errgroup`
+written out at the place that needs it, about ten lines; the pattern is
+`go/fw/concurrent_example_test.go` and the [guide](../guide/go/core.md#several-things-at-once). A
+helper in the style of Laravel for Go's `task.Both(a, b)` and `task.Map(items, fn)` was considered
+when that framework was compared with this one, and refused. The reasoning:
+
+1. **The lines a helper removes are the ones a reader needs.** Fan-out has four decisions, and a
+   one-line call hides all of them: how many run at once, what one failure does to the others, what
+   a panic does, and what each piece may share. Written out, each is a line that can be read and
+   reviewed.
+2. **A helper cannot make the dangerous case safe.** A transaction is one connection and may not be
+   used by two goroutines; fan-out inside a use case's `Execute` on its transaction is a bug that
+   no signature prevents. (Laravel for Go needs a separate `db.Concurrent` context for it.) Outside
+   a transaction every piece takes a connection of its own, so a request that fans out ten ways
+   holds ten, and a few such requests empty the pool. The limit must be chosen where the work is
+   known, which is the call site.
+3. **"Fan-out" is two different things.** Either the first error cancels the rest and the caller
+   gets all or nothing (`errgroup.WithContext`), or every item reports its own outcome and the
+   others carry on (`fw.EachClient`, which is in order on purpose: a lock gate serialises the
+   run). One helper would have to pick, and the wrong pick loses work or hides failures.
+4. **One way.** A helper is a second spelling of the same thing, and every author, person or
+   model, would have to choose between them. Models write most of this code: the boilerplate costs
+   them nothing, and an explicit `SetLimit` and `recover` are easier to check than a helper's
+   defaults remembered from its documentation.
+
+What the written-out form must contain, since no helper adds it: a limit (`g.SetLimit`), a
+`recover` in each goroutine (a panic in a goroutine the application starts ends the process; the
+boundaries of section 1.4 recover only their own goroutine, and `errgroup` deliberately does not
+catch panics), results written to a slot per piece instead of a shared variable, and no shared
+transaction. The same holds for Java: no helper; `PerClient.each` stays in order.
 
 ### 1.6 Graceful shutdown
 

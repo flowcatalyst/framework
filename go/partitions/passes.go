@@ -135,7 +135,7 @@ ON CONFLICT (table_name) DO UPDATE SET ended_at = EXCLUDED.ended_at, ensure_stat
 	}
 	if err != nil {
 		p.failures.With(tg.qualified, "record").Inc()
-		p.log.Error("could not record the last partition pass", slog.String("table", tg.qualified), slog.String("error", err.Error()))
+		p.log.ErrorContext(ctx, "could not record the last partition pass", slog.String("table", tg.qualified), slog.String("error", err.Error()))
 	}
 }
 
@@ -156,12 +156,12 @@ func (p *Partitions) warnMissingPassTables(ctx context.Context) {
 		case err != nil:
 		case !aux.passes:
 			said[name] = true
-			p.log.Warn("table fw_partition_passes does not exist in database instance '" + name + "': the last pass of its partitioned tables " +
+			p.log.WarnContext(ctx, "table fw_partition_passes does not exist in database instance '"+name+"': the last pass of its partitioned tables "+
 				"is not recorded (migrations run on the default instance only; create the table by hand, as in migrations/V0002__create_partition_passes_table.sql)")
 		case !aux.trigger:
 			said[name] = true
-			p.log.Warn("table fw_partition_passes in database instance '" + name + "' has no pass_trigger and actor columns: the last pass of its " +
-				"partitioned tables is recorded without what triggered it and who (migrations run on the default instance only; add the columns by hand, " +
+			p.log.WarnContext(ctx, "table fw_partition_passes in database instance '"+name+"' has no pass_trigger and actor columns: the last pass of its "+
+				"partitioned tables is recorded without what triggered it and who (migrations run on the default instance only; add the columns by hand, "+
 				"as in migrations/V0003__add_partition_pass_trigger.sql)")
 		}
 	}

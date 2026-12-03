@@ -138,6 +138,18 @@ type gate struct {
 	clock      fw.Clock
 }
 
+// proves reports whether a delivery that passed verify proved who sent it: its signature was
+// checked, or it presented the configured bearer token. An unsigned delivery accepted because
+// nothing is required proves nothing, and its trace flags are not honoured (tracing contract
+// section 7, rule 6).
+func (g gate) proves(h http.Header) bool {
+	unsigned := h.Get(signatureHeader) == "" && h.Get(timestampHeader) == ""
+	if !g.require && (unsigned || !g.hasSigning || g.signing.Reveal() == "") {
+		return g.hasBearer && g.bearer.Reveal() != ""
+	}
+	return true
+}
+
 // verify checks a delivery's headers and body. "" is valid; the error is the body failing to be
 // read (too large, broken).
 func (g gate) verify(h http.Header, body func() ([]byte, error)) (failure, error) {

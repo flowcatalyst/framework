@@ -158,7 +158,7 @@ func (p *platform) readDiscovery(ctx context.Context) (*discovery, error) {
 		if u, err := url.Parse(end); err == nil && p.safeScheme(end) && p.sameOrigin(end) && u.User == nil {
 			d.endSessionEndpoint = end
 		} else {
-			p.log.Warn("the platform's end_session_endpoint is ignored: it must be https on the issuer's origin")
+			p.log.WarnContext(ctx, "the platform's end_session_endpoint is ignored: it must be https on the issuer's origin")
 		}
 	}
 	p.mu.Lock()
@@ -218,7 +218,7 @@ func (p *platform) key(ctx context.Context, kid string) (*rsa.PublicKey, error) 
 	case !known || !now.Before(fetched.Add(keysLast)):
 		if attempted == nil || !now.Before(attempted.Add(refetchAtMostEvery)) {
 			if err := p.refresh(ctx, false); err != nil {
-				p.log.Warn(fmt.Sprintf("the platform's keys could not be read again; keeping the keys already read: %v", err))
+				p.log.WarnContext(ctx, fmt.Sprintf("the platform's keys could not be read again; keeping the keys already read: %v", err))
 			}
 		}
 	}

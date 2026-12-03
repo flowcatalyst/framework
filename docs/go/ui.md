@@ -21,6 +21,10 @@ Where this page and a contract differ, the contract wins. The milestones of sect
 shared and are built first against the **Java** backend (the work order is in
 [`../handover.md`](../handover.md), "UI direction").
 
+**Owner ruling (2026-11-17): the server-rendered kit is the default UI**, reversing the two rulings above:
+every Go application built since is server-rendered on `go/ui`, and the Nuxt UI package is the second option
+(`implementation-plan.md`, "UI direction"). This page is kept as the design of the Nuxt UI package.
+
 **Owner ruling (2026-10-14, later): both options in Go too.** The platform's templ `/ui` port
 continues; the Go framework, like Java, offers Nuxt UI as the primary UI and an optional templ +
 Datastar module later (section 16, design decision 32). The packages are named `@flowcatalyst/ui`,

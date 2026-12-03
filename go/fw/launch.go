@@ -62,7 +62,7 @@ func (a *App) Launch(ctx context.Context, args []string, build BuildFunc) int {
 	case <-r.Done():
 	}
 	if err := r.Shutdown(); err != nil {
-		a.opts.logger.Error("application failed", slog.String("error", err.Error()))
+		a.opts.logger.ErrorContext(ctx, "application failed", slog.String("error", err.Error()))
 		return 1
 	}
 	return 0
@@ -144,10 +144,10 @@ func (a *App) start(ctx context.Context, b *Boot, serve Serve) (*Running, error)
 		}
 	}
 	for _, n := range b.health.unmatched() {
-		a.opts.logger.Warn("app.health.critical / app.health.informational name a check that does not exist",
+		a.opts.logger.WarnContext(ctx, "app.health.critical / app.health.informational name a check that does not exist",
 			slog.String("check", n))
 	}
-	b.loops.Start(context.WithoutCancel(ctx))
+	b.loops.Start(b.withCapture(context.WithoutCancel(ctx)))
 	b.ready.Store(true)
 	serveCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	r.cancelServe = cancel

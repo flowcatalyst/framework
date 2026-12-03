@@ -48,6 +48,8 @@ type Declared struct {
 	metricsEnabled config.Handle[bool]
 	metricsPath    config.Handle[string]
 	metricsToken   config.Handle[config.Secret]
+	profiling      config.Handle[bool]
+	profilingToken config.Handle[config.Secret]
 	cors           corsSettings
 
 	mu         sync.Mutex
@@ -63,7 +65,8 @@ type Declared struct {
 
 // Declare declares the HTTP module: the http.* settings (service settings, so configuration:
 // http.host, http.port, http.max-body-bytes, http.request-timeout, http.shutdown-grace,
-// http.metrics.enabled, http.metrics.path and http.metrics.bearer-token), the claim on the "http"
+// http.metrics.enabled, http.metrics.path and http.metrics.bearer-token, http.profiling.enabled
+// and http.profiling.bearer-token), the claim on the "http"
 // component (a misspelt key under it fails start-up) and the declaration-phase command openapi.
 func Declare(app *fw.App) *Declared {
 	m := app.Module(ModuleID)
@@ -88,6 +91,10 @@ func Declare(app *fw.App) *Declared {
 		})),
 		metricsToken: config.Declare(m, config.SecretValue("http.metrics.bearer-token",
 			"When set, the metrics endpoint requires 'Authorization: Bearer <token>'.")),
+		profiling: config.Declare(m, config.Bool("http.profiling.enabled",
+			"Serve the runtime's profiles under /debug/pprof; needs http.profiling.bearer-token.").WithDefault(false)),
+		profilingToken: config.Declare(m, config.SecretValue("http.profiling.bearer-token",
+			"The token the profiling endpoints require as 'Authorization: Bearer <token>'.")),
 		cors:       declareCORS(m),
 		schemas:    map[reflect.Type]openapi.Schema{},
 		names:      map[reflect.Type]string{},

@@ -13,13 +13,17 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/flowcatalyst/framework/go/errlog"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/httpfw/spa"
 	"github.com/flowcatalyst/framework/go/metrics"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 const (
 	correlationHeader = "X-Correlation-Id"
+	keepHeader        = "X-Trace-Keep"
+	unmatched         = "<unmatched>"
 	statusClientGone  = 499 // what the access log records for a request the client abandoned
 )
 
@@ -43,9 +47,19 @@ type Dispatcher struct {
 // ServeHTTP implements http.Handler.
 func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	st := &reqState{correlation: correlationOf(r), maxBody: d.opts.maxBody, logger: d.opts.logger, draining: d.opts.drain}
-	r = r.WithContext(context.WithValue(r.Context(), stateKey{}, st))
+	caller, _ := trace.Extract(r.Header)
+	origin := trace.ChildOf(caller, false)
+	if written, ok := trace.WrittenAt(caller.State); ok && d.opts.clock.Now().Sub(written) > trace.LateAfter {
+		origin = trace.LinkedTo(caller, false) // a delivery long after its row was written: a new trace that links back
+	}
+	ctx, span := d.opts.tracer.Root(r.Context(), trace.Server, r.Method+" "+unmatched, origin)
+	st.span, st.sampled = span, caller.Sampled
+	r = r.WithContext(context.WithValue(ctx, stateKey{}, st))
 	h := w.Header()
 	h.Set(correlationHeader, st.correlation.String())
+	if c := span.Context(); c.IsValid() {
+		h.Set(trace.HeaderTraceparent, c.Traceparent())
+	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	rec := &recorder{ResponseWriter: w, head: r.Method == http.MethodHead}
 
@@ -61,6 +75,37 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	pipeline = d.accessLog(pipeline)
 	pipeline = d.errorMapping(pipeline)
 	_ = pipeline(rec, r)
+	d.endSpan(st, rec, r)
+}
+
+// endSpan names the request's span for its route, records how it was answered and ends it. Only a
+// 5xx is an error: a 4xx is an outcome. The message is the status and never the error's text, which
+// the log line carries beside the trace id.
+func (d *Dispatcher) endSpan(st *reqState, rec *recorder, r *http.Request) {
+	status := http.StatusOK
+	if rec.wrote {
+		status = rec.status
+	}
+	route := st.route
+	if route == "" {
+		route = unmatched
+	}
+	st.span.SetName(r.Method + " " + route)
+	st.span.SetAttr(trace.String("http.request.method", r.Method), trace.String("http.route", route),
+		trace.Int("http.response.status_code", int64(status)))
+	if status >= http.StatusInternalServerError {
+		st.span.FailWith("answered "+strconv.Itoa(status), nil)
+	}
+	st.span.End()
+}
+
+// TrustCaller says the application verified who sent the request (a signed delivery, a platform
+// service token): the caller's sampled flag is then honoured, so a trace the caller keeps is kept
+// here too. From anyone else the flag is ignored.
+func TrustCaller(r *http.Request) {
+	if st := stateOf(r); st.sampled {
+		st.span.Keep(trace.KeptCaller)
+	}
 }
 
 func correlationOf(r *http.Request) fw.CorrelationID {
@@ -112,7 +157,7 @@ func (d *Dispatcher) errorMapping(next HandlerFunc) HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) (_ error) {
 		defer func() {
 			if p := recover(); p != nil {
-				d.opts.logger.Error("unhandled panic", slog.String("correlation_id", stateOf(r).correlation.String()),
+				d.opts.logger.ErrorContext(r.Context(), "unhandled panic", slog.String("correlation_id", stateOf(r).correlation.String()),
 					slog.Any("panic", p), slog.String("stack", string(debug.Stack())))
 				d.answerInternal(w)
 			}
@@ -124,27 +169,67 @@ func (d *Dispatcher) errorMapping(next HandlerFunc) HandlerFunc {
 		cid := stateOf(r).correlation.String()
 		switch {
 		case canceled(r, err):
-			d.opts.logger.Debug("client disconnected", slog.String("correlation_id", cid))
+			d.opts.logger.DebugContext(r.Context(), "client disconnected", slog.String("correlation_id", cid))
 		case isService(err):
 			se, _ := errors.AsType[ServiceError](err)
 			if rec := asRecorder(w); rec != nil && rec.wrote {
-				d.opts.logger.Error("error after the response began", slog.String("correlation_id", cid), slog.String("error", err.Error()))
+				d.opts.logger.ErrorContext(r.Context(), "error after the response began", failed(r, err)...)
 				return nil
+			}
+			// An expected outcome is not a failure and is on the access line. A 5xx is logged once:
+			// here, unless whoever made it already did (the use-case runner logs every INTERNAL).
+			if se.Status() >= http.StatusInternalServerError && !errlog.Reported(err) {
+				d.opts.logger.ErrorContext(r.Context(), "request failed", failed(r, err)...)
 			}
 			writeEnvelope(w, se.Status(), se.Code(), se.Message(), serviceDetails(se))
 		default:
 			if secs, ok := unavailable(err); ok {
-				d.opts.logger.Warn("service unavailable", slog.String("correlation_id", cid), slog.String("error", err.Error()))
+				d.opts.logger.WarnContext(r.Context(), "service unavailable", failed(r, err)...)
 				if rec := asRecorder(w); rec == nil || !rec.wrote {
 					writeUnavailable(w, secs)
 				}
 				return nil
 			}
-			d.opts.logger.Error("unhandled error", slog.String("correlation_id", cid), slog.String("error", err.Error()))
+			d.opts.logger.ErrorContext(r.Context(), "unhandled error", failed(r, err)...)
 			d.answerInternal(w)
 		}
 		return nil
 	}
+}
+
+// failed is the fields of a line about a request that failed: which request (the correlation id,
+// the method and the matched route, never the path or the query), then what failed
+// (errlog.Attrs: the text, the Go type beneath its context, and a code, a kind, an origin and a
+// cause when the error has them).
+func failed(r *http.Request, err error) []any {
+	st := stateOf(r)
+	route := st.route
+	if route == "" {
+		route = unmatched
+	}
+	return append([]any{
+		slog.String("correlation_id", st.correlation.String()), slog.String("method", r.Method), slog.String("route", route),
+	}, errlog.Args(err)...)
+}
+
+// outcome is what the access line says about a request that ended with an error: the envelope's
+// "error" value as error_code and, when the error says where it was made, error_origin. Nothing
+// for a request the client abandoned.
+func outcome(r *http.Request, err error) []any {
+	if err == nil || canceled(r, err) {
+		return nil
+	}
+	code := "INTERNAL"
+	if se, ok := errors.AsType[ServiceError](err); ok {
+		code = se.Code()
+	} else if _, ok := unavailable(err); ok {
+		code = "UNAVAILABLE"
+	}
+	out := []any{slog.String(errlog.KeyCode, code)}
+	if o := errlog.OriginOf(err); !o.IsZero() {
+		out = append(out, slog.String(errlog.KeyOrigin, o.String()))
+	}
+	return out
 }
 
 func isService(err error) bool {
@@ -177,14 +262,16 @@ func (d *Dispatcher) accessLog(next HandlerFunc) HandlerFunc {
 		}
 		route := st.route
 		if route == "" {
-			route = "<unmatched>"
+			route = unmatched
 		}
 		if d.requests != nil {
 			d.requests.With(r.Method, route, strconv.Itoa(status)).Inc()
 			d.durations.With(r.Method, route).Record(took)
 		}
-		d.opts.logger.Info("request", slog.String("method", r.Method), slog.String("route", route),
-			slog.Int("status", status), slog.Int64("took_ms", took.Milliseconds()), slog.String("cid", st.correlation.String()))
+		d.opts.logger.InfoContext(r.Context(), "request", append([]any{
+			slog.String("method", r.Method), slog.String("route", route),
+			slog.Int("status", status), slog.Int64("took_ms", took.Milliseconds()), slog.String("cid", st.correlation.String()),
+		}, outcome(r, err)...)...)
 		return err
 	}
 }
@@ -276,10 +363,27 @@ func (d *Dispatcher) route(w http.ResponseWriter, r *http.Request) error {
 				return errors.New("the ContextResolver returned the zero Context")
 			}
 			st.cx, st.hasCx = cx.WithCorrelation(st.correlation), true
+			r = d.traced(r, st)
 		}
 		return route.handler(w, r)
 	}
 	return fmt.Errorf("httpfw: unknown match kind %d", m.kind)
+}
+
+// traced places the resolved Context beside the request's span and applies the two keep rules that
+// need to know the caller: a service account is a verified caller, and a caller holding the
+// permission may ask for its trace to be kept.
+func (d *Dispatcher) traced(r *http.Request, st *reqState) *http.Request {
+	if kind, ok := st.cx.PrincipalKind(); ok && kind == fw.PrincipalService {
+		TrustCaller(r)
+	}
+	if r.Header.Get(keepHeader) == "1" && st.cx.HasPermission(d.opts.keep) {
+		st.span.Keep(trace.KeptAsked)
+	}
+	if d.opts.place == nil {
+		return r
+	}
+	return r.WithContext(d.opts.place(r.Context(), st.cx))
 }
 
 // spaResponder is what the SPA answers through.

@@ -171,33 +171,33 @@ func (p *Partitions) remove(ctx context.Context, tg *target, name string, detach
 		if !detached {
 			if err := p.detach(ctx, tg, name, false); err != nil {
 				p.failures.With(tg.qualified, "retention").Inc()
-				p.log.Error("partition detach failed", slog.String("table", tg.qualified),
+				p.log.ErrorContext(ctx, "partition detach failed", slog.String("table", tg.qualified),
 					slog.String("partition", name), slog.String("error", err.Error()))
 				return false, &stepError{StepRetention, fmt.Errorf("detach: %w", err)}
 			}
-			p.log.Info("partition detached for archiving", slog.String("table", tg.qualified), slog.String("partition", name))
+			p.log.InfoContext(ctx, "partition detached for archiving", slog.String("table", tg.qualified), slog.String("partition", name))
 		}
 		if _, err := p.archive(ctx, tg, name); err != nil {
 			p.failures.With(tg.qualified, "archive").Inc()
-			p.log.Error("partition archive failed; left detached, not dropped", slog.String("table", tg.qualified),
+			p.log.ErrorContext(ctx, "partition archive failed; left detached, not dropped", slog.String("table", tg.qualified),
 				slog.String("partition", name), slog.String("error", err.Error()))
 			return false, &stepError{StepArchive, fmt.Errorf("archive: %w", err)}
 		}
 		archived = true
 		if err := p.dropDetached(ctx, tg, name); err != nil {
 			p.failures.With(tg.qualified, "retention").Inc()
-			p.log.Error("partition drop failed", slog.String("table", tg.qualified),
+			p.log.ErrorContext(ctx, "partition drop failed", slog.String("table", tg.qualified),
 				slog.String("partition", name), slog.String("error", err.Error()))
 			return archived, &stepError{StepRetention, fmt.Errorf("drop: %w", err)}
 		}
 	} else if err := p.detach(ctx, tg, name, true); err != nil {
 		p.failures.With(tg.qualified, "retention").Inc()
-		p.log.Error("partition drop failed", slog.String("table", tg.qualified),
+		p.log.ErrorContext(ctx, "partition drop failed", slog.String("table", tg.qualified),
 			slog.String("partition", name), slog.String("error", err.Error()))
 		return false, &stepError{StepRetention, fmt.Errorf("drop: %w", err)}
 	}
 	tg.dropped.Inc()
-	p.log.Info("partition dropped", slog.String("table", tg.qualified), slog.String("partition", name))
+	p.log.InfoContext(ctx, "partition dropped", slog.String("table", tg.qualified), slog.String("partition", name))
 	return archived, nil
 }
 

@@ -30,14 +30,79 @@ app.get(Background.class)
 - **Schedule:** `LoopOptions.every(interval)` is a fixed delay: the next run starts `interval` after
   the previous one *ended*, so runs never overlap. `.initialDelay(d)` waits before the first run.
   Intervals are 10 ms to 24 h.
+- **Jitter:** `.jitter(d)` spreads the waits between runs: each wait is `interval` lengthened or
+  shortened by a random amount up to `d`, so replicas started together do not run in step. Zero,
+  the default, means every wait is `interval`; `d` must be less than `interval`
+  (`IllegalArgumentException` otherwise). The initial delay is not spread. See
+  [Jitter](#jitter) below.
 - **The task** gets a `LoopTick`: `loop()`, `run()` (1, 2, ...), `fencingToken()` (present when a
   lock gate admitted the run) and `stopping()`, which turns true when shutdown begins; a long run
   should check it and return.
 - **A failed run** (an exception) is logged at ERROR and counted; the loop carries on. An `Error`
-  (out of memory, stack overflow) ends the loop.
+  (out of memory, stack overflow) ends the loop. The line carries
+  [the fields of an error](http.md#an-error-on-a-log-line), as does the line for a failed turn of
+  `PerClient.each`; see [What a failed run logs](#what-a-failed-run-logs).
 - **Shutdown:** `App.close()` stops loops **first**, before any module's `shutdown` hook. A waiting
   loop ends at once; a running task gets `app.shutdown.drain`, then its thread is interrupted and
-  left behind with a WARN.
+  left behind with a WARN. A loop gets **no run of its own at shutdown**: loops stop before the
+  server drains, so a last run would miss what the requests still in flight do. Work that must
+  happen once when the application stops belongs in a module's `shutdown` hook, which runs after
+  the drain when the HTTP module is listed last ([graceful shutdown](http.md#graceful-shutdown)).
+
+### Jitter
+
+From `LoopJitterTest`, a loop that waits 20 to 100 ms between runs and exactly 150 ms before the
+first:
+
+```java
+    Duration interval = Duration.ofMillis(60);
+    Duration jitter = Duration.ofMillis(40);
+    Duration initialDelay = Duration.ofMillis(150);
+```
+
+```java
+                    app.get(Background.class)
+                        .loop(
+                            "spread",
+                            LoopOptions.every(interval).jitter(jitter).initialDelay(initialDelay),
+                            tick -> starts.add(System.nanoTime())));
+```
+
+and the rule for the value:
+
+```java
+    LoopOptions every = LoopOptions.every(Duration.ofSeconds(1));
+    String want = "loop jitter must be zero or more and less than the interval";
+
+    assertThat(every.jitter()).isEqualTo(Duration.ZERO);
+    assertThatIllegalArgumentException().isThrownBy(() -> every.jitter(Duration.ofSeconds(1))).withMessage(want);
+    assertThatIllegalArgumentException().isThrownBy(() -> every.jitter(Duration.ofNanos(-1))).withMessage(want);
+```
+
+`jitter` is a component of the `LoopOptions` record, after `initialDelay`. The constructor without
+it still exists and means no jitter.
+
+### What a failed run logs
+
+The line keeps its text, `loop <name> run <n> failed`, and carries the error's text and the class
+that failed beneath any exception that only adds context; the exception is the line's throwable, so
+its stack trace follows. From `LoopJitterTest`, a task that throws
+
+```java
+                              throw new RuntimeException("nightly import", new ImportException("rates.csv"));
+```
+
+is logged like this (as slf4j-simple prints it in the test run):
+
+```text
+[loop-importer] ERROR io.flowcatalyst.framework.core.Background - error=nightly import: import of rates.csv failed error_type=io.flowcatalyst.framework.core.LoopJitterTest$ImportException loop importer run 1 failed
+```
+
+and a turn of `PerClient.each` that throws the same:
+
+```text
+[main] ERROR io.flowcatalyst.framework.context.PerClient - error=closing the day: import of rates.csv failed error_type=io.flowcatalyst.framework.core.LoopJitterTest$ImportException work for client acme failed
+```
 
 ### Health
 

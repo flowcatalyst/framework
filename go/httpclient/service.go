@@ -10,8 +10,11 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 const maxResponseLimit = int64(1) << 30
@@ -247,6 +250,22 @@ func (s *Service) observe(r *Request, status int, kind Kind, took time.Duration,
 	s.opts.observer.Attempted(Attempt{Service: s.name, Method: r.method, PathTemplate: r.path.text, Status: status, Failure: kind, Took: took, Number: attempt})
 }
 
+// endAttempt records how an attempt ended. A failure to get an answer and a 5xx are errors; a
+// cancelled caller and every other status are outcomes. The span never carries the cause's text,
+// which may hold an address or a path: it says the failure's kind.
+func endAttempt(span *trace.Span, status int, fail *failure) {
+	switch {
+	case fail != nil && fail.kind != KindCanceled:
+		span.FailWith(describeKind(fail.kind), fail.cause)
+	case fail == nil:
+		span.SetAttr(trace.Int("http.response.status_code", int64(status)))
+		if status >= http.StatusInternalServerError {
+			span.FailWith("answered "+strconv.Itoa(status), nil)
+		}
+	}
+	span.End()
+}
+
 func outcomeText(status int, kind Kind) string {
 	if kind != 0 {
 		return strings.ToUpper(kind.String())
@@ -309,12 +328,21 @@ func (s *Service) execute(ctx context.Context, r *Request) (*Response, error) {
 			}
 		}
 		made++
+		// One CLIENT span per attempt, whose traceparent the attempt carries, so the service's own
+		// span is its child and a retried call is several sibling spans (tracing contract section 6).
+		actx, span := trace.StartKind(ctx, trace.Client, r.method+" "+s.name,
+			trace.String("http.request.method", r.method), trace.String("server.address", s.base.Host),
+			trace.String("fw.http.service", s.name), trace.String("fw.http.path", r.path.text), trace.Int("fw.http.attempt", int64(attempt)))
+		carried := span.Context()
+		carried.State = trace.StateWithoutWrittenAt(carried.State)
+		trace.Inject(headers, carried)
 		start := s.engine.clock.Now()
-		in, fail := s.engine.exchange(ctx, outgoing{
+		in, fail := s.engine.exchange(actx, outgoing{
 			method: r.method, target: target, headers: headers, body: r.body,
 			connectTimeout: s.opts.connectTimeout, timeout: timeout, maxBytes: s.opts.maxBytes,
 		})
 		took := s.engine.clock.Now().Sub(start)
+		endAttempt(span, in.status, fail)
 		if s.breaker != nil {
 			if fail != nil {
 				s.breaker.record(pm, s.opts.circuit.classify(0, fail.kind))

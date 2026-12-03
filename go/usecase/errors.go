@@ -3,7 +3,10 @@ package usecase
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
+
+	"github.com/flowcatalyst/framework/go/errlog"
 )
 
 // Name is a use case's name, [a-z][a-z0-9-]*, used in logs, metrics and the audit row.
@@ -115,20 +118,26 @@ func (k Kind) Status() int {
 }
 
 // Error is why a use case did not commit: kind, code, a message safe to show a caller, and
-// string details. A cause, when there is one, is logged and never part of the message.
+// string details. It also carries what the log needs and a caller never sees: where it was made
+// ([Error.Origin]) and, when there is one, its cause ([Error.WithCause]). Neither is part of the
+// message or of the HTTP envelope.
 type Error struct {
-	kind    Kind
-	code    string
-	message string
-	details map[string]string
-	cause   error
+	kind     Kind
+	code     string
+	message  string
+	details  map[string]string
+	cause    error
+	origin   errlog.Origin
+	reported bool
 }
 
+// newError is called by the exported constructors only, so the origin is two frames up: the
+// function that called NotFound, Conflict and the rest.
 func newError(kind Kind, code ErrorCode, message string) *Error {
 	if code.IsZero() {
 		code = ErrorCode{v: "UNSPECIFIED"}
 	}
-	return &Error{kind: kind, code: code.v, message: message}
+	return &Error{kind: kind, code: code.v, message: message, origin: errlog.Here(2)}
 }
 
 // Validation returns a VALIDATION error (400).
@@ -152,18 +161,28 @@ func BusinessRule(code ErrorCode, message string) *Error {
 	return newError(KindBusinessRule, code, message)
 }
 
-// Internal returns an INTERNAL error (500) whose message is fixed text naming the code; pass the
-// cause to the logger, never into the message.
+// Internal returns an INTERNAL error (500) whose message is fixed text naming the code. Give it
+// what went wrong with [Error.WithCause]: the runner logs the cause, and it never reaches the
+// message.
 func Internal(code ErrorCode) *Error {
 	e := newError(KindInternal, code, "")
 	e.message = "The operation could not be completed (" + e.code + ")."
 	return e
 }
 
-// internal is Internal for the runner's own codes, with the cause kept for errors.Is/As.
+// internal is Internal for the runner's own codes, with the cause kept for the log and for
+// errors.Is/As. It has no origin: the step's code says where the runner was.
 func internal(code string, cause error) *Error {
 	e := Internal(ErrorCode{v: code})
 	e.cause = cause
+	e.origin = errlog.Origin{}
+	return e
+}
+
+// logged is internal for a failure the runner has just logged itself.
+func logged(code string, cause error) *Error {
+	e := internal(code, cause)
+	e.reported = true
 	return e
 }
 
@@ -197,8 +216,51 @@ func (e *Error) Details() map[string]string {
 // Status returns the HTTP status of the kind (the http layer's ServiceError).
 func (e *Error) Status() int { return e.kind.Status() }
 
-// Unwrap returns the cause of an INTERNAL error, if any.
+// WithCause returns a copy that carries cause: what went wrong underneath, for the log and for
+// errors.Is and errors.As. The cause is never part of the message, the details or the HTTP
+// envelope, so it may name what a caller must not see. A nil cause returns e.
+//
+//	return nil, usecase.Internal(RatesUnavailable).WithCause(err)
+func (e *Error) WithCause(cause error) *Error {
+	if cause == nil {
+		return e
+	}
+	c := *e
+	c.cause = cause
+	return &c
+}
+
+// Unwrap returns the cause ([Error.WithCause], or what failed in the runner's step), if any.
 func (e *Error) Unwrap() error { return e.cause }
+
+// Origin returns where the error was made: the function and line that called NotFound, Conflict
+// and the rest. It is zero for an INTERNAL error the runner made from a failed step, whose code
+// names the step.
+func (e *Error) Origin() errlog.Origin { return e.origin }
+
+// LogFields implements errlog.Fielder: the kind, the code, the origin when there is one and the
+// cause's text and type when there is one. The message and the details are for the caller and are
+// not repeated here.
+func (e *Error) LogFields() []slog.Attr {
+	attrs := []slog.Attr{slog.String(errlog.KeyKind, e.kind.String()), slog.String(errlog.KeyCode, e.code)}
+	if !e.origin.IsZero() {
+		attrs = append(attrs, slog.String(errlog.KeyOrigin, e.origin.String()))
+	}
+	return append(attrs, errlog.Cause(e.cause)...)
+}
+
+// Reported reports whether the runner already logged this failure at ERROR (it logs every
+// INTERNAL it returns), so the place that answers it does not log it again (errlog.Reported).
+func (e *Error) Reported() bool { return e.reported }
+
+func (e *Error) asReported() *Error {
+	if e.reported {
+		return e
+	}
+	c := *e
+	c.reported = true
+	return &c
+}
 
 // AsError returns err as an *Error when it is one (or wraps one).
 func AsError(err error) (*Error, bool) { return errors.AsType[*Error](err) }

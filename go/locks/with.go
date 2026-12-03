@@ -112,7 +112,7 @@ func runHeld[T any](ctx context.Context, l *Lock, first Lease, leaseLength time.
 		current := h.current
 		h.mu.Unlock()
 		if _, err := l.Release(context.WithoutCancel(ctx), current); err != nil {
-			l.log.Warn("could not release lock", slog.String("key", first.key.Stored()), slog.String("error", err.Error()))
+			l.log.WarnContext(ctx, "could not release lock", slog.String("key", first.key.Stored()), slog.String("error", err.Error()))
 		}
 	}
 	if panicked != nil {
@@ -159,12 +159,12 @@ func (l *Lock) refreshLoop(ctx context.Context, h *held, leaseLength time.Durati
 		switch {
 		case err != nil:
 			if !l.clock.Now().Before(current.deadline) {
-				l.log.Warn("lock lost: refresh kept failing until the lease deadline",
+				l.log.WarnContext(ctx, "lock lost: refresh kept failing until the lease deadline",
 					slog.String("key", current.key.Stored()), slog.String("error", err.Error()))
 				h.signalLoss()
 				return
 			}
-			l.log.Warn("refreshing lock failed; will retry until its deadline",
+			l.log.WarnContext(ctx, "refreshing lock failed; will retry until its deadline",
 				slog.String("key", current.key.Stored()), slog.String("error", err.Error()))
 			wait = retry
 		case !ok:

@@ -112,12 +112,12 @@ func (p *Partitions) archive(ctx context.Context, tg *target, name string) (int6
 	}
 	for _, key := range stale { // objects of an earlier, longer archive of the same partition
 		if err := tg.store.Delete(ctx, key); err != nil {
-			p.log.Warn("could not delete a stale archive object", slog.String("table", tg.qualified), slog.String("key", key))
+			p.log.WarnContext(ctx, "could not delete a stale archive object", slog.String("table", tg.qualified), slog.String("key", key))
 		}
 	}
 	tg.archived.Inc()
 	tg.rows.Add(float64(total))
-	p.log.Info("partition archived", slog.String("table", tg.qualified), slog.String("partition", name),
+	p.log.InfoContext(ctx, "partition archived", slog.String("table", tg.qualified), slog.String("partition", name),
 		slog.Int64("rows", total), slog.Int("objects", len(parts)))
 	return total, nil
 }

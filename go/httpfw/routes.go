@@ -1,6 +1,7 @@
 package httpfw
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/httpfw/spa"
 	"github.com/flowcatalyst/framework/go/metrics"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 // HandlerFunc is the one handler shape: write the response to w and return nil, or return an error
@@ -182,6 +184,9 @@ type options struct {
 	declaredSet bool
 	drain       <-chan struct{}
 	cors        *cors
+	tracer      *trace.Tracer
+	place       func(context.Context, fw.Context) context.Context
+	keep        fw.Permission
 }
 
 // DefaultMaxBodyBytes is http.max-body-bytes' default: 5 MiB, the same as the Java
@@ -200,6 +205,15 @@ func WithResolver(r ContextResolver) Option { return func(o *options) { o.resolv
 
 // WithLogger sets the logger for the access log and for failures (default: discard).
 func WithLogger(l *slog.Logger) Option { return func(o *options) { o.logger = l } }
+
+// WithTracing makes every request a SERVER span of the application's tracer (tracing contract
+// sections 3 and 6): the caller's traceparent is read, the span's is written on every response, and
+// place (Boot.PlaceContext) puts a resolved Context's log fields and attributes beside it. A caller
+// whose Context holds keep ({application}:admin:tracing:capture) keeps its request's trace with
+// the X-Trace-Keep: 1 header. Without this option requests are not traced.
+func WithTracing(t *trace.Tracer, place func(context.Context, fw.Context) context.Context, keep fw.Permission) Option {
+	return func(o *options) { o.tracer, o.place, o.keep = t, place, keep }
+}
 
 // WithClock sets the clock access-log durations are measured with (default fw.SystemClock).
 func WithClock(c fw.Clock) Option { return func(o *options) { o.clock = c } }

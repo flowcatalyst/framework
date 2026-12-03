@@ -94,6 +94,7 @@
     - { title: Core contract, path: contracts/core.md }
     - { title: Config and code contract, path: contracts/config-and-code.md }
     - { title: Database and Redis, path: contracts/database-and-redis.md }
+    - { title: Migration management contract, path: contracts/migrations.md }
     - { title: Locks contract, path: contracts/locks.md }
     - { title: Object stores contract, path: contracts/object-stores.md }
     - { title: Partitioned tables contract, path: contracts/partitions.md }

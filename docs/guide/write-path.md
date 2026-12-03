@@ -1,4 +1,4 @@
-<!-- types: Appender, Load, LoadedCheck, LoadedExecute, DispatchJob, Aggregate, AggregateId, Repository, Tx, UseCase, UseCases, UseCaseResult, UseCaseError, ErrorKind, Check, Authorize, Execute, Decision, Plan, Rejected, ConflictPolicy, DomainEvent, EventMetadata, EventType, Events, AuditData, AuditEntry, Sink, OutboxWriter, OutboxModule, UseCaseModule, Jdbc, Row, RowMapper, Ids, Context, Database, Databases, MigrationSet, Push -->
+<!-- types: Appender, Load, LoadedCheck, LoadedExecute, DispatchJob, Aggregate, AggregateId, Repository, Tx, UseCase, UseCases, UseCaseResult, UseCaseError, ErrorOrigin, ErrorLog, ErrorKind, Check, Authorize, Execute, Decision, Plan, Rejected, ConflictPolicy, DomainEvent, EventMetadata, EventType, Events, AuditData, AuditEntry, Sink, OutboxWriter, OutboxModule, UseCaseModule, Jdbc, Row, RowMapper, Ids, Context, Database, Databases, MigrationSet, Push -->
 # The write path
 
 All behaviour that changes data goes through a **use case**. A use case validates, authorizes,
@@ -350,6 +350,71 @@ platform delivers the job again later.
 
 `UseCaseError` implements core's `ServiceError`, so `HttpErrors.of(error)` turns one into the error
 response ([HTTP](http.md#errors)) without `framework-http` depending on the write path.
+
+### What an error carries for the log
+
+A `UseCaseError` has three more components. They are for the log and never reach a caller: they are
+not in the message, the details or the HTTP envelope.
+
+| Component | What it holds |
+|---|---|
+| `origin()` | an `ErrorOrigin`: the method, file and line that called `UseCaseError.notFound`, `conflict` and the rest (or the four-argument constructor). `null` for an `INTERNAL` the runner made from a step that threw; its code is the step |
+| `cause()` | what went wrong underneath, given with `withCause(throwable)`; `null` when there is none |
+| `reported()` | whether the runner already logged the error at `ERROR` |
+
+Make an `INTERNAL` with its cause instead of logging the cause by hand beside it. From
+`UseCaseErrorLogTest`:
+
+```java
+    ConnectException cause = new ConnectException("dial 10.0.0.7:443: connection refused");
+    UseCaseError internal = UseCaseError.internal("RATES_UNAVAILABLE").withCause(cause);
+    assertThat(internal.cause()).isSameAs(cause);
+    assertThat(internal.message()).isEqualTo("The operation could not be completed (RATES_UNAVAILABLE).");
+    assertThat(internal.details()).isEmpty();
+    assertThat(internal.toString()).doesNotContain("refused").doesNotContain("10.0.0.7");
+```
+
+`UseCaseError` is still a record, and **two errors a caller cannot tell apart are equal**: `equals`,
+`hashCode` and `toString` use the kind, the code, the message and the details only, so a test that
+compares a result with `UseCaseError.conflict("TAKEN", "already taken")` passes although the two were
+made on different lines. From the same test:
+
+```java
+    UseCaseError here = UseCaseError.conflict("TAKEN", "already taken");
+    UseCaseError there = elsewhere();
+    assertThat(here.origin()).isNotEqualTo(there.origin());
+
+    assertThat(here).isEqualTo(there).hasSameHashCodeAs(there);
+    assertThat(here.withCause(new IllegalStateException("x"))).isEqualTo(here);
+```
+
+**The runner logs every `INTERNAL` it returns, once, at `ERROR`**, and marks it reported: one a use
+case returned itself (from `validate`, `authorize` or `Decision.reject`), and one it made because a
+step threw. The line keeps its text, `use case <name> failed at step <STEP>`, and carries the use
+case, the client, the correlation id, the principal when there is one, the step, and
+[the fields of an error](http.md#an-error-on-a-log-line) as SLF4J key-value pairs; the cause is the
+line's throwable, so its stack trace follows. A use case that returns
+
+```java
+                  priceThing((c, cmd) -> Decision.reject(UseCaseError.internal("RATES_UNAVAILABLE").withCause(cause))),
+```
+
+is logged like this (one line, as slf4j-simple prints it in the test run; a backend that knows
+key-value pairs writes them as fields):
+
+```text
+[main] ERROR io.flowcatalyst.framework.usecase.UseCases - usecase=price-thing client=acme correlation_id=dcf485eb-3864-4a63-b3a3-dbe678836951 principal=prn_importer step=EXECUTE error=The operation could not be completed (RATES_UNAVAILABLE). error_type=io.flowcatalyst.framework.usecase.UseCaseError error_kind=INTERNAL error_code=RATES_UNAVAILABLE error_origin=usecase.UseCaseErrorLogTest.lambda$anInternalTheUseCaseReturnedIsLoggedOnceWithItsCauseAndWhereItWasMade$0 (UseCaseErrorLogTest.java:177) error_cause=dial 10.0.0.7:443: connection refused error_cause_type=java.net.ConnectException use case price-thing failed at step EXECUTE
+```
+
+When a step throws, the error is `INTERNAL` with the step as its code, the exception as its cause
+and no origin, and the line names the exception: `error=loading the rates: dial 10.0.0.7:443:
+connection refused error_type=java.net.ConnectException`.
+
+An expected outcome (`VALIDATION`, `AUTHORIZATION`, `NOT_FOUND`, `CONFLICT`, `BUSINESS_RULE`) is not
+logged at `ERROR` by anyone. Over HTTP it is on the access line, with its code and its origin, and
+because the runner's `INTERNAL` is marked reported the HTTP layer does not log it a second time
+([what is logged for a failed request](http.md#what-is-logged-for-a-failed-request)). An `INTERNAL`
+that never went through the runner is not reported, so the HTTP layer logs it when it answers it.
 
 ### Inside another transaction
 

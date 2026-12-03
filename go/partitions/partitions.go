@@ -343,7 +343,7 @@ func (p *Partitions) passTable(ctx context.Context, tg *target, now time.Time, o
 	res.Created = created
 	if err != nil {
 		p.failures.With(tg.qualified, "ensure").Inc()
-		p.log.Error("partition ensure failed", slog.String("table", tg.qualified), slog.String("error", err.Error()))
+		p.log.ErrorContext(ctx, "partition ensure failed", slog.String("table", tg.qualified), slog.String("error", err.Error()))
 		res.Failed = append(res.Failed, StepEnsure)
 		errs = append(errs, fmt.Errorf("ensure: %w", err))
 	}

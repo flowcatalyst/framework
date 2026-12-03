@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"github.com/flowcatalyst/framework/go/internal/javafmt"
@@ -67,6 +68,8 @@ type DispatchJob struct {
 	descriptor         string
 	connectionID       string
 	idempotencyKey     string
+	scheduledFor       *time.Time
+	expiresAt          *time.Time
 	payloadErr         error
 }
 
@@ -175,6 +178,18 @@ func IdempotencyKey(key string) JobOption { return func(j *DispatchJob) { j.idem
 // code names (the code's first segment).
 func ConnectionID(id string) JobOption { return func(j *DispatchJob) { j.connectionID = id } }
 
+// ScheduledFor delays the job: the platform does not deliver it before t. This is the framework's
+// durable timer: a deadline, a reminder or a process manager's timeout is a job to the
+// application's own receiver, scheduled for the instant it is due. Take t from the injected clock
+// (the use case's, never the wall clock); the zero time is refused. A timer cannot be taken back:
+// the handler decides from the state it finds (and answers Ack when there is nothing left to do),
+// and [IdempotencyKey] keeps a repeated use case from setting it twice.
+func ScheduledFor(t time.Time) JobOption { return func(j *DispatchJob) { j.scheduledFor = &t } }
+
+// ExpiresAt bounds the job: the platform does not deliver it after t, and a job still undelivered
+// then becomes EXPIRED. With [ScheduledFor] it must be after it. The zero time is refused.
+func ExpiresAt(t time.Time) JobOption { return func(j *DispatchJob) { j.expiresAt = &t } }
+
 const (
 	textMax           = 255
 	metadataMax       = 100
@@ -261,6 +276,17 @@ func (j *DispatchJob) check() error {
 	}
 	if j.idempotencyKey != "" && (isBlank(j.idempotencyKey) || len(j.idempotencyKey) > idempotencyKeyMax) {
 		return fmt.Errorf("idempotencyKey must not be blank and at most %d bytes (UTF-8)", idempotencyKeyMax)
+	}
+	for _, f := range []struct {
+		name string
+		v    *time.Time
+	}{{"scheduledFor", j.scheduledFor}, {"expiresAt", j.expiresAt}} {
+		if f.v != nil && f.v.IsZero() {
+			return fmt.Errorf("%s must be an instant, not the zero time", f.name)
+		}
+	}
+	if j.scheduledFor != nil && j.expiresAt != nil && !j.expiresAt.After(*j.scheduledFor) {
+		return errors.New("expiresAt must be after scheduledFor")
 	}
 	if len(j.metadata) > metadataMax {
 		return fmt.Errorf("at most %d metadata entries", metadataMax)

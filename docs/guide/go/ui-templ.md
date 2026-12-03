@@ -1,9 +1,10 @@
 <!-- types: Look, Flash, FlashKind, Assets, Option, SSE, SignalsError, Mode, Namespace, PatchOption, SignalsOption, EventOption, Component, ButtonProps, AlertProps, DialogProps, FormDialogProps, PickListProps, AppShellProps, Brand, PermissionDeniedDialogProps, CardProps, AvatarProps, SeparatorProps, KbdProps, ProgressProps, JSONBlockProps, AccordionProps, TooltipProps, HoverCardProps, DropdownMenuProps, AlertDialogProps, RadioGroupProps, DirtyFormProps, Views, Patches, PageOption, Declared, Module, Failure -->
 # Go: server-rendered pages with templ and Datastar (optional)
 
-> **Optional, and secondary to the Nuxt UI package.** The framework's primary UI is the shared
-> `@flowcatalyst/ui` package ([Go: HTTP and the SPA](http.md)). Module `go/ui` is for an application that
-> wants server-rendered pages without a JavaScript build; the Java counterpart is
+> **The default UI of the frameworks** (owner ruling 2026-11-17; it reverses the ruling of 2026-10-14, under
+> which this page called the module secondary to the Nuxt UI package). Every application on the Go framework
+> today is server-rendered on module `go/ui`. The shared `@flowcatalyst/ui` package
+> ([Go: HTTP and the SPA](http.md)) is the second option; the Java counterpart of this module is
 > [Server-rendered pages (JTE)](../ui-jte.md). Nothing else in the framework depends on it. The
 > specification is [`contracts/server-rendered-ui.md`](../../contracts/server-rendered-ui.md); the build plan
 > is [`go/ui-templ-plan.md`](../../go/ui-templ-plan.md). **Phases GU1, GU2, GU3 and GU5 are built**: the module, the kit,

@@ -1,9 +1,10 @@
 # Contract: server-rendered UI (Java `framework-ui`, Go `go/ui`)
 
 Written 2026-11-02 from the Java module as built (M-UI, 2026-10-16) and the platform's templ port, with the
-owner's rulings of 2026-11-02 (section 14). Both frameworks' **primary** UI stays the shared Nuxt UI package
-(`docs/go/ui.md`); this module is the optional one, for an application that wants server-rendered pages without
-a JavaScript build. Java renders with JTE (`framework-ui`), Go with templ (module `go/ui`). Both render the same
+owner's rulings of 2026-11-02 (section 14). **Owner ruling 2026-11-17: this is the frameworks' default UI**, the
+Go implementation first; the shared Nuxt UI package (`docs/go/ui.md`) is the second option. (It reverses the
+ruling of 2026-10-14, repeated here on 2026-11-02, that the Nuxt UI package was primary and this module the
+optional one.) It is still a module an application chooses, and it needs no JavaScript build. Java renders with JTE (`framework-ui`), Go with templ (module `go/ui`). Both render the same
 markup from the same specs, and are held to it by the same fixtures.
 
 ## 1. Shape

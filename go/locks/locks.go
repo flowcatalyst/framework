@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/flowcatalyst/framework/go/fw"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 // Limits on the arguments of every operation (locks contract section 2).
@@ -145,7 +146,7 @@ func (l *Lock) Acquire(ctx context.Context, k Key, lease, maxWait time.Duration)
 	if err := checkMaxWait(maxWait); err != nil {
 		return nil, err
 	}
-	return l.retryTry(ctx, maxWait, func() (Acquisition, error) { return l.TryAcquire(ctx, k, lease) })
+	return l.retryTry(ctx, k, maxWait, func() (Acquisition, error) { return l.TryAcquire(ctx, k, lease) })
 }
 
 func checkMaxWait(maxWait time.Duration) error {
@@ -157,26 +158,45 @@ func checkMaxWait(maxWait time.Duration) error {
 
 // retryTry repeats try with the locks backoff (10ms doubling to 250ms, with jitter) until it
 // acquires or maxWait has passed (then it returns the last Busy). A cancelled ctx stops it.
-func (l *Lock) retryTry(ctx context.Context, maxWait time.Duration, try func() (Acquisition, error)) (Acquisition, error) {
+//
+// An acquire that has to wait is a span, "lock service" or "lock client", from its first refusal
+// to its end (tracing contract section 6.1); one that gets the key at once makes none.
+func (l *Lock) retryTry(ctx context.Context, k Key, maxWait time.Duration, try func() (Acquisition, error)) (Acquisition, error) {
 	start := l.clock.Now()
 	backoff := 10 * time.Millisecond
+	var span *trace.Span // nil until the acquire waits; every method of a nil span does nothing
 	for {
 		if err := ctx.Err(); err != nil {
+			span.End()
 			return nil, err
 		}
 		res, err := try()
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
+				span.End()
 				return nil, ctxErr // a cancellation surfacing in the driver is the cancellation
 			}
+			span.FailWith("the lock store failed", err)
+			span.End()
 			return nil, err
 		}
 		if _, ok := res.(Acquired); ok {
+			span.SetAttr(trace.Bool("fw.lock.acquired", true))
+			span.End()
 			return res, nil
 		}
 		left := maxWait - l.clock.Now().Sub(start)
 		if left <= 0 {
+			span.SetAttr(trace.Bool("fw.lock.acquired", false))
+			span.End()
 			return res, nil
+		}
+		if span == nil {
+			scope := "service"
+			if _, scoped := k.Client(); scoped {
+				scope = "client"
+			}
+			_, span = trace.Start(ctx, "lock "+scope, trace.String("fw.lock.key", k.Name()))
 		}
 		jittered := backoff/2 + rand.N(backoff/2+1) //nolint:gosec // jitter needs no cryptographic randomness
 		wait := max(time.Millisecond, min(jittered, left))
@@ -184,6 +204,7 @@ func (l *Lock) retryTry(ctx context.Context, maxWait time.Duration, try func() (
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			span.End()
 			return nil, ctx.Err()
 		case <-timer.C:
 		}

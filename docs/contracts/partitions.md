@@ -468,6 +468,32 @@ step names are lower case (`ensure`, `retention`, `archive`), an absent optional
 archives is 1 to 200 and the partitions module serves at most 200 records, so the handler asks for one more and, at
 `limit=200`, asks again for one after the last record to know whether `nextCursor` is due.
 
+## 13a. The stock pages (written 2026-11-17, not built)
+
+Owner ruling 2026-11-17: the section also gets pages in the framework's own kit, so that a host that draws
+with it (the FlowCatalyst platform's pages) can show partitions as the applications do. The section of
+section 13 stays as it is; this adds to it.
+
+- Go package `fwui/partitionspage` in the `go/ui/fwui` module, drawn with `go/ui/kit`. Java (JTE) follows.
+- It is mounted on a host, the adapter an application writes over its own page site (`Get`, `Post`, `Page`,
+  `Stream`): `partitionspage.Mount(host, Config{Application, Base, Service, Clock})`. `Service` is the five
+  calls of sections 10 and 12 (`Status`, `TableStatus`, `Archives`, `RunPass`, `EnsureAs`), which
+  `*partitions.Partitions` satisfies. This is the shape of `inhance/mono-repo`'s
+  `libs/go/adminpages/partitionpages`, which its three applications mount; those pages are in that
+  organisation's kit and stay there, so the pages exist once per kit (accepted by the same ruling).
+- The gate moves into `partitionsadmin`: `MayView(cx, app)` and `MayManage(cx, app)`, the permission and the
+  operator tier together, checked in the package as well as by the application's route.
+- Routes under `Base`: the list, one table (its partitions and its archives, paged), a pass for every table
+  or for one, and creating the partitions of a range; the two actions are form routes under the sessions
+  CSRF check, shown only with `manage`. A pass while another runs is refused with a message, never queued.
+- What they show is what sections 10 and 11 give: per table the declaration, health, the last pass with its
+  trigger and actor, sizes and estimated rows (unknown shown as unknown, never as zero), the next removal,
+  detached tables and strays; per partition its bounds, position, size, estimate and removal time.
+- The platform keeps its partitions with its own manager, not this module; its pages show nothing until it
+  moves onto the module or adapts its manager to `Service`. That is decided there.
+- Tests: the gate in the package, each state rendered, the two actions with their refusals, the CSRF check,
+  the kit's XSS sweep and axe, the pages on a fake `Service`.
+
 ## 14. Tests of sections 10 to 13
 
 Java runs every item below that belongs to sections 10 to 12 (`PartitionsStatusTest`, `PassRecordTest`) and to section 13 (`PartitionsAdminOperationsTest`, `PartitionsAdminOperatorsTest`, `PartitionsAdminProjectionTest` in `framework-partitions-admin`, and the start-up refusal against the real section in `OperatorsOnlyGuardTest`).

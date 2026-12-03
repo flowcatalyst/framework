@@ -17,6 +17,7 @@ import (
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/internal/javafmt"
 	"github.com/flowcatalyst/framework/go/internal/sqltext"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 // OutboxModuleID is the module that contributes the outbox_messages migrations (the Java
@@ -172,6 +173,7 @@ const insertPushSQL = "WITH woken AS (SELECT pg_notify('" + pushNotifyChannel + 
 // [Push] refused returns its error; the caller checks the size limit.
 func (w *OutboxWriter) WritePushes(ctx context.Context, tx *database.Tx, pushes ...PlatformPush) error {
 	now := w.clock.Now()
+	headers := traceHeaders(ctx, now)
 	batch := &pgx.Batch{}
 	for _, pp := range pushes {
 		if pp.Context.IsZero() {
@@ -203,7 +205,7 @@ func (w *OutboxWriter) WritePushes(ctx context.Context, tx *database.Tx, pushes 
 		if group != "" {
 			g = group
 		}
-		batch.Queue(insertPushSQL, id, "PUSH", g, payload, int16(0), now, now, pp.Context.Client().String(), int32(len(payload)), nil) //nolint:gosec // a push is far below 2 GiB
+		batch.Queue(insertPushSQL, id, "PUSH", g, payload, int16(0), now, now, pp.Context.Client().String(), int32(len(payload)), headers) //nolint:gosec // a push is far below 2 GiB
 	}
 	return tx.Conn().SendBatch(ctx, batch).Close()
 }
@@ -225,15 +227,31 @@ func pushPayload(p pushStep, clientCode, id string) string {
 
 func (w *OutboxWriter) insert(ctx context.Context, tx *database.Tx, rows []outboxRow) error {
 	now := w.clock.Now()
+	headers := traceHeaders(ctx, now)
 	batch := &pgx.Batch{}
 	for _, r := range rows {
 		var group any
 		if r.group != "" {
 			group = r.group
 		}
-		batch.Queue(insertNumbered, r.id, r.typ, group, r.payload, int16(0), now, now, r.client, int32(len(r.payload)), nil) //nolint:gosec // a payload is far below 2 GiB
+		batch.Queue(insertNumbered, r.id, r.typ, group, r.payload, int16(0), now, now, r.client, int32(len(r.payload)), headers) //nolint:gosec // a payload is far below 2 GiB
 	}
 	return tx.Conn().SendBatch(ctx, batch).Close()
+}
+
+// traceHeaders is the value of a row's headers column: the trace context of the span that writes
+// the row, with the instant it was written in the tracestate (tracing contract section 5), or
+// NULL outside a trace. The context is not part of the payload, because the payload is the batch
+// item and a batch endpoint may refuse an item with a key it does not know.
+func traceHeaders(ctx context.Context, now time.Time) any {
+	sc, ok := trace.FromContext(ctx)
+	if !ok || !sc.IsValid() {
+		return nil
+	}
+	o := &object{}
+	o.str(trace.HeaderTraceparent, sc.Traceparent())
+	o.str(trace.HeaderTracestate, trace.StateWrittenAt(sc.State, now))
+	return string(append(o.b, '}'))
 }
 
 // object writes a JSON object with keys in insertion order (the Java writer's LinkedHashMap).
@@ -360,6 +378,12 @@ func DispatchJobPayload(cx fw.Context, id string, j DispatchJob) string {
 	optional(&o, "descriptor", j.descriptor)
 	optional(&o, "connectionId", j.connectionID)
 	optional(&o, "idempotencyKey", j.idempotencyKey)
+	if j.scheduledFor != nil {
+		o.str("scheduledFor", javafmt.Instant(*j.scheduledFor))
+	}
+	if j.expiresAt != nil {
+		o.str("expiresAt", javafmt.Instant(*j.expiresAt))
+	}
 	return o.done()
 }
 

@@ -179,15 +179,34 @@ func Problems(sections []Section, application fw.ApplicationCode) []string {
 }
 
 // OperatorsOnlyPermissions returns every permission of the operators-only sections (the section's
-// and each operation's), sorted and without duplicates.
+// and each operation's) plus any individual operation declared with OperatorsOnly() in a mixed
+// section, sorted and without duplicates.
 func OperatorsOnlyPermissions(sections []Section) []fw.Permission {
-	var only []Section
-	for _, s := range sections {
-		if s.ForOperators {
-			only = append(only, s)
+	seen := map[fw.Permission]bool{}
+	var out []fw.Permission
+	add := func(p fw.Permission) {
+		if !p.IsZero() && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
 		}
 	}
-	return Permissions(only)
+	for _, s := range sections {
+		if s.ForOperators {
+			add(s.permission())
+			for _, op := range s.Operations {
+				add(op.Info().Permission)
+			}
+			continue
+		}
+		for _, op := range s.Operations {
+			info := op.Info()
+			if info.OperatorsOnly {
+				add(info.Permission)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b fw.Permission) int { return strings.Compare(a.String(), b.String()) })
+	return out
 }
 
 // OperatorsOnlyConflicts returns the permissions of the operators-only sections that the held

@@ -3,8 +3,13 @@
 // owned by the application's lifecycle. Loops start after every started action and stop first at
 // shutdown. Each has a health check (background:<name>, informational by default) and metrics.
 //
-// An error returned by a run is logged and the loop continues (Java's exception); a panic is
-// recovered, logged, and ends the loop with its health check down (Java's Error).
+// An error returned by a run is logged, with the fields of errlog.Attrs, and the loop continues
+// (Java's exception); a panic is recovered, logged, and ends the loop with its health check down
+// (Java's Error).
+//
+// A loop has no run of its own at shutdown: loops stop first, before the server drains, so work
+// that must happen once when the application stops (flushing what requests buffered) is an
+// fw.Boot.OnShutdown action, which runs after the server drained.
 package background
 
 import (
@@ -13,6 +18,7 @@ import (
 	"time"
 
 	"github.com/flowcatalyst/framework/go/metrics"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 // Clock gives the wall time; fw.Clock satisfies it.
@@ -43,6 +49,11 @@ type Options struct {
 	InitialDelay time.Duration
 	// Interval is the wait after a run ends before the next starts: 10ms to 24h.
 	Interval time.Duration
+	// Jitter spreads the waits between runs: each wait is Interval lengthened or shortened by a
+	// random amount up to Jitter, so replicas started together do not run in step. Zero (the
+	// default) means every wait is Interval; it must be less than Interval. The initial delay
+	// is not spread.
+	Jitter time.Duration
 	// Gate decides before each run whether it may run (nil: always).
 	Gate Gate
 	// Critical makes the background:<name> health check critical (default informational).
@@ -99,6 +110,10 @@ func NewLoops(logger *slog.Logger, reg *metrics.Registry, clock Clock) (*Loops, 
 	}
 	return &Loops{impl: l}, nil
 }
+
+// Trace makes every run that follows the root span of a trace of its own in t (tracing contract
+// section 6.1); nil stops it. The application's Boot sets it.
+func (l *Loops) Trace(t *trace.Tracer) { l.impl.tracer.Store(t) }
 
 // Register adds a loop. Names match [a-z][a-z0-9-]*, at most 100 characters, unique. A loop
 // registered before Start begins at Start; one registered after Start begins at once; after Stop

@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/flowcatalyst/framework/go/database"
+	"github.com/flowcatalyst/framework/go/errlog"
 	"github.com/flowcatalyst/framework/go/event"
 	"github.com/flowcatalyst/framework/go/fw"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 // UseCase is one business operation (write-path contract section 3): validate the command's
@@ -83,15 +85,25 @@ func RequireService(cx fw.Context) (Grant, error) {
 	return Grant{}, Authorization(ServiceRequired, "Only a service may do this.")
 }
 
-// Committed is the result of a run that committed: the plan's first event. Only the runner
-// makes a non-zero one.
+// Committed is the result of a run that succeeded: either a committed plan ([Committed.Changed] is
+// true and [Committed.Event] holds the plan's first event), or a [NoChange] outcome
+// ([Committed.Changed] is false and nothing was written). Only the runner makes a non-zero one.
 type Committed[E any] struct {
-	event E
-	ok    bool
+	event    E
+	ok       bool
+	noChange bool
+	reason   string
 }
 
-// Event returns the committed result event.
+// Event returns the committed result event (the zero value when [Committed.Changed] is false).
 func (c Committed[E]) Event() E { return c.event }
+
+// Changed reports whether the run committed a change (true) or completed as [NoChange] (false).
+func (c Committed[E]) Changed() bool { return c.ok && !c.noChange }
+
+// NoChangeReason returns the reason passed to [NoChangeBecause], or "" for [NoChange] or a
+// committed change.
+func (c Committed[E]) NoChangeReason() string { return c.reason }
 
 // ConflictPolicy is what to do when an attempt finds the data changed underneath it (a stale
 // aggregate, a serialization failure, a deadlock).
@@ -214,17 +226,39 @@ func (d *Defined[C, E]) RunJoined(ctx context.Context, cx fw.Context, cmd C, joi
 
 func (d *Defined[C, E]) run(ctx context.Context, cx fw.Context, cmd C, joined *database.Tx) (Committed[E], error) {
 	start := d.runner.clock.Now()
-	ev, err := run(ctx, d, cx, cmd, joined)
+	ctx, span := trace.Start(ctx, "usecase "+d.name) // one span per run; a conflict retry is an event on it
+	ev, noChange, reason, err := run(ctx, d, cx, cmd, joined)
 	outcome := "committed"
 	if err != nil {
 		outcome = lower(err.Kind().String())
+	} else if noChange {
+		outcome = "no_change"
 	}
+	endSpan(span, outcome, err)
 	d.runner.runs.With(d.name, outcome).Inc()
 	d.runner.durations.With(d.name).Record(d.runner.clock.Now().Sub(start))
 	if err != nil {
 		return Committed[E]{}, err
 	}
-	return Committed[E]{event: ev, ok: true}, nil
+	return Committed[E]{event: ev, ok: true, noChange: noChange, reason: reason}, nil
+}
+
+// endSpan records how the run ended. Only an INTERNAL failure is an error on the span: a
+// validation failure, a refusal, a business rule, NotFound, a conflict and NoChange are outcomes
+// (tracing contract section 6.3). The span carries the error's code and kind and the Go type of what
+// failed underneath, never the cause's text.
+func endSpan(span *trace.Span, outcome string, err *Error) {
+	span.SetAttr(trace.String("fw.usecase.outcome", outcome))
+	if err != nil {
+		span.SetAttr(trace.String("fw.usecase.code", err.Code()))
+		if err.Kind() == KindInternal {
+			span.Fail(err)
+			if cause := err.Unwrap(); cause != nil {
+				span.SetAttr(trace.String(trace.AttrErrorType, errlog.Type(cause)))
+			}
+		}
+	}
+	span.End()
 }
 
 func lower(s string) string {

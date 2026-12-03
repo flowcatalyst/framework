@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/flowcatalyst/framework/go/errlog"
 	"github.com/flowcatalyst/framework/go/metrics"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 const (
@@ -25,6 +29,7 @@ type loops struct {
 	clock     Clock
 	runs      *metrics.Counter
 	durations *metrics.Timer
+	tracer    atomic.Pointer[trace.Tracer] // nil: runs are not traced
 
 	mu      sync.Mutex
 	byName  map[string]*loop
@@ -76,6 +81,9 @@ func checkOptions(o *Options) error {
 	}
 	if o.InitialDelay < 0 || o.InitialDelay > maxDuration {
 		return errors.New("loop initial delay must be zero to 24h")
+	}
+	if o.Jitter < 0 || o.Jitter >= o.Interval {
+		return errors.New("loop jitter must be zero or more and less than the interval")
 	}
 	if o.DownAfter == 0 {
 		o.DownAfter = defaultDownAfter
@@ -215,10 +223,19 @@ func (lp *loop) body(ctx context.Context) {
 		if !lp.runOnce(ctx) {
 			return
 		}
-		if !pause(ctx, lp.opts.Interval) {
+		if !pause(ctx, spread(lp.opts.Interval, lp.opts.Jitter)) {
 			return
 		}
 	}
+}
+
+// spread returns interval lengthened or shortened by a random amount up to jitter (which is less
+// than interval, so the result is positive).
+func spread(interval, jitter time.Duration) time.Duration {
+	if jitter <= 0 {
+		return interval
+	}
+	return interval - jitter + rand.N(2*jitter+1) //nolint:gosec // spreading replicas needs no cryptographic randomness
 }
 
 // pause waits d, ending early when ctx ends. It reports whether the loop should go on.
@@ -269,19 +286,20 @@ func (lp *loop) runOnce(ctx context.Context) (cont bool) {
 	var err error
 	var outcome Outcome = Ran{}
 	if gate := lp.opts.Gate; gate == nil {
-		err = lp.task(ctx, Tick{Loop: lp.name, Run: number})
+		err = lp.traced(ctx, Tick{Loop: lp.name, Run: number})
 	} else {
 		outcome, err = gate.Enter(ctx, lp.name, func(c context.Context, fence int64, hasFence bool) error {
-			return lp.task(c, Tick{Loop: lp.name, Run: number, fence: fence, hasFence: hasFence})
+			return lp.traced(c, Tick{Loop: lp.name, Run: number, fence: fence, hasFence: hasFence})
 		})
 	}
 	if err != nil {
 		lp.fail(fmt.Sprintf("%T", err))
 		lp.failure.Inc()
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-			log.Debug("loop run cancelled while stopping", slog.String("loop", lp.name), slog.Uint64("run", number))
+			log.DebugContext(ctx, "loop run cancelled while stopping", slog.String("loop", lp.name), slog.Uint64("run", number))
 		} else {
-			log.Error("loop run failed", slog.String("loop", lp.name), slog.Uint64("run", number), slog.Any("error", err))
+			log.LogAttrs(ctx, slog.LevelError, "loop run failed",
+				append([]slog.Attr{slog.String("loop", lp.name), slog.Uint64("run", number)}, errlog.Attrs(err)...)...)
 		}
 		return true
 	}
@@ -289,7 +307,7 @@ func (lp *loop) runOnce(ctx context.Context) (cont bool) {
 	case nil:
 		lp.fail("*background.nilOutcome")
 		lp.failure.Inc()
-		log.Error("loop gate returned neither an outcome nor an error (a gate bug)", slog.String("loop", lp.name), slog.Uint64("run", number))
+		log.ErrorContext(ctx, "loop gate returned neither an outcome nor an error (a gate bug)", slog.String("loop", lp.name), slog.Uint64("run", number))
 	case Ran:
 		lp.mu.Lock()
 		lp.consecutiveFailures = 0
@@ -298,13 +316,32 @@ func (lp *loop) runOnce(ctx context.Context) (cont bool) {
 	case Skipped:
 		timed = false
 		lp.skipped.Inc()
-		log.Debug("loop run skipped", slog.String("loop", lp.name), slog.Uint64("run", number), slog.String("reason", o.Reason))
+		log.DebugContext(ctx, "loop run skipped", slog.String("loop", lp.name), slog.Uint64("run", number), slog.String("reason", o.Reason))
 	case Lost:
 		lp.fail("lost its gate while running")
 		lp.lost.Inc()
-		log.Error("loop lost its lock while running; it ran without exclusion", slog.String("loop", lp.name), slog.Uint64("run", number))
+		log.ErrorContext(ctx, "loop lost its lock while running; it ran without exclusion", slog.String("loop", lp.name), slog.Uint64("run", number))
 	}
 	return true
+}
+
+// traced runs the task as the root span of a trace of its own, "loop {name}" (tracing contract
+// section 6.1). It is called only when the task runs, so a run its gate skipped makes no span. A
+// task that fails or panics is an error, named by the error's type and never by its text.
+func (lp *loop) traced(ctx context.Context, tick Tick) (err error) {
+	ctx, span := lp.owner.tracer.Load().Root(ctx, trace.Internal, "loop "+lp.name, trace.WithAttrs(trace.String("fw.loop", lp.name)))
+	defer func() {
+		if p := recover(); p != nil {
+			span.FailWith("the run panicked", nil)
+			span.End()
+			panic(p)
+		}
+		if err != nil && (ctx.Err() == nil || !errors.Is(err, context.Canceled)) {
+			span.FailWith("the run failed", err)
+		}
+		span.End()
+	}()
+	return lp.task(ctx, tick)
 }
 
 func (lp *loop) fail(what string) {

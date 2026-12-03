@@ -57,7 +57,16 @@ directory in this repository with three Go modules (core, the FlowCatalyst modul
 with the platform), milestones G0 to G7 in the Java order, conformance vectors shared with the Java
 tests. Nothing is built; it waits on the owner decisions in `go/design.md` section 9.
 
-**UI direction (owner ruling 2026-10-14):** the framework's UI is **Nuxt UI** (v4 on plain Vue 3
+**UI direction (owner ruling 2026-11-17, reversing the one below):** the frameworks' **default UI is the
+server-rendered kit**, the Go implementation first (`go/ui` with templ and Datastar; Java `framework-ui` with
+JTE). Every application on the Go framework is built on it (Pinpoint, Haul and fulfil-go in `inhance/mono-repo`,
+each with its organisation's own copy of the kit, and the platform's own pages); none has a Vue page. The shared
+Nuxt UI package stays, as the second option, and its admin pages with it. New pages are specified for the
+server-rendered kit first ([migration management](contracts/migrations.md), section 11, is the first). The pages
+that still describe the earlier direction in detail (rows MU and M-UI below, `go/ui.md`, `handover.md`) are a
+record of what was built under it and are not rewritten.
+
+**UI direction (owner ruling 2026-10-14, reversed 2026-11-17):** the framework's UI is **Nuxt UI** (v4 on plain Vue 3
 and Vite, strict TypeScript, no Nuxt or Nitro), the primary UI of both the Java and the Go framework:
 **one backend-agnostic UI package** (components, page partials and pages extending Nuxt UI, plus the
 shared admin pages) talking to a typed JSON API that each application describes with an emitted
@@ -100,7 +109,70 @@ Platform work the framework needs, to be built in the platform (Go first):
   blocked on it), and closing the gap that the platform-config read returns SECRET values unmasked
   to every anchor-tier caller, application service accounts included (`contracts/secrets.md`
   section 5);
-- metering and outbound message tracking (M5).
+- metering and outbound message tracking (M5; since 2026-12-03 items N4 and N2 below, and
+  [`contracts/mail.md`](contracts/mail.md) section 12);
+- the trace context carried through events, dispatch jobs and deliveries (N3 below).
+
+## The next capabilities (owner rulings 2026-12-03)
+
+A review of the Go framework against the platform (`flowcatalyst-go` at `09547f13`) and against what
+other frameworks ship found nine things worth adding. The owner approved all nine on 2026-12-03, with
+one rule for where each lives:
+
+> **The platform takes only what is genuinely shared or needs central control.** A count every
+> replica of every service must share, a credential or a reputation held once, a public endpoint a
+> provider calls, a switch an operator needs in one place. Everything else is the application's, and
+> the framework's job is to make it direct to write.
+
+Not added, by ruling: a query builder (sqlc for static queries; `database.Filter` and go-jet for
+dynamic ones), an ORM, a container, discovery or macros. Each item below gets its contract before
+its code, Go first unless ruled otherwise.
+
+| # | Capability | Framework | Platform | State |
+|---|---|---|---|---|
+| N1 | **Durable timers**: a dispatch job with `scheduledFor` and `expiresAt` (deadlines, reminders, a process manager's timeout). No workflow engine | two options on the dispatch job | none: the batch endpoint takes both since `054aeaaf` | **Go built 2026-12-03** ([write path](contracts/write-path.md) section 7a amendment; `usecase.ScheduledFor`, `usecase.ExpiresAt`). Java next. Open: `dispatchPoolCode` and `connectionCode` on a job |
+| N2 | **Outbound mail** | message types in code, the message, a plan step, the `MAIL` outbox row, a `log` driver for local and test, typed outcome events | providers, senders, limits, repeat and loop protection, suppression, callbacks, the record, pause, sandbox | **Contract approved 2026-12-03** ([mail](contracts/mail.md), eleven rulings, none open): Go first, then Java. The platform specification is next. Needs N4, and N7's presigned URLs for links |
+| N3 | **Tracing** | W3C trace context in and out (`httpfw`, `httpclient`), spans for a use-case run, a query and an outgoing call, the trace id on every log line and on `Context`, the context written on outbox items and read by receivers, an OTLP exporter in a module of its own so the core gains no dependency; database query metrics and a guarded profiling endpoint with it | carry the trace context through events, dispatch jobs and deliveries (neither side has `traceparent` today) | **Contract approved 2026-12-03** ([tracing and logging](contracts/tracing.md), six rulings, none open); Go first. The platform passes the context through and makes no spans. **Built in Go 2026-12-03:** the core package `go/trace` (ids, wire format, spans, the keep rule, the export queue, the OTLP exporter), the core's settings, log handler and tracer (`go/fw`), the spans of every module (request, use case, statement, outgoing attempt, dispatch handler, scheduled job, loop run, client turn, lock wait), the database timing metrics, the trace context in the outbox row's `headers` column, and the capture flag in the flags module. the guarded profiling endpoints and the `fwvet` rule `logctx`. **Open:** the platform reads that column and carries the context to deliveries (until then a delivery starts a new trace); Java |
+| N4 | **Metering and billing** | meters declared in code and synced; `Record(meter, quantity)` as a plan step (a `USAGE` outbox row, so usage commits with the change that caused it and is counted once); a check before expensive work | the ledger, the shared counters and quotas per client, application and subdomain by hour, day and month, usage statements per client and period, the operator's pages | not started. Open: how far billing goes beyond a usage statement (prices, invoices) |
+| N5 | **Tenant lifecycle** | the clients this application serves as a registry (replacing the list a caller hands to `fw.EachClient`), fed by the platform's events; hooks a module registers for onboarding (defaults, per-client settings), suspension (requests refused) and offboarding (export, then purge after a stated wait) | the client and its entitlement to the application, and the events that announce a change | not started |
+| N6 | **Data protection** | field-level encryption with a data key per client, a value type that cannot be printed or logged, a keyed hash for equality search, key rotation, erasure by destroying a key, and the export and erasure steps N5's offboarding calls | key custody (or a cloud key service behind a driver) | not started. Open: who holds the key that wraps the data keys |
+| N7 | **Object stores: presigned URLs and multipart uploads** | presigned read and write URLs with expiry, content type and size bounds; multipart upload (start, part URLs, complete, abort, abandoned uploads cleaned); streaming reads and writes beside today's whole values; listing by prefix; the same on `memory` and `folder` (signed application routes) | none | not started ([object stores](contracts/object-stores.md) to be amended) |
+| N8 | **Long-running operations** | an operation record (state, progress, result, error) per client; `202` with its location and a read route; the work run as a dispatch job on a named endpoint of its own, resumable from a checkpoint; progress as pushes; cancel; results in an object store (N7); retention by the partition manager; a progress component in the UI kit | none beyond dispatch jobs and push | not started |
+| N10 | **MCP adapter** (approved 2026-12-03, its place in the order left to the builder): a typed operation marked as a tool is served as an MCP tool from its existing schema, through the same validation, permission check, use case and audit row as an HTTP call; tools named explicitly in code, read-only unless marked, rate limited; the agent signs in through the platform as a principal of its own | an adapter over typed operations in `httpfw` | none (the platform's own read-only MCP server covers platform data, not an application's domain) | not started; after N3 so that agent calls are traced from the first version |
+| N9 | **Application template** | `fw new`: a Go service wired the direct way (one aggregate, a use case, checked SQL, a receiver on a named endpoint, an admin section, the server-rendered UI, tests, CI), with `AGENTS.md` and agent skills for the framework's rules; and a **React Native app type** (below) | none | not started |
+
+**Order (owner, 2026-12-03):** N1 (done in Go), N3 (every later row type should carry the trace
+context from its first version), N10, N7, N8, N4, N2, N5, N6, with N9 last so that it scaffolds what
+exists, except its React Native part, which depends on none of them and can run beside the others.
+Within N7 the presigned URLs come first: mail has no attachments and links to them
+([mail](contracts/mail.md) ruling 6).
+
+### The React Native app type and the update server (read 2026-12-03)
+
+Read in `inhance/mono-repo`: three phone apps (`apps/fulfil-go/mobile`, `apps/yard/mobile`,
+`apps/gatehouse/mobile`) on Expo SDK 58 and React Native 0.88, Expo used as a library only (local
+`expo prebuild`, Gradle and Xcode; the repository's rule is "No EAS").
+
+- **The update server is already the platform's.** The "expo server" is not code in that repository:
+  it is the platform's app updates (`flowcatalyst-go/internal/platform/appupdate`, built), the Expo
+  Updates protocol with signed manifests, staged rollout, rollback and an APK install page, published
+  with `fcdev updates publish` by the application's service account. That is the right home by the
+  rule above (one signing key and one public endpoint per environment). What it still lacks is on
+  the platform's side: console pages, an update confined to some clients, a proven iOS path; and in
+  the mono-repo updates are wired but not switched on in CI.
+- **What the template takes from those apps:** field-worker sign-in through
+  `@flowcatalyst/field-react-native`; an API client generated from the service's committed OpenAPI
+  document; the offline queue that sends an `Idempotency-Key` (the client half of
+  `httpfw/idempotency`); the push stream and flags; the update wiring (`withUpdates`, the fingerprint
+  runtime version, the signing certificate); the release steps (prebuild, Gradle, publish).
+- **What is copied by hand today and should be shared first:** the three Expo config plugins
+  (`withVendorMaven`, `withAndroidVersion`, `withUpdates`), the release tooling
+  (`tools/mobile-release`, `tools/app-updates`), the offline queue and JSON client
+  (`libs/ts/api-client`) and the sign-in screens (`libs/ts/mobile-field`). Where each lives (owner,
+  2026-12-03): the update plugin and release tooling beside the platform's field libraries (they are the
+  client side of a platform feature); the offline queue and generated client in this repository's
+  `ui/` workspace (they pair with the framework's HTTP contracts); the component kit stays each
+  organisation's own copy, as the server-rendered kit does.
 
 ## M1 in detail
 

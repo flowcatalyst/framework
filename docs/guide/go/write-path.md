@@ -169,6 +169,47 @@ methods); the handle is the `*database.Tx` only the framework (`Once`, the runne
 Java's "connection in auto-commit" argument error cannot occur; the savepoint-release step code is
 `SAVEPOINT`, as in Java. `usecasetest.Begin` plays the caller in tests.
 
+## Errors carry a cause and where they were made
+
+A `*usecase.Error` is what a caller is told: kind, code, message, details. It also carries two
+things for the log that a caller never sees.
+
+**A cause.** `WithCause(err)` keeps what went wrong underneath. It is found again with `errors.Is`
+and `errors.As`, and it is never part of the message, the details or the HTTP envelope, so it may
+name what a caller must not see. From `go/usecase/errlog_test.go`:
+
+```go
+	cause := errors.New("dial tcp 10.0.0.7:443: connection refused")
+	internal := usecase.Internal(ratesUnavailable).WithCause(cause)
+	if !errors.Is(internal, cause) {
+		t.Fatal("errors.Is finds the cause")
+	}
+```
+
+**Where it was made.** `Origin()` is the function, file and line that called `usecase.NotFound`,
+`usecase.BusinessRule` and the rest. An `INTERNAL` the runner makes from a failed step has none: its
+code is the step (`EXECUTE`, `PERSIST`, ...).
+
+The runner logs every `INTERNAL` it returns once, at `ERROR`, as `use case failed` with the use
+case, the step, the Context's fields and [the fields of the error](core.md#an-error-on-a-log-line);
+that now includes an `INTERNAL` your use case returned itself, so there is no cause to log by hand
+beside it. The returned error says it was logged (`Reported()`), and the HTTP layer does not log it
+again. An expected outcome (`NOT_FOUND`, `BUSINESS_RULE`, ...) is not logged at `ERROR`; over HTTP
+it is on the [access line](http.md#what-is-logged-for-a-failed-request) with its code and origin.
+What the test asserts of the line for the error above, returned from `Execute`:
+
+```go
+		for _, want := range []string{
+			"level=ERROR", "usecase=test-thing", "step=EXECUTE", "client=acme", "error_kind=INTERNAL",
+			"error_code=RATES_UNAVAILABLE", "error_type=*usecase.Error", "connection refused",
+			"error_cause_type=*errors.errorString", "error_origin=", "errlog_test.go:",
+		} {
+```
+
+To add context while returning an error, wrap it as Go does, `fmt.Errorf("pricing line %s: %w", sku,
+err)`: the kind and code are still found, and `error_type` names what failed beneath the context.
+Java's `UseCaseError` has neither a cause nor an origin yet.
+
 ## Fresh, Loaded and the repository
 
 The aggregate knows nothing of storage. `usecase.NewFresh(cx, a)` is a new aggregate for the
@@ -269,6 +310,32 @@ Two more options, explicit only:
 
 (from `usecase/dispatch_client_test.go`). The item writes them after `descriptor`, in the platform's
 order: `connectionId`, then `idempotencyKey`.
+
+### Timers: a job that is due later
+
+`ScheduledFor(t)` holds a job at the platform until `t`; `ExpiresAt(t)` stops it being delivered after
+`t` (a job still undelivered then is `EXPIRED`). Together they are the framework's durable timer: a
+deadline, a reminder or a process manager's timeout is a dispatch job to the application's own
+receiver, written in the use case's transaction, so the timer exists exactly when the change that
+needs it committed.
+
+```go
+	due := time.Date(2026, 12, 6, 9, 30, 0, 0, time.UTC)
+	timed := jobPayload(t, cx, usecase.ScheduledFor(due), usecase.ExpiresAt(due.Add(24*time.Hour)))
+```
+
+(from `usecase/dispatch_timer_test.go`; in a use case the instant comes from the injected clock, never
+the wall clock). The rules:
+
+- `ExpiresAt` must be after `ScheduledFor` when both are set, and neither may be the zero time;
+  `NewDispatchJob` refuses the job otherwise, as the platform would refuse the whole batch.
+- The instants are written in UTC as Java's `Instant.toString()` writes them, after `idempotencyKey`.
+- **A timer cannot be taken back.** When it fires, the handler loads the record and decides from what
+  it finds; if the deadline no longer applies it runs a use case that returns `NoChange` and answers
+  `Ack`. Name an `IdempotencyKey` (for example `"remind:" + orderID`) so a use case that runs twice
+  sets one timer.
+- Give each timer its own named dispatch endpoint when it belongs to a process of its own
+  ([FlowCatalyst module](flowcatalyst.md)).
 
 ## Typed ids
 

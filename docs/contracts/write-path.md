@@ -185,6 +185,26 @@ the same as the SDKs:
 | `BUSINESS_RULE` | 409 |
 | `INTERNAL` | 500 |
 
+*Added 2026-12-03 (built in Go and in Java).* An error also carries two things for the log that
+a caller never sees, neither part of the message, the details or the HTTP envelope:
+
+- **Where it was made**: the function, file and line that called the constructor (Go:
+  `Error.Origin()`; Java: `UseCaseError.origin()`, read with `StackWalker`). An `INTERNAL` the
+  runner makes from a failed step has none; its code is the step.
+- **A cause** (Go: `Error.WithCause(err)`, found again with `errors.Is` and `errors.As`; Java:
+  `UseCaseError.withCause(throwable)`, read with `cause()`). An `INTERNAL` is made with its cause
+  instead of the cause being logged by hand beside it.
+
+In Java `UseCaseError` stays a record: the origin, the cause and the reported mark are components
+that `equals`, `hashCode` and `toString` leave out, so two errors a caller cannot tell apart are
+equal wherever they were made, and the four-argument constructor still makes an error (its origin
+is its caller).
+
+The runner logs every `INTERNAL` it returns once, at `ERROR`, with the use case, the step and the
+fields of the tracing contract's section 9 rule 7, and marks the error as reported (rule 8). This
+includes an `INTERNAL` a use case returned itself, which before this was returned without a line.
+An expected outcome is not logged at `ERROR`.
+
 ## 6. Events
 
 A domain event is a record implementing `DomainEvent`, carrying `EventMetadata` and its own data
@@ -294,15 +314,16 @@ The row:
 | `payload` | the batch item JSON below |
 | `status` | `0` |
 | `client_id` | the context's `ClientId` (as for event rows; the processor does not read it) |
-| `payload_size`, `headers`, `created_at`, `updated_at` | as for event rows (`headers` null) |
+| `payload_size`, `headers`, `created_at`, `updated_at` | as for event rows (`headers` null; amended 2026-12-03: in Go, a row of any type written inside a trace carries `{"traceparent","tracestate"}` there, [tracing contract](tracing.md) section 5; Java still writes null) |
 
 The payload is the batch item. Written always: `id`, `kind`, `code`, `source`, `targetUrl`,
 `payload`, `payloadContentType`, `dataOnly`, `correlationId` (the context's). Written only when set:
 `subject`, `externalId`, `eventId`, `clientId`, `clientCode` (below), `subscriptionId`,
 `serviceAccountId`, `dispatchPoolId`, `messageGroup`, `mode`, `sequence`, `timeoutSeconds`,
 `maxRetries`, `metadata` (array form, insertion order, only when not empty), `queue`, `descriptor`,
-`connectionId`, `idempotencyKey`, in that order (the batch item's). **Never written**, because the
-batch endpoint ignores them: `headers`, `retryStrategy`, `scheduledFor`, `expiresAt`, `causationId`.
+`connectionId`, `idempotencyKey`, `scheduledFor`, `expiresAt` (amendment 2026-12-03, below), in that
+order (the batch item's). **Never written**, because the batch endpoint ignores them: `headers`,
+`retryStrategy`, `causationId`.
 
 *Amended 2026-11-07 (fulfil-go fixes A1; platform Go source read the same day:
 `dispatch_jobs_batch.go`, `client_code.go`, `job_connection.go`, `dispatchjob/keys.go`,
@@ -388,13 +409,44 @@ flowcatalyst-go `internal/platform/shared/sdk/dispatch_jobs_batch.go`, `client_c
   with both new fields, a platform-scoped job without `clientCode`, and the builder's refusals of the
   new fields.
 
+*Amended 2026-12-03 (durable timers, owner ruling the same day; the platform takes both fields since
+flowcatalyst-go `054aeaaf`, read in `internal/platform/shared/sdk/dispatch_jobs_batch.go`,
+`jobInstant` and `jobFromItem`). Built in Go; Java follows:*
+
+- **`scheduledFor`** (Go `usecase.ScheduledFor(t)`; Java `DispatchJob.Builder.scheduledFor(Instant)`):
+  the platform does not deliver the job before this instant. Absent: deliverable at once. This is the
+  framework's **durable timer**: a deadline, a reminder or a process manager's timeout is a dispatch
+  job to the application's own receiver, written in the use case's transaction and scheduled for the
+  instant it is due. There is no second mechanism.
+- **`expiresAt`** (Go `usecase.ExpiresAt(t)`; Java `expiresAt(Instant)`): the platform does not deliver
+  the job after this instant; a job still undelivered then becomes `EXPIRED`.
+- Both are written as `Instant.toString()` writes an instant (UTC, `Z`, a fraction of 0, 3, 6 or 9
+  digits), which the platform parses as RFC 3339. Payload order: `... connectionId, idempotencyKey,
+  scheduledFor, expiresAt` (the platform's `BatchItem` order).
+- Checked when the job is built, because the platform refuses the whole batch otherwise
+  (`400 VALIDATION`): `expiresAt` must be **after** `scheduledFor` when both are set ("expiresAt must
+  be after scheduledFor"); in Go the zero time is refused ("scheduledFor must be an instant, not the
+  zero time"; Java refuses `null`). The builder has no clock, so it does not compare either instant
+  with now: the caller takes them from the injected clock, and a `scheduledFor` in the past is
+  deliverable at once.
+- **A timer cannot be taken back.** The framework has no cancel. The handler decides from the state
+  it finds and answers `Ack` when there is nothing left to do (a no-change use case, section 3); an
+  `idempotencyKey` keeps a use case that runs twice from setting the timer twice.
+- Not written, although the batch item now has them: `dispatchPoolCode`, `connectionCode` (a pool
+  or connection named by code instead of by id). Open: they would let a job name what the
+  definitions declare, where today it needs the platform's generated id.
+- Vectors: `conformance/outbox/outbox.json` gains the scheduled and bounded jobs and the two
+  refusals when Java is built (Java writes that file); until then the Go unit tests in
+  `usecase/dispatch_timer_test.go` hold the bytes.
+
 ### Platform work found
 
 - ~~The dispatch-jobs batch should accept `clientCode` and resolve it~~: done on the platform; the
   writer sends it since 2026-11-07.
 - The Java, TypeScript and Laravel SDKs write `metadata` as an object, which the batch endpoint
   rejects with `400` for the whole batch, and write fields the endpoint ignores (`headers`,
-  `retryStrategy`, `scheduledFor`, `expiresAt`, `idempotencyKey`, `connectionId`), and their default
+  `retryStrategy`, and when this was read `scheduledFor`, `expiresAt`, `idempotencyKey`,
+  `connectionId`, which the endpoint has taken since), and their default
   `maxRetries` is 5 against the platform's 3. Reported; the framework does not copy them.
 
 ## 8. Ids

@@ -596,7 +596,7 @@ func (h *hub) run(ctx context.Context) {
 	defer tick.Stop()
 	for {
 		if err := h.catchUp(ctx); err != nil && ctx.Err() == nil {
-			h.logger.Warn("push: reading the log failed; will retry", slog.String("error", err.Error()))
+			h.logger.WarnContext(ctx, "push: reading the log failed; will retry", slog.String("error", err.Error()))
 		}
 		select {
 		case <-ctx.Done():
@@ -623,7 +623,7 @@ func (h *hub) follow(ctx context.Context) {
 		if h.clock.Now().Sub(started) > time.Minute {
 			pause = time.Second
 		}
-		h.logger.Warn("push: following the log failed; polling until it is back", slog.Any("error", err), slog.Duration("retry_in", pause))
+		h.logger.WarnContext(ctx, "push: following the log failed; polling until it is back", slog.Any("error", err), slog.Duration("retry_in", pause))
 		t := time.NewTimer(pause)
 		select {
 		case <-ctx.Done():

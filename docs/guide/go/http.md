@@ -83,6 +83,45 @@ with `Retry-After` in whole seconds (at least 1), and its cause logged at `WARN`
 circuit-breaker refusal is one ([HTTP client](http-client.md#circuit-breaker)); `ServiceError` is
 checked first.
 
+### What is logged for a failed request
+
+A failure line names the request by its correlation id, method and matched route pattern (never the
+path, the query or a body) and the error by [the fields of an error](core.md#an-error-on-a-log-line).
+
+| The request ended with | Line |
+|---|---|
+| an expected outcome (a status below 500) | none of its own; the access line gains `error_code` and `error_origin` |
+| a `5xx` its maker already logged (a use case's `INTERNAL`) | none of its own; the access line gains `error_code` |
+| a `5xx` `ServiceError` nobody logged | `ERROR` `request failed` |
+| any other error | `ERROR` `unhandled error` |
+| an `UnavailableError` | `WARN` `service unavailable` |
+
+So a `409` that surprises you is found from its one line: `error_code` says which rule refused and
+`error_origin` the function and line that refused. An `*httpfw.Error` records where it was made
+(`Origin()`). From `go/httpfw/errlog_test.go`, a handler that refuses, and what its access line
+holds:
+
+```go
+	rt.Handle("POST /orders/{id}/cancel", func(http.ResponseWriter, *http.Request) error {
+		return httpfw.NewError(http.StatusConflict, "ORDER_NOT_OPEN", "The order is cancelled and cannot change.")
+	})
+```
+
+```go
+		for _, want := range []string{"error_code=ORDER_NOT_OPEN", "error_origin=", "errlog_test.go:"} {
+```
+
+and a plain error returned with context, logged once at `ERROR`:
+
+```go
+		for _, want := range []string{
+			"level=ERROR", "correlation_id=", "method=GET", "route=/rates",
+			`error="loading the rates: dial tcp 10.0.0.7:443: connection refused"`, "error_type=*errors.errorString",
+		} {
+```
+
+Java logs these with the correlation id only so far.
+
 `httpfw.DecodeJSON[T](r)` reads a body strictly: `415` unless `application/json`, `413` over
 the body limit (by `Content-Length` or while reading, `Connection: close`), unknown members,
 duplicate names and wrong-case names refused. A decode failure is one `INVALID_JSON` detail at the
@@ -183,6 +222,15 @@ critical one is not), with `{"checks": {name: {"status": ..., "reason": ..., "in
 With `http.metrics.enabled` the Prometheus text is served at `http.metrics.path`, behind
 `http.metrics.bearer-token` when one is set (compared as digests in constant time); enabling it
 without a token logs a warning.
+
+Profiling: with `http.profiling.enabled` (default `false`) the Go runtime's profiles are served
+under `/debug/pprof`: `heap`, `allocs`, `goroutine`, `block`, `mutex` and `threadcreate` as they
+stand, `profile` (a CPU profile over `?seconds=`, 1 to 60, default 30) and `trace` (an execution
+trace over `?seconds=`, 1 to 30, default 1). Every one needs `Authorization: Bearer` with
+`http.profiling.bearer-token`, and enabling profiling without that secret fails start-up, because a
+profile shows memory and goroutines. Fetch one with `curl -H 'Authorization: Bearer ...' -o
+heap.pb.gz` and open it with `go tool pprof`. `net/http/pprof` is not imported, so nothing is
+registered on `http.DefaultServeMux`.
 
 Not as in Java: a request line `net/http` cannot parse (an invalid escape that Jetty also refuses) is
 answered with `net/http`'s own plain-text `400`, not the envelope. The router is the framework's

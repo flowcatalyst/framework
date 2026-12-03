@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/flowcatalyst/framework/go/httpfw"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 // Defaults of [Options].
@@ -82,6 +83,7 @@ type Options struct {
 // http.request-timeout does not end a stream: net/http clears the read deadline once the request
 // has been read, and the server sets no write timeout.
 func Serve(w http.ResponseWriter, r *http.Request, live <-chan Event, opts Options) error {
+	trace.SpanFromContext(r.Context()).Stream() // a stream's length is not slowness
 	if opts.ReplayLimit <= 0 {
 		opts.ReplayLimit = DefaultReplayLimit
 	}

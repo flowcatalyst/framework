@@ -145,6 +145,31 @@ Handlers signal errors by returning `HttpErrors.…` responses or by throwing `H
 code, message, details)`; the error-mapping middleware turns the exception into the envelope.
 `ValidationException` (section 7) is a `HttpException` with status 400.
 
+*Added 2026-12-03 (built in Go and in Java): what is logged for a request that failed.* The
+fields are those of the tracing contract's section 9, rules 7 and 8.
+
+| The request ended with | Line |
+|---|---|
+| an expected outcome (a status below 500) | none of its own; the access line carries `error_code` and `error_origin` |
+| a `5xx` service error its maker already logged (a use case's `INTERNAL`) | none of its own; the access line carries `error_code` |
+| a `5xx` service error nobody logged | `ERROR` `request failed` |
+| any other error | `ERROR` `unhandled error` (answered `500 INTERNAL`, as above) |
+| a service that is unavailable (resilience contract 1.8) | `WARN` `service unavailable` |
+
+A failure line names the request by its correlation id, method and matched route pattern, never by
+its path, query or body, and then the error by rule 7. An HTTP error records where it was made (Go:
+`Error.Origin()`; Java: `HttpException.origin()`), as a use-case error does.
+
+In Java a handler answers with a `Response` or throws, so the rows read: a *service error* is a
+thrown `HttpException`, or a `ServiceError` answered with `HttpErrors.of` (which is what
+`Outcome.failed` does); *any other error* is any other exception, and its line keeps the text it
+had, `unhandled exception (correlation id ...)`; the `request failed` and `service unavailable`
+lines name the correlation id the same way. An envelope a handler builds itself with
+`HttpErrors.error` and its helpers is that handler's own answer, as a response written directly is
+in Go: the error mapping logs no line for it whatever its status, and the access line carries its
+`error_code` and `error_origin` (the method that called `HttpErrors`). The code and the origin
+travel with the `Response` to the framework's middleware and are never sent.
+
 ## 6. Context
 
 `ContextResolver` is a provided service (optional): `Context resolve(Request request) throws

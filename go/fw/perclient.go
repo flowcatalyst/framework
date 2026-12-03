@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+
+	"github.com/flowcatalyst/framework/go/errlog"
 )
 
 // ClientResult is what happened for one client in [EachClient]: the task's value when Err is nil,
@@ -49,15 +51,18 @@ func EachClient[R any](ctx context.Context, log *slog.Logger, base Context, clie
 			continue
 		}
 		seen[c] = struct{}{}
-		cx := base.ForClient(c) // panics on the zero ClientID: a programming error
-		v, err := runClientTask(ctx, cx, task)
+		cx := base.ForClient(c)          // panics on the zero ClientID: a programming error
+		tctx, span := placeTurn(ctx, cx) // the turn's log lines and span carry its client
+		v, err := runClientTask(tctx, cx, task)
 		if err != nil {
 			var zero R
 			v = zero
+			span.FailWith("work for client failed", err)
 			if log != nil {
-				log.LogAttrs(ctx, slog.LevelError, "work for client failed", append(cx.LogAttrs(), slog.Any("error", err))...)
+				log.LogAttrs(tctx, slog.LevelError, "work for client failed", append(cx.LogAttrs(), errlog.Attrs(err)...)...)
 			}
 		}
+		span.End()
 		out = append(out, ClientResult[R]{Client: c, Value: v, Err: err})
 	}
 	return out

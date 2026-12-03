@@ -56,6 +56,11 @@ attempt (TCP connect, TLS, authentication), passed to the PostgreSQL JDBC driver
 
 ## 2. Migrations
 
+*Amendments written 2026-11-17 and **not built**: [migration management](migrations.md) makes the runner a
+public engine with a status read and a `migrate` command, adds four nullable columns to the history table,
+lets a set target any instance (so `migrate` counts on each), adds adoption and guarded files, and makes
+problems of the files alone fail start-up whatever `migrate` says. Until it is built the rules below are the behaviour.*
+
 - Plain SQL files, forward only, named `V<version>__<description>.sql` with a positive integer
   version (`V0001__create_lock_table.sql`).
 - Every module may contribute one migration set during `register`: its module id plus a

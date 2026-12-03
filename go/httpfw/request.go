@@ -16,6 +16,7 @@ import (
 
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/httpfw/openapi"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 // reqState is what the dispatcher keeps about one request, reached through the request's context.
@@ -28,6 +29,8 @@ type reqState struct {
 	hasCx       bool
 	acceptForms bool            // the matched route was registered with AcceptForms
 	draining    <-chan struct{} // closed when the server's shutdown begins (Draining)
+	span        *trace.Span     // the request's SERVER span; one that does nothing without a tracer
+	sampled     bool            // the caller's traceparent said sampled; honoured once the caller is verified
 }
 
 type stateKey struct{}

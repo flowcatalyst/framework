@@ -88,7 +88,7 @@ func Factory(dbs *database.Databases) auth.StoreFactory {
 				total += deleted
 			}
 			if total > 0 {
-				b.Logger(ModuleID).Debug("purged expired sessions and login records", "count", total)
+				b.Logger(ModuleID).DebugContext(ctx, "purged expired sessions and login records", "count", total)
 			}
 			return nil
 		})
