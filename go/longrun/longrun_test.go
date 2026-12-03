@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"net/http"
+	"net/url"
+	"path"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -639,6 +643,72 @@ func TestTheRoutesAnswer202WithTheLocationAndTheRunAndRefuseOthers(t *testing.T)
 		if !strings.Contains(string(doc), want) {
 			t.Errorf("the document lacks %s", want)
 		}
+	}
+}
+
+func TestAResultIsARedirectToAShortLivedSignedURLWhenTheModuleSignsResults(t *testing.T) {
+	r := newRig(t, rigOptions{signedResults: true, env: map[string]string{"OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL": "http://files.test"}})
+	committed, err := r.report.Run(t.Context(), acmeAnn, ReportParams{Title: "November"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := committed.Event().Run
+	r.deliverAll()
+	run := r.read(acmeAnn, id)
+	if run.State != longrun.Succeeded || run.Object == nil {
+		t.Fatalf("run: %+v", run)
+	}
+	a := r.call("GET", "/api/long-runs/"+id+"/result", "acme usr_ann")
+	if a.status != http.StatusSeeOther || a.body != "" || a.header.Get("Cache-Control") != "private, no-store" ||
+		a.header.Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("the result: %d %q %v", a.status, a.body, a.header)
+	}
+	// the location is a URL this application signed: for this object, as a download, for a minute
+	loc, err := url.Parse(a.header.Get("Location"))
+	if err != nil || loc.Scheme != "http" || loc.Host != "files.test" {
+		t.Fatalf("the location does not start at the public base URL: %v", err)
+	}
+	signed, err := r.stores.VerifySignedRequest(http.MethodGet, path.Base(loc.Path), loc.RawQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signed.Store.Name() != "reports" || signed.Method != http.MethodGet || signed.Key != run.Object.Key || signed.DownloadAs != "orders.csv" {
+		t.Fatalf("the signed request: %s %s %s %q", signed.Store.Name(), signed.Method, signed.Key, signed.DownloadAs)
+	}
+	if exp := loc.Query().Get("exp"); exp != strconv.FormatInt(r.clock.Now().Add(longrun.ResultLinkExpiry).Unix(), 10) {
+		t.Fatalf("the URL expires at %s, want one minute from now", exp)
+	}
+	// the read rule comes first: nobody else is given a URL
+	for _, caller := range []string{"globex usr_al", "acme usr_bob", ""} {
+		if a := r.call("GET", "/api/long-runs/"+id+"/result", caller); a.status == http.StatusSeeOther || a.header.Get("Location") != "" {
+			t.Errorf("%q was given a signed URL: %d", caller, a.status)
+		}
+	}
+	// an object that is no longer kept is a 404 here, not a redirect to the store's error
+	store, err := r.stores.Get("reports")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(t.Context(), run.Object.Key); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.call("GET", "/api/long-runs/"+id+"/result", "acme usr_ann"); a.status != 404 || a.header.Get("Location") != "" {
+		t.Fatalf("a deleted object: %d %s", a.status, a.body)
+	}
+}
+
+func TestAStoreThatCannotSignStillServesTheResultThroughTheApplication(t *testing.T) {
+	// no public base URL: the memory store answers ErrUnsupported for a signed URL
+	r := newRig(t, rigOptions{signedResults: true})
+	committed, err := r.report.Run(t.Context(), acmeAnn, ReportParams{Title: "November"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := committed.Event().Run
+	r.deliverAll()
+	a := r.call("GET", "/api/long-runs/"+id+"/result", "acme usr_ann")
+	if a.status != 200 || a.body != "order,total\n1,10.00\n2,12.50\n" || a.header.Get("Location") != "" {
+		t.Fatalf("the result: %d %q %v", a.status, a.body, a.header)
 	}
 }
 

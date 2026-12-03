@@ -155,6 +155,18 @@ func WithPushes(p *push.Pushes) Option { return func(r *Runs) { r.pushes = p } }
 // section 11). Without it the route does not exist and a view's result object has no link.
 func WithObjectStores(s *objectstore.Stores) Option { return func(r *Runs) { r.stores = s } }
 
+// ResultLinkExpiry is how long the signed URL of a result works ([WithSignedResults]). It is short
+// because the result route makes a new one for every request it allows.
+const ResultLinkExpiry = time.Minute
+
+// WithSignedResults makes the result route answer a redirect to a signed read URL of the result
+// object (contract section 11), so that the bytes go from the store to the caller and not through
+// this process. It needs [WithObjectStores]. The read rule is checked first, on every request; the
+// URL is made then and works for [ResultLinkExpiry]. A store that cannot sign or cannot list
+// ([objectstore.ErrUnsupported]: a memory or folder store without the signed routes) keeps the
+// answer without it: the bytes through this process.
+func WithSignedResults() Option { return func(r *Runs) { r.signResults = true } }
+
 // limits are the sizes a step's values are held to.
 type limits struct {
 	maxCheckpoint int
@@ -172,6 +184,8 @@ type Runs struct {
 	pushes *push.Pushes
 	stores *objectstore.Stores
 	routes *httpfw.Routes
+	// signResults: the result route redirects to a signed URL ([WithSignedResults])
+	signResults bool
 
 	base      string
 	readAll   fw.Permission

@@ -3,6 +3,7 @@ package longrun
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -350,9 +351,48 @@ func (r *Runs) buildRoutes(ops *operations) *httpfw.Routes {
 	return rt
 }
 
-// result answers the bytes of a run's result object (contract section 11), under the read rule.
-// The object passes through this process whole. When the object stores can sign a download (plan
-// item N7) this answers a redirect to the signed URL instead.
+// resultGone is the answer for a result object that is no longer in its store.
+const resultGone = "The result of this run is no longer kept."
+
+// redirectToResult answers 303 with a signed read URL of the run's result object, and reports false
+// (having written nothing) when the store cannot do it, so that the caller serves the bytes itself.
+// It looks the key up first: a signed URL of a value that is gone would send the reader to the
+// store's own error page. The URL is a credential: it goes into the Location header and nowhere
+// else.
+func (r *Runs) redirectToResult(ctx context.Context, w http.ResponseWriter, store objectstore.Store, rec *record) (bool, error) {
+	key := text(rec.objKey)
+	page, err := objectstore.List(ctx, store, objectstore.ListOptions{Prefix: key, Limit: 1})
+	if errors.Is(err, objectstore.ErrUnsupported) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if len(page.Entries) == 0 || page.Entries[0].Key != key {
+		return true, httpfw.NotFound(resultGone)
+	}
+	name := text(rec.objName)
+	if !fileName.MatchString(name) || objectstore.CheckDownloadName(name) != nil {
+		name = "result"
+	}
+	signed, err := objectstore.ReadURL(ctx, store, key, objectstore.ReadURLOptions{Expires: ResultLinkExpiry, DownloadAs: name})
+	if errors.Is(err, objectstore.ErrUnsupported) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	h := w.Header()
+	h.Set("Location", signed.URL)
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	w.WriteHeader(http.StatusSeeOther)
+	return true, nil
+}
+
+// result answers a run's result object (contract section 11), under the read rule: a redirect to a
+// signed read URL when the module was built [WithSignedResults] and the store can sign one,
+// otherwise the bytes, which then pass through this process whole.
 func (r *Runs) result(w http.ResponseWriter, req *http.Request, cx fw.Context) error {
 	ctx := req.Context()
 	rec, err := r.readable(ctx, cx, req.PathValue("id"))
@@ -366,12 +406,18 @@ func (r *Runs) result(w http.ResponseWriter, req *http.Request, cx fw.Context) e
 	if err != nil {
 		return fmt.Errorf("longrun: the result of run %s is in a store this application does not have: %w", rec.id, err)
 	}
+	if r.signResults {
+		answered, err := r.redirectToResult(ctx, w, store, rec)
+		if err != nil || answered {
+			return err
+		}
+	}
 	obj, found, err := store.GetObject(ctx, *rec.objKey)
 	if err != nil {
 		return err
 	}
 	if !found {
-		return httpfw.NotFound("The result of this run is no longer kept.")
+		return httpfw.NotFound(resultGone)
 	}
 	contentType := text(rec.objType)
 	if contentType == "" {

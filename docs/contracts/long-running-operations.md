@@ -3,8 +3,8 @@
 Status: **written and built in Go 2026-12-03** (`go/longrun`, with the receiving half in
 `go/flowcatalyst`), for plan item N8. Java not yet. The plan's row fixes the outline; the points this
 contract decides beyond it are listed in section 21 for the owner to confirm, and what it leaves
-open is in section 22. Not built anywhere: the progress component of the UI kit (section 18) and the use of
-signed download links for results (section 11: the next step after plan item N7).
+open is in section 22. Not built anywhere: the progress component of the UI kit (section 18). Signed download links for
+results were added the same day, after plan item N7 (section 11).
 
 An export, an import or a bulk change takes minutes. An HTTP request cannot wait for it, a replica
 may restart in the middle, and the person who asked wants to see how far it is and to be able to
@@ -382,12 +382,19 @@ subscribers of the run's client, as every push does.
   object stores. Under the read rule of section 12 it answers the object's bytes with its content
   type and `Content-Disposition: attachment`. A run without an object, or one not `SUCCEEDED`, is
   `404`. The value passes through the application's memory, so it is bounded by the store's limit.
-- **Where the presigned link will go (plan item N7):** this module was built against the object
-  stores as they were before N7 (whole values). With N7's signed read URL, the view's link becomes a
-  signed URL of limited life made at read time, for a store that can sign one, and the result route
-  answers a redirect to it; a store that cannot sign keeps today's behaviour. Neither the record nor
-  the step function changes. Until that is done an application that needs to serve results larger
-  than it wants in memory serves them from a route of its own.
+- **A signed link (built 2026-12-03, after plan item N7).** Built with `longrun.WithSignedResults()`,
+  the result route answers `303` with a signed read URL of the object instead of its bytes
+  ([object stores](object-stores.md) section 12), so the value goes from the store to the caller
+  and is not bounded by the application's memory. The order is fixed: the read rule of section 12
+  first, on every request; then a look-up of the key, so that a value that is gone is this route's
+  `404` and not the store's error page; then the URL, made at that moment, as a download with the
+  run's file name, working for one minute (`longrun.ResultLinkExpiry`). The answer carries
+  `Cache-Control: private, no-store` and `Referrer-Policy: no-referrer`. The view's link stays the
+  path of the result route, never a signed URL: a signed URL is a credential and a view is a JSON
+  body that is cached, logged by clients and pushed. A store that cannot sign or cannot list (a
+  memory or folder store without the signed routes) answers as without the option. A step that
+  writes a result larger than it wants in memory uses `objectstore.Write`. Neither the record nor
+  the step function changed.
 
 The object is the application's. Dropping the run's partition does not delete it (section 22).
 
@@ -553,7 +560,7 @@ Until then an application renders the view itself and subscribes to the topic th
 - Running the steps without the platform (in process, or by polling the table).
 - Scheduling a run for later, and recurring runs: a scheduled job starts a run.
 - Pausing and resuming a run by hand, restarting a failed run, changing a run's parameters.
-- Streaming a result, presigned links and multipart uploads (plan item N7).
+- Multipart uploads of a result by a client (plan item N7 has them; a run's result is written by the step).
 - A list across clients, and an admin section.
 - The Java side.
 
@@ -596,7 +603,9 @@ manager; a progress component. This contract adds:
 10. **The work runs as the service principal**, not as the starter.
 11. **The push:** one topic per run with the starter's principal in it, counts only in the data, the
     rule declared by the application.
-12. **The result route** serves an object through the application until presigned links exist.
+12. **The result route** serves an object through the application, or, when the application asks
+    for it in code (`WithSignedResults`), redirects to a signed URL made for that request and good
+    for one minute. The view never carries a signed URL.
 13. **Kinds and their limits are code; six settings are configuration** (section 13).
 14. **Partitioned on the id by week**, the retention chosen by the application, and a build that
     refuses to start without the registration.

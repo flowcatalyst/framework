@@ -253,6 +253,8 @@ type rigOptions struct {
 	// stepTakes is how far the clock moves during a step of the export
 	stepTakes time.Duration
 	declare   []longrun.DeclareOption
+	// signedResults builds the module WithSignedResults
+	signedResults bool
 	// kinds replaces the registration of the two kinds
 	kinds func(r *longrun.Runs, stores *objectstore.Stores) error
 }
@@ -380,6 +382,9 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 			return nil, err
 		}
 		opts := []longrun.Option{longrun.WithObjectStores(r.stores)}
+		if o.signedResults {
+			opts = append(opts, longrun.WithSignedResults())
+		}
 		if o.pushes {
 			pushes, err := pushDecl.Build(ctx, b, db, nil)
 			if err != nil {
