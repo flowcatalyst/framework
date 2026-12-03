@@ -49,7 +49,8 @@ public final class QueryResolver {
   public static ResolvedQuery resolve(String file, Query q, Connection connection) {
     List<String> paramTypes = new ArrayList<>();
     List<String[]> columnInfo = new ArrayList<>(); // label, pg type name, "t" when NOT NULL in the table
-    try (PreparedStatement ps = connection.prepareStatement(q.sql())) {
+    // The text described is the text the generated code runs, its name line included.
+    try (PreparedStatement ps = connection.prepareStatement(q.text())) {
       ParameterMetaData pm = ps.getParameterMetaData();
       for (int i = 1; i <= pm.getParameterCount(); i++) {
         paramTypes.add(pm.getParameterTypeName(i));
@@ -88,10 +89,13 @@ public final class QueryResolver {
     return message.strip().replace('\n', ' ');
   }
 
-  /** The file line of a server-side character position; the server saw {@code $n} for each {@code ?}. */
+  /**
+   * The file line of a server-side character position; the server saw {@code $n} for each {@code ?},
+   * and the name line (with its line feed) before the statement.
+   */
   private static int lineOfPosition(Query q, int position) {
     String sql = q.sql();
-    int server = 0;
+    int server = q.text().length() - sql.length();
     int line = q.sqlLine();
     int param = 0;
     boolean[] code = QueryParser.codeMask(sql);

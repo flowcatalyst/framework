@@ -11,7 +11,8 @@ import java.util.List;
  * @param doc the comment lines above the SQL, without the dashes
  * @param params the {@code -- param:} declarations
  * @param columns the {@code -- column:} declarations
- * @param sql the text that is executed: parameters are {@code ?}, the layout is the author's
+ * @param sql the statement: parameters are {@code ?}, the layout is the author's. What is executed
+ *     is {@link #text()}, this beneath its name line
  * @param parameterNames the distinct parameter names, in order of first appearance
  * @param placeholders for each {@code ?} of {@code sql}, the index into {@code parameterNames}
  * @param parameterLines for each parameter name, the line of its first use
@@ -38,5 +39,33 @@ public record Query(
     parameterNames = List.copyOf(parameterNames);
     placeholders = List.copyOf(placeholders);
     parameterLines = List.copyOf(parameterLines);
+  }
+
+  /**
+   * The first line of the executed text: {@code -- name: <name> :<kind>}, the name and the kind as
+   * the file spells them and the spacing always this, as sqlc writes it into a Go query. The
+   * statement tracer names the statement's span and its {@code query} label by it (tracing
+   * contract, section 6.4).
+   *
+   * @return the line, without a line end
+   */
+  public String nameLine() {
+    String word =
+        switch (kind) {
+          case ONE -> "one";
+          case MANY -> "many";
+          case EXEC -> "exec";
+        };
+    return "-- name: " + name + " :" + word;
+  }
+
+  /**
+   * The text that is executed, and that the generator describes: {@link #nameLine()}, a line feed,
+   * then {@link #sql()}.
+   *
+   * @return the text
+   */
+  public String text() {
+    return nameLine() + "\n" + sql;
   }
 }

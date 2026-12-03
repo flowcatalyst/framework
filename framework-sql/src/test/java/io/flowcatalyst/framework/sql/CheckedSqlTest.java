@@ -3,8 +3,19 @@ package io.flowcatalyst.framework.sql;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.MigrationSet;
 import io.flowcatalyst.framework.database.PostgresFixture;
+import io.flowcatalyst.framework.metrics.Metrics;
+import io.flowcatalyst.framework.metrics.MetricsSnapshot;
+import io.flowcatalyst.framework.trace.Attr;
+import io.flowcatalyst.framework.trace.Kind;
+import io.flowcatalyst.framework.trace.Origin;
+import io.flowcatalyst.framework.trace.Span;
+import io.flowcatalyst.framework.trace.SpanData;
+import io.flowcatalyst.framework.trace.TraceRig;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -21,6 +32,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -272,6 +284,84 @@ class CheckedSqlTest {
       Throwable t = catchThrowable(() -> call(loader, c, "anyThing"));
 
       assertThat(t).isInstanceOf(IllegalStateException.class).hasMessageContaining("anyThing").hasMessageContaining("more");
+    }
+  }
+
+  // ---- a generated query is traced and timed under its own name -------------------------------
+
+  /** How many times a query of the instance {@code main} was timed. */
+  private static long timed(App app, String query) {
+    for (MetricsSnapshot.Family f : app.get(Metrics.class).snapshot().families()) {
+      if (f.name().equals("fw_db_query_duration_seconds")) {
+        return f.samples().stream()
+            .filter(s -> s.labelValues().equals(List.of("main", query)))
+            .mapToLong(MetricsSnapshot.Sample::count)
+            .sum();
+      }
+    }
+    return 0;
+  }
+
+  @Test
+  void aGeneratedQueryRunThroughTheDataSourceIsASpanAndATimingNamedForTheQuery() throws Exception {
+    // Tracing contract, sections 6.4 and 15: the executed text starts with the query's name line,
+    // so the span and the `query` label say which query it was and not only its first keyword.
+    Map<String, String> generated = generateV1();
+    ClassLoader loader = load(generated);
+    Files.writeString(
+        dir.resolve("application.yaml"),
+        """
+        database:
+          instances:
+            main: { url: %s, username: %s, password: %s }
+        """
+            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+
+    try (App app = App.builder().configDirectory(dir).environment(Map.of()).module(new DatabaseModule()).start()) {
+      DataSource ds = app.get(Databases.class).defaultInstance().dataSource();
+      long selectsBefore = timed(app, "SELECT");
+      TraceRig rig = TraceRig.keepingAll();
+      Span root = rig.tracer().root(Kind.SERVER, "GET /things", Origin.none());
+      try {
+        root.run(
+            () -> {
+              try (Connection c = ds.getConnection()) {
+                assertThat(
+                        call(loader, c, "insertThing",
+                            thingId(loader, "t1"), "acme", status(loader, "NEW"), 3, "hunter2-bound-note", null,
+                            Instant.EPOCH, null, null, null, null, null, null, null, 0L, false, null, null))
+                    .isEqualTo(1);
+                assertThat((java.util.Optional<?>) call(loader, c, "findThing", "t1", "acme")).isPresent();
+                assertThat((java.util.Optional<?>) call(loader, c, "findThing", "t1", "globex")).isEmpty();
+                assertThat(call(loader, c, "listThings", "acme").toString()).contains("t1");
+                // a statement written by hand beside them keeps its keyword
+                try (java.sql.PreparedStatement ps = c.prepareStatement("SELECT count(*) FROM things")) {
+                  assertThat(ps.execute()).isTrue();
+                }
+              }
+            });
+      } finally {
+        root.end();
+      }
+
+      List<SpanData> statements = rig.spans().stream().filter(s -> s.name().startsWith("db ")).toList();
+      assertThat(statements.stream().map(SpanData::name))
+          .containsExactly("db insertThing", "db findThing", "db findThing", "db listThings", "db SELECT");
+      SpanData find = rig.named("db findThing");
+      assertThat(find.kind()).isEqualTo(Kind.CLIENT);
+      assertThat(find.parent()).isEqualTo(rig.named("GET /things").spanId());
+      String findSql = (String) loader.loadClass("p.Things").getField("FIND_THING_SQL").get(null);
+      assertThat(findSql).startsWith("-- name: findThing :one\nSELECT ");
+      assertThat(TraceRig.str(find, Attr.QUERY_TEXT)).as("the text is the generated constant").isEqualTo(findSql);
+      assertThat(TraceRig.str(rig.named("db insertThing"), Attr.QUERY_TEXT))
+          .startsWith("-- name: insertThing :exec\nINSERT INTO things")
+          .doesNotContain("hunter2");
+
+      assertThat(timed(app, "findThing")).isEqualTo(2);
+      assertThat(timed(app, "insertThing")).isEqualTo(1);
+      assertThat(timed(app, "listThings")).isEqualTo(1);
+      assertThat(timed(app, "SELECT") - selectsBefore).as("only the hand-written statement").isEqualTo(1);
+      assertThat(timed(app, "INSERT")).as("no generated query is filed under its keyword").isZero();
     }
   }
 

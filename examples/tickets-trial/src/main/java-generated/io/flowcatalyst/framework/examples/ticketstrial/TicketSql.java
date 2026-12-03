@@ -38,6 +38,7 @@ public final class TicketSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ticketstrial/TicketSql.sql:10
   public static final String FIND_HEADER_SQL =
       """
+      -- name: findHeader :one
       SELECT version, subject, description, priority, status, requester_id, assignee_id,
              opened_at, due_at, breached_at, resolved_at, resolution
         FROM tickets
@@ -107,6 +108,7 @@ public final class TicketSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ticketstrial/TicketSql.sql:18
   public static final String COMMENTS_OF_SQL =
       """
+      -- name: commentsOf :many
       SELECT comment_id, author_id, body, posted_at
         FROM ticket_comments
        WHERE ticket_id = ?
@@ -154,6 +156,7 @@ public final class TicketSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ticketstrial/TicketSql.sql:27
   public static final String COMMENT_COUNT_SQL =
       """
+      -- name: commentCount :one
       SELECT count(*) AS n FROM ticket_comments WHERE ticket_id = ?""";
 
   /**
@@ -199,6 +202,7 @@ public final class TicketSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ticketstrial/TicketSql.sql:38
   public static final String INSERT_TICKET_SQL =
       """
+      -- name: insertTicket :exec
       INSERT INTO tickets (id, client_id, version, subject, description, priority, status, requester_id,
                            assignee_id, opened_at, due_at, breached_at, resolved_at, resolution)
       VALUES (?, ?, 1, ?, ?, ?, ?, ?,
@@ -280,6 +284,7 @@ public final class TicketSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ticketstrial/TicketSql.sql:53
   public static final String UPDATE_TICKET_SQL =
       """
+      -- name: updateTicket :exec
       UPDATE tickets
          SET version = ?, subject = ?, description = ?, priority = ?,
              status = ?, assignee_id = ?, due_at = ?, breached_at = ?,
@@ -362,6 +367,7 @@ public final class TicketSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ticketstrial/TicketSql.sql:62
   public static final String DELETE_TICKET_SQL =
       """
+      -- name: deleteTicket :exec
       DELETE FROM tickets
        WHERE id = ? AND client_id = ? AND version = ?""";
 
@@ -395,6 +401,7 @@ public final class TicketSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ticketstrial/TicketSql.sql:67
   public static final String INSERT_COMMENT_SQL =
       """
+      -- name: insertComment :exec
       INSERT INTO ticket_comments (ticket_id, position, comment_id, author_id, body, posted_at)
       VALUES (?, ?, ?, ?, ?, ?)""";
 
@@ -450,6 +457,7 @@ public final class TicketSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ticketstrial/TicketSql.sql:82
   public static final String LIST_SQL =
       """
+      -- name: list :many
       SELECT id, subject, priority, status, requester_id, assignee_id, opened_at, due_at, breached_at, version
         FROM tickets
        WHERE client_id = ?
@@ -567,6 +575,7 @@ public final class TicketSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ticketstrial/TicketSql.sql:96
   public static final String OVERDUE_CLIENTS_SQL =
       """
+      -- name: overdueClients :many
       SELECT DISTINCT client_id
         FROM tickets
        WHERE breached_at IS NULL
@@ -616,6 +625,7 @@ public final class TicketSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ticketstrial/TicketSql.sql:107
   public static final String OVERDUE_FOR_SQL =
       """
+      -- name: overdueFor :many
       SELECT id, due_at
         FROM tickets
        WHERE client_id = ?
@@ -677,6 +687,7 @@ public final class TicketSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ticketstrial/TicketSql.sql:122
   public static final String COUNTS_SQL =
       """
+      -- name: counts :many
       SELECT status, count(*) AS n,
              count(*) FILTER (WHERE breached_at IS NOT NULL) AS overdue
         FROM tickets
@@ -738,6 +749,7 @@ public final class TicketSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ticketstrial/TicketSql.sql:133
   public static final String TOTALS_SQL =
       """
+      -- name: totals :one
       SELECT count(*) FILTER (WHERE status IN ('OPEN', 'IN_PROGRESS')) AS open,
              count(*) FILTER (WHERE status IN ('OPEN', 'IN_PROGRESS') AND breached_at IS NOT NULL) AS overdue
         FROM tickets""";

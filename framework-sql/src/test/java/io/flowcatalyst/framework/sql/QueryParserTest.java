@@ -38,6 +38,10 @@ class QueryParserTest {
     assertThat(f.queries()).extracting(Query::line).containsExactly(3, 6, 10);
     assertThat(f.queries()).extracting(Query::sqlLine).containsExactly(4, 7, 11);
     assertThat(f.queries().get(0).sql()).isEqualTo("SELECT id FROM orders WHERE id = ?");
+    assertThat(f.queries().get(0).nameLine()).isEqualTo("-- name: findOrder :one");
+    assertThat(f.queries().get(0).text()).isEqualTo("-- name: findOrder :one\nSELECT id FROM orders WHERE id = ?");
+    assertThat(f.queries().get(1).nameLine()).isEqualTo("-- name: linesOf :many");
+    assertThat(f.queries().get(2).nameLine()).isEqualTo("-- name: updateOrder :exec");
     assertThat(f.queries().get(1).sql()).isEqualTo("SELECT * FROM order_lines\n WHERE order_id = ?");
   }
 

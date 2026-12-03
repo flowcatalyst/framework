@@ -51,7 +51,28 @@ class JavaGeneratorTest {
         .contains("// src/main/sql/p/Q.sql:3")
         .contains("<p>From src/main/sql/p/Q.sql:1.")
         .contains("   * Finds a thing.")
-        .contains("public static final String FIND_THING_SQL =\n      \"\"\"\n      SELECT id, qty FROM things WHERE id = ? AND client_id = ? AND x = ?\"\"\";");
+        .contains(
+            "public static final String FIND_THING_SQL =\n      \"\"\"\n      -- name: findThing :one\n"
+                + "      SELECT id, qty FROM things WHERE id = ? AND client_id = ? AND x = ?\"\"\";");
+  }
+
+  @Test
+  void theExecutedTextStartsWithTheQuerysNameLine() throws Exception {
+    // Written one way whatever the spacing in the file; documentation and declarations are not in it.
+    String java =
+        generate(
+            resolved(
+                "--name:   findThing    :one  \n-- Finds a thing.\n-- param: id ?\n\n  SELECT id\n    FROM things WHERE id = :id\n",
+                List.of(param("id", ValueType.STRING, true)),
+                List.of(column("id", ValueType.STRING, ColumnNullability.NOT_NULL))),
+            resolved("-- name: listThings :many\nSELECT id FROM things\n", List.of(), List.of(column("id", ValueType.STRING, ColumnNullability.NOT_NULL))),
+            resolved("-- name: dropThings :exec\nDELETE FROM things\n", List.of(), List.of()));
+
+    Class<?> q = GeneratedCode.compile(dir, Map.of("p.Q", java)).loadClass("p.Q");
+    assertThat(q.getField("FIND_THING_SQL").get(null))
+        .isEqualTo("-- name: findThing :one\nSELECT id\n  FROM things WHERE id = ?");
+    assertThat(q.getField("LIST_THINGS_SQL").get(null)).isEqualTo("-- name: listThings :many\nSELECT id FROM things");
+    assertThat(q.getField("DROP_THINGS_SQL").get(null)).isEqualTo("-- name: dropThings :exec\nDELETE FROM things");
   }
 
   @Test
@@ -177,7 +198,7 @@ class JavaGeneratorTest {
     ClassLoader loader = GeneratedCode.compile(dir, Map.of("p.Q", java));
     try {
       Object sql = loader.loadClass("p.Q").getField("Q_SQL").get(null);
-      assertThat(sql).isEqualTo(q.query().sql());
+      assertThat(sql).isEqualTo("-- name: q :one\n" + q.query().sql()).isEqualTo(q.query().text());
     } catch (ReflectiveOperationException e) {
       throw new AssertionError(e);
     }

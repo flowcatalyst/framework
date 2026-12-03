@@ -109,6 +109,17 @@ For `OrderQueries.sql`, one `final class OrderQueries` in the matching package, 
   upper snake case with `_SQL` (`FIND_ORDER_SQL`), with a comment giving the file and line it
   came from. The method's Javadoc is the query's comment lines.
 
+*Amended 2026-12-03 (owner ruling).* The executed text starts with the query's name line, exactly
+`-- name: <javaName> :<kind>` and a line feed, and the statement follows: `FIND_ORDER_SQL` is
+`-- name: findOrder :one\nSELECT id AS ...`. The name and the kind are the file's (`:one`, `:many`,
+`:exec`); the spacing is always this, whatever the file's, so the text starts as a query sqlc
+generates for Go does. The comment lines between the name line and the SQL (the documentation,
+`-- param:`, `-- column:`) are not in the text. The statement tracer names a statement by this line
+([tracing](tracing.md) sections 6.4 and 15): the span is `db findOrder` and the `query` label
+`findOrder`, not the statement's first keyword. `generate` and `check` describe the text with its
+name line, so what is checked is what runs. The tracer takes a name of up to 100 characters and the
+generator sets no limit on a query name's length: a longer one is named `OTHER`.
+
 Generated sources are written to `src/main/java-generated/` (added as a source root), carry a
 `// Generated from <file>. Do not edit.` header, and are committed. Output is deterministic: same
 input, same bytes.

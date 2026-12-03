@@ -25,6 +25,7 @@ public final class OrderSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ordersdemo/OrderSql.sql:9
   public static final String FIND_HEADER_SQL =
       """
+      -- name: findHeader :one
       SELECT version, customer, status
         FROM orders
        WHERE id = ? AND client_id = ?""";
@@ -80,6 +81,7 @@ public final class OrderSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ordersdemo/OrderSql.sql:16
   public static final String LINES_OF_SQL =
       """
+      -- name: linesOf :many
       SELECT line_id, sku, quantity, unit_price_cents
         FROM order_lines
        WHERE order_id = ?
@@ -123,6 +125,7 @@ public final class OrderSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ordersdemo/OrderSql.sql:25
   public static final String INSERT_ORDER_SQL =
       """
+      -- name: insertOrder :exec
       INSERT INTO orders (id, client_id, version, customer, status)
       VALUES (?, ?, 1, ?, ?)""";
 
@@ -159,6 +162,7 @@ public final class OrderSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ordersdemo/OrderSql.sql:33
   public static final String UPDATE_ORDER_SQL =
       """
+      -- name: updateOrder :exec
       UPDATE orders
          SET version = ?, customer = ?, status = ?
        WHERE id = ? AND client_id = ? AND version = ?""";
@@ -202,6 +206,7 @@ public final class OrderSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ordersdemo/OrderSql.sql:40
   public static final String DELETE_ORDER_SQL =
       """
+      -- name: deleteOrder :exec
       DELETE FROM orders
        WHERE id = ? AND client_id = ? AND version = ?""";
 
@@ -235,6 +240,7 @@ public final class OrderSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ordersdemo/OrderSql.sql:45
   public static final String DELETE_LINES_SQL =
       """
+      -- name: deleteLines :exec
       DELETE FROM order_lines WHERE order_id = ?""";
 
   /**
@@ -261,6 +267,7 @@ public final class OrderSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ordersdemo/OrderSql.sql:49
   public static final String INSERT_LINE_SQL =
       """
+      -- name: insertLine :exec
       INSERT INTO order_lines (order_id, position, line_id, sku, quantity, unit_price_cents)
       VALUES (?, ?, ?, ?, ?, ?)""";
 
@@ -313,6 +320,7 @@ public final class OrderSql {
   // src/main/sql/io/flowcatalyst/framework/examples/ordersdemo/OrderSql.sql:62
   public static final String SUMMARIES_SQL =
       """
+      -- name: summaries :many
       SELECT o.id, o.customer, o.status, o.version,
              count(l.position) AS "line_count!",
              coalesce(sum(l.quantity * l.unit_price_cents), 0)::bigint AS "total_cents!",

@@ -105,7 +105,7 @@ public final class JavaGenerator {
     out.append("  /** The text of {@link #").append(q.name()).append("}, as executed. */\n");
     out.append("  // ").append(sourceLabel).append(':').append(q.sqlLine()).append('\n');
     out.append("  public static final String ").append(constant).append(" =\n      \"\"\"\n");
-    out.append(textBlock(q.sql())).append("\"\"\";\n\n");
+    out.append(textBlock(q.text())).append("\"\"\";\n\n");
 
     imp("java.sql.Connection");
     imp("java.sql.PreparedStatement");

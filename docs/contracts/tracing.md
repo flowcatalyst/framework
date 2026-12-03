@@ -191,9 +191,9 @@ is not an error; its SQLSTATE is still recorded (`db.response.status_code`).
 
 The pool's tracer makes a span and feeds the metrics of section 10 for every statement. The name
 comes from the generated query's `-- name:` comment when the statement text starts with one (sqlc
-writes it), so it is a fixed set from code; any other statement is named by its first keyword
-(`SELECT`, `INSERT`, ...). The span carries the **statement text with its placeholders**
-(`db.query.text`), which is what covers a dynamic query that has no name, and **never the values
+writes it in Go, the checked-SQL generator in Java), so it is a fixed set from code; any other
+statement is named by its first keyword (`SELECT`, `INSERT`, ...). The span carries the
+**statement text with its placeholders** (`db.query.text`), which is what covers a dynamic query that has no name, and **never the values
 bound to them** (ruling 5): the text of a parameterised statement holds no customer data, the values
 do. A statement built by joining values into its text is a defect the checked-SQL rules already
 refuse. `tracing.database: false` turns the spans off and leaves the metrics.
@@ -509,11 +509,13 @@ own JDBC.
   application called `Statement.cancel()` and which then ended with `57014`. A `57014` nobody asked
   for (the server's `statement_timeout`, the driver's query time-out) is an error.
 - *The name* follows section 6.4: the `-- name:` comment, else the first keyword, else `OTHER`; a
-  JDBC call escape (`{call ...}`, `{? = call ...}`) is `CALL`. **Java's checked-SQL generator does
-  not write the `-- name:` comment into the text it generates**, so a generated query is named by
-  its first keyword (`db SELECT`) and not by its name (`db findHeader`), in the span and in the
-  `query` label. Writing the comment is a change to the generated text and belongs to the
-  checked-SQL contract; it is not made here.
+  JDBC call escape (`{call ...}`, `{? = call ...}`) is `CALL`. Java's checked-SQL generator writes
+  the comment as the first line of the text it generates ([checked SQL](checked-sql.md) section 3),
+  so a generated query is named by its name in the span (`db findHeader`) and in the `query` label,
+  as a sqlc query is in Go. The name is the one in the query file: lower camel in Java
+  (`findHeader`) where sqlc's is upper camel (`FindHeader`). *Closed 2026-12-03 (owner ruling):* as
+  first built that morning the generator did not write the comment, and a generated query was
+  named by its first keyword (`db SELECT`).
 - *The metrics* are Go's, with the same names, labels, help and buckets, recorded whether or not
   there is a span and whether or not `tracing.database` is on. `fw_db_pool_wait_duration_seconds`
   is the time `getConnection` took, a failed attempt included. `fw_db_pool_connections` is read

@@ -344,6 +344,17 @@ class ResolverTest {
   }
 
   @Test
+  void theLineOfAnErrorCountsFromTheStatementAndNotFromTheNameLineSentWithIt() {
+    // The database is sent the name line before the statement; the position it answers with
+    // counts those characters, the file's line must not.
+    assertThat(failure(() -> many("SELECT nope FROM parents WHERE id = :id")))
+        .hasMessageContaining("column \"nope\" does not exist")
+        .hasMessageContaining("SQL line 2 of t.sql");
+    assertThat(failure(() -> many("SELECT id\n  FROM parents\n WHERE nope = :n\n   AND id = :id\n ORDER BY id")))
+        .hasMessageContaining("SQL line 4 of t.sql");
+  }
+
+  @Test
   void aSyntaxErrorIsTheDatabasesMessage() {
     GenerationException e = failure(() -> many("SELEKT 1"));
 
