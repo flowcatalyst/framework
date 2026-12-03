@@ -316,6 +316,12 @@ func (s *Stores) bindSigner(ctx context.Context, b *fw.Boot, d *Declared) error 
 		g.base = strings.TrimSuffix(base, "/") + s.signedPath
 	}
 	if len(g.keys) == 0 {
+		// Owner ruling 2026-12-03 (contract section 13.5): a random key is for one developer's
+		// machine. Anywhere else a process that signs must be given the key its fellows have.
+		if env := b.Environment(); g.base != "" && env != "local" && env != "test" {
+			return fmt.Errorf("object-stores.signed-urls.key: required when APP_ENV is not local or test (it is '%s') and "+
+				"a store signs URLs of the application's routes: a process without it would sign with a key no other process has", env)
+		}
 		k, err := randomSigningKey()
 		if err != nil {
 			return fmt.Errorf("making a signing key: %w", err)

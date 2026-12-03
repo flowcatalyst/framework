@@ -350,7 +350,11 @@ Settings, component `object-stores` (the module declared none before this amendm
 **Without `object-stores.signed-urls.key` each process makes a random key at start-up** (`kid`
 `process`), and says so in one `INFO` line that does not contain it. That is right for `memory`
 (the values die with the process too) and for `folder` on one developer's machine; processes that
-serve one folder together must share a configured key. None of these settings matter to an
+serve one folder together must share a configured key. *Owner ruling 2026-12-03:* the random key
+is for `APP_ENV` `local` and `test` only. In any other environment, start-up fails when a store
+signs URLs of the application's routes (a public base URL is set) and no key is configured. The
+`folder` driver was already refused there, so this reaches a `memory` store served by an
+application that is not local. None of these settings matter to an
 application whose stores are all `s3`.
 
 ## 14. Streaming
@@ -549,7 +553,12 @@ value's `Size` is `-1` when an S3-compatible service sends no `Content-Length` (
 folder driver removes an upload's `meta` file first when it aborts, so that a part arriving during
 the abort finds no upload.
 
-## 20. Decisions for the owner to confirm
+## 20. Decisions, confirmed by the owner 2026-12-03
+
+Confirmed, with one change. Decision 2 was asked with its alternative
+(adding "up to N bytes" uploads by POST policy) and kept: exact size only. Decision 6 was changed:
+the random signing key is for `APP_ENV` `local` and `test` only, and elsewhere a store that signs
+needs `object-stores.signed-urls.key` or start-up fails (section 13.5). The rest stand as built.
 
 The plan's N7 row fixed: presigned read and write URLs with expiry, content type and size bounds;
 multipart with clean-up; streaming; listing; the same on `memory` and `folder` by signed
@@ -566,8 +575,8 @@ application routes; nothing on the platform; URLs first. This amendment adds:
    end an S3 URL sooner (sections 11, 12.1).
 5. **The application-route URL format `v=1`**: the key in the query, ten signed fields, HMAC-SHA256,
    a `kid` (section 13).
-6. **The signing key is optional**: without it a process signs with a random key of its own
-   (section 13.5).
+6. **The signing key is optional when `APP_ENV` is `local` or `test`**: without it a process signs
+   with a random key of its own. Elsewhere it is required (owner ruling; section 13.5).
 7. **Unknown query parameters are ignored** by the signed routes, and a refusal is one code,
    `SIGNED_URL_INVALID`, that does not say which part was wrong; only a URL whose signature is right
    is told `SIGNED_URL_EXPIRED` (section 13.3).

@@ -419,6 +419,7 @@ func TestSignedURLSettings(t *testing.T) {
 			{map[string]string{"OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL": "orders.example.test"}, "absolute URL"},
 			{map[string]string{"OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL": "https://orders.example.test/?x=1"}, "absolute URL"},
 			{map[string]string{"APP_ENV": "production", "OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL": "http://orders.example.test"}, "must be https"},
+			{map[string]string{"APP_ENV": "production", "OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL": "https://orders.example.test"}, "object-stores.signed-urls.key: required"},
 			{map[string]string{"OBJECT_STORES_SIGNED_URLS_PATH": "files/"}, "object-stores.signed-urls.path"},
 			{map[string]string{"OBJECT_STORES_SIGNED_URLS_PATH": "/files/{store}"}, "object-stores.signed-urls.path"},
 			{map[string]string{"OBJECT_STORES_UPLOADS_MAX_AGE": "5m"}, "object-stores.uploads.max-age"},
@@ -441,6 +442,25 @@ func TestSignedURLSettings(t *testing.T) {
 			if !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), testKeyBytes) || strings.Contains(err.Error(), otherKeyBytes) {
 				t.Errorf("%v: %v", c.env, err)
 			}
+		}
+	})
+	t.Run("outside local and test a store that signs starts with a key, and without a public base URL needs none", func(t *testing.T) {
+		t.Parallel()
+		for _, env := range []map[string]string{
+			{"APP_ENV": "production", "OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL": "https://orders.example.test", "OBJECT_STORES_SIGNED_URLS_KEY": testKey},
+			{"APP_ENV": "production"}, // nothing is signed without a public base URL, so there is no key to share
+		} {
+			app := fw.New("objectstore-test", fw.WithEnvironment(env), fw.WithConfigDir(t.TempDir()), fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
+			d := objectstore.Declare(app)
+			r, err := app.Start(ctx, func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
+				_, err := objectstore.Build(ctx, b, d, objectstore.WithStore("docs", objectstore.Memory()))
+				return nil, err
+			})
+			if err != nil {
+				t.Errorf("%d settings: %v", len(env), err)
+				continue
+			}
+			_ = r.Shutdown()
 		}
 	})
 	t.Run("the routes can be moved", func(t *testing.T) {
