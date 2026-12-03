@@ -272,6 +272,10 @@ before the audit row), and the platform's outbox processor delivers them to
 `POST /api/dispatch-jobs/batch`. A plan still needs at least one event; dispatch jobs never replace
 it. Only the runner writes them.
 
+*Amended 2026-12-03 (long-running operations contract, section 5):* the long-run module also writes
+dispatch-job rows, with the same outbox writer, in the transaction of its start step and of each
+worker step.
+
 Facts this section is built on (platform Go source, read 2026-10-10):
 
 - The processor claims rows with `status = 0` ordered by `message_group, created_at`, maps the

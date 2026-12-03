@@ -1,0 +1,313 @@
+package longrun
+
+import (
+	"context"
+	"embed"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"regexp"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/flowcatalyst/framework/go/config"
+	"github.com/flowcatalyst/framework/go/database"
+	"github.com/flowcatalyst/framework/go/fw"
+	"github.com/flowcatalyst/framework/go/httpfw"
+	"github.com/flowcatalyst/framework/go/metrics"
+	"github.com/flowcatalyst/framework/go/objectstore"
+	"github.com/flowcatalyst/framework/go/partitions"
+	"github.com/flowcatalyst/framework/go/push"
+	"github.com/flowcatalyst/framework/go/usecase"
+)
+
+// ModuleID is the module's id; it claims the configuration component "longrun" and contributes the
+// migration set that creates fw_long_runs.
+const ModuleID = "longrun"
+
+// EndpointName is the named dispatch endpoint the runs' jobs are delivered to:
+// POST {flowcatalyst.receivers.path}/dispatch/long-runs.
+const EndpointName = "long-runs"
+
+// DefaultBasePath is the path the routes are served under unless [BasePath] says otherwise.
+const DefaultBasePath = "/api"
+
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+// Migrations returns the module's migration set: the table fw_long_runs.
+func Migrations() fs.FS {
+	sub, err := fs.Sub(migrationFiles, "migrations")
+	if err != nil {
+		panic(err) // embedded above
+	}
+	return sub
+}
+
+// Table is the declaration of fw_long_runs for the partition manager: partitioned on the id, by
+// week, four weeks created ahead. The retention is the application's choice (how long a finished
+// run stays readable) and has no default. Give it to partitions.WithTable; [Declared.Build] refuses
+// to start without it.
+//
+//	partitions.WithTable(longrun.Table(partitions.DropAfter(90 * 24 * time.Hour)))
+func Table(retention partitions.Retention) partitions.Table {
+	return partitions.Table{
+		Name: TableName, By: partitions.ByID(IDPrefix), Interval: partitions.Week, Ahead: 4, Retention: retention,
+	}
+}
+
+var literalPath = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
+
+// Declared is the module's declaration, from [Declare]: the longrun.* settings, the migration set
+// and the routes' operations.
+type Declared struct {
+	base      string
+	readAll   fw.Permission
+	cancelAll fw.Permission
+	ops       *operations
+	problems  []string
+
+	budget        config.Handle[time.Duration]
+	backoff       config.Handle[time.Duration]
+	pushInterval  config.Handle[time.Duration]
+	maxCheckpoint config.Handle[int]
+	maxResult     config.Handle[int]
+	pool          config.Handle[string]
+}
+
+// DeclareOption sets a fact of the module that is code: the routes' base path and who may read and
+// cancel the runs of others.
+type DeclareOption func(*Declared)
+
+// BasePath sets the path the routes are served under (default [DefaultBasePath]): literal segments,
+// no trailing slash. The routes are {base}/long-runs, {base}/long-runs/{id},
+// {base}/long-runs/{id}/cancel and {base}/long-runs/{id}/result.
+func BasePath(path string) DeclareOption { return func(d *Declared) { d.base = path } }
+
+// ReadAll names the permission whose holders may read and list every run of their client. Without
+// it only the principal that started a run reads it.
+func ReadAll(p fw.Permission) DeclareOption { return func(d *Declared) { d.readAll = p } }
+
+// CancelAll names the permission whose holders may cancel every run of their client that they may
+// read. Without it only the principal that started a run cancels it.
+func CancelAll(p fw.Permission) DeclareOption { return func(d *Declared) { d.cancelAll = p } }
+
+// Declare declares the module: the settings longrun.delivery-budget, longrun.retry-backoff,
+// longrun.progress-interval, longrun.max-checkpoint-bytes, longrun.max-result-bytes and
+// longrun.dispatch-pool-id, the claim on the "longrun" component, the migration set, and the read,
+// list and cancel operations on web, so that they are in the OpenAPI document. Declare it after the
+// database and HTTP modules, before Start.
+func Declare(app *fw.App, web *httpfw.Declared, opts ...DeclareOption) *Declared {
+	m := app.Module(ModuleID)
+	m.ClaimComponent("longrun")
+	m.Migrations(Migrations())
+	d := &Declared{
+		base: DefaultBasePath,
+		budget: config.Declare(m, config.Duration("longrun.delivery-budget",
+			"How long a delivery goes on taking steps of a run before it hands over to a follow-up dispatch job.").
+			WithDefault(10*time.Second).Checked(config.Between(0, 10*time.Minute))),
+		backoff: config.Declare(m, config.Duration("longrun.retry-backoff",
+			"The wait before a failed step is tried again; doubled for each failure in a row, at most 5 minutes.").
+			WithDefault(5*time.Second).Checked(config.Between(0, 5*time.Minute))),
+		pushInterval: config.Declare(m, config.Duration("longrun.progress-interval",
+			"The shortest time between two progress pushes of one run.").
+			WithDefault(time.Second).Checked(config.Between(0, time.Minute))),
+		maxCheckpoint: config.Declare(m, config.Int("longrun.max-checkpoint-bytes",
+			"The largest checkpoint, and the largest parameters, of a run, in bytes of JSON.").
+			WithDefault(64<<10).Checked(config.Between(1024, 1<<20))),
+		maxResult: config.Declare(m, config.Int("longrun.max-result-bytes",
+			"The largest result stored on a run's record, in bytes of JSON.").
+			WithDefault(64<<10).Checked(config.Between(1024, 1<<20))),
+		pool: config.Declare(m, config.String("longrun.dispatch-pool-id",
+			"The platform's id of the dispatch pool the runs' jobs use.").Checked(func(id string) string {
+			if !poolID.MatchString(id) {
+				return "must match [0-9A-Za-z_-]{1,17}"
+			}
+			return ""
+		})),
+	}
+	for _, o := range opts {
+		o(d)
+	}
+	if !literalPath.MatchString(d.base) {
+		d.problems = append(d.problems, fmt.Sprintf("the base path %q must be literal segments such as /api", d.base))
+		d.base = DefaultBasePath
+	}
+	d.ops = newOperations(d.base)
+	if web != nil {
+		web.Operations(d.ops.get, d.ops.list, d.ops.cancel)
+	}
+	return d
+}
+
+var poolID = regexp.MustCompile(`^[0-9A-Za-z_-]{1,17}$`)
+
+// Option sets what the built module works with.
+type Option func(*Runs)
+
+// WithPushes makes the worker write a push when a run changes (contract section 10): on every
+// change of state, and on progress at most once per longrun.progress-interval. Without it the
+// module pushes nothing and a view names no topic.
+func WithPushes(p *push.Pushes) Option { return func(r *Runs) { r.pushes = p } }
+
+// WithObjectStores lets the result route read a run's result object from the stores (contract
+// section 11). Without it the route does not exist and a view's result object has no link.
+func WithObjectStores(s *objectstore.Stores) Option { return func(r *Runs) { r.stores = s } }
+
+// limits are the sizes a step's values are held to.
+type limits struct {
+	maxCheckpoint int
+	maxResult     int
+}
+
+// Runs is the built module: it starts runs ([Start]), runs their steps ([Runs.Deliver]), and reads
+// and cancels them (the routes of [Runs.Routes], [Runs.Read], [Runs.Cancel]).
+type Runs struct {
+	db     *database.DB
+	clock  fw.Clock
+	ids    *fw.Ids
+	log    *slog.Logger
+	outbox *usecase.OutboxWriter
+	pushes *push.Pushes
+	stores *objectstore.Stores
+	routes *httpfw.Routes
+
+	base      string
+	readAll   fw.Permission
+	cancelAll fw.Permission
+	budget    time.Duration
+	backoff   time.Duration
+	pushEvery time.Duration
+	limits    limits
+	pool      string
+
+	mu          sync.RWMutex
+	kinds       map[string]*work
+	application string
+	target      string
+
+	started  *metrics.Counter
+	finished *metrics.Counter
+	stepped  *metrics.Counter
+	stepTime *metrics.Timer
+}
+
+// Build builds the module on db, the database fw_long_runs is in (the default instance). parts is
+// the partition manager, which must have been given [Table]: Build refuses to start otherwise, so
+// that a forgotten registration is a start-up problem and not a failed insert on the first run.
+// Call it after database.Migrate and partitions.Build. Every problem is returned at once as a
+// *fw.StartupError.
+func (d *Declared) Build(_ context.Context, b *fw.Boot, db *database.DB, parts *partitions.Partitions, opts ...Option) (*Runs, error) {
+	var problems []fw.Problem
+	add := func(key, msg string) {
+		problems = append(problems, fw.Problem{Module: ModuleID, Key: key, Message: msg})
+	}
+	for _, p := range d.problems {
+		add("longrun", p)
+	}
+	if db == nil {
+		add("longrun", "Build needs the database fw_long_runs is in")
+	}
+	if parts == nil || !slices.Contains(parts.Tables(), TableName) {
+		add(TableName, "the table "+TableName+" is not registered with the partition manager: add partitions.WithTable(longrun.Table(retention)) to partitions.Build, and build the partitions before this module")
+	}
+	r := &Runs{
+		db: db, clock: b.Clock(), ids: b.Ids(), log: b.Logger(ModuleID),
+		outbox: usecase.NewOutboxWriter(b.Ids(), b.Clock()),
+		base:   d.base, readAll: d.readAll, cancelAll: d.cancelAll,
+		budget: d.budget.Get(b), backoff: d.backoff.Get(b), pushEvery: d.pushInterval.Get(b),
+		limits: limits{maxCheckpoint: d.maxCheckpoint.Get(b), maxResult: d.maxResult.Get(b)},
+		kinds:  map[string]*work{},
+	}
+	r.pool, _ = d.pool.Lookup(b)
+	for _, o := range opts {
+		o(r)
+	}
+	var err error
+	if r.started, err = b.Metrics().Counter("fw_longrun_started_total", "Long runs a delivery has reached.", "kind"); err != nil {
+		add("longrun", err.Error())
+	}
+	if r.finished, err = b.Metrics().Counter("fw_longrun_finished_total", "Long runs that ended, by state.", "kind", "state"); err != nil {
+		add("longrun", err.Error())
+	}
+	if r.stepped, err = b.Metrics().Counter("fw_longrun_steps_total", "Steps of long runs, by outcome.", "kind", "outcome"); err != nil {
+		add("longrun", err.Error())
+	}
+	if r.stepTime, err = b.Metrics().Timer("fw_longrun_step_duration_seconds", "How long a step of a long run took.", "kind"); err != nil {
+		add("longrun", err.Error())
+	}
+	if len(problems) > 0 {
+		return nil, &fw.StartupError{Problems: problems}
+	}
+	r.routes = r.buildRoutes(d.ops)
+	return r, nil
+}
+
+// Routes returns the module's routes, to mount with the HTTP module: the read, list and cancel
+// operations, and the result route when the module was given the object stores.
+func (r *Runs) Routes() *httpfw.Routes { return r.routes }
+
+// Path returns the path of a run's read route: {base}/long-runs/{id}.
+func (r *Runs) Path(id string) string { return r.base + "/long-runs/" + id }
+
+// DeliverTo tells the module where the platform delivers the runs' dispatch jobs: application is
+// the application's code on the platform (the first segment of every job's code), targetURL the
+// absolute address of the named dispatch endpoint. flowcatalyst.ServeLongRuns calls it; until it is
+// called no run can be started.
+func (r *Runs) DeliverTo(application, targetURL string) error {
+	// the checks are the dispatch job's own: a code and a target it accepts
+	if _, err := usecase.NewDispatchJob(application+":long-run:check", targetURL); err != nil {
+		return fmt.Errorf("longrun: %w", err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.application, r.target = application, targetURL
+	return nil
+}
+
+// JobCodePattern is the dispatch-code pattern of every job of the runs of one application:
+// {application}:long-run:*. The receiving half registers its handler for it.
+func JobCodePattern(application string) string { return application + ":long-run:*" }
+
+// Handle registers the step function of a kind: the work. Call it in the build function, once per
+// kind. A kind whose name or limits break a rule, and a kind handled twice, are returned as a
+// *fw.StartupError.
+func Handle[P, C, R any](r *Runs, k Kind[P, C, R], step StepFunc[P, C, R]) error {
+	problem := func(msg string) error {
+		return &fw.StartupError{Problems: []fw.Problem{{Module: ModuleID, Key: "kind " + k.Name(), Message: msg}}}
+	}
+	if k.spec == nil {
+		return problem("the kind was not made by longrun.NewKind")
+	}
+	if step == nil {
+		return problem("the kind '" + k.spec.name + "' was given no step function")
+	}
+	if ps := k.spec.problems(); len(ps) > 0 {
+		out := make([]fw.Problem, len(ps))
+		for i, p := range ps {
+			out[i] = fw.Problem{Module: ModuleID, Key: "kind " + k.spec.name, Message: p}
+		}
+		return &fw.StartupError{Problems: out}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, dup := r.kinds[k.spec.name]; dup {
+		return problem("the kind '" + k.spec.name + "' is handled twice")
+	}
+	r.kinds[k.spec.name] = erase(k, step, r.limits)
+	return nil
+}
+
+// work returns the step function of a kind; nil when this process has none.
+func (r *Runs) work(kind string) *work {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.kinds[kind]
+}
+
+func (r *Runs) endpoint() (application, target string, ok bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.application, r.target, r.target != ""
+}

@@ -68,6 +68,8 @@ type rigOptions struct {
 	clock       fw.Clock
 	// exporter turns tracing on: the application exports to it and the dispatcher makes spans.
 	exporter trace.Exporter
+	// withDatabases is given the connected databases (after the migrations, before the module is built)
+	withDatabases func(dbs *database.Databases)
 }
 
 func baseEnv(p *fakePlatform) map[string]string {
@@ -157,6 +159,9 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 				if err := database.Migrate(ctx, b, dbs); err != nil {
 					return nil, err
 				}
+			}
+			if o.withDatabases != nil {
+				o.withDatabases(dbs)
 			}
 			opts = append(opts, flowcatalyst.WithDatabases(dbs))
 		}
