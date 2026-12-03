@@ -223,9 +223,21 @@ it handles the outcome event; nothing in this contract does that for it.
 
 ## 11. Not in scope
 
-- **Attachments** (ruling 6). A mail links to a document the application serves: a presigned
-  download link from the object store. Presigned URLs (plan item N7) are therefore built before
-  mail.
+- **Attachments** (ruling 6, amended 2026-12-03 after the object-store build). A mail links to a
+  document the application serves. The link in the mail is **never the signed object-store URL
+  itself**: an S3 presigned URL stops working when the credentials of the role that signed it expire,
+  typically after 1 to 12 hours and whatever expiry was asked for ([object stores](object-stores.md)
+  section 12.1), and a mail is opened the next day or the next week. The link is to a route of the
+  application, which decides whether the reader may have the document and answers with a redirect
+  to a signed read URL made at that moment with a short expiry (`objectstore.ReadURL`). Two shapes:
+  - *the reader signs in*: the route is an ordinary route of the application behind its session and
+    permission check, and the link names the document by the application's own id;
+  - *the link alone is enough* (an invoice sent to a customer with no account): the link carries a
+    token the application made, random, stored hashed with the document, the client and an expiry of
+    its own, and the route refuses an unknown or expired token with one answer. The token is a
+    credential: it is not logged, not put on a span and not in an event.
+  The rendered mail therefore never contains a `SignedURL`, which also keeps one out of the outbox
+  row and the platform's record of the mail. Signed URLs (plan item N7) are built.
 - **Templates held by the platform**, campaigns, bulk and marketing mail, tracking pixels.
 - **A synchronous send**, a scheduled send (use a timer job, write-path contract section 7a, whose
   handler sends), custom headers.
@@ -270,7 +282,9 @@ SDKs' drainers upgraded first because an old drainer posts an unknown type to th
 5. **A limit that is reached drops the delivery** (`LIMITED`) by default; `HOLD` is an option per
    limit (section 7, item 6).
 6. **No attachments in the first version: links only**, to presigned object-store URLs, which are
-   built first (section 11).
+   built first (section 11). *Amended 2026-12-03 (owner):* the link in the mail goes to a route of
+   the application that redirects to a fresh signed URL, because a presigned URL does not outlive the
+   credentials that signed it (section 11).
 7. **Sender identities: both from the start.** A client's own verified domain, and the platform's
    domain as the fallback for a client without one (sections 3 and 12).
 8. **The repeat window is declared in code and operators may override it** in either direction,
@@ -285,4 +299,13 @@ SDKs' drainers upgraded first because an old drainer posts an unknown type to th
 
 ## 14. Open questions
 
-None. The seven questions of the proposal were answered on 2026-12-03 (rulings 5 to 11).
+The seven questions of the proposal were answered on 2026-12-03 (rulings 5 to 11). One has come up
+since, from the object-store build:
+
+1. **Does the framework provide the document-link route** for a link that must work without a
+   sign-in (section 11), or does each application write it? What an application needs is small (a
+   token table, one route, `objectstore.ReadURL`), but every application that mails an invoice needs
+   the same thing and the mistakes are security mistakes (a guessable token, a token that never
+   expires, a different answer for "unknown" and "expired"). Recommended: the framework provides it,
+   decided and specified when mail is built. Until then an application links only to routes behind
+   its sign-in.

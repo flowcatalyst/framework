@@ -589,8 +589,10 @@ application routes; nothing on the platform; URLs first. This amendment adds:
 
 1. Should the framework offer a per-client view of a store (every key under a segment taken from the
    `Context`), so that rule 17.3 is held by a type instead of by each application?
-2. Mail: a link in a mail usually has to work longer than role credentials do. Should the mail
-   contract require the redirect route of section 12.1, and should the framework provide it?
+2. Mail: a link in a mail usually has to work longer than role credentials do. *Answered
+   2026-12-03 (owner):* the [mail contract](mail.md) section 11 now requires the redirect route of
+   section 12.1. Whether the framework provides that route for a link that works without a sign-in
+   is the mail contract's open question 1.
 3. An S3-compatible service in local development that browsers reach at another address than the
    application does needs a public endpoint for signing. Wanted, or is `folder` the answer locally?
 4. Are POST-policy uploads (a size range on S3) wanted for clients that cannot know the size?
