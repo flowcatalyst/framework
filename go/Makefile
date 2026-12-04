@@ -44,6 +44,11 @@
 #                    (tag go/flowcatalyst/vX.Y.Z; checks a clean main, that go.mod requires a released core
 #                    version, and build, vet and tests as a consumer sees the module (its replace stripped),
 #                    then asks before tagging and pushing; RELEASE_DRY_RUN=1 checks only)
+#   release-go-fwui  tag and push a release of the go/ui/fwui module: BUMP=patch|minor|major|X.Y.Z (tag
+#                    go/ui/fwui/vX.Y.Z; the first release needs BUMP=0.1.0; checks a clean main, that go.mod
+#                    requires released core and go/ui versions neither of which changed since, and build, vet
+#                    and tests as a consumer sees the module (its replaces stripped), then asks before
+#                    tagging and pushing; RELEASE_DRY_RUN=1 checks only)
 #   tools            build golangci-lint and NilAway (pinned in tools/go.mod) into bin/
 #   fc-modfile       with FCSDK=<path> set, write flowcatalyst/go.local.work and go.local.mod (not committed):
 #                    a replace of the fcsdk module by that checkout, to develop against unreleased fcsdk
@@ -72,7 +77,7 @@ FWUI = cd ui/fwui &&
 LINT := $(CURDIR)/bin/golangci-lint
 NILAWAY := $(CURDIR)/bin/nilaway
 
-.PHONY: release-go release-go-ui release-go-flowcatalyst e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
+.PHONY: release-go release-go-ui release-go-flowcatalyst release-go-fwui e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
 
 go-check: fc-modfile fmt-check lint vet nilaway test sql-check ui-verify ui-copy-check
 
@@ -181,3 +186,7 @@ release-go-ui:
 release-go-flowcatalyst:
 	@[ -n "$(BUMP)" ] || { echo "usage: make -C go release-go-flowcatalyst BUMP=patch|minor|major|X.Y.Z (the first release: BUMP=0.1.0)"; exit 2; }
 	@../scripts/release-go-flowcatalyst.sh "$(BUMP)"
+
+release-go-fwui:
+	@[ -n "$(BUMP)" ] || { echo "usage: make -C go release-go-fwui BUMP=patch|minor|major|X.Y.Z (the first release: BUMP=0.1.0)"; exit 2; }
+	@../scripts/release-go-fwui.sh "$(BUMP)"
