@@ -160,6 +160,12 @@ A failure line names the request by its correlation id, method and matched route
 its path, query or body, and then the error by rule 7. An HTTP error records where it was made (Go:
 `Error.Origin()`; Java: `HttpException.origin()`), as a use-case error does.
 
+*Added 2026-12-04 (metering contract, section 15): a service error that says when to try again.*
+A service error that also says how long to wait (Go: `httpfw.RetryAfterError`, a `ServiceError` with
+`RetryAfter() time.Duration`, matched structurally) is answered with its envelope as any service
+error and the header `Retry-After` in whole seconds, the wait rounded up and at least 1, by the
+error mapping and by `WriteError`. The first is `metering`'s `429 QUOTA_EXCEEDED`. Java not yet.
+
 In Java a handler answers with a `Response` or throws, so the rows read: a *service error* is a
 thrown `HttpException`, or a `ServiceError` answered with `HttpErrors.of` (which is what
 `Outcome.failed` does); *any other error* is any other exception, and its line keeps the text it

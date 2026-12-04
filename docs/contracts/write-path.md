@@ -293,6 +293,17 @@ processor reads them unchanged:
   writes an event row, `{application}:long-run:run:ended`, with the same outbox writer, in the
   worker's transaction that ends a run. It is the one event the framework writes that no use case
   of the application emitted; its type has the shape of section 6.
+- *Amended 2026-12-04 (metering contract, section 15): an outbox item as a plan step.* A framework
+  module that owns an outbox row type of its own (the closed set: `USAGE`, the metering contract's
+  usage record) adds the row to a plan as a step, built in Go as `usecase.ItemStep(OutboxItem{Type,
+  ID, Payload}, written)`. The runner writes it in plan order, in the attempt's transaction, with the
+  `Context`'s client in `client_id`, no message group and the trace context in `headers`; `written`
+  is called once it is written. It is neither an aggregate step (never the audit row's subject) nor
+  an append, so a plan of events and items with no aggregate step is allowed and not
+  `APPEND_ONLY_PLAN`. At step 3 an item of an unknown type, without an id or with an id over 26
+  characters, or without a payload, fails as `INTERNAL` / `INVALID_OUTBOX_ITEM`, logged as a bug; a
+  failure to write it is `INTERNAL` with the step code `OUTBOX`. An application never makes one:
+  it calls the module (`metering.Meters.Record`). Java and Rust not yet.
 
 Nothing in M2 reads the outbox; delivering it is the platform's job (M3).
 

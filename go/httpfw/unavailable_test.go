@@ -142,3 +142,35 @@ func TestWriteErrorAnswersAnUnavailableErrorToo(t *testing.T) {
 	}
 	var _ httpfw.UnavailableError = (*httpclient.Error)(nil)
 }
+
+// later is a ServiceError that says when to try again (a quota used up until its window ends).
+type later struct{ wait time.Duration }
+
+func (later) Error() string               { return "later" }
+func (later) Status() int                 { return 429 }
+func (later) Code() string                { return "QUOTA_EXCEEDED" }
+func (later) Message() string             { return "used up" }
+func (later) Details() map[string]string  { return map[string]string{"meter": "orders:a:b:c"} }
+func (l later) RetryAfter() time.Duration { return l.wait }
+
+func TestARetryAfterErrorIsAnsweredWithItsEnvelopeAndRetryAfter(t *testing.T) {
+	t.Parallel()
+	rt := httpfw.NewRoutes("t")
+	rt.Handle("GET /later", func(http.ResponseWriter, *http.Request) error {
+		return fmt.Errorf("checking: %w", later{wait: 2669880 * time.Millisecond})
+	})
+	rt.Handle("GET /now", func(http.ResponseWriter, *http.Request) error { return later{} })
+	d := compile(t, nil, rt)
+	const body = `{"error":"QUOTA_EXCEEDED","message":"used up","details":{"meter":"orders:a:b:c"}}`
+	for path, want := range map[string]string{"/later": "2670", "/now": "1"} {
+		r := do(d, "GET", path, "")
+		if r.status != 429 || r.body != body || r.header.Get("Retry-After") != want {
+			t.Errorf("%s: %d %q Retry-After %q, want 429 %s %s", path, r.status, r.body, r.header.Get("Retry-After"), body, want)
+		}
+	}
+	rec := newRecorder()
+	httpfw.WriteError(rec, later{wait: 1500 * time.Millisecond})
+	if rec.Code != 429 || rec.Header().Get("Retry-After") != "2" || rec.Body.String() != body {
+		t.Errorf("WriteError: %d %q %q", rec.Code, rec.Header().Get("Retry-After"), rec.Body.String())
+	}
+}

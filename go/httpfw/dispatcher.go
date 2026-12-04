@@ -183,6 +183,7 @@ func (d *Dispatcher) errorMapping(next HandlerFunc) HandlerFunc {
 			if se.Status() >= http.StatusInternalServerError && !errlog.Reported(err) {
 				d.opts.logger.ErrorContext(r.Context(), "request failed", failed(r, err)...)
 			}
+			setRetryAfter(w, se)
 			writeEnvelope(w, se.Status(), se.Code(), se.Message(), serviceDetails(se))
 		default:
 			if secs, ok := unavailable(err); ok {

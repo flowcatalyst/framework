@@ -31,6 +31,24 @@ type ServiceError interface {
 	Details() map[string]string
 }
 
+// RetryAfterError is a [ServiceError] that says when the caller may try again, such as a quota
+// that is used up until the end of its window (metering contract section 5): WriteError and the
+// error-mapping middleware answer it with its envelope and Retry-After in whole seconds (the wait
+// rounded up, at least 1). The interface is structural, so a package that makes such an error need
+// not import this one.
+type RetryAfterError interface {
+	ServiceError
+	// RetryAfter is the wait before trying again.
+	RetryAfter() time.Duration
+}
+
+// setRetryAfter sets Retry-After for a [RetryAfterError].
+func setRetryAfter(w http.ResponseWriter, se ServiceError) {
+	if ra, ok := se.(RetryAfterError); ok {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(ra.RetryAfter())))
+	}
+}
+
 // UnavailableError is a failure that says a service the request needs is unavailable, with how
 // long to wait (resilience contract section 1.8): *httpclient.Error implements it, ok true only for
 // a refusal by a circuit breaker. WriteError and the error-mapping middleware answer it 503
@@ -227,6 +245,7 @@ func writeBytes(w http.ResponseWriter, status int, contentType string, body []by
 // never returned).
 func WriteError(w http.ResponseWriter, err error) {
 	if se, ok := errors.AsType[ServiceError](err); ok {
+		setRetryAfter(w, se)
 		writeEnvelope(w, se.Status(), se.Code(), se.Message(), serviceDetails(se))
 		return
 	}

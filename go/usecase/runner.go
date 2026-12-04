@@ -191,6 +191,13 @@ func attemptOnce[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx
 			}
 			continue
 		}
+		if it, ok := s.(itemStep); ok {
+			if err := it.check(); err != nil {
+				log.ErrorContext(ctx, "BUG: an outbox item step is malformed", slog.String("error", err.Error()))
+				return zero, false, "", logged("INVALID_OUTBOX_ITEM", err)
+			}
+			continue
+		}
 		client, _, isAggregate := s.aggregate()
 		if !isAggregate {
 			appends++
@@ -331,7 +338,8 @@ func attrsAny(attrs []slog.Attr) []any {
 	return out
 }
 
-// write applies the plan's steps in order (a push as a row of fw_push_outbox, step code PUSH), then the events, the dispatch jobs and the audit row on
+// write applies the plan's steps in order (a push as a row of fw_push_outbox, step code PUSH; an
+// outbox item as a row of outbox_messages, step code OUTBOX), then the events, the dispatch jobs and the audit row on
 // tx, setting *step before each. false means an aggregate was stale (a conflict). The caller owns the
 // transaction: begin, commit or release, and rollback.
 func write[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Context, cmd C, plan *Plan[E], tx *database.Tx, log *slog.Logger, step *string) (bool, error) {
@@ -341,6 +349,14 @@ func write[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Co
 		if p, isPush := s.(pushStep); isPush {
 			*step = stepPush
 			if err := r.writePush(ctx, tx, cx, p); err != nil {
+				return false, failure(log, *step, err)
+			}
+			*step = stepPersist
+			continue
+		}
+		if it, isItem := s.(itemStep); isItem {
+			*step = stepOutbox
+			if err := r.writeItem(ctx, tx, cx, it); err != nil {
 				return false, failure(log, *step, err)
 			}
 			*step = stepPersist
