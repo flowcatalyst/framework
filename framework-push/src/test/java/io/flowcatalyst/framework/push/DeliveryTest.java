@@ -3,6 +3,7 @@ package io.flowcatalyst.framework.push;
 import static io.flowcatalyst.framework.push.TestNode.ACME;
 import static io.flowcatalyst.framework.push.TestNode.OTHER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
@@ -15,6 +16,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -433,5 +437,62 @@ class DeliveryTest {
     n.settle(2);
     assertThat(backend().storedClients(n)).containsExactly(backend().platformClientStored(), "acme");
     assertThat(n.pushes.log().readAfter(0, 10)).extracting(Entry::client).containsExactly("", "acme");
+  }
+
+  @Test
+  void aWatchSaysWhenItIsOpenAndMissesNothingCommittedAfter() throws Exception {
+    TestNode n = node();
+    n.publish(ACME, "test:order:1", "order.updated", Map.of("v", "before"));
+    n.settle(1);
+    CountDownLatch opened = new CountDownLatch(1);
+    AtomicInteger calls = new AtomicInteger();
+    AtomicInteger entriesAtOpen = new AtomicInteger(-1);
+    LinkedBlockingQueue<Entry> entries = new LinkedBlockingQueue<>();
+    Thread watcher =
+        Thread.ofVirtual()
+            .start(
+                () -> {
+                  try {
+                    n.pushes.watch(
+                        Context.of(ACME),
+                        List.of("test:order:1"),
+                        entries::add,
+                        () -> {
+                          entriesAtOpen.set(entries.size());
+                          calls.incrementAndGet();
+                          opened.countDown();
+                        });
+                  } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                  }
+                });
+    try {
+      assertThat(opened.await(10, TimeUnit.SECONDS)).as("the watch said it was open").isTrue();
+      // no wait between the signal and the change: this is the change a bridge must not miss
+      n.publish(ACME, "test:order:1", "order.updated", Map.of("v", "after"));
+      Entry first = entries.poll(10, TimeUnit.SECONDS);
+      assertThat(first).as("the push made right after the watch opened").isNotNull();
+      assertThat(first.data()).contains("\"v\":\"after\"");
+    } finally {
+      watcher.interrupt();
+      watcher.join(Duration.ofSeconds(10));
+    }
+    assertThat(calls.get()).isEqualTo(1);
+    assertThat(entriesAtOpen.get()).isZero();
+  }
+
+  @Test
+  void aWatchThatCannotOpenNeverSaysSo() throws Exception {
+    TestNode n = node();
+    AtomicInteger calls = new AtomicInteger();
+    Runnable onOpen = calls::incrementAndGet;
+    Pushes.EntryConsumer none = entry -> {};
+    assertThatThrownBy(() -> n.pushes.watch(Context.of(ACME), List.of(), none, onOpen))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> n.pushes.watch(Context.of(ACME), List.of("Not A Topic"), none, onOpen))
+        .isInstanceOf(IllegalArgumentException.class);
+    n.pushes.hub().drain();
+    n.pushes.watch(Context.of(ACME), List.of("test:order:1"), none, onOpen); // returns: draining
+    assertThat(calls.get()).isZero();
   }
 }

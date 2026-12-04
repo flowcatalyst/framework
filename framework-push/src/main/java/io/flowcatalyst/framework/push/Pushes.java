@@ -331,6 +331,27 @@ public final class Pushes {
    * @throws Exception any exception thrown by {@code onEntry}
    */
   public void watch(Context context, List<String> topics, EntryConsumer onEntry) throws Exception {
+    watch(context, topics, onEntry, () -> {});
+  }
+
+  /**
+   * {@link #watch(Context, List, EntryConsumer)} that says when it is open (push contract amendment
+   * 19): {@code onOpen} runs once, on the watching thread, as soon as the subscription is in the
+   * hub, so every push it may receive whose transaction commits after that is passed to {@code
+   * onEntry}. It runs before the first entry, and not at all when the watch returns or throws
+   * before opening (bad topics, the stream limit, the server's drain). It is the signal a caller
+   * waits for before it reads the state it then keeps current ({@code PushLive} does): a change
+   * made after it is never missed. Every log driver honours it, because the hub, not the driver,
+   * hands pushes to streams.
+   *
+   * @param context caller context (client and optional principal)
+   * @param topics non-empty list of concrete topic names
+   * @param onEntry callback invoked for each matching push
+   * @param onOpen called once when the watch is open
+   * @throws Exception any exception thrown by {@code onEntry}
+   */
+  public void watch(Context context, List<String> topics, EntryConsumer onEntry, Runnable onOpen)
+      throws Exception {
     if (topics.isEmpty() || topics.size() > settings.maxTopics()) {
       throw new IllegalArgumentException(
           "push watch requires 1 to " + settings.maxTopics() + " topics");
@@ -352,6 +373,7 @@ public final class Pushes {
     }
     PushStream stream = ((Hub.Ok) opened).stream();
     try {
+      onOpen.run();
       while (!Thread.currentThread().isInterrupted() && !stream.isEnded()) {
         Frame f;
         while ((f = stream.next()) != null) {

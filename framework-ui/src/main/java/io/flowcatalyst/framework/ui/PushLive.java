@@ -7,6 +7,7 @@ import io.flowcatalyst.framework.push.Pushes;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -14,9 +15,10 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Bridges {@link Pushes} to a Datastar SSE response ({@link Views#stream}): watches topics
- * in-process for {@code context}'s client, coalesces burst pushes over a short debounce window, and
- * emits Datastar HTML morph patches without browser polling. Falls back transparently to periodic
- * polling when {@code pushes} is {@code null}.
+ * in-process for {@code context}'s client, waits until the watch is open before the first render (a
+ * change made after that render's read is always rendered again), coalesces burst pushes over a
+ * short debounce window, and emits Datastar HTML morph patches without browser polling. Falls back
+ * transparently to periodic polling when {@code pushes} is {@code null}.
  */
 public final class PushLive {
 
@@ -25,6 +27,13 @@ public final class PushLive {
 
   /** Default fallback poll interval when no local push hub is present (15s). */
   public static final Duration DEFAULT_FALLBACK_POLL = Duration.ofSeconds(15);
+
+  /**
+   * How long the bridge waits for its watch to say it is open before the first render. Opening is
+   * an in-memory subscription, so the wait is short; past it the render goes ahead, and a change
+   * made before the watch opens shows with the next push.
+   */
+  static final Duration OPEN_WAIT = Duration.ofSeconds(2);
 
   private PushLive() {}
 
@@ -132,23 +141,28 @@ public final class PushLive {
           ArrayBlockingQueue<Boolean> dirty = new ArrayBlockingQueue<>(1);
           AtomicBoolean watchDone = new AtomicBoolean(false);
           AtomicReference<@Nullable Exception> watchError = new AtomicReference<>();
+          CountDownLatch opened = new CountDownLatch(1);
           Thread watcher =
               Thread.ofVirtual()
                   .name("fwui-push-live")
                   .start(
                       () -> {
                         try {
-                          pushes.watch(context, topics, entry -> dirty.offer(true));
+                          pushes.watch(
+                              context, topics, entry -> dirty.offer(true), opened::countDown);
                         } catch (Exception e) {
                           watchError.set(e);
                         } finally {
                           watchDone.set(true);
+                          opened.countDown();
                           dirty.offer(true);
                         }
                       });
           try {
-            // the watch starts before the first render: a change between that render's read and
-            // the watch would otherwise not be shown until the next push
+            // the first render waits until the watch is open (or has ended, or OPEN_WAIT passed): a
+            // change between that render's read and the watch would otherwise not be shown until
+            // the next push
+            opened.await(OPEN_WAIT.toNanos(), TimeUnit.NANOSECONDS);
             if (options.initialRender() && !render.render(patches)) {
               return;
             }
