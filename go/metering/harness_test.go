@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/flowcatalyst/framework/go/database"
 	"github.com/flowcatalyst/framework/go/event"
 	"github.com/flowcatalyst/framework/go/fw"
@@ -64,8 +66,16 @@ var shipmentDispatched = event.MustType("orders:fulfilment:shipment:dispatched")
 
 type shipmentRepo struct{ insertErr error }
 
-func (shipmentRepo) Find(context.Context, *database.DB, fw.ClientID, string) (usecase.Loaded[shipment], bool, error) {
-	return usecase.Loaded[shipment]{}, false, nil
+func (shipmentRepo) Find(ctx context.Context, db *database.DB, client fw.ClientID, id string) (usecase.Loaded[shipment], bool, error) {
+	var version int64
+	err := db.Pool().QueryRow(ctx, "SELECT version FROM shipments WHERE id = $1 AND client_id = $2", id, client.String()).Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return usecase.Loaded[shipment]{}, false, nil
+	}
+	if err != nil {
+		return usecase.Loaded[shipment]{}, false, err
+	}
+	return usecase.LoadedFrom(client, version, shipment{id: id}), true, nil
 }
 
 func (r shipmentRepo) Insert(ctx context.Context, tx *database.Tx, client fw.ClientID, s shipment) error {
@@ -76,8 +86,10 @@ func (r shipmentRepo) Insert(ctx context.Context, tx *database.Tx, client fw.Cli
 	return err
 }
 
-func (shipmentRepo) Update(context.Context, *database.Tx, fw.ClientID, shipment, usecase.VersionCheck) (int64, error) {
-	return 0, errors.New("not used")
+func (shipmentRepo) Update(ctx context.Context, tx *database.Tx, client fw.ClientID, s shipment, v usecase.VersionCheck) (int64, error) {
+	tag, err := tx.Conn().Exec(ctx, "UPDATE shipments SET version = $1 WHERE id = $2 AND client_id = $3 AND version = $4",
+		v.Next, s.id, client.String(), v.Expected)
+	return tag.RowsAffected(), err
 }
 
 func (shipmentRepo) Delete(context.Context, *database.Tx, fw.ClientID, shipment, usecase.VersionCheck) (int64, error) {
@@ -209,9 +221,11 @@ func newEnv(t *testing.T, o envOptions) *env {
 	return e
 }
 
-func (e *env) define(t *testing.T, execute func(ctx context.Context, cx fw.Context, id string) (*usecase.Plan[shipmentEvent], error)) *usecase.Defined[string, shipmentEvent] {
+func (e *env) define(t *testing.T, execute func(ctx context.Context, cx fw.Context, id string) (*usecase.Plan[shipmentEvent], error),
+	opts ...usecase.DefineOption,
+) *usecase.Defined[string, shipmentEvent] {
 	t.Helper()
-	d, err := usecase.Define(e.runner, dispatch{execute: execute})
+	d, err := usecase.Define(e.runner, dispatch{execute: execute}, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

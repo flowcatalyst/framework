@@ -246,7 +246,7 @@ func Build(_ context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Me
 	}
 	var err error
 	if m.recorded, err = b.Metrics().Counter("fw_usage_recorded_total",
-		"USAGE rows written to the outbox, by meter.", "meter"); err != nil {
+		"USAGE rows written to the outbox, by meter, counted once the use case has committed.", "meter"); err != nil {
 		add("metering", err.Error())
 	}
 	if m.checks, err = b.Metrics().Counter("fw_usage_checks_total",

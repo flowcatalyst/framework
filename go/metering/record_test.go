@@ -3,8 +3,11 @@ package metering_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/metering"
@@ -74,6 +77,53 @@ func TestRecordOfAFailedAttemptIsNeverWritten(t *testing.T) {
 	}
 	if got := e.recorded(t); len(got) != 0 {
 		t.Fatalf("a failed attempt recorded usage: %+v", got)
+	}
+	if n := e.counter("fw_usage_recorded_total", dispatched.Code()); n != 0 {
+		t.Fatalf("fw_usage_recorded_total = %v for a rolled-back attempt, want 0", n)
+	}
+}
+
+// fw_usage_recorded_total counts after the commit: a use case retried after a conflict writes one
+// row and counts it once, although each attempt made a record.
+func TestARecordRetriedAfterAConflictIsCountedOnce(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, envOptions{})
+	if _, err := e.db.Pool().Exec(t.Context(), "INSERT INTO shipments (id, client_id, version) VALUES ('shp_9', 'acme', 1)"); err != nil {
+		t.Fatal(err)
+	}
+	var attempts atomic.Int32
+	retry, err := usecase.Retry(3, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := e.define(t, func(ctx context.Context, cx fw.Context, id string) (*usecase.Plan[shipmentEvent], error) {
+		loaded, found, err := shipmentRepo{}.Find(ctx, e.db, cx.Client(), id)
+		if err != nil || !found {
+			return nil, fmt.Errorf("find %s (found %v): %w", id, found, err)
+		}
+		if attempts.Add(1) == 1 { // another writer commits between the load and the write
+			if _, err := e.db.Pool().Exec(ctx, "UPDATE shipments SET version = version + 1 WHERE id = $1", id); err != nil {
+				return nil, err
+			}
+		}
+		rec, err := e.meters.Record(cx, dispatched, 1)
+		if err != nil {
+			return nil, err
+		}
+		// the usage row is written before the stale update, then the first attempt rolls back
+		return usecase.NewPlan(e.dispatched(cx, id), rec, usecase.Update(loaded.With(loaded.Get()), shipmentRepo{})), nil
+	}, usecase.WithConflictPolicy(retry))
+	if _, err := d.Run(t.Context(), e.cx, "shp_9"); err != nil {
+		t.Fatal(err)
+	}
+	if attempts.Load() != 2 {
+		t.Fatalf("%d attempts, want 2 (the first one stale)", attempts.Load())
+	}
+	if got := e.recorded(t); len(got) != 1 {
+		t.Fatalf("usage rows %+v, want 1", got)
+	}
+	if n := e.counter("fw_usage_recorded_total", dispatched.Code()); n != 1 {
+		t.Fatalf("fw_usage_recorded_total = %v, want 1", n)
 	}
 }
 

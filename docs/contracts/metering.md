@@ -237,7 +237,7 @@ whose outbox it reads, the locks module given without a default lock instance.
 - A record is a row of the use case's transaction and makes no span of its own. A check is one
   outgoing HTTP call and is traced as any other ([tracing](tracing.md)); a cached answer makes no
   span.
-- Metrics: `fw_usage_recorded_total{meter}` (rows written), `fw_usage_refused_total{meter,code}` (rows
+- Metrics: `fw_usage_recorded_total{meter}` (rows committed), `fw_usage_refused_total{meter,code}` (rows
   the platform refused, each once: section 4),
   `fw_usage_checks_total{meter,outcome}` (`allowed`, `exceeded`, `unavailable`, and `cached` beside
   each).
@@ -366,7 +366,10 @@ against the platform's specification (`docs/metering-spec.md` on the platform's 
    unavailable answer is never cached. At most 10,000 entries per process.
 6. *Metrics.* `fw_usage_checks_total{meter,outcome}` has the outcomes `allowed`, `exceeded`,
    `unavailable`, `allowed_cached` and `exceeded_cached`. `fw_usage_recorded_total{meter}` counts the
-   rows written in the attempt's transaction (an attempt that then rolls back has been counted).
+   rows committed: the step `Record` returns is `usecase.Steps` of the item and a `usecase.AfterCommit`
+   ([write-path](write-path.md) section 7) that counts the row once the run has committed, so an
+   attempt that rolls back (a conflict retried, a failure) counts nothing (amended 2026-12-04; it was
+   counted in the attempt's transaction before).
 7. *A check the platform refuses* (`4xx`: `METER_NOT_FOUND`, `METER_NOT_OWNED`, `CLIENT_NOT_FOUND`,
    `CLIENT_FORBIDDEN`, `INVALID_CHECK`) is *unavailable*, decided by the check's choice, and logged at
    `ERROR` with the status and the code, because it is a bug (a meter not synced, a client not served).

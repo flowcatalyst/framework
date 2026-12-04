@@ -1,6 +1,7 @@
 package metering
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
@@ -77,7 +78,12 @@ func (m *Meters) Record(cx fw.Context, meter Meter, quantity int64, opts ...Reco
 	id := m.ids.Generate()
 	payload := usagePayload(id, spec.code, quantity, m.clock.Now(), cx.Client().String(), cx.Correlation().String(), o.reference)
 	counter := m.recorded.With(spec.code)
-	return usecase.ItemStep(usecase.OutboxItem{Type: usecase.OutboxUsage, ID: id, Payload: payload}, counter.Inc), nil
+	// The row is written in the attempt's transaction; fw_usage_recorded_total counts it once the
+	// run has committed, so an attempt that rolls back (a conflict retried, a failure) counts nothing.
+	return usecase.Steps(
+		usecase.ItemStep(usecase.OutboxItem{Type: usecase.OutboxUsage, ID: id, Payload: payload}, nil),
+		usecase.AfterCommit(func(context.Context) { counter.Inc() }),
+	), nil
 }
 
 // declared returns the declared meter, or why it cannot be used for cx.
