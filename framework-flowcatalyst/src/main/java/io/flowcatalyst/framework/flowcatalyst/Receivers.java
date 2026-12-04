@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.context.ClientId;
+import io.flowcatalyst.framework.context.Context;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
@@ -99,6 +100,33 @@ public final class Receivers {
   private boolean sealed;
   private volatile boolean mounted;
   private volatile boolean ready;
+  private volatile @Nullable DeliveryGate gate;
+
+  /**
+   * The client lifecycle's gate of the dispatch receivers (tenant-lifecycle contract section 8):
+   * {@link #admit} answers the result to give without running the handler, or null to run it.
+   */
+  interface DeliveryGate {
+
+    /**
+     * Whether a delivery on this endpoint, of this type, passes without the gate: the lifecycle's own
+     * and its long-run kinds'.
+     *
+     * @param endpoint the endpoint's name, empty for the default
+     * @param eventType the delivery's event type or job code
+     * @return true when the gate does not apply
+     */
+    boolean exempt(String endpoint, String eventType);
+
+    /**
+     * The answer for a delivery to a client the application holds, closed or does not serve.
+     *
+     * @param cx the delivery's Context (never the platform client)
+     * @return the result to give without running the handler, or null to run it
+     * @throws Exception when the client's state cannot be read (the receiver answers 503)
+     */
+    @Nullable DispatchResult admit(Context cx) throws Exception;
+  }
 
   /**
    * Creates an empty registry. Normally provided by the module; public for tests. A registry made
@@ -520,6 +548,16 @@ public final class Receivers {
    */
   boolean isReady() {
     return ready;
+  }
+
+  /** Installs the client lifecycle's gate; a second call replaces the first. */
+  void gateClients(@Nullable DeliveryGate value) {
+    this.gate = value;
+  }
+
+  /** The client lifecycle's gate, or null. */
+  @Nullable DeliveryGate clientGate() {
+    return gate;
   }
 
   /** Closes registration. */

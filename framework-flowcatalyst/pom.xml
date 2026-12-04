@@ -111,6 +111,11 @@
       <artifactId>framework-mail</artifactId>
       <optional>true</optional>
     </dependency>
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-client-lifecycle</artifactId>
+      <optional>true</optional>
+    </dependency>
     <!-- The outbox table for the outbox health check's tests (framework-http no longer brings it). -->
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>

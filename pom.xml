@@ -70,6 +70,7 @@
     <module>framework-longrun</module>
     <module>framework-metering</module>
     <module>framework-mail</module>
+    <module>framework-client-lifecycle</module>
     <module>framework-flowcatalyst</module>
     <module>framework-auth</module>
     <module>framework-auth-database</module>

@@ -229,6 +229,14 @@ fields. Metadata, as in the SDKs:
 
 The data payload is the record's own fields as JSON (Jackson 3, records only).
 
+**One event, several steps (amendment 2026-12-04, Java).** A Java plan's steps each carry an
+event, and one event instance may be carried by more than one step: the save of a registry row and
+the start of a long run in the same plan (`started.addTo(plan, event)` after `Plan.save(row, repo,
+event)`), because a long run's start in Java is a step with an event while Go's `started.Step()`
+has none. The runner writes each event **instance** once, in the order it first appears, and the
+use case's result is that event. Two distinct instances with equal fields are two events. Go is
+unchanged: its plan holds its events apart from its steps.
+
 ## 7. The outbox
 
 Events and audit rows are written to the `outbox_messages` table in the **same transaction** as

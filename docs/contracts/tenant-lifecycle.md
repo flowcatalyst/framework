@@ -1,7 +1,9 @@
 # Contract: client lifecycle
 
 Status: **approved 2026-12-03 for plan item N5 ("Tenant lifecycle"); built in Go 2026-12-04
-(`go/clientlifecycle`, the receiving half in `go/flowcatalyst`); Java not yet.** The owner ruled
+(`go/clientlifecycle`, the receiving half in `go/flowcatalyst`); built in Java 2026-12-04
+(`framework-client-lifecycle`, the receiving half `ClientLifecycleReceiverModule` in
+`framework-flowcatalyst`; the differences and the Java build's decisions are section 22).** The owner ruled
 on every decision of section 19 the day it was written; one answer differs from what was proposed
 (the application's own floor is 30 days, not 7). The platform provides what section 18 lists
 (flowcatalyst-go, `internal/platform/clientlifecycle`, read 2026-12-04); the wire is section 18a.
@@ -867,13 +869,10 @@ platform of `go/flowcatalyst` gains the calls of section 18 (`fakeplatform.Platf
 
 ## 16. Java
 
-The same contract. It needs three things Java does not have yet: durable timers, long-running
-operations and the object-store capabilities (signed URLs, streams, listing). Until they are built,
-Java can take the registry, the gate and the onboarding and suspension halves, and not offboarding.
-The names: a module beside `framework-usecase`, `ClientRegistry`, `PerClient.each` fed from
-`registry.active()`, the gate behind `ContextResolver`, the handler on
-`receivers.onDispatch("client-lifecycle", pattern, handler)`, and `Decision.noChange()` where Go
-returns `NoChange`.
+The same contract, built 2026-12-04 on the durable timers, long-running operations and
+object-store capabilities Java now has. The API, the differences from Go and the decisions the Java
+build took are section 22. The transition and gate vectors of `conformance/client-lifecycle/` and
+the migration (byte for byte Go's) hold the two languages together.
 
 ## 17. Not in scope
 
@@ -1161,3 +1160,115 @@ only; a purge run fails when the remainder exceeds what is kept with a stated ba
     client by its platform id only and the gate knows the code.
 17. **A first insert that races another** (an announcement and the fill at once) meets the
     primary key and is applied again once, as an update.
+
+## 22. The Java build (2026-12-04)
+
+**As built.** The module `framework-client-lifecycle`, package
+`io.flowcatalyst.framework.clientlifecycle`; the receiving half in `framework-flowcatalyst`. The
+migration `db/migration/client-lifecycle` is Go's byte for byte (a test compares them). Signatures
+only:
+
+```java
+// The module: settings, migrations, the registry, routes, admin section, loops.
+ClientLifecycleModule.builder()
+    .basePath(String)                    // default "/api"
+    .exportPermission(String)            // who may start and fetch their client's export
+    .admin(ApplicationCode)              // the operators-only section "clients"
+    .exportStore(String)                 // needs ObjectStoresModule
+    .objectStores()                      // the stores without an export store (purge prefixes)
+    .purgePrefix(String store, Function<ClientId, String> prefix)
+    .adoptExisting()
+    .staticClients(ClientId...)          // without the platform only
+    .protector()                         // destroys the data key (ProtectModule)
+    .locks()                             // the reconcile behind a service lock (LocksModule)
+    .build();
+
+// Hooks, registered in a module's boot (before the application starts).
+<C> void onOnboard(String name, Class<C> checkpoint, Hook<C> hook)   // also onSuspend, onResume,
+<C> void onExport(String name, Class<C> checkpoint, ExportHook<C> hook) // beforeErase, onPurge
+interface Hook<C> { HookOutcome<C> run(Context cx, HookStep<C> step) throws Exception; }
+interface ExportHook<C> { HookOutcome<C> run(Context cx, HookStep<C> step, ExportFiles files) throws Exception; }
+record HookStep<C>(Client client, Tx tx, @Nullable C checkpoint, boolean first, String run, int number)
+    // checkpointOr(C), continueWith(C), done(long) -> HookOutcome.Done<C>, fail(code, message)
+sealed interface HookOutcome<C>  // Continue, Done (kept(count, basis, until), remaining(count)), Fail
+ExportFiles.write(String name, @Nullable String contentType, InputStream content) throws IOException
+
+// Reading and the gate.
+Optional<Client> state(ClientId) throws SQLException
+List<ClientId> active() throws SQLException
+List<ClientId> onlyActive(Collection<ClientId>) throws SQLException
+<R> Map<ClientId, PerClient.Outcome<R>> each(Context base, PerClient.Task<R> task) throws SQLException
+void check(Context cx, boolean openToHeld) throws SQLException // throws ClientRefusal (an HttpException)
+Admission admit(Context cx) throws SQLException  // sealed: Admit, Hold(delay), Drop, Refuse(reason)
+List<PurgeRecord> proofs(ClientId) throws SQLException
+Optional<ExportView> latestExport(Context cx) throws SQLException
+
+// Operators' acts and the caller's export: use cases.
+UseCaseResult<ClientEvent> retryTransition(Context, ClientId)
+UseCaseResult<ClientEvent> confirmPurgeDate(Context, ClientId)
+UseCaseResult<ClientEvent> purgeWithoutExport(Context, ClientId) throws Exception
+UseCaseResult<ClientEvent> startExport(Context)
+Reconciled reconcile() throws Exception
+
+// The platform's half.
+interface PlatformSource { list(); one(platformId); claim(offboardingId); report(offboardingId, proof); }
+void connectPlatform(PlatformSource source, String application, URI target)
+Disposition announced(Context, String platformId) throws Exception
+Disposition deliver(Context, LifecycleJob) throws Exception
+```
+
+The gate is placed by the application: `app.get(AuthContextResolver.class).gateClients(registry::check)`
+(framework-auth's `ClientGate`, called after the `Context` is resolved, never for the platform
+client); a route open to held clients is bound with `RouteOptions.openToHeldClients()`, and
+`Request.openToHeldClients()` reads the mark. In `framework-flowcatalyst`,
+`new ClientLifecycleReceiverModule()` is Go's `ServeClientLifecycle`: the platform's client
+states over HTTP, the named endpoint `client-lifecycle` (the announcement and the module's jobs),
+the subscription, the fourteen event types and the gate of every dispatch receiver. The test kit is
+`ClientLifecycleTestPlatform.of(registry, runs, dataSource, clock, application)` (in the main
+jar, beside `LongRunTestPlatform`), and the fake platform's half is `FakeClientLifecycle.on(platform,
+application, now)` with `FakeClientLifecycle.announcementJob(jobId, clientId)` in the test-jar of
+`framework-flowcatalyst`.
+
+**Where Java differs from Go**, by the language or the house style; the behaviour, the rows, the
+events, the codes, the settings and the metrics are the same:
+
+1. **A hook names its checkpoint's class** (`Class<C>`): the checkpoint is read back from JSON and
+   Java keeps no generic type at run time; no reflection is used to find it.
+2. **A hook registered wrongly throws** (`IllegalArgumentException` for a malformed or repeated
+   name, `IllegalStateException` after the application started or for an export hook without an
+   export store) where Go returns an error from the registration.
+3. **The module is configured on its builder**, and takes the long-run, object-store,
+   data-protection and lock modules from the application (`objectStores()`, `protector()`,
+   `locks()`), where Go passes them to `Build` as options.
+4. **The gate's refusal is an exception.** `check` throws `ClientRefusal`, an `HttpException`
+   with the status, the code and `Retry-After` of section 8, where Go returns an error.
+5. **`each`** answers `PerClient.each`'s map of outcomes by client; Go answers `[]fw.ClientResult`.
+6. **Operators' acts are use cases that answer `UseCaseResult<ClientEvent>`.** A transition under
+   way is `Failed` with `CONFLICT` and the code `CLIENT_TRANSITION_UNDER_WAY` (Go's `errBusy`).
+7. **A long run's start carries the use case's event.** `Started.addTo(plan, event)` adds a step
+   with an event, so the plan that saves the registry row and starts the run carries one event
+   twice; the runner writes each event instance once (write path, section 6, amendment
+   2026-12-04).
+8. **The application code** is the application's name until the platform is connected, then the
+   platform's; Go names it in `Declare`.
+9. **The subscription** to the announcements is contributed to the definitions by the receiving
+   module, its target under `flowcatalyst.receivers.path`, as Go's `ServeClientLifecycle` declares
+   it.
+
+**Decisions the Java build took** where the text left a choice open, for the owner to confirm or
+overturn:
+
+1. The dispatch receivers' gate is a package-private seam of `Receivers` (`DeliveryGate`), placed
+   only by `ClientLifecycleReceiverModule`; an application does not place it itself. Its answer
+   maps `Hold` to a deferral, `Drop` to an acknowledgement and `Refuse` to a rejection (`422`).
+2. The HTTP gate is not placed by the module: the application calls `gateClients` on framework-auth's
+   resolver, as Go's application calls `auth.Module.GateClients`, so that framework-auth does not
+   depend on this module.
+3. The test kit is in the main jar (`ClientLifecycleTestPlatform`), as `LongRunTestPlatform` is;
+   it is connected from a test module's `boot`, so the module's loops find the platform connected
+   when they first run.
+4. A job of the module (`LifecycleJob`) is written without its empty fields (no `null` in the
+   payload); Go writes the same JSON.
+5. The admin section is registered with `.admin(ApplicationCode)`, where Go takes
+   `WithAdmin(adm)`, because Java's admin sections are contributed from the application code.
+

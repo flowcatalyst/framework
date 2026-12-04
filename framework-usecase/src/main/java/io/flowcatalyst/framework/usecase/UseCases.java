@@ -18,11 +18,14 @@ import java.sql.Savepoint;
 import java.time.Duration;
 import java.time.InstantSource;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import org.jspecify.annotations.Nullable;
 import org.postgresql.util.PSQLException;
@@ -475,9 +478,14 @@ public final class UseCases {
     }
 
     step[0] = "OUTBOX";
+    // one event instance is written once, though several steps carry it (a save and the start of a
+    // long run in one plan both name the use case's event: write-path contract, section 4)
     List<DomainEvent> events = new ArrayList<>(plan.steps().size());
+    Set<DomainEvent> written = Collections.newSetFromMap(new IdentityHashMap<>());
     for (Plan.Step planned : plan.steps()) {
-      events.add(planned.event());
+      if (written.add(planned.event())) {
+        events.add(planned.event());
+      }
     }
     sink.writeEvents(tx, context, events);
     if (!plan.dispatchJobs().isEmpty()) {

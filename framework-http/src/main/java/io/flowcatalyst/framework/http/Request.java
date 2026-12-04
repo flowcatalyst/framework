@@ -70,6 +70,7 @@ public final class Request {
   private @Nullable Map<String, String> pathParams;
   private @Nullable String routePattern;
   private boolean acceptsForms;
+  private boolean openToHeld;
   private long routeMaxBodyBytes = -1;
   private @Nullable Context context;
   private DrainSignal drain = DrainSignal.never();
@@ -263,10 +264,24 @@ public final class Request {
    * @param maxBodyBytes the route's body limit, or -1 for the global one
    */
   void bind(String pattern, Map<String, String> params, boolean acceptsForms, long maxBodyBytes) {
+    bind(pattern, params, acceptsForms, maxBodyBytes, false);
+  }
+
+  /**
+   * Binds the matched route with its own body limit and its mark for held clients.
+   *
+   * @param pattern the route pattern
+   * @param params the decoded parameters
+   * @param acceptsForms whether the route accepts form bodies
+   * @param maxBodyBytes the route's body limit, or -1 for the global one
+   * @param openToHeld whether the route was declared with {@link RouteOptions#openToHeldClients()}
+   */
+  void bind(String pattern, Map<String, String> params, boolean acceptsForms, long maxBodyBytes, boolean openToHeld) {
     this.routeMaxBodyBytes = maxBodyBytes;
     this.routePattern = pattern;
     this.pathParams = Map.copyOf(params);
     this.acceptsForms = acceptsForms;
+    this.openToHeld = openToHeld;
   }
 
   /**
@@ -287,6 +302,17 @@ public final class Request {
    */
   public boolean acceptsForms() {
     return acceptsForms;
+  }
+
+  /**
+   * Whether the matched route was declared open to held clients ({@link
+   * RouteOptions#openToHeldClients()}); the client lifecycle's gate, which runs inside the {@link
+   * ContextResolver}, reads it.
+   *
+   * @return true on such a route, false on every other route and before routing
+   */
+  public boolean openToHeldClients() {
+    return openToHeld;
   }
 
   /**

@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.auth;
 
 import io.flowcatalyst.framework.context.ApplicationCode;
+import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.HttpException;
@@ -26,6 +27,7 @@ public final class AuthContextResolver implements ContextResolver {
   private final @Nullable PlatformTokens bearer;
   private final Authorities authorities;
   private final @Nullable FieldAuth field;
+  private volatile @Nullable ClientGate gate;
 
   AuthContextResolver(Sessions sessions, @Nullable PlatformTokens bearer, Authorities authorities) {
     this(sessions, bearer, authorities, null);
@@ -69,11 +71,27 @@ public final class AuthContextResolver implements ContextResolver {
     return Optional.ofNullable(request.attribute(RequestState.AUTHENTICATED));
   }
 
+  /**
+   * Installs the client lifecycle's gate (tenant-lifecycle contract section 8): it runs after every
+   * Context this resolver resolves, except one for the platform client. Call it in a module's
+   * {@code boot}, before the server serves; a second call replaces the first, and null removes it.
+   *
+   * @param value the gate ({@code ClientRegistry::check}), or null for none
+   */
+  public void gateClients(@Nullable ClientGate value) {
+    this.gate = value;
+  }
+
   @Override
   public Context resolve(Request request) throws Exception {
     Authenticated a = authenticate(request);
     request.attribute(RequestState.AUTHENTICATED, a);
-    return authorities.context(a, request);
+    Context cx = authorities.context(a, request);
+    ClientGate g = gate;
+    if (g != null && !cx.client().equals(ClientId.PLATFORM)) {
+      g.check(cx, request.openToHeldClients());
+    }
+    return cx;
   }
 
   private Authenticated authenticate(Request request) throws Exception {

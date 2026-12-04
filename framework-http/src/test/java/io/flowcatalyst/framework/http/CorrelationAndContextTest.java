@@ -15,6 +15,9 @@ import org.junit.jupiter.api.Test;
 
 class CorrelationAndContextTest {
 
+  /** The answer of the typed operations of the held-clients test. */
+  record Answer(boolean ok) {}
+
   private static TestClient echoClient() {
     Routes routes = new Routes();
     routes.get("/x", r -> Response.ok(Map.of("cid", r.correlationId().value())));
@@ -80,6 +83,39 @@ class CorrelationAndContextTest {
     client.get("/c").header("X-Correlation-Id", "from-request").send();
     assertThat(seen.get().client().value()).isEqualTo("acme");
     assertThat(seen.get().correlationId().value()).isEqualTo("from-request");
+  }
+
+  /**
+   * The client lifecycle's gate runs inside the resolver (tenant-lifecycle contract section 8): it
+   * reads whether the matched route was declared open to held clients, for a plain route and for a
+   * typed operation bound with the option; every other route says no.
+   */
+  @Test
+  void theResolverSeesWhetherTheRouteIsOpenToHeldClients() {
+    Routes routes = new Routes();
+    Operation<NoBody, Answer> held = Operation.get("/op/held", Answer.class).id("heldOperation").requiresContext().build();
+    Operation<NoBody, Answer> plain = Operation.get("/op/plain", Answer.class).id("plainOperation").requiresContext().build();
+    routes.declare(List.of(held, plain));
+    routes.get("/held", r -> Response.noContent(), RouteOptions.openToHeldClients());
+    routes.get("/plain", r -> Response.noContent(), RouteOptions.requiresContext());
+    routes.get("/form", r -> Response.noContent(), RouteOptions.requiresContext().acceptingForms().openingToHeldClients());
+    routes.bind(held, r -> Outcome.ok(new Answer(true)), RouteOptions.requiresContext().openingToHeldClients());
+    routes.bind(plain, r -> Outcome.ok(new Answer(true)));
+    List<String> seen = new ArrayList<>();
+    TestClient client =
+        TestClient.of(
+            routes,
+            r -> {
+              seen.add(r.path() + "=" + r.openToHeldClients());
+              return Context.of(new ClientId("acme"));
+            });
+    for (String path : List.of("/held", "/plain", "/form", "/op/held", "/op/plain")) {
+      assertThat(client.get(path).send().status()).as(path).isIn(200, 204);
+    }
+    assertThat(seen).containsExactly("/held=true", "/plain=false", "/form=true", "/op/held=true", "/op/plain=false");
+    assertThat(RouteOptions.openToHeldClients().needsContext()).isTrue();
+    assertThat(RouteOptions.requiresContext().openingToHeldClients().maxBodyBytes(10).opensToHeldClients()).isTrue();
+    assertThat(RouteOptions.none().opensToHeldClients()).isFalse();
   }
 
   @Test

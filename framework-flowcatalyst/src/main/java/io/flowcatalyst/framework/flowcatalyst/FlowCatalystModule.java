@@ -368,6 +368,11 @@ public final class FlowCatalystModule implements Module {
           Config config = lookup.get(Config.class);
           // the subscriptions of the mail outcome endpoints (MailOutcomes), to this service's own path
           contributions.addAll(MailOutcomes.subscriptions(lookup, config.get(RECEIVERS_PATH)));
+          // Subscriptions a module declares to an endpoint of the service's own (the client
+          // lifecycle's announcements), under the receivers' path.
+          for (ApplicationSubscription s : lookup.contributions(ApplicationSubscription.class)) {
+            contributions.add(new Definitions.Contribution(s.module(), s.definition(config.get(RECEIVERS_PATH))));
+          }
           List<Problem> problems = new ArrayList<>();
           List<PlatformMail.MailTypeDefinition> mailTypes = lookup.contributions(PlatformMail.MailTypeDefinition.class);
           if (!mailTypes.isEmpty()) {

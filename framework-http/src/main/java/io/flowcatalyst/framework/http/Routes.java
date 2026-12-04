@@ -381,6 +381,9 @@ public final class Routes {
       if (options.maxBodyBytes().isPresent()) {
         route = route.maxBodyBytes(options.maxBodyBytes().getAsLong());
       }
+      if (options.opensToHeldClients()) {
+        route = route.openingToHeldClients();
+      }
       for (Middleware<Request, Response> m : options.middleware()) {
         route = route.with(m);
       }
@@ -518,6 +521,7 @@ public final class Routes {
               r.registrant(),
               r.options().needsContext(),
               r.options().acceptsForms(),
+              r.options().opensToHeldClients(),
               r.options().maxBodyBytes().orElse(-1),
               pipeline);
       router.add(route);

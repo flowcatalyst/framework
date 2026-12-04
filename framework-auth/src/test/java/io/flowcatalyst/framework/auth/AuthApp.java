@@ -137,6 +137,8 @@ final class AuthApp implements AutoCloseable {
         routes.get("/api/me", me, RouteOptions.requiresContext());
         // the same answer under a path naming a client, for a selector that reads it
         routes.get("/api/me/{client}", me, RouteOptions.requiresContext());
+        // the same answer on a route open to held clients (the client lifecycle's gate reads the mark)
+        routes.get("/api/held", me, RouteOptions.openToHeldClients());
         routes.get("/page", request -> Response.html(200, "<h1>hello</h1>"), RouteOptions.requiresContext());
         routes.post(
             "/api/things",

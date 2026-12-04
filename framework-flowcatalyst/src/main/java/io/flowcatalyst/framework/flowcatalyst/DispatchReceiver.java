@@ -193,6 +193,29 @@ final class DispatchReceiver implements Handler {
             jobId, // the delivered job caused this work
             jobId,
             Set.of());
+    // the client lifecycle's gate (tenant-lifecycle contract section 8): a held client's delivery is
+    // deferred and a closed client's acknowledged, before the handler
+    Receivers.DeliveryGate gate = receivers.clientGate();
+    if (gate != null && !ctx.client().equals(Receivers.PLATFORM_CLIENT) && !gate.exempt(endpoint, type)) {
+      DispatchResult admitted;
+      try {
+        admitted = gate.admit(ctx);
+      } catch (Exception e) {
+        if (e instanceof InterruptedException) {
+          Thread.currentThread().interrupt();
+        }
+        ErrorLog.add(LOG.atError(), e)
+            .log(
+                "flowcatalyst: dispatch job {} ({}) was not run: the client's state could not be read; answered 503,"
+                    + " the platform retries",
+                jobId,
+                type);
+        return unavailable("the client's state could not be read");
+      }
+      if (admitted != null) {
+        return respond(admitted);
+      }
+    }
     String pattern = handler.get().pattern();
     return run(
         handler.get().handler(),
@@ -260,6 +283,19 @@ final class DispatchReceiver implements Handler {
       Thread.currentThread().interrupt();
       return unavailable("the receiver was interrupted");
     }
+    if (result == null) {
+      LOG.error(
+          "flowcatalyst: dispatch handler for {} returned null (job {}, correlation {}); answered 503",
+          delivery.eventType(),
+          jobId,
+          ctx.correlationId());
+      return unavailable("the handler failed");
+    }
+    return respond(result);
+  }
+
+  /** The answer the platform reads for a result. */
+  private static Response respond(DispatchResult result) {
     return switch (result) {
       case DispatchResult.Ack ack -> Response.json(200, Map.of("ack", true));
       case DispatchResult.Defer defer -> {
@@ -269,14 +305,6 @@ final class DispatchReceiver implements Handler {
         yield Response.json(200, body);
       }
       case DispatchResult.Reject r -> reject(r);
-      case null -> {
-        LOG.error(
-            "flowcatalyst: dispatch handler for {} returned null (job {}, correlation {}); answered 503",
-            delivery.eventType(),
-            jobId,
-            ctx.correlationId());
-        yield unavailable("the handler failed");
-      }
     };
   }
 

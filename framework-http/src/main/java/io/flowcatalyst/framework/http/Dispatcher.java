@@ -244,7 +244,8 @@ public final class Dispatcher {
     Router.Match match = router.match(request.method(), segments);
     if (match instanceof Router.Found f) {
       // the matched route's own body limit, if it has one, replaces the server's from here on
-      request.bind(f.route().pattern().text(), f.params(), f.route().acceptsForms(), f.route().maxBodyBytes());
+      request.bind(
+          f.route().pattern().text(), f.params(), f.route().acceptsForms(), f.route().maxBodyBytes(), f.route().openToHeld());
     }
     tooLarge(request);
     switch (match) {

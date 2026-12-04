@@ -1,12 +1,13 @@
 ---
 name: flowcatalyst-client-lifecycle
-description: Use when an application built on the FlowCatalyst framework must do something when a client (a tenant) arrives, is suspended, returns or leaves, must refuse a suspended client's requests, must hand a leaving client its data and then delete it by a date, or needs the list of clients it serves (Go `clientlifecycle` with `flowcatalyst.ServeClientLifecycle`). Covers the registry, the gate, the hooks, the export, the purge and its proof, and tests.
+description: Use when an application built on the FlowCatalyst framework must do something when a client (a tenant) arrives, is suspended, returns or leaves, must refuse a suspended client's requests, must hand a leaving client its data and then delete it by a date, or needs the list of clients it serves (Go `clientlifecycle` with `flowcatalyst.ServeClientLifecycle`, Java `framework-client-lifecycle` with `ClientLifecycleReceiverModule`). Covers the registry, the gate, the hooks, the export, the purge and its proof, and tests.
 ---
 
 # Clients that arrive, are held and leave
 
-Go only: package `clientlifecycle`, with the receiving half in `flowcatalyst`. **Java does not have
-it yet**; do not build a substitute there.
+Both languages: Go package `clientlifecycle` with the receiving half in `flowcatalyst`; Java
+`framework-client-lifecycle` (`ClientLifecycleModule`, `ClientRegistry`) with
+`ClientLifecycleReceiverModule` from `framework-flowcatalyst`.
 
 The platform decides which clients an application serves, which are held and which leave, and by
 when a leaving client's data must be gone. The module keeps the registry `fw_clients` from what the
@@ -21,24 +22,29 @@ Full page: <https://docs.flowcatalyst.tech/framework/core/client-lifecycle/>.
 
 1. The module needs the long-run module, the use-case runner and, with the platform, the
    FlowCatalyst module with its receivers and `flowcatalyst.subscription-target-base-url` set.
-2. A complete example is in the framework's tests: `go/clientlifecycle/harness_test.go` (the
-   wiring and four kinds of hook) and `go/flowcatalyst/clientlifecycle_test.go` (over the wire).
+2. A complete example is in the framework's tests: `go/clientlifecycle/harness_test.go`, Java
+   `framework-client-lifecycle/src/test/java/io/flowcatalyst/framework/clientlifecycle/Rig.java`
+   (the wiring and five hooks), and `go/flowcatalyst/clientlifecycle_test.go`, Java
+   `ClientLifecycleReceiverTest` in `framework-flowcatalyst` (over the wire).
 
 ## The parts
 
-| Part | Go |
-|---|---|
-| Declare, before `Start` | `clientlifecycle.Declare(app, web, clientlifecycle.ExportPermission(p), clientlifecycle.WithAdmin(adm))` |
-| Build, after the database, the runner and the long runs | `cl.Build(ctx, b, db, runner, runs, opts...)` |
-| Where exports go, what to delete | `clientlifecycle.ExportStore(stores, name)`, `clientlifecycle.ObjectStores(stores)`, `clientlifecycle.PurgePrefix(store, prefix)` |
-| The client's data key | `clientlifecycle.WithProtector(protector)` |
-| Several replicas | `clientlifecycle.WithLocks(locks)` (the reconcile runs on one) |
-| The platform's half | `flowcatalyst.ServeClientLifecycle(fc, registry)`, beside `flowcatalyst.ServeLongRuns` |
-| The gate of requests | `authModule.GateClients(registry.Check)` |
-| First deploy of a service that already has clients | `clientlifecycle.AdoptExisting()` |
-| No platform (local, one fixed client) | `clientlifecycle.Static(clients...)`: onboarding only |
+| Part | Go | Java (`ClientLifecycleModule.builder()`) |
+|---|---|---|
+| Declare and build | `clientlifecycle.Declare(app, web, clientlifecycle.ExportPermission(p), clientlifecycle.WithAdmin(adm))`, then `cl.Build(ctx, b, db, runner, runs, opts...)` | `.exportPermission(p)`, `.admin(application)`, `.build()`, after `LongRunModule` |
+| Where exports go, what to delete | `clientlifecycle.ExportStore(stores, name)`, `clientlifecycle.ObjectStores(stores)`, `clientlifecycle.PurgePrefix(store, prefix)` | `.exportStore(name)`, `.objectStores()`, `.purgePrefix(store, prefix)` |
+| The client's data key | `clientlifecycle.WithProtector(protector)` | `.protector()` |
+| Several replicas | `clientlifecycle.WithLocks(locks)` (the reconcile runs on one) | `.locks()` |
+| The platform's half | `flowcatalyst.ServeClientLifecycle(fc, registry)`, beside `flowcatalyst.ServeLongRuns` | `ClientLifecycleReceiverModule`, beside `LongRunReceiverModule` |
+| The gate of requests | `authModule.GateClients(registry.Check)` | `app.get(AuthContextResolver.class).gateClients(registry::check)` |
+| A service that already has clients | `clientlifecycle.AdoptExisting()` | `.adoptExisting()` |
+| No platform (local, fixed clients): onboarding only | `clientlifecycle.Static(clients...)` | `.staticClients(clients...)` |
 
 ## Hooks
+
+In Java each is a method of `ClientRegistry` (`onOnboard`, `onSuspend`, `onResume`, `onExport`,
+`beforeErase`, `onPurge`) taking a name, the checkpoint's class and the hook, called in a
+module's `boot`.
 
 | Hook | Runs | Order |
 |---|---|---|
@@ -73,8 +79,18 @@ clientlifecycle.OnOnboard(r.registry, "welcome-ticket", func(ctx context.Context
 })
 ```
 
+```java
+registry.onPurge("tickets", None.class, (cx, s) -> {
+  try (PreparedStatement ps = s.tx().connection().prepareStatement("DELETE FROM tickets WHERE client_id = ?")) {
+    ps.setString(1, cx.client().value());
+    return s.done(ps.executeUpdate());
+  }
+});
+```
+
 A step answers `s.Continue(next)` (more to do, `next` is the checkpoint), `s.Done(count)`, or
-`s.Fail(code, message)` (fails for good). An error is retried with the long run's backoff.
+`s.Fail(code, message)` (fails for good); Java `continueWith`, `done`, `fail`. An error (an
+exception in Java) is retried with the long run's backoff.
 
 ## Rules
 
@@ -108,9 +124,11 @@ A step answers `s.Continue(next)` (more to do, `next` is the checkpoint), `s.Don
 
 ## Tests
 
-`clientlifecycletest.New(registry, runs, db, clock, application)` stands in for the platform:
-`Serve`, `Suspend`, `Disable`, `Offboard(client, date)`, `CancelOffboarding`, then `Announce(ctx)`
-and `Run(ctx)` to deliver; move the clock and `Run` again for the timers. See the skill
+`clientlifecycletest.New(registry, runs, db, clock, application)` (Java
+`ClientLifecycleTestPlatform.of(registry, runs, dataSource, clock, application)`, called in a test
+module's `boot`) stands in for the platform: `Serve`, `Suspend`, `Disable`, `Offboard(client,
+date)`, `CancelOffboarding`, then `Announce(ctx)` and `Run(ctx)` to deliver; move the clock and
+`Run` again for the timers. See the skill
 `flowcatalyst-testing`.
 
 ## When you are done

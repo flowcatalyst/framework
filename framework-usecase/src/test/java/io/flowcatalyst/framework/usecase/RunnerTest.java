@@ -283,6 +283,30 @@ class RunnerTest {
   }
 
   @Test
+  void anEventTwoStepsCarryIsWrittenOnceAndADifferentOneIsWrittenToo() {
+    UseCase<CreateThing, ThingEvent> useCase =
+        UseCase.named("create-two", CreateThing.class, ThingEvent.class)
+            .authorize(Authorize.PUBLIC)
+            .execute(
+                (cx, cmd) -> {
+                  Thing a = Thing.create(new ThingId(cmd.id()), cx.client(), cmd.name(), cmd.code());
+                  Thing b = Thing.create(new ThingId(cmd.id() + "b"), cx.client(), cmd.name(), cmd.code() + "b");
+                  ThingEvent first = eventFor(cx, THING_CREATED, a);
+                  ThingEvent second = eventFor(cx, THING_CREATED, b);
+                  // the second save carries the first save's event (as the start of a long run does)
+                  return Plan.save(a, repo, first).andSave(b, repo, first).andEmit(second);
+                });
+
+    ThingEvent event = committed(useCases.run(useCase, ctx(acme), new CreateThing("t1", "bolt", "B-1")));
+
+    assertThat(row("t1")).isEqualTo("1:bolt:B-1");
+    assertThat(row("t1b")).isEqualTo("1:bolt:B-1b");
+    assertThat(sink.events).hasSize(2);
+    assertThat(sink.events.getFirst()).isSameAs(event);
+    assertThat(sink.events.get(1)).isNotSameAs(event);
+  }
+
+  @Test
   void theAuditEntryNamesTheAggregateTheOperationAndTheContext() {
     Context c = ctx(acme).withApplication(new ApplicationCode("things"));
     UseCase<Audited, ThingEvent> useCase =

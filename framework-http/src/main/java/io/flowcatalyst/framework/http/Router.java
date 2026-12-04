@@ -19,6 +19,7 @@ final class Router {
       String registrant,
       boolean requiresContext,
       boolean acceptsForms,
+      boolean openToHeld,
       long maxBodyBytes,
       Pipeline<Request, Response> pipeline) {}
 

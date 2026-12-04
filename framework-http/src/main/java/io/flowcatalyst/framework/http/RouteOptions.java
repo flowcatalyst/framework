@@ -6,25 +6,29 @@ import java.util.List;
 import java.util.OptionalLong;
 
 /**
- * Per-route settings: whether a context is required, whether form bodies are accepted, the route's
- * own request body limit, and route middleware. Immutable.
+ * Per-route settings: whether a context is required, whether form bodies are accepted, whether a
+ * client the application holds may still call it, the route's own request body limit, and route
+ * middleware. Immutable.
  */
 public final class RouteOptions {
 
-  private static final RouteOptions NONE = new RouteOptions(false, false, -1, List.of());
+  private static final RouteOptions NONE = new RouteOptions(false, false, false, -1, List.of());
 
   private final boolean requiresContext;
   private final boolean acceptsForms;
+  private final boolean openToHeld;
   private final long maxBodyBytes;
   private final List<Middleware<Request, Response>> middleware;
 
   private RouteOptions(
       boolean requiresContext,
       boolean acceptsForms,
+      boolean openToHeld,
       long maxBodyBytes,
       List<Middleware<Request, Response>> middleware) {
     this.requiresContext = requiresContext;
     this.acceptsForms = acceptsForms;
+    this.openToHeld = openToHeld;
     this.maxBodyBytes = maxBodyBytes;
     this.middleware = middleware;
   }
@@ -44,7 +48,7 @@ public final class RouteOptions {
    * @return options with a context required
    */
   public static RouteOptions requiresContext() {
-    return new RouteOptions(true, false, -1, List.of());
+    return new RouteOptions(true, false, false, -1, List.of());
   }
 
   /**
@@ -66,7 +70,7 @@ public final class RouteOptions {
    * @return a copy that accepts form bodies
    */
   public RouteOptions acceptingForms() {
-    return new RouteOptions(requiresContext, true, maxBodyBytes, middleware);
+    return new RouteOptions(requiresContext, true, openToHeld, maxBodyBytes, middleware);
   }
 
   /**
@@ -79,6 +83,37 @@ public final class RouteOptions {
   }
 
   /**
+   * Options for a route that a client the application holds (suspended, or announced for
+   * offboarding) may still call: its export, for one (tenant-lifecycle contract section 8). The
+   * client lifecycle's gate reads the mark ({@link Request#openToHeldClients()}); without a gate it
+   * changes nothing.
+   *
+   * @return options with a context required, open to held clients
+   */
+  public static RouteOptions openToHeldClients() {
+    return requiresContext().openingToHeldClients();
+  }
+
+  /**
+   * These options, also marking the route open to held clients (see {@link #openToHeldClients()}).
+   * Works for typed operations too ({@code Routes.bind(op, handler, options)}).
+   *
+   * @return a copy open to held clients
+   */
+  public RouteOptions openingToHeldClients() {
+    return new RouteOptions(requiresContext, acceptsForms, true, maxBodyBytes, middleware);
+  }
+
+  /**
+   * Whether the route is open to held clients.
+   *
+   * @return true when a client the application holds may still call it
+   */
+  public boolean opensToHeldClients() {
+    return openToHeld;
+  }
+
+  /**
    * Adds route middleware, inside the global middleware and the context resolution; the first
    * added is outermost.
    *
@@ -88,7 +123,7 @@ public final class RouteOptions {
   public RouteOptions with(Middleware<Request, Response> m) {
     List<Middleware<Request, Response>> list = new ArrayList<>(middleware);
     list.add(m);
-    return new RouteOptions(requiresContext, acceptsForms, maxBodyBytes, List.copyOf(list));
+    return new RouteOptions(requiresContext, acceptsForms, openToHeld, maxBodyBytes, List.copyOf(list));
   }
 
   /**
@@ -106,7 +141,7 @@ public final class RouteOptions {
     if (bytes < 0) {
       throw new IllegalArgumentException("a body limit must not be negative");
     }
-    return new RouteOptions(requiresContext, acceptsForms, bytes, middleware);
+    return new RouteOptions(requiresContext, acceptsForms, openToHeld, bytes, middleware);
   }
 
   /**
