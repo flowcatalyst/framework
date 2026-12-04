@@ -621,5 +621,10 @@ Each is a proposal; "recommended" is the one this text is written to.
    generated role grants only the service's field operations: it never grants an operator permission
    (start-up already refuses a client-managed role that does, wildcards included). Ending a worker's
    access stays the platform's field act (suspension, device revocation), which the service receives.
-3. Whether the generated README should carry a short deployment checklist (the health and metrics
-   paths, the settings that must be set outside `local`), or only link the docs site.
+3. ~~Whether the generated README should carry a deployment checklist or only link the docs
+   site.~~ **Ruled (owner, 2026-12-04): link the docs site.** The README is generated once and then
+   belongs to the application, and `fw` never edits it again, so a checklist copied into it would go
+   stale with the next framework release; the site's page is kept current with the framework. The
+   README keeps only what is the application's own (its name, its application code, how to run it
+   locally) and links the deployment page. The template's CI checks that every link the README makes
+   is a page the docs site has, the way `go/internal/skillscheck` checks the skills.
