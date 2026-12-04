@@ -447,7 +447,8 @@ flowcatalyst-go `internal/platform/shared/sdk/dispatch_jobs_batch.go`, `client_c
 
 *Amended 2026-12-03 (durable timers, owner ruling the same day; the platform takes both fields since
 flowcatalyst-go `054aeaaf`, read in `internal/platform/shared/sdk/dispatch_jobs_batch.go`,
-`jobInstant` and `jobFromItem`). Built in Go; Java follows:*
+`jobInstant` and `jobFromItem`). Built in Go, then in Java on 2026-12-04 (`DispatchJob.Builder`,
+`OutboxWriter`):*
 
 - **`scheduledFor`** (Go `usecase.ScheduledFor(t)`; Java `DispatchJob.Builder.scheduledFor(Instant)`):
   the platform does not deliver the job before this instant. Absent: deliverable at once. This is the
@@ -471,9 +472,16 @@ flowcatalyst-go `054aeaaf`, read in `internal/platform/shared/sdk/dispatch_jobs_
 - Not written, although the batch item now has them: `dispatchPoolCode`, `connectionCode` (a pool
   or connection named by code instead of by id). Open: they would let a job name what the
   definitions declare, where today it needs the platform's generated id.
-- Vectors: `conformance/outbox/outbox.json` gains the scheduled and bounded jobs and the two
-  refusals when Java is built (Java writes that file); until then the Go unit tests in
-  `usecase/dispatch_timer_test.go` hold the bytes.
+- Vectors: the scheduled and bounded jobs and the two refusals are in their own file,
+  `conformance/outbox/outbox-timers.json` (same layout as `outbox.json`), written by Java's
+  `OutboxConformanceTest` and compared by Go's `TestOutboxTimersVector`. Not in `outbox.json`, as
+  first planned: Rust's outbox test reads every case of that file and the Rust writer has no timers
+  yet, so they move there when Rust builds them.
+- **Java** (2026-12-04): `scheduledFor(Instant)` and `expiresAt(Instant)` on `DispatchJob.Builder`,
+  the record's last two components, written by `OutboxWriter` as `Instant.toString()`. Java has no
+  zero time: each setter refuses `null` with `IllegalArgumentException` ("scheduledFor must be an
+  instant, not null"), at the call rather than in `build()`; `build()` refuses "expiresAt must be
+  after scheduledFor". Take the instant from the injected `InstantSource`.
 
 ### Platform work found
 

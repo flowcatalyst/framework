@@ -71,10 +71,11 @@ fail where it should be acknowledged.
   the filter leaks data.
 - **Every `UPDATE` and `DELETE` of an aggregate matches `id`, `client_id` and `version`.** Without
   the version guard, concurrent edits overwrite each other silently.
-- **Something later is a durable timer**, never `time.AfterFunc`, a sleeping goroutine or a loop over
-  a due-date table: a dispatch job with a scheduled time, added to the plan, with the instant taken
-  from the injected clock. Its handler loads the record and returns no change when nothing is left
-  to do.
+- **Something later is a durable timer**, never `time.AfterFunc`, a sleeping goroutine, a scheduled
+  executor or a loop over a due-date table: a dispatch job with a scheduled time (Go
+  `usecase.ScheduledFor`, Java `scheduledFor` on `DispatchJob.Builder`), added to the plan, with the
+  instant taken from the injected clock. Its handler loads the record and returns no change when
+  nothing is left to do.
 - **Time comes from the injected clock**, ids from the injected id source.
 - **A use case run by a receiver, a timer or a loop sets a retry conflict policy** (Go
   `usecase.WithConflictPolicy` with `usecase.Retry(attempts, backoff)`). The default, fail on a

@@ -29,7 +29,7 @@ Definitions and the sync: <https://docs.flowcatalyst.tech/framework/flowcatalyst
 |---|---|
 | Another system, or another module, to know that something happened | a domain event in the plan; each consumer has its own subscription |
 | Work done after the commit, with retries (a call that may fail) | a dispatch job in the plan, delivered to a receiver |
-| Something later: a deadline, a reminder, a timeout | a durable timer (below; Go only so far) |
+| Something later: a deadline, a reminder, a timeout | a durable timer (below) |
 | Several steps that wait for events from other systems | a process manager: a small aggregate that holds the flow's state, its handlers on a named endpoint of its own, a timer for each timeout |
 | Work a caller waits minutes for (an export, an import, a bulk change) | a run: the skill `flowcatalyst-long-run` |
 
@@ -85,16 +85,19 @@ res, err := flowcatalyst.Once(t.Context(), deliveryMeta("dj_1"), r.db, "mark-pai
 In Java the same is `d.once(db, name, work)`, and the work calls
 `useCases.run(useCase, context, command, Tx.of(connection))`.
 
-## Durable timers (Go only so far)
+## Durable timers
 
 A deadline, a reminder or a process manager's timeout is a dispatch job to your own named endpoint
-that the platform holds until it is due. Add it with `plan.Dispatch(job)`, so that it commits with
-the change that needs it. From the framework's tests; in a use case `due` comes from the injected
-clock:
+that the platform holds until it is due, added to the plan so that it commits with the change that
+needs it. From the framework's tests; `due` comes from the injected clock (Java `InstantSource`):
 
 ```go
 j, err := usecase.NewDispatchJob("test:things:remind", "https://hooks.example.com/n",
 	usecase.IdempotencyKey("remind:ord_1"), usecase.ExpiresAt(due.Add(time.Hour)), usecase.ScheduledFor(due))
+```
+```java
+DispatchJob.builder("orders:sales:payment-reminder", reminders).scheduledFor(due)
+    .expiresAt(due.plus(Duration.ofHours(24))).idempotencyKey("remind:" + cmd.id()).build();
 ```
 
 ## Rules
@@ -126,11 +129,11 @@ j, err := usecase.NewDispatchJob("test:things:remind", "https://hooks.example.co
   every subscriber.
 - **A timer cannot be taken back.** Its handler loads the record, decides from the state it finds,
   and answers no change and an ack when nothing is left to do.
-- **A timer names an `IdempotencyKey`**, so a use case that runs twice sets one timer. Add
-  `usecase.ExpiresAt(t)` when a late delivery is worse than none.
-- **No in-process timer** (`time.AfterFunc`, a sleeping goroutine), **no loop over a due-date table,
-  and no workflow engine.** The first is lost on a restart and runs once per replica; the second is
-  constant load that needs a lock.
+- **A timer names an idempotency key** (`usecase.IdempotencyKey`, Java `idempotencyKey`), so a use
+  case that runs twice sets one timer. Add `usecase.ExpiresAt(t)` (Java `expiresAt`) when a late
+  delivery is worse than none.
+- **No in-process timer** (`time.AfterFunc`, a goroutine, a scheduled executor), **no loop over a
+  due-date table, no workflow engine.** One is lost on a restart; the other is load needing a lock.
 - In Go, register handlers before `fc.Routes()`; in Java, in the module's `boot`. Registration
   closes at start-up, and a late one is an error.
 
