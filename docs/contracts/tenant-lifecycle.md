@@ -551,8 +551,9 @@ no route outside the admin section starts one. Whoever starts it, the order is f
    `Context`'s client.
 6. **The framework's own rows for the client**: each framework module that keeps rows per client
    registers its purge hook itself. As built (Go), the module deletes the client's rows from
-   `fw_long_runs` (except the purge's own run), `fw_client_settings`, `fw_feature_flag_overrides`
-   and `fw_idempotency_keys`, each only when the table exists (`clientlifecycle.FrameworkTables()`
+   `fw_long_runs` (except the purge's own run), `fw_client_settings`, `fw_feature_flag_overrides`,
+   `fw_document_links` (added 2026-12-04, [document links](document-links.md) section 9) and
+   `fw_idempotency_keys`, each only when the table exists (`clientlifecycle.FrameworkTables()`
    lists them). Result objects of long runs are not deleted (section 21, item 12).
 7. **Object-store values** under each prefix the application registered for purging
    (`clients/{client}/`, which always ends with `/`: `clients/c1` is also a prefix of

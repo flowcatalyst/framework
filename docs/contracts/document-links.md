@@ -4,8 +4,9 @@ Status: **approved 2026-12-04 by the owner, as recommended: all twenty decisions
 written.** It specifies the route of [mail](mail.md) ruling 12 (section 13), which section 15 of
 that contract left waiting for "a section of its own, approved before it is built, because a token
 design is a security decision". Security-sensitive: read section 2 before changing anything here.
-Go first (package `go/doclinks`); Java follows with the Java mail port (mail ruling 10), which
-settles how a Java plan carries the row and the revocation (section 15).
+Go first: **built in Go 2026-12-04** (package `go/doclinks`, section 19 for what the build
+settled). Java follows with the Java mail port (mail ruling 10), which settles how a Java plan
+carries the row and the revocation (section 15); Java is not built.
 
 A mail sometimes has to give its reader a document without a sign-in: an invoice sent to a customer
 who has no account. A signed object-store URL cannot be the link, because an S3 presigned URL stops
@@ -172,8 +173,9 @@ redirect would cost a call to the store.
 A refusal is a typed error naming the field, never its value: Go `*doclinks.InvalidLinkError` with
 `Reason`, Java `InvalidDocumentLinkException` (an `IllegalArgumentException`) with `reason()`. The
 reasons: `NO_CLIENT`, `UNKNOWN_STORE`, `CANNOT_SIGN`, `INVALID_KEY`, `KEY_OUTSIDE_CLIENT`,
-`INVALID_DOWNLOAD_NAME`, `INVALID_REFERENCE`, `INVALID_EXPIRY`, `INVALID_MAX_USES`. The zero
-`Context` is `fw.ErrZeroContext`.
+`INVALID_DOWNLOAD_NAME`, `INVALID_REFERENCE`, `INVALID_EXPIRY`, `INVALID_MAX_USES`, and, for a
+revocation by an id that is not one (section 7), `INVALID_ID` (added by the Go build, section 19).
+The zero `Context` is `fw.ErrZeroContext`.
 
 ### 4.3 Expiry and use limit
 
@@ -591,6 +593,11 @@ write-path section 7).
 
 ## 18. When it is built, other contracts change
 
+*Done with the Go build, 2026-12-04*: mail section 11, ruling 12 and section 15; client lifecycle
+section 9.4, step 6; write-path section 7 (`usecase.Statement`); `CLAUDE.md` and the skills
+(`flowcatalyst-document-link`, and `flowcatalyst-mail` points to it). The site's mail page does not
+exist yet (mail is not documented on the site until the platform sends it).
+
 - [Mail](mail.md): section 11's second shape and ruling 12 name this contract; section 15's "Not
   built" loses the route.
 - [Client lifecycle](tenant-lifecycle.md) section 9.4, step 6: `fw_document_links` joins the
@@ -600,3 +607,77 @@ write-path section 7).
 - The capability guidance in `CLAUDE.md`, the skills and the site's mail page: a mail links to a
   document either behind the sign-in or through `doclinks`, never by a signed URL and never by a
   token table of the application's own.
+
+## 19. What the Go build settled (2026-12-04)
+
+Built in `go/doclinks`, with `usecase.Statement` (write-path section 7, amendment 2026-12-04) and a
+row in `clientlifecycle.FrameworkTables()`. Java is not built. Where the sketch of section 14 left
+something open, or the text was silent:
+
+**API.**
+
+```
+dl := doclinks.Declare(app, doclinks.ClientPrefix(fn))             // module and component "document-links"
+links, err := dl.Build(ctx, b, db, parts, stores, doclinks.Options{Limit, Clients, RefusalPage})
+link, err := links.New(cx, doclinks.Document{Store, Key, DownloadAs}, reference, doclinks.Expires(d), doclinks.MaxUses(n))
+link.ID(); link.URL(); link.Step(); link.IsZero()
+links.Write(ctx, tx /* pgx.Tx */, link)
+step, err := links.Revoke(cx, doclinks.ByID(id) /* or doclinks.ByReference(ref) */)
+links.Routes()
+doclinks.Table(); doclinks.Migrations(); doclinks.DefaultClientPrefix; doclinks.DefaultRefusalPage();
+doclinks.RefusalHeaders(); doclinks.RedirectExpiry; DefaultExpiry; MinExpiry; MaxExpiry; MaxUsesLimit; Retention
+```
+
+- `Options.RefusalPage func(lang string) []byte` is the sketch's `Unavailable`. `lang` is the first
+  tag of `Accept-Language`, lower case, when it is `[a-z0-9-]{1,35}`; otherwise `""`. A nil or empty
+  answer is the framework's page.
+- `Link.Step()` is `usecase.Steps(usecase.Statement(...), usecase.AfterCommit(...))`: the row in
+  plan order, then the count and the `document link created` line after the commit. The zero `Link`
+  has no step (nil, which the runner refuses); `Write` refuses it with `ErrZeroLink`, and refuses a
+  link made by another `*Links`. `Write` counts and logs when the row is written (it cannot see the
+  caller's commit), as `mail.Mails.Send` does.
+- `Revoke` is a `usecase.Statement` that sets `revoked_at` from the injected clock when the step
+  runs, and an after-commit step that adds the rows revoked to `fw_document_links_revoked_total` and
+  logs `document links revoked` (INFO, client and count; beyond section 11, which lists no line for
+  a revocation). A `ByID` id that is not `dl_` and a canonical TSID is refused with the reason
+  **`INVALID_ID`**, added to section 4.2's list; the zero `Revocation` is `ErrZeroRevocation`.
+- **`CANNOT_SIGN` is decided at `Build`**: the module signs a throw-away read URL for each store
+  once and remembers the stores that answer `objectstore.ErrUnsupported`, so `New` needs no context
+  and makes no store call. Another error of that probe (an S3 store whose credentials are not
+  reachable at start-up) counts as able to sign; the route then answers `503`.
+- **The look-up of step 6** is `objectstore.List` with the key as prefix and a limit of 1, as the
+  long-run result route does; for a store that cannot list, `objectstore.Open` and an immediate
+  close.
+- **A row naming a store the application no longer has** is refused with the reason `missing`, and
+  logged at WARN with the link's id and the store's name.
+- **The `503`** is the framework's `UNAVAILABLE` envelope with `Retry-After: 1`, logged at WARN by
+  the framework with the error's text. The text of an object store's error is withheld (it names the
+  key); a database error's text is kept (the statements carry the id and the hash, never the
+  secret).
+- **Every other method** (`HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`) is registered on the
+  path and answered `405` with `Allow: GET`, so `OPTIONS` is `405` too, not the router's `204`.
+- **The one answer** sets `Content-Length`. The framework sets headers on every response that differ
+  for every request whatever the link: `X-Correlation-Id`, `traceparent`, and the rate limit's
+  `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` (the caller's budget). Section
+  5.3's "no header differs between refusals" holds for every other header; these tell nothing about
+  a link.
+- **The base URL** loses a trailing `/` before the path is added; it may carry a path of its own.
+  The default `auth.public-base-url` is read with `Boot.ConfigValue` when `document-links.public-base-url`
+  is unset or blank, as the object stores do; the build's tests set the setting itself.
+- The client prefix function is asked about the client `client-prefix-check` at `Build`; an answer
+  that does not end with `/`, or is `/` alone, is a start-up problem.
+- **The test kit** (section 13): `doclinkstest.Records(ctx, db)`, `Find(text)`,
+  `Visit(ctx, handler, url)` and `VisitWith(ctx, handler, method, url, header)` answering an
+  `Answer{Status, Header, Body, Location}`, `Refused(answer)` (the framework's page),
+  `RefusedWith(answer, page)` (an application's page) and `Alike(a, b)` (two answers that cannot be
+  told apart, the per-request headers above left out). `Visit` takes the compiled handler
+  (`httpfw.Compile`, or the server's), not the route table: a table is sealed once compiled, and the
+  framework's error mapping and middleware belong to the answer.
+- **The migration** is `go/doclinks/migrations/V0001__create_document_links.sql`; Java copies it
+  byte for byte when it is built. It also checks `max_uses` between 1 and 1,000.
+- **The vectors** are `conformance/document-links/links.json`, written by a short script on the
+  standard library from this text (not by `go/doclinks`): secrets and their hashes (4), URLs (4),
+  query strings with the secret they carry or their refusal (16), and ids (13). Go runs them in
+  `go/doclinks/vectors_internal_test.go`; Rust has no reader.
+- **Purge**: `fw_document_links` is deleted in batches of 1,000 by id
+  (`clientlifecycle.FrameworkTables()`); `*clientlifecycle.Registry` is a `doclinks.ClientGate`.

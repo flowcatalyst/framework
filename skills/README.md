@@ -51,6 +51,7 @@ does not have, refers to a skill that does not exist, or links a docs page that 
 | `flowcatalyst-mcp-tool` | exposing an operation to agents as a tool | written |
 | `flowcatalyst-metering` | recording a client's usage on a meter, checking a quota | written |
 | `flowcatalyst-mail` | outbound mail through the platform, and its outcomes | written |
+| `flowcatalyst-document-link` | a link in a mail that gives a document without a sign-in | written |
 | `flowcatalyst-schema` | migrations, checked SQL, partitioned tables | written |
 | `flowcatalyst-flags-and-settings` | feature flags, client settings, configuration, secrets | written |
 | `flowcatalyst-testing` | the test kits and what a test must assert | written |
