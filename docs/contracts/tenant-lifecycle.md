@@ -1079,6 +1079,13 @@ Carried, not for decision: the platform announces offboarding with a date (data 
 Where the text left a choice open, the build decided as below; the sections above are amended to
 match. Each is for the owner to confirm or overturn.
 
+**Owner ruling (2026-12-04).** Confirmed as built, with one exception: long-run result objects of a
+purged client must be deleted (item 12 and open question 10). The long-run result key gains a client
+segment, in Go and Java, so that the purge removes them; until that lands, item 12 stands as a known gap.
+Confirmed in particular: idempotency keys are deleted at the purge; no export hooks means no export is
+required; a held delivery expires at the platform's default maximum age; the admin section has operations
+only; a purge run fails when the remainder exceeds what is kept with a stated basis.
+
 1. **Construction.** `Build` takes the `*usecase.Runner` (the transitions are use cases). The
    platform is connected after `Build` with `Registry.ConnectPlatform(source, application,
    target)`, which `flowcatalyst.ServeClientLifecycle` calls, because the core module cannot import
