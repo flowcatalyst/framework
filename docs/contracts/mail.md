@@ -1,7 +1,10 @@
 # Contract: outbound mail
 
-Status: **approved 2026-12-03, not built.** Proposed the same day; the owner's rulings, which settle
-every question the proposal left open, are in section 13. The platform has no mail capability for
+Status: **approved 2026-12-03; the framework half built in Go 2026-12-04** (`go/mail`, the plan step
+in `go/usecase`, the sync and the outcome events in `go/flowcatalyst`; what the build settled is
+section 15). Java not built. **Nothing is sent yet:** the platform's half (section 12) does not exist,
+so a `MAIL` row waits in the outbox and the mail-type sync fails. Proposed 2026-12-03; the owner's
+rulings, which settle every question the proposal left open, are in section 13. The platform has no mail capability for
 applications today: it sends its own security mail through one SMTP relay
 (`flowcatalyst-go/internal/platform/shared/email`) and offers no route or SDK call for it. This
 contract is the framework's half and states what the platform must provide (section 12); the
@@ -88,13 +91,15 @@ There are no custom headers, no attachments and no scheduled send in this contra
 A mail is part of a plan, like a dispatch job or a push:
 
 ```
-Go    plan.Mail(message)          message, err := mail.New(mail.Type, opts...)
-Java  plan.andMail(message)       Mail.builder(type)...build()
+Go    step, err := mails.Mail(cx, message)     message, err := mail.New(mail.Type, opts...)
+      usecase.NewPlan(event, ..., step)        (amended 2026-12-04: a plan step, section 15)
+Java  plan.andMail(message)                    Mail.builder(type)...build()
 ```
 
-- The row is written to `outbox_messages` in the use case's transaction, after the dispatch jobs and
-  before the audit row, with `type` `MAIL`, the message's id, `message_group` null and the batch item
-  (section 5) as its payload. A plan still needs its event; a mail never replaces it. Only the
+- The row is written to `outbox_messages` in the use case's transaction (Go, amended 2026-12-04:
+  in plan order with the other steps, as `usecase.ItemStep` writes it, which is before the events;
+  the row has no message group, so its place among the run's rows orders nothing), with `type`
+  `MAIL`, the message's id, `message_group` null and the batch item (section 5) as its payload. A plan still needs its event; a mail never replaces it. Only the
   runner writes the row.
 - **Outside a use case** (a receiver that only notifies): `Mails.Send(tx, context, message)` inside
   the caller's transaction, and `Mails.SendAlone(context, message)` in one of its own, mirroring
@@ -307,3 +312,116 @@ SDKs' drainers upgraded first because an old drainer posts an unknown type to th
 
 None. The seven questions of the proposal were answered on 2026-12-03 (rulings 5 to 11), and the one
 the object-store build raised the same day is ruling 12.
+
+## 15. What the Go build settled (2026-12-04)
+
+The framework half, Go first (ruling 10). Java is not built. Everything here is the framework's side;
+the paths and payloads the platform must match are marked **platform**. The coordinator's rulings of
+2026-12-04 settled the mechanism: no write path of mail's own in the runner; the row is a
+`usecase.ItemStep` and the report a `usecase.AfterCommit` step (write-path contract section 7,
+amendments 2026-12-04).
+
+**API.**
+
+```
+var InvoiceIssued = mail.NewType("orders:billing:invoice:issued", "Invoice issued", "...",
+        mail.RepeatWindow(time.Hour))                     // package-level; default window 10m
+md := mail.Declare(app, InvoiceIssued, ...)               // module "mail", the setting mail.driver
+mails, err := md.Build(ctx, b, outbox, db)                // outbox: usecase.Declare; db: default instance
+m, err := mail.New(InvoiceIssued, mail.To(mail.Named(addr, name)), mail.Subject(s),
+        mail.Text(text), mail.HTML(html), mail.Reference("invoice:"+id))
+step, err := mails.Mail(cx, m)                            // in Execute
+return usecase.NewPlan(issued, usecase.Update(invoice, repo), step), nil
+mails.Send(ctx, tx, cx, m) / mails.SendAlone(ctx, cx, m)  // outside a use case
+flowcatalyst.Build(ctx, b, d, flowcatalyst.WithMail(md))  // validation and sync of the types
+flowcatalyst.OnMailOutcomes(fc, flowcatalyst.MailOutcomesEndpoint, handler)
+```
+
+Options of `New`: `To`, `Cc`, `Bcc` (of `mail.Addr(address)` / `mail.Named(address, name)`),
+`Sender(code)`, `ReplyTo(address)`, `Subject`, `Text`, `HTML`, `Reference`, `IdempotencyKey`,
+`ExpiresAt`. Test kit: `mail/mailtest.Written(ctx, db)` reads the committed `MAIL` rows with their
+items decoded (not a recording driver: ruling 2 stands; run the test with `mail.driver=platform`),
+`mail.Item(cx, id, m)` is the item for a message, and `fakeplatform.MailOutcomeJob(jobID, client,
+outcome)` is the job the platform delivers for an outcome.
+
+**Declaration (section 2).** A type is a value made once (`mail.NewType`) and given to `mail.Declare`;
+`mail.New` refuses a type that was not declared (`TYPE_NOT_DECLARED`). `Build` reports at once: a code
+that is not four segments `[a-z][a-z0-9-]*` (the event type grammar, `event.ParseType`), a first
+segment other than the application's code (the application's name, or `mail.Application(code)`), two
+types with one code, a blank name, a repeat window outside 0 to 24 hours. `flowcatalyst.Build` with
+`WithMail` also refuses a code that does not start with `flowcatalyst.application`.
+
+**The message (section 3).** Refusals are an `*mail.InvalidMessageError` with a reason:
+`TYPE_NOT_DECLARED`, `NO_RECIPIENT`, `TOO_MANY_RECIPIENTS`, `INVALID_ADDRESS`, `INVALID_NAME`,
+`HEADER_INJECTION`, `INVALID_SENDER`, `INVALID_SUBJECT`, `NO_BODY`, `BODY_TOO_LARGE`, `INVALID_BODY`,
+`SIGNED_URL`, `INVALID_REFERENCE`, `INVALID_IDEMPOTENCY_KEY`, `INVALID_EXPIRES_AT`. The message names
+the field, never its value. Decided by the build, where the text was open:
+- "Characters" are Unicode code points (the subject's 255, a display name's 100, the reference's
+  255); the bodies' 256 KiB and the idempotency key's 100 are bytes of UTF-8. Every text must be
+  valid UTF-8.
+- A line break in the subject, a display name, an address (also the reply-to) or the reference is
+  `HEADER_INJECTION`, checked before the field's other rules; any other control character in the
+  subject or a display name is that field's own refusal. Bodies may hold control characters.
+- An option given an empty value (`Sender("")`, `ReplyTo("")`, `Reference("")`) is refused rather
+  than read as "not set".
+- **A body that carries an S3 presigned URL is refused (`SIGNED_URL`)**: the query parameters
+  `X-Amz-Signature=`, `X-Amz-Credential=` or `AWSAccessKeyId=`, in any case. It enforces section 11
+  (a mail links to a route of the application, never to the signed URL). The application's own
+  signed routes (`memory`, `folder`) are not detected: their parameters are too generic.
+- The zero `expiresAt` is refused; an instant in the past is not checked (the platform expires it).
+
+**Sending (section 4).** `Mails.Mail(cx, m)` returns one plan step (`usecase.Steps` of two): with the
+platform driver the `MAIL` row, a `usecase.ItemStep` of the type `usecase.OutboxMail`, written in plan
+order in the run's transaction (a failure is `INTERNAL` / `OUTBOX`), then a `usecase.AfterCommit` that
+counts and logs it; with the `log` driver the `AfterCommit` alone, so nothing is written. The message
+id (a TSID) is made by `Mail`, so a retried attempt, which runs `Execute` again, writes a row of its
+own with a new id; the id is not returned, and an application correlates outcomes by `reference`.
+The zero `Context` and the zero `Message` are errors of `Mail` (`fw.ErrZeroContext`,
+`mail.ErrZeroMessage`). A `NoChange` plan has no steps, so it cannot carry a mail. A mail is counted
+(`fw_mail_messages_total{type}`) and logged (id, type, client, recipient count, at INFO) once, after
+the run's transaction commits: never for an attempt a conflict discarded, never for a run that failed.
+In a joined run (`RunJoined`) that is when the run's savepoint is released, and the caller can still
+roll back afterwards (the `AfterCommit` limit). The log line of a run has no trace ids (the after-commit
+function has no context). `Mails.Send` writes the row with `OutboxWriter.WriteItem` in the caller's
+transaction and reports when it is written, since it cannot see the commit; `SendAlone` reports after
+its own commit.
+
+**The row (section 5).** `outbox_messages`: id the message id, `type` `MAIL`, `message_group` null,
+`client_id` the Context's client, the item as the payload, the trace context in `headers` as for
+every row. The item is escaped as Jackson writes it (upper-case hex for a control character). Unlike a
+`PUSH` row it does not `pg_notify` the processor. Vector: `conformance/mail/messages.json` (Go
+`go/mail/vectors_test.go`; Java compares when it is built).
+
+**The driver (section 6).** `mail.driver` has no default value of its own: unset, it is `log` when
+`APP_ENV` is `local` or `test`, otherwise `platform`. `log` elsewhere is a start-up problem, and so is
+`platform` without the outbox declaration or the database. The `log` driver's line, after the commit,
+is `mail not sent (mail.driver=log)` with `mail_id`, `mail_type`, `client`, `to`, `cc`, `bcc` (the
+addresses), `subject`, `text` and `html_bytes`.
+
+**The mail-type sync (platform).** Category `MAIL_TYPES`, after `EVENT_TYPES`, with `WithMail`:
+`POST /api/applications/{app}/mail-types/sync`, body
+`{"mailTypes":[{"code","name","description","repeatWindowSeconds"}]}` (description left out when
+empty; the window in whole seconds, `0` for off), never with `removeUnlisted`; the answer is the SDK's
+sync result (`created`, `updated`, `deleted`, `syncedCodes`). Until the platform has the route, a sync
+of an application that declares mail types fails this category (exit 1) and syncs the others.
+
+**Outcome events (section 9, platform).** `flowcatalyst.OnMailOutcomes(fc, endpoint, h)` registers
+`h` on the named dispatch endpoint for `platform:mail:*` and declares the subscription to the seven
+event types (`MailOutcomeEvents()`), code `mail-outcomes` for the endpoint of that name and
+`mail-outcomes-{endpoint}` otherwise (a dot becomes a dash), target `{receivers.path}/dispatch/{endpoint}`;
+enabled, it needs `flowcatalyst.subscription-target-base-url`. The data is decoded into a sealed
+`MailOutcome`: `MailSent`, `MailDelivered`, `MailBounced` (`permanent`), `MailComplained`,
+`MailDropped` (`reason`), each with `messageId`, `type`, `reference`, `clientCode`, `recipient`;
+`MailTypePaused` and `MailTypeResumed` with `type` and `clientCode`. **These member names are the
+framework's; the platform's events must carry them.** The platform must deliver an application the
+outcomes of its own mails only, for the mail's client. Data that does not decode is rejected; an
+outcome event type the framework does not know is acknowledged and logged at WARN (not rejected, so a
+new platform event does not fill the dead-letter queue).
+
+**Not built.** The document-link route of ruling 12 (the token table, the one route, the redirect to
+`objectstore.ReadURL`): the ruling says it is specified and built with mail, but this contract has no
+specification of it yet, and a token design is a security decision, so it waits for a section of its
+own, approved before it is built (coordinator ruling 2026-12-04). Until then a mail links only to
+routes behind the application's sign-in. Also not built: the admin section `mail` (a later slice,
+section 10), the Java side, a span of its own for a send (the database statement's span covers the
+write).

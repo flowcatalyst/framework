@@ -1,0 +1,1556 @@
+{
+  "description": "Outbound mail messages (mail contract sections 3 and 5), written for the Go build from the contract text on 2026-12-04, before Java exists (mail ruling 10: Go writes the vector files, Java compares). Every case builds one message of the declared type test:billing:invoice:issued (application 'test'; 'declared': false builds it of a type that was not given to mail.Declare) from 'message': to, cc and bcc are lists of {address, name}; sender, replyTo, subject, text, html, reference and idempotencyKey are strings, a missing key meaning the option was not given and an empty string that it was given empty; expiresAt is an RFC 3339 instant. Any string of a case, in message or in expect, may instead be {repeat, times}: that text repeated that many times. expect.item is the batch item the MAIL row's payload carries for the case's id and context (client, correlation), member for member in this order; expect.refused is the reason the builder refuses the message with.",
+  "howToRun": "Build the message with the implementation's builder. For expect.item, write the item for the case's context and id and compare it as exact text with this object written compactly, members in the order given, strings escaped as Jackson writes them (only what JSON requires; a control character other than \\b \\t \\n \\f \\r as \\u00XX with upper-case hex). For expect.refused, the builder must refuse with that reason; the message text is the implementation's own.",
+  "cases": [
+    {
+      "name": "the least a message needs: one To recipient, a subject and a body",
+      "context": {
+        "client": "acme",
+        "correlation": "corr-m1"
+      },
+      "id": "0ABCDEFGHJKM1",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "item": {
+          "id": "0ABCDEFGHJKM1",
+          "type": "test:billing:invoice:issued",
+          "to": [
+            {
+              "address": "zoe@example.com"
+            }
+          ],
+          "subject": "Your invoice",
+          "text": "Hello",
+          "correlationId": "corr-m1",
+          "clientCode": "acme"
+        }
+      }
+    },
+    {
+      "name": "every field, in the contract's order; the instant in UTC with Java's fraction",
+      "context": {
+        "client": "acme",
+        "correlation": "corr-m1"
+      },
+      "id": "0ABCDEFGHJKM1",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com",
+            "name": "Zoë Müller"
+          },
+          {
+            "address": "sam@example.org"
+          }
+        ],
+        "cc": [
+          {
+            "address": "accounts@example.com",
+            "name": "Accounts"
+          }
+        ],
+        "bcc": [
+          {
+            "address": "audit@example.net"
+          }
+        ],
+        "sender": "billing",
+        "replyTo": "support@example.com",
+        "subject": "Invoice INV-7 — due 6 December",
+        "text": "Total: 12.50\n\tThank you.",
+        "html": "<p>Total &amp; \"due\": <b>12.50</b></p>",
+        "reference": "invoice:inv_0ABCDEFGH01",
+        "idempotencyKey": "invoice-issued:inv_0ABCDEFGH01",
+        "expiresAt": "2026-12-06T11:30:00.481+02:00"
+      },
+      "expect": {
+        "item": {
+          "id": "0ABCDEFGHJKM1",
+          "type": "test:billing:invoice:issued",
+          "to": [
+            {
+              "address": "zoe@example.com",
+              "name": "Zoë Müller"
+            },
+            {
+              "address": "sam@example.org"
+            }
+          ],
+          "cc": [
+            {
+              "address": "accounts@example.com",
+              "name": "Accounts"
+            }
+          ],
+          "bcc": [
+            {
+              "address": "audit@example.net"
+            }
+          ],
+          "sender": "billing",
+          "replyTo": "support@example.com",
+          "subject": "Invoice INV-7 — due 6 December",
+          "text": "Total: 12.50\n\tThank you.",
+          "html": "<p>Total &amp; \"due\": <b>12.50</b></p>",
+          "reference": "invoice:inv_0ABCDEFGH01",
+          "correlationId": "corr-m1",
+          "clientCode": "acme",
+          "idempotencyKey": "invoice-issued:inv_0ABCDEFGH01",
+          "expiresAt": "2026-12-06T09:30:00.481Z"
+        }
+      }
+    },
+    {
+      "name": "an HTML body only",
+      "context": {
+        "client": "acme",
+        "correlation": "corr-m1"
+      },
+      "id": "0ABCDEFGHJKM1",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "html": "<p>Hello</p>"
+      },
+      "expect": {
+        "item": {
+          "id": "0ABCDEFGHJKM1",
+          "type": "test:billing:invoice:issued",
+          "to": [
+            {
+              "address": "zoe@example.com"
+            }
+          ],
+          "subject": "Your invoice",
+          "html": "<p>Hello</p>",
+          "correlationId": "corr-m1",
+          "clientCode": "acme"
+        }
+      }
+    },
+    {
+      "name": "a mail written in the platform client's context names no client",
+      "context": {
+        "client": "_platform",
+        "correlation": "corr-p1"
+      },
+      "id": "0ABCDEFGHJKM1",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "item": {
+          "id": "0ABCDEFGHJKM1",
+          "type": "test:billing:invoice:issued",
+          "to": [
+            {
+              "address": "zoe@example.com"
+            }
+          ],
+          "subject": "Your invoice",
+          "text": "Hello",
+          "correlationId": "corr-p1"
+        }
+      }
+    },
+    {
+      "name": "a control character in a body is escaped with upper-case hex, as the Java writer does",
+      "context": {
+        "client": "acme",
+        "correlation": "corr-m1"
+      },
+      "id": "0ABCDEFGHJKM1",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Code \u001b[1m42\u001b[0m"
+      },
+      "expect": {
+        "item": {
+          "id": "0ABCDEFGHJKM1",
+          "type": "test:billing:invoice:issued",
+          "to": [
+            {
+              "address": "zoe@example.com"
+            }
+          ],
+          "subject": "Your invoice",
+          "text": "Code \u001b[1m42\u001b[0m",
+          "correlationId": "corr-m1",
+          "clientCode": "acme"
+        }
+      }
+    },
+    {
+      "name": "an expiry on a whole second has no fraction",
+      "context": {
+        "client": "acme",
+        "correlation": "corr-m1"
+      },
+      "id": "0ABCDEFGHJKM1",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "expiresAt": "2026-12-06T09:30:00Z"
+      },
+      "expect": {
+        "item": {
+          "id": "0ABCDEFGHJKM1",
+          "type": "test:billing:invoice:issued",
+          "to": [
+            {
+              "address": "zoe@example.com"
+            }
+          ],
+          "subject": "Your invoice",
+          "text": "Hello",
+          "correlationId": "corr-m1",
+          "clientCode": "acme",
+          "expiresAt": "2026-12-06T09:30:00Z"
+        }
+      }
+    },
+    {
+      "name": "the limits themselves: 50 recipients, a 254-character address with a 64-character local part, a 255-character subject, bodies of 256 KiB together",
+      "context": {
+        "client": "acme",
+        "correlation": "corr-m1"
+      },
+      "id": "0ABCDEFGHJKM1",
+      "message": {
+        "to": [
+          {
+            "address": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.io"
+          },
+          {
+            "address": "r1@example.com"
+          },
+          {
+            "address": "r2@example.com"
+          },
+          {
+            "address": "r3@example.com"
+          },
+          {
+            "address": "r4@example.com"
+          },
+          {
+            "address": "r5@example.com"
+          },
+          {
+            "address": "r6@example.com"
+          },
+          {
+            "address": "r7@example.com"
+          },
+          {
+            "address": "r8@example.com"
+          },
+          {
+            "address": "r9@example.com"
+          },
+          {
+            "address": "r10@example.com"
+          },
+          {
+            "address": "r11@example.com"
+          },
+          {
+            "address": "r12@example.com"
+          },
+          {
+            "address": "r13@example.com"
+          },
+          {
+            "address": "r14@example.com"
+          },
+          {
+            "address": "r15@example.com"
+          },
+          {
+            "address": "r16@example.com"
+          },
+          {
+            "address": "r17@example.com"
+          },
+          {
+            "address": "r18@example.com"
+          },
+          {
+            "address": "r19@example.com"
+          },
+          {
+            "address": "r20@example.com"
+          },
+          {
+            "address": "r21@example.com"
+          },
+          {
+            "address": "r22@example.com"
+          },
+          {
+            "address": "r23@example.com"
+          },
+          {
+            "address": "r24@example.com"
+          },
+          {
+            "address": "r25@example.com"
+          },
+          {
+            "address": "r26@example.com"
+          },
+          {
+            "address": "r27@example.com"
+          },
+          {
+            "address": "r28@example.com"
+          },
+          {
+            "address": "r29@example.com"
+          }
+        ],
+        "cc": [
+          {
+            "address": "c1@example.com"
+          },
+          {
+            "address": "c2@example.com"
+          },
+          {
+            "address": "c3@example.com"
+          },
+          {
+            "address": "c4@example.com"
+          },
+          {
+            "address": "c5@example.com"
+          },
+          {
+            "address": "c6@example.com"
+          },
+          {
+            "address": "c7@example.com"
+          },
+          {
+            "address": "c8@example.com"
+          },
+          {
+            "address": "c9@example.com"
+          },
+          {
+            "address": "c10@example.com"
+          }
+        ],
+        "bcc": [
+          {
+            "address": "b1@example.com"
+          },
+          {
+            "address": "b2@example.com"
+          },
+          {
+            "address": "b3@example.com"
+          },
+          {
+            "address": "b4@example.com"
+          },
+          {
+            "address": "b5@example.com"
+          },
+          {
+            "address": "b6@example.com"
+          },
+          {
+            "address": "b7@example.com"
+          },
+          {
+            "address": "b8@example.com"
+          },
+          {
+            "address": "b9@example.com"
+          },
+          {
+            "address": "b10@example.com"
+          }
+        ],
+        "subject": {
+          "repeat": "é",
+          "times": 255
+        },
+        "text": {
+          "repeat": "t",
+          "times": 131072
+        },
+        "html": {
+          "repeat": "h",
+          "times": 131072
+        }
+      },
+      "expect": {
+        "item": {
+          "id": "0ABCDEFGHJKM1",
+          "type": "test:billing:invoice:issued",
+          "to": [
+            {
+              "address": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.io"
+            },
+            {
+              "address": "r1@example.com"
+            },
+            {
+              "address": "r2@example.com"
+            },
+            {
+              "address": "r3@example.com"
+            },
+            {
+              "address": "r4@example.com"
+            },
+            {
+              "address": "r5@example.com"
+            },
+            {
+              "address": "r6@example.com"
+            },
+            {
+              "address": "r7@example.com"
+            },
+            {
+              "address": "r8@example.com"
+            },
+            {
+              "address": "r9@example.com"
+            },
+            {
+              "address": "r10@example.com"
+            },
+            {
+              "address": "r11@example.com"
+            },
+            {
+              "address": "r12@example.com"
+            },
+            {
+              "address": "r13@example.com"
+            },
+            {
+              "address": "r14@example.com"
+            },
+            {
+              "address": "r15@example.com"
+            },
+            {
+              "address": "r16@example.com"
+            },
+            {
+              "address": "r17@example.com"
+            },
+            {
+              "address": "r18@example.com"
+            },
+            {
+              "address": "r19@example.com"
+            },
+            {
+              "address": "r20@example.com"
+            },
+            {
+              "address": "r21@example.com"
+            },
+            {
+              "address": "r22@example.com"
+            },
+            {
+              "address": "r23@example.com"
+            },
+            {
+              "address": "r24@example.com"
+            },
+            {
+              "address": "r25@example.com"
+            },
+            {
+              "address": "r26@example.com"
+            },
+            {
+              "address": "r27@example.com"
+            },
+            {
+              "address": "r28@example.com"
+            },
+            {
+              "address": "r29@example.com"
+            }
+          ],
+          "cc": [
+            {
+              "address": "c1@example.com"
+            },
+            {
+              "address": "c2@example.com"
+            },
+            {
+              "address": "c3@example.com"
+            },
+            {
+              "address": "c4@example.com"
+            },
+            {
+              "address": "c5@example.com"
+            },
+            {
+              "address": "c6@example.com"
+            },
+            {
+              "address": "c7@example.com"
+            },
+            {
+              "address": "c8@example.com"
+            },
+            {
+              "address": "c9@example.com"
+            },
+            {
+              "address": "c10@example.com"
+            }
+          ],
+          "bcc": [
+            {
+              "address": "b1@example.com"
+            },
+            {
+              "address": "b2@example.com"
+            },
+            {
+              "address": "b3@example.com"
+            },
+            {
+              "address": "b4@example.com"
+            },
+            {
+              "address": "b5@example.com"
+            },
+            {
+              "address": "b6@example.com"
+            },
+            {
+              "address": "b7@example.com"
+            },
+            {
+              "address": "b8@example.com"
+            },
+            {
+              "address": "b9@example.com"
+            },
+            {
+              "address": "b10@example.com"
+            }
+          ],
+          "subject": {
+            "repeat": "é",
+            "times": 255
+          },
+          "text": {
+            "repeat": "t",
+            "times": 131072
+          },
+          "html": {
+            "repeat": "h",
+            "times": 131072
+          },
+          "correlationId": "corr-m1",
+          "clientCode": "acme"
+        }
+      }
+    },
+    {
+      "name": "a type that was not given to mail.Declare",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "declared": false
+      },
+      "expect": {
+        "refused": "TYPE_NOT_DECLARED"
+      }
+    },
+    {
+      "name": "no To recipient, only Cc",
+      "message": {
+        "to": [],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "cc": [
+          {
+            "address": "zoe@example.com"
+          }
+        ]
+      },
+      "expect": {
+        "refused": "NO_RECIPIENT"
+      }
+    },
+    {
+      "name": "51 recipients",
+      "message": {
+        "to": [
+          {
+            "address": "r0@example.com"
+          },
+          {
+            "address": "r1@example.com"
+          },
+          {
+            "address": "r2@example.com"
+          },
+          {
+            "address": "r3@example.com"
+          },
+          {
+            "address": "r4@example.com"
+          },
+          {
+            "address": "r5@example.com"
+          },
+          {
+            "address": "r6@example.com"
+          },
+          {
+            "address": "r7@example.com"
+          },
+          {
+            "address": "r8@example.com"
+          },
+          {
+            "address": "r9@example.com"
+          },
+          {
+            "address": "r10@example.com"
+          },
+          {
+            "address": "r11@example.com"
+          },
+          {
+            "address": "r12@example.com"
+          },
+          {
+            "address": "r13@example.com"
+          },
+          {
+            "address": "r14@example.com"
+          },
+          {
+            "address": "r15@example.com"
+          },
+          {
+            "address": "r16@example.com"
+          },
+          {
+            "address": "r17@example.com"
+          },
+          {
+            "address": "r18@example.com"
+          },
+          {
+            "address": "r19@example.com"
+          },
+          {
+            "address": "r20@example.com"
+          },
+          {
+            "address": "r21@example.com"
+          },
+          {
+            "address": "r22@example.com"
+          },
+          {
+            "address": "r23@example.com"
+          },
+          {
+            "address": "r24@example.com"
+          },
+          {
+            "address": "r25@example.com"
+          },
+          {
+            "address": "r26@example.com"
+          },
+          {
+            "address": "r27@example.com"
+          },
+          {
+            "address": "r28@example.com"
+          },
+          {
+            "address": "r29@example.com"
+          },
+          {
+            "address": "r30@example.com"
+          },
+          {
+            "address": "r31@example.com"
+          },
+          {
+            "address": "r32@example.com"
+          },
+          {
+            "address": "r33@example.com"
+          },
+          {
+            "address": "r34@example.com"
+          },
+          {
+            "address": "r35@example.com"
+          },
+          {
+            "address": "r36@example.com"
+          },
+          {
+            "address": "r37@example.com"
+          },
+          {
+            "address": "r38@example.com"
+          },
+          {
+            "address": "r39@example.com"
+          },
+          {
+            "address": "r40@example.com"
+          },
+          {
+            "address": "r41@example.com"
+          },
+          {
+            "address": "r42@example.com"
+          },
+          {
+            "address": "r43@example.com"
+          },
+          {
+            "address": "r44@example.com"
+          },
+          {
+            "address": "r45@example.com"
+          },
+          {
+            "address": "r46@example.com"
+          },
+          {
+            "address": "r47@example.com"
+          },
+          {
+            "address": "r48@example.com"
+          },
+          {
+            "address": "r49@example.com"
+          },
+          {
+            "address": "r50@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "TOO_MANY_RECIPIENTS"
+      }
+    },
+    {
+      "name": "an address: no @",
+      "message": {
+        "to": [
+          {
+            "address": "zoe.example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: two @",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@home@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: no dot in the domain",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: an empty domain label",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example..com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: a leading dot in the domain",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@.example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: a trailing dot",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com."
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: an empty local part",
+      "message": {
+        "to": [
+          {
+            "address": "@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: a 65-character local part",
+      "message": {
+        "to": [
+          {
+            "address": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: 255 characters",
+      "message": {
+        "to": [
+          {
+            "address": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.io"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: not ASCII",
+      "message": {
+        "to": [
+          {
+            "address": "zoë@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: white space",
+      "message": {
+        "to": [
+          {
+            "address": "zoe smith@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: a tab",
+      "message": {
+        "to": [
+          {
+            "address": "zoe\t@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: angle brackets",
+      "message": {
+        "to": [
+          {
+            "address": "<zoe@example.com>"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: a semicolon",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com;sam@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: a comma",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com,sam@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: a colon",
+      "message": {
+        "to": [
+          {
+            "address": "mailto:zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: a quote",
+      "message": {
+        "to": [
+          {
+            "address": "\"zoe\"@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: a backslash",
+      "message": {
+        "to": [
+          {
+            "address": "zo\\e@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: parentheses",
+      "message": {
+        "to": [
+          {
+            "address": "zoe(work)@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: square brackets",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@[127.0.0.1]"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an address: empty",
+      "message": {
+        "to": [
+          {
+            "address": ""
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "a line break in an address is header injection",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com\r\nBcc: sam@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "HEADER_INJECTION"
+      }
+    },
+    {
+      "name": "a line feed in a Bcc address",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "bcc": [
+          {
+            "address": "zoe@example.com\nX: y"
+          }
+        ]
+      },
+      "expect": {
+        "refused": "HEADER_INJECTION"
+      }
+    },
+    {
+      "name": "a line break in a display name",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com",
+            "name": "Zoe\r\nBcc: sam@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "HEADER_INJECTION"
+      }
+    },
+    {
+      "name": "a display name of 101 characters",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com",
+            "name": {
+              "repeat": "n",
+              "times": 101
+            }
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_NAME"
+      }
+    },
+    {
+      "name": "a control character in a display name",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com",
+            "name": "Zoe\tMuller"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_NAME"
+      }
+    },
+    {
+      "name": "a sender code with a capital",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "sender": "Billing"
+      },
+      "expect": {
+        "refused": "INVALID_SENDER"
+      }
+    },
+    {
+      "name": "a sender code starting with a digit",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "sender": "9billing"
+      },
+      "expect": {
+        "refused": "INVALID_SENDER"
+      }
+    },
+    {
+      "name": "an empty sender code",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "sender": ""
+      },
+      "expect": {
+        "refused": "INVALID_SENDER"
+      }
+    },
+    {
+      "name": "a malformed reply-to",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "replyTo": "support"
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "an empty reply-to",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "replyTo": ""
+      },
+      "expect": {
+        "refused": "INVALID_ADDRESS"
+      }
+    },
+    {
+      "name": "a line break in the reply-to",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "replyTo": "support@example.com\nBcc: sam@example.com"
+      },
+      "expect": {
+        "refused": "HEADER_INJECTION"
+      }
+    },
+    {
+      "name": "no subject",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_SUBJECT"
+      }
+    },
+    {
+      "name": "a subject of 256 characters",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": {
+          "repeat": "s",
+          "times": 256
+        },
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_SUBJECT"
+      }
+    },
+    {
+      "name": "a line feed in the subject",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice\nBcc: sam@example.com",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "HEADER_INJECTION"
+      }
+    },
+    {
+      "name": "a carriage return in the subject",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice\r",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "HEADER_INJECTION"
+      }
+    },
+    {
+      "name": "a tab in the subject",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your\tinvoice",
+        "text": "Hello"
+      },
+      "expect": {
+        "refused": "INVALID_SUBJECT"
+      }
+    },
+    {
+      "name": "no body",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice"
+      },
+      "expect": {
+        "refused": "NO_BODY"
+      }
+    },
+    {
+      "name": "bodies of 256 KiB and one byte together",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": {
+          "repeat": "t",
+          "times": 131073
+        },
+        "html": {
+          "repeat": "h",
+          "times": 131072
+        }
+      },
+      "expect": {
+        "refused": "BODY_TOO_LARGE"
+      }
+    },
+    {
+      "name": "an S3 presigned URL in the HTML body",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "html": "<a href=\"https://bucket.s3.eu-west-1.amazonaws.com/inv.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=EXAMPLE%2F20261204%2Feu-west-1%2Fs3%2Faws4_request&X-Amz-Signature=0123abcd\">Invoice</a>"
+      },
+      "expect": {
+        "refused": "SIGNED_URL"
+      }
+    },
+    {
+      "name": "an S3 presigned URL in the text body, in lower case",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "https://bucket.s3.amazonaws.com/inv.pdf?x-amz-signature=0123abcd"
+      },
+      "expect": {
+        "refused": "SIGNED_URL"
+      }
+    },
+    {
+      "name": "an empty reference",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "reference": ""
+      },
+      "expect": {
+        "refused": "INVALID_REFERENCE"
+      }
+    },
+    {
+      "name": "a reference of 256 characters",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "reference": {
+          "repeat": "r",
+          "times": 256
+        }
+      },
+      "expect": {
+        "refused": "INVALID_REFERENCE"
+      }
+    },
+    {
+      "name": "a line break in the reference",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "reference": "invoice:1\r\nX: y"
+      },
+      "expect": {
+        "refused": "HEADER_INJECTION"
+      }
+    },
+    {
+      "name": "a blank idempotency key",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "idempotencyKey": "   "
+      },
+      "expect": {
+        "refused": "INVALID_IDEMPOTENCY_KEY"
+      }
+    },
+    {
+      "name": "an idempotency key of 101 bytes",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "idempotencyKey": {
+          "repeat": "k",
+          "times": 101
+        }
+      },
+      "expect": {
+        "refused": "INVALID_IDEMPOTENCY_KEY"
+      }
+    },
+    {
+      "name": "an idempotency key of 51 two-byte characters (102 bytes)",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "idempotencyKey": {
+          "repeat": "é",
+          "times": 51
+        }
+      },
+      "expect": {
+        "refused": "INVALID_IDEMPOTENCY_KEY"
+      }
+    },
+    {
+      "name": "the zero instant as expiresAt",
+      "message": {
+        "to": [
+          {
+            "address": "zoe@example.com"
+          }
+        ],
+        "subject": "Your invoice",
+        "text": "Hello",
+        "expiresAt": "0001-01-01T00:00:00Z"
+      },
+      "expect": {
+        "refused": "INVALID_EXPIRES_AT"
+      },
+      "note": "Go's zero time.Time; an implementation whose builder takes a nullable instant refuses null instead"
+    }
+  ]
+}
