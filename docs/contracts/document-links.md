@@ -1,10 +1,11 @@
 # Contract: document links
 
-Status: **proposed 2026-12-04, for the owner's approval; not built.** It specifies the route of
-[mail](mail.md) ruling 12 (section 13), which section 15 of that contract left waiting for "a section
-of its own, approved before it is built, because a token design is a security decision". Nothing
-here may be built before the owner has ruled on section 17. Security-sensitive: read section 2
-before changing anything here. Go first, then Java (mail ruling 10).
+Status: **approved 2026-12-04 by the owner, as recommended: all twenty decisions of section 17 as
+written.** It specifies the route of [mail](mail.md) ruling 12 (section 13), which section 15 of
+that contract left waiting for "a section of its own, approved before it is built, because a token
+design is a security decision". Security-sensitive: read section 2 before changing anything here.
+Go first (package `go/doclinks`); Java follows with the Java mail port (mail ruling 10), which
+settles how a Java plan carries the row and the revocation (section 15).
 
 A mail sometimes has to give its reader a document without a sign-in: an invoice sent to a customer
 who has no account. A signed object-store URL cannot be the link, because an S3 presigned URL stops
@@ -299,9 +300,9 @@ Java  links.revoke(context, Revocation.byReference("invoice:" + id)).addTo(plan)
 - Revoking nothing (no such link, or all already revoked) is not an error.
 - A revoked link gets the one answer at once, on every replica: the route reads the row, it does not
   cache it.
-- The write path has no step today for an update that is not an aggregate's. The Go build adds one
-  for a module's own statement, written in plan order, in write-path section 7, as the mail build
-  added `usecase.ItemStep` (decision 12 has the alternative).
+- The write path had no step for an update that is not an aggregate's. Decision 12 adds one for a
+  module's own statement, written in plan order (write-path section 7, amendment 2026-12-04: Go
+  `usecase.Statement`), as the mail build added `usecase.ItemStep`.
 
 ## 8. Retention
 
@@ -516,7 +517,10 @@ same migration file byte for byte and the same vectors:
 
 ## 17. Decisions for the owner
 
-Each with the alternative considered. Recommended: as written.
+Each with the alternative considered. Recommended: as written. **Confirmed by the owner
+2026-12-04**: all twenty as written, among them no use limit by default (decision 6), `GET`
+redirecting at once (decision 10) and revocation by an update plan step (decision 12, which amends
+write-path section 7).
 
 1. **A contract of its own**, `document-links.md`, a module `document-links`, Go package
    `doclinks`, Java module `framework-document-links`. *Alternative:* section 16 of the mail

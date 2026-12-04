@@ -335,6 +335,23 @@ processor reads them unchanged:
   several steps, which `NewPlan` puts in its place in order, so a module whose one thing needs two
   steps (a mail: its row, then its report after the commit) hands the caller one; a nil step in it
   is refused like any nil step. Java and Rust not yet.
+- *Amended 2026-12-04 (document-links contract, section 7 and decision 12, approved by the owner):
+  a module's own statement as a plan step.* A framework module that writes a row of its own table
+  with a use case's change (the document-links module: the link's row, and the revocation of a
+  client's links, an `UPDATE`) adds the statement to the plan as a step, built in Go as
+  `usecase.Statement(cx, write)`, `write func(ctx context.Context, tx *database.Tx) error`. The step
+  is bound to `cx`'s client when it is made; at step 3 a statement made for another client than the
+  run's fails as `INTERNAL` / `CROSS_CLIENT_WRITE` and one without a function as `INTERNAL` /
+  `INVALID_STATEMENT`, both logged as bugs. The runner calls `write` once per attempt, in plan order,
+  in the attempt's transaction (under the savepoint of a joined run), and classifies its error as an
+  aggregate step's is classified: a serialization failure or deadlock is a conflict (the attempt runs
+  again, `Execute` included, so the module makes a new step), a unique violation is `CONFLICT` /
+  `UNIQUE_VIOLATION`, anything else `INTERNAL` with the step code `PERSIST`. It is neither an
+  aggregate step (never the audit row's subject, never version-checked) nor an append, so a plan of
+  events and such steps with no aggregate step is allowed and not `APPEND_ONLY_PLAN`. An
+  application never makes one: it calls the module (`doclinks.Link.Step`, `doclinks.Links.Revoke`);
+  its own rows are aggregates or appends. Java follows with the Java mail port, which settles how a
+  Java plan carries a module's row (`plan.andMail`); Rust not yet.
 
 Nothing in M2 reads the outbox; delivering it is the platform's job (M3).
 

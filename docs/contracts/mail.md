@@ -241,6 +241,9 @@ it handles the outcome event; nothing in this contract does that for it.
     token the application made, random, stored hashed with the document, the client and an expiry of
     its own, and the route refuses an unknown or expired token with one answer. The token is a
     credential: it is not logged, not put on a span and not in an event.
+  The second shape is the [document links](document-links.md) contract (approved 2026-12-04):
+  `doclinks` makes the link in the use case that sends the mail and serves the one route; an
+  application never builds a token table or a token route of its own.
   The rendered mail therefore never contains a `SignedURL`, which also keeps one out of the outbox
   row and the platform's record of the mail. Signed URLs (plan item N7) are built.
 - **Templates held by the platform**, campaigns, bulk and marketing mail, tracking pixels.
@@ -307,7 +310,8 @@ SDKs' drainers upgraded first because an old drainer posts an unknown type to th
     mistakes are security mistakes (a guessable token, a token that never expires, a different
     answer for "unknown" and "expired"). It is specified and built with mail, not before. Until
     then an application links only to routes behind its sign-in. *Specified 2026-12-04 as a
-    contract of its own, [document links](document-links.md), for the owner's approval.*
+    contract of its own, [document links](document-links.md), approved by the owner the same day
+    as recommended (its section 17); Go builds it in `go/doclinks`, Java with the Java mail port.*
 
 ## 14. Open questions
 
@@ -419,11 +423,8 @@ outcomes of its own mails only, for the mail's client. Data that does not decode
 outcome event type the framework does not know is acknowledged and logged at WARN (not rejected, so a
 new platform event does not fill the dead-letter queue).
 
-**Not built.** The document-link route of ruling 12 (the token table, the one route, the redirect to
-`objectstore.ReadURL`): the ruling says it is specified and built with mail, but this contract has no
-specification of it yet, and a token design is a security decision, so it waits for a section of its
-own, approved before it is built (coordinator ruling 2026-12-04). That specification is the
-contract [document links](document-links.md), proposed 2026-12-04 and not yet approved. Until it is
-approved and built a mail links only to routes behind the application's sign-in. Also not built: the admin section `mail` (a later slice,
-section 10), the Java side, a span of its own for a send (the database statement's span covers the
-write).
+**Not built.** The admin section `mail` (a later slice, section 10), the Java side (and with it the
+Java document links), a span of its own for a send (the database statement's span covers the
+write). The document-link route of ruling 12 is no longer waiting: its contract,
+[document links](document-links.md), was approved 2026-12-04 and is built in Go in `go/doclinks`;
+a mail that gives a document without a sign-in carries a `doclinks` link, made in the same use case.
