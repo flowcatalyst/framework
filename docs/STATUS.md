@@ -1,6 +1,6 @@
 # Status
 
-Last verified against commit eec5b31 (2026-12-03). Update this line, this page and the matching page
+Last verified against commit 0de56db (2026-12-04). Update this line, this page and the matching page
 on the docs site (<https://docs.flowcatalyst.tech/framework/>, repository `flowcatalyst-docs`) with any
 change to public API or behaviour.
 
@@ -160,6 +160,11 @@ row of `implementation-plan.md`) or a milestone.
   Rust driver (a port in progress still follows the unpartitioned design). A host that applies the push
   migrations itself (`ExternalMigrations`, the platform's push gateway) must copy `V0002` and register
   the table when it moves to this version.
+- **Rulings of 2026-12-04**: the metering contract ([metering](contracts/metering.md), plan item N4)
+  is approved, its seven open decisions confirmed as written; nothing of it is built, and its platform
+  half (ledger, counters, quotas, statements) is being started. The six build choices of long-running
+  operations ([contract](contracts/long-running-operations.md) section 21) are confirmed as built,
+  including that `ServeLongRuns` refuses the local driver only when the FlowCatalyst module is enabled.
 - **The address of a dispatch endpoint, and a test delivery to a named one** (2026-12-03, owner ruling;
   [flowcatalyst contract](contracts/flowcatalyst.md) section 4, "Named dispatch endpoints"): Go
   `Platform.DispatchTarget(endpoint)` and Java `Receivers.dispatchTarget(endpoint)` return the absolute

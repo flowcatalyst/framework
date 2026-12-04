@@ -1,7 +1,7 @@
 # Contract: metering and usage statements
 
-Status: **written 2026-12-03 for plan item N4. Not approved, not built.** One owner ruling is in
-(section 13); the other points this contract decides are listed there for the owner to confirm. It
+Status: **written 2026-12-03 for plan item N4; approved 2026-12-04, not built.** The owner ruled
+one point on 2026-12-03 and confirmed the other seven on 2026-12-04 (section 13). It
 needs platform work before anything can be built end to end (section 12). Go first, then Java.
 
 An application that serves many clients sooner or later has to answer two questions: how much did
@@ -247,11 +247,11 @@ New platform work, following the `PUSH` row's path as mail does (mail contract s
 
 ## 13. Rulings and decisions
 
-Owner ruling:
+Owner rulings:
 
 1. **(2026-12-03) The platform stops at the usage statement.** No prices, no invoices.
 
-For the owner to confirm:
+Confirmed by the owner on 2026-12-04, as written:
 
 2. Meters use the four-segment code of event types (section 2).
 3. Quantities are whole numbers; a meter only adds up (sections 2 and 3).

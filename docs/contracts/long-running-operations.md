@@ -3,7 +3,7 @@
 Status: **written and built in Go 2026-12-03** (`go/longrun`, with the receiving half in
 `go/flowcatalyst`), for plan item N8. Java not yet. The plan's row fixes the outline; the points this
 contract decides beyond it are listed in section 21 (confirmed by the owner 2026-12-03), and what it leaves
-open is in section 22. Not built anywhere: the progress component of the UI kit (section 18). Signed download links for
+open is in section 22. The six build choices at the end of section 21 were confirmed on 2026-12-04. Not built anywhere: the progress component of the UI kit (section 18). Signed download links for
 results were added the same day, after plan item N7 (section 11).
 
 *Added 2026-12-03 by owner ruling, built in Go:* a slow repair loop for runs whose jobs the platform
@@ -734,7 +734,7 @@ Wanted, and none of it blocks this contract:
 Decisions 1 to 16 are confirmed. The owner was asked decision 10 with its alternative (the steps
 running as the person who started the run) and kept the service principal; three more questions
 became rulings 17 to 19 below (a repair loop, a local driver, an event at the end). What the build
-of those three decided beyond the rulings is listed at the end and still awaits confirmation.
+of those three decided beyond the rulings is listed at the end, confirmed by the owner on 2026-12-04.
 
 The plan's N8 row fixed: a record per client with state, progress, result and error; `202` with its
 location and a read route; the work as dispatch jobs on a named endpoint of its own, resumable from
@@ -785,7 +785,7 @@ Ruled by the owner on 2026-12-03, and built:
     worker in the transaction of the terminal transition, once per run, without the parameters, the
     checkpoint, the result or the error message.
 
-What the build decided beyond the three rulings, for the owner to confirm:
+What the build decided beyond the three rulings, confirmed by the owner on 2026-12-04 as built:
 
 - the repair loop's lock is an option (`longrun.WithLocks`), as the partition manager's is: without
   it every replica looks, and a run is still ended once;
