@@ -59,6 +59,8 @@
     <module>framework-http-jetty</module>
     <module>framework-objectstore-routes</module>
     <module>framework-ratelimit-redis</module>
+    <module>framework-mcp</module>
+    <module>framework-mcp-interop</module>
     <module>framework-idempotency-database</module>
     <module>framework-httpclient</module>
     <module>framework-httpclient-module</module>

@@ -1,0 +1,241 @@
+package io.flowcatalyst.framework.mcp;
+
+import static io.flowcatalyst.framework.http.Rules.maxLength;
+import static io.flowcatalyst.framework.http.Rules.notBlank;
+
+import io.flowcatalyst.framework.context.ClientId;
+import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.context.PrincipalId;
+import io.flowcatalyst.framework.context.PrincipalKind;
+import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.http.ContextResolver;
+import io.flowcatalyst.framework.http.HttpException;
+import io.flowcatalyst.framework.http.NoBody;
+import io.flowcatalyst.framework.http.Operation;
+import io.flowcatalyst.framework.http.Outcome;
+import io.flowcatalyst.framework.http.PathParam;
+import io.flowcatalyst.framework.http.QueryParam;
+import io.flowcatalyst.framework.http.Request;
+import io.flowcatalyst.framework.http.Response;
+import io.flowcatalyst.framework.http.RouteOptions;
+import io.flowcatalyst.framework.http.Routes;
+import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.http.openapi.OpenApi;
+import io.flowcatalyst.framework.pipeline.Middleware;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.jspecify.annotations.Nullable;
+
+/** A small application for the tests: things, with five operations and two that cannot be tools. */
+final class Things {
+
+  private Things() {}
+
+  static final String READ = "things:thing:read";
+  static final String MANAGE = "things:thing:manage";
+  static final String DOOR = "things:admin:mcp:call";
+
+  record Tag(String label) {}
+
+  record Thing(String id, String name, List<Tag> tags) {}
+
+  record ThingPage(List<Thing> items) {}
+
+  record CreateBody(String name, List<Tag> tags) {
+    static final Validator<CreateBody> V =
+        Validator.of(CreateBody.class).field("name", CreateBody::name, notBlank(), maxLength(50));
+  }
+
+  record Blob(String text) {}
+
+  enum ThingStatus {
+    OPEN,
+    CLOSED
+  }
+
+  static final PathParam<String> THING_ID = PathParam.string("thingId");
+  static final QueryParam<@Nullable ThingStatus> STATUS = QueryParam.enumOf("status", ThingStatus.class).optional();
+  static final QueryParam<Integer> LIMIT = QueryParam.integer("limit").defaultValue(50);
+  static final QueryParam<List<String>> LABELS = QueryParam.string("label").list();
+
+  static final Operation<NoBody, ThingPage> LIST =
+      Operation.get("/api/things", ThingPage.class)
+          .id("listThings")
+          .summary("List things")
+          .query(STATUS, LIMIT, LABELS)
+          .permission(READ)
+          .build();
+  static final Operation<NoBody, Thing> GET =
+      Operation.get("/api/things/{thingId}", Thing.class)
+          .id("getThing")
+          .summary("Read a thing")
+          .path(THING_ID)
+          .permission(READ)
+          .error(404, "THING_NOT_FOUND", "there is no such thing")
+          .build();
+  static final Operation<CreateBody, Thing> CREATE =
+      Operation.post("/api/things", CreateBody.V, Thing.class)
+          .id("createThing")
+          .summary("Create a thing")
+          .status(201)
+          .permission(MANAGE)
+          .build();
+  static final Operation<NoBody, NoBody> DELETE =
+      Operation.delete("/api/things/{thingId}", NoBody.class)
+          .id("deleteThing")
+          .summary("Delete a thing")
+          .path(THING_ID)
+          .permission(MANAGE)
+          .build();
+  static final Operation<NoBody, Blob> BIG =
+      Operation.get("/api/big", Blob.class).id("bigThing").summary("A large answer").permission(READ).build();
+  // operations that break a tool rule
+  static final Operation<NoBody, Blob> PUBLIC = Operation.get("/api/public", Blob.class).id("publicThing").build();
+  static final Operation<NoBody, Blob> OPERATORS =
+      Operation.get("/api/operators", Blob.class).id("operatorsThing").permission(READ).operatorsOnly().build();
+
+  static List<McpTool> goodTools() {
+    return List.of(
+        McpTool.of(LIST, "list_things", "List the client's things, optionally by status and label."),
+        McpTool.of(GET, "get_thing", "Read one thing by its id."),
+        McpTool.of(CREATE, "create_thing", "Create a thing with a name.").writes(),
+        McpTool.of(DELETE, "delete_thing", "Delete a thing. This cannot be undone.").destructive().idempotent(),
+        McpTool.of(BIG, "big_thing", "Return a large answer."));
+  }
+
+  /**
+   * What a handler saw of the request it was given.
+   *
+   * @param principal the context's principal
+   * @param correlation the context's correlation id
+   * @param query the raw query
+   * @param auth the Authorization header
+   */
+  record Seen(String principal, String correlation, String query, String auth) {}
+
+  /** The operations' handlers, and what the last one saw. */
+  static final class Handlers {
+    private volatile @Nullable Seen last;
+    private final int big;
+
+    Handlers(int big) {
+      this.big = big;
+    }
+
+    @Nullable Seen saw() {
+      return last;
+    }
+
+    private void note(Context cx, Request r) {
+      String query = r.rawQuery();
+      String auth = r.header("Authorization");
+      last =
+          new Seen(
+              cx.findPrincipal().map(PrincipalId::value).orElse(""),
+              cx.correlationId().value(),
+              query == null ? "" : query,
+              auth == null ? "" : auth);
+    }
+
+    void bind(Routes rt, @Nullable Middleware<Request, Response> listLimit, boolean odd) {
+      RouteOptions listOptions = listLimit == null ? RouteOptions.none() : RouteOptions.none().with(listLimit);
+      rt.bind(
+          LIST,
+          r -> {
+            note(r.context(), r.raw());
+            List<Thing> items = new ArrayList<>();
+            int limit = r.query(LIMIT);
+            for (int i = 0; i < Math.min(limit, 2); i++) {
+              items.add(new Thing("th_" + (i + 1), String.join("+", r.query(LABELS)), List.of()));
+            }
+            return Outcome.ok(new ThingPage(items));
+          },
+          listOptions);
+      rt.bind(
+          GET,
+          r -> {
+            note(r.context(), r.raw());
+            String id = r.path(THING_ID);
+            return switch (id) {
+              case "missing" -> Outcome.failed(404, "NOT_FOUND", "there is no such thing");
+              case "broken" -> throw new IllegalStateException("the database said no: secret detail");
+              default -> Outcome.ok(new Thing(id, "A thing", List.of(new Tag("blue"))));
+            };
+          });
+      rt.bind(
+          CREATE,
+          r -> {
+            note(r.context(), r.raw());
+            return Outcome.ok(new Thing("th_new", r.body().name(), r.body().tags()));
+          });
+      rt.bind(
+          DELETE,
+          r -> {
+            note(r.context(), r.raw());
+            return Outcome.noContent();
+          });
+      rt.bind(
+          BIG,
+          r -> {
+            note(r.context(), r.raw());
+            return Outcome.ok(new Blob("x".repeat(big)));
+          });
+      if (odd) {
+        rt.bind(PUBLIC, r -> Outcome.ok(new Blob("")));
+        rt.bind(OPERATORS, r -> Outcome.ok(new Blob("")));
+      }
+    }
+  }
+
+  /** A context resolver for tests: a bearer token names a set of permissions. */
+  static final Map<String, Set<String>> CALLERS =
+      Map.of(
+          "all", Set.of(DOOR, READ, MANAGE),
+          "reader", Set.of(DOOR, READ),
+          "nodoor", Set.of(READ, MANAGE));
+
+  static final ContextResolver RESOLVER =
+      request -> {
+        String authorization = request.header("Authorization");
+        Set<String> permissions = null;
+        String token = "";
+        if (authorization != null && authorization.startsWith("Bearer ")) {
+          token = authorization.substring(7);
+          permissions = CALLERS.get(token);
+        }
+        if (permissions == null) {
+          throw new HttpException(401, "UNAUTHENTICATED", "authentication is required");
+        }
+        return Context.of(new ClientId("acme"))
+            .withPrincipal(new PrincipalId("agent-" + token), PrincipalKind.SERVICE)
+            .withPermissions(permissions);
+      };
+
+  /** Declares the operations, provides the resolver and binds the handlers. */
+  static Module module(Handlers handlers, @Nullable Middleware<Request, Response> listLimit, boolean odd) {
+    return new Module() {
+      @Override
+      public String id() {
+        return "things";
+      }
+
+      @Override
+      public void register(AppBuilder app) {
+        OpenApi.declare(app, LIST, GET, CREATE, DELETE, BIG);
+        if (odd) {
+          OpenApi.declare(app, PUBLIC, OPERATORS);
+        }
+        app.provide(ContextResolver.class, lookup -> RESOLVER);
+      }
+
+      @Override
+      public void boot(App app) {
+        handlers.bind(app.get(Routes.class).forModule(id()), listLimit, odd);
+      }
+    };
+  }
+}

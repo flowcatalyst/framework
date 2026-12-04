@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>io.flowcatalyst.framework</groupId>
+    <artifactId>framework-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+  <artifactId>framework-mcp-interop</artifactId>
+  <name>framework-mcp-interop</name>
+  <description>Tests only: the MCP endpoint of framework-mcp against the official MCP Java SDK's client. A module of
+    its own so that the SDK is never a dependency of the framework; it is not published.</description>
+
+  <properties>
+    <!-- Tests only: never published, and nothing depends on it. -->
+    <maven.deploy.skip>true</maven.deploy.skip>
+    <maven.install.skip>true</maven.install.skip>
+    <mcp-sdk.version>2.2.0</mcp-sdk.version>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-mcp</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-http-jetty</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- The official client, here and nowhere else in the reactor. -->
+    <dependency>
+      <groupId>io.modelcontextprotocol.sdk</groupId>
+      <artifactId>mcp</artifactId>
+      <version>${mcp-sdk.version}</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

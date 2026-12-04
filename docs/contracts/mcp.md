@@ -1,10 +1,13 @@
 # Contract: the MCP adapter
 
 Status: **built in Go 2026-12-03** (`go/mcp`, with the in-process call of section 6 in `go/httpfw`),
-for plan item N10, which the owner approved the same day. Java not yet. The points this contract
-decides beyond that approval are listed in section 13 for the owner to confirm. The endpoint is
-checked against the official MCP Go SDK's client (v1.8.0) in all four revisions
-(`go/mcp/interop`, a module of its own so that the SDK is not a dependency of the framework).
+for plan item N10, which the owner approved the same day, and **in Java 2026-12-04**
+(`framework-mcp`, with the in-process call in `framework-http`; section 15). The points this
+contract decides beyond that approval are listed in section 13 for the owner to confirm. The Go
+endpoint is checked against the official MCP Go SDK's client (v1.8.0) in all four revisions
+(`go/mcp/interop`, a module of its own so that the SDK is not a dependency of the framework); the
+Java endpoint against the official MCP Java SDK's client (2.2.0) in the three revisions that client
+speaks (`framework-mcp-interop`, a test-only module of the reactor, for the same reason).
 
 An agent (a model with tools) can already call an application's HTTP API if someone writes it a
 client. The Model Context Protocol (MCP) removes that step: the agent asks a server which tools it
@@ -346,4 +349,43 @@ limited, the same path as HTTP, the agent a platform principal. This contract ad
    scheduled job)? It needs a field in the write path and in the platform's audit record.
 2. Should an agent of its own be a principal kind of its own on the platform (today `SERVICE`), so
    that roles and reports can tell agents from integrations?
-3. Java: the same contract; the tool declaration follows `Operation` in `framework-http`.
+3. ~~Java: the same contract; the tool declaration follows `Operation` in `framework-http`.~~
+   Built 2026-12-04: section 15.
+
+## 15. Java
+
+`framework-mcp` is the same contract over `framework-http`; what Java adds or spells differently:
+
+- **Declaration.** `McpModule.builder(ApplicationCode application)` (module id and configuration
+  component `mcp`; the application code names the endpoint's permission
+  `{application}:admin:mcp:call`, the server's name and the metadata's `resource_name`), with
+  `.tools(McpTool...)`, `.instructions(String)`, `.version(String)` (default `0`) and
+  `.limit(Middleware<Request, Response>)` or `.limit(Provider<? extends Middleware<Request,
+  Response>>)`, the second for a limiter built from the application's services (the Redis one). A
+  tool is `McpTool.of(operation, name, description)`, marked with `.writes()`, `.destructive()` (which
+  implies writing) and `.idempotent()`, values like everything else; the rules of section 2 are the
+  same, with the markers' Java names in the messages.
+- **The tools are checked from the declarations.** The module contributes its tools in `register`;
+  the `mcp-tools [--out <file>]` command and the start-up check compile them against the operations
+  the modules declared (`OpenApi.declare`) and the OpenAPI document of those operations, so a
+  mistake is a start-up problem with the endpoint off as well.
+- **The in-process call** (section 6) is `OperationCalls.call(Request outer, Operation<?, ?>
+  operation, OperationCall call)` in `framework-http`, answering an `OperationResult` (status,
+  headers, body, `tooLarge`). `OperationCall` carries the path values, the query, the JSON body
+  (empty for none) and the most response bytes kept. A call that cannot be made (no route bound for
+  the operation, a missing path value, a route that needs a `Context` called from a request without
+  one) is a defect and throws, where Go returns an error. The inner request carries the outer one's
+  attributes, as Go's carries the request context's values; the `Authorization`, `User-Agent` and
+  `X-Forwarded-For` headers; and the outer correlation id.
+- **The guard** of sections 3.3 and 4.1 (an origin that is not allowed, a `POST` without a bearer
+  token, the challenge on every `401`) is a global middleware that acts on the endpoint's path only;
+  the endpoint is a route behind the limit, and the metadata two `GET` routes.
+- **The committed list.** `McpTesting.assertCommitted(AppBuilder, Path)` compares the list with the
+  committed file in a unit test and rewrites it when run with `-Dmcp.update=true`. The file is
+  written byte for byte as Go writes it (tab-indented, a final newline), so the Java and Go orders
+  demos commit the same bytes and the Java test compares them.
+- **The official client.** The MCP Java SDK's client (2.2.0) speaks 2024-11-05 to 2025-11-25 and
+  not 2026-07-28, so `framework-mcp-interop` checks 2025-11-25, 2025-06-18 and 2025-03-26 with it;
+  the stateless revision is checked by the module's own tests, as in Go, and by the Go SDK against
+  the Go endpoint, whose answers the Java tests pin to the same bytes.
+
