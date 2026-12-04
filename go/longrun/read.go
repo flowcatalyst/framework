@@ -25,6 +25,10 @@ type RunView struct {
 	UpdatedAt       time.Time  `json:"updatedAt"`
 	FinishedAt      *time.Time `json:"finishedAt,omitzero"`
 	CancelRequested bool       `json:"cancelRequested"`
+	// CanCancel says whether the reader may ask for the run to be stopped now: it is QUEUED or
+	// RUNNING, carries no cancel mark, and the reader started it or holds the [CancelAll]
+	// permission. A view is answered to one reader, so this is that reader's.
+	CanCancel bool `json:"canCancel"`
 	// Steps is how many steps have committed.
 	Steps int32 `json:"steps"`
 	// StepFailures and NextAttemptAt are present while a failed step waits to be tried again.
@@ -70,13 +74,14 @@ type RunPage struct {
 	NextCursor *string   `json:"nextCursor,omitzero"`
 }
 
-func (r *Runs) view(rec *record) RunView {
+func (r *Runs) view(cx fw.Context, rec *record) RunView {
 	v := RunView{
 		ID: rec.id, Kind: rec.kind, State: rec.state, CreatedAt: rec.createdAt, StartedAt: rec.startedAt,
 		UpdatedAt: rec.updatedAt, FinishedAt: rec.finishedAt, CancelRequested: rec.cancelAt != nil,
-		Steps:    int32(min(rec.steps, 1<<31-1)), //nolint:gosec // capped just here
-		Progress: RunProgress{Done: rec.done, Total: rec.total},
-		Topic:    r.topic(rec.principal, rec.id),
+		CanCancel: !rec.state.Terminal() && rec.cancelAt == nil && r.mayCancel(cx, rec),
+		Steps:     int32(min(rec.steps, 1<<31-1)), //nolint:gosec // capped just here
+		Progress:  RunProgress{Done: rec.done, Total: rec.total},
+		Topic:     r.topic(rec.principal, rec.id),
 	}
 	if rec.detail != nil {
 		v.Progress.Detail = compact(*rec.detail)
@@ -118,6 +123,12 @@ func (r *Runs) mayRead(cx fw.Context, rec *record) bool {
 	return startedBy(cx, rec) || (!r.readAll.IsZero() && cx.HasPermission(r.readAll))
 }
 
+// mayCancel is the cancel rule (contract section 12.2): the starter, or a holder of the cancel-all
+// permission.
+func (r *Runs) mayCancel(cx fw.Context, rec *record) bool {
+	return startedBy(cx, rec) || (!r.cancelAll.IsZero() && cx.HasPermission(r.cancelAll))
+}
+
 func noSuchRun() error { return httpfw.NotFound("There is no such run.") }
 
 // readable reads a run of cx's client that cx may read; 404 for any other, as for none.
@@ -157,7 +168,7 @@ func (r *Runs) View(ctx context.Context, cx fw.Context, id string) (RunView, err
 	if err != nil {
 		return RunView{}, err
 	}
-	return r.view(rec), nil
+	return r.view(cx, rec), nil
 }
 
 // Accepted answers the run a request has just started, for the application's own route with the
@@ -182,7 +193,7 @@ func (r *Runs) Accepted(ctx context.Context, cx fw.Context, header http.Header, 
 		return RunView{}, noSuchRun()
 	}
 	header.Set("Location", r.Path(id))
-	return r.view(rec), nil
+	return r.view(cx, rec), nil
 }
 
 // Cancel asks for a run to be stopped and answers the run as it now is (contract section 8). It
@@ -196,7 +207,7 @@ func (r *Runs) Cancel(ctx context.Context, cx fw.Context, id string) (RunView, e
 	if err != nil {
 		return RunView{}, err
 	}
-	if !startedBy(cx, rec) && (r.cancelAll.IsZero() || !cx.HasPermission(r.cancelAll)) {
+	if !r.mayCancel(cx, rec) {
 		return RunView{}, httpfw.Forbidden("FORBIDDEN", "You may not cancel this run.")
 	}
 	var by *string
@@ -217,7 +228,7 @@ func (r *Runs) Cancel(ctx context.Context, cx fw.Context, id string) (RunView, e
 	if rec == nil {
 		return RunView{}, noSuchRun()
 	}
-	return r.view(rec), nil
+	return r.view(cx, rec), nil
 }
 
 // ListOptions narrows a list of runs.
@@ -286,7 +297,7 @@ func (r *Runs) List(ctx context.Context, cx fw.Context, o ListOptions) (RunPage,
 			page.NextCursor = &next
 			break
 		}
-		page.Items = append(page.Items, r.view(rec))
+		page.Items = append(page.Items, r.view(cx, rec))
 	}
 	return page, rows.Err()
 }

@@ -57,9 +57,9 @@ func WithoutInitialRender() LiveOption {
 // browser polling):
 //
 //  1. Clears the HTTP server's write deadline for the long-lived SSE stream.
-//  2. Renders initial fragments via render(ctx, patches) unless [WithoutInitialRender] is set.
-//  3. Watches topics in-process on pushes for cx's client (enforcing client isolation, stream
-//     limits, principal revocation, and graceful shutdown drain).
+//  2. Watches topics in-process on pushes for cx's client (enforcing client isolation, stream
+//     limits, principal revocation, and graceful shutdown drain), started before the first render.
+//  3. Renders initial fragments via render(ctx, patches) unless [WithoutInitialRender] is set.
 //  4. Coalesces burst pushes over a short debounce window (default 150ms) and invokes render once
 //     per burst to emit Datastar HTML morph patches.
 //  5. Falls back transparently to periodic polling (default 15s) when pushes is nil or uses
@@ -86,13 +86,10 @@ func Live(
 
 	return v.Stream(w, r, func(p *views.Patches) error {
 		ctx := v.Context(r)
-		if cfg.initialRender {
-			if err := render(ctx, p); err != nil {
-				return err
-			}
-		}
 
-		// Start in-process push watch when a local hub is available.
+		// Start in-process push watch when a local hub is available, before the first render: a
+		// change between that render's read and the watch would otherwise not be shown until the
+		// next push. A push that arrives during the first render only causes one more render.
 		watchCtx, cancelWatch := context.WithCancel(ctx)
 		defer cancelWatch()
 
@@ -110,6 +107,11 @@ func Live(
 				})
 				watchErr <- err
 			}()
+		}
+		if cfg.initialRender {
+			if err := render(ctx, p); err != nil {
+				return err
+			}
 		}
 
 		var fallbackC <-chan time.Time

@@ -478,15 +478,26 @@ func TestARunIsReadByItsStarterOrWithThePermissionAndNeverByAnotherClient(t *tes
 		t.Fatalf("a refused cancel marked the run")
 	}
 	reader := cxOf("acme", "usr_bob", readAll.String())
-	if v, err := r.runs.View(ctx, reader, id); err != nil || v.ID != id {
+	if v, err := r.runs.View(ctx, reader, id); err != nil || v.ID != id || v.CanCancel {
 		t.Fatalf("with the read permission: %+v %v", v, err)
+	}
+	// canCancel is the reader's: the starter and a holder of the cancel-all permission, while the
+	// run is active and carries no mark (section 12.1)
+	if v, err := r.runs.View(ctx, acmeAnn, id); err != nil || !v.CanCancel {
+		t.Fatalf("the starter may cancel: %+v %v", v, err)
+	}
+	if v, err := r.runs.View(ctx, cxOf("acme", "usr_bob", readAll.String(), cancelAll.String()), id); err != nil || !v.CanCancel {
+		t.Fatalf("a holder of both permissions may cancel: %+v %v", v, err)
 	}
 	// reading is not cancelling
 	if _, err := r.runs.Cancel(ctx, reader, id); !isStatus(err, 403) {
 		t.Fatalf("cancel with the read permission only: %v", err)
 	}
-	if v, err := r.runs.Cancel(ctx, cxOf("acme", "usr_bob", readAll.String(), cancelAll.String()), id); err != nil || !v.CancelRequested {
+	if v, err := r.runs.Cancel(ctx, cxOf("acme", "usr_bob", readAll.String(), cancelAll.String()), id); err != nil || !v.CancelRequested || v.CanCancel {
 		t.Fatalf("cancel with both permissions: %+v %v", v, err)
+	}
+	if v, err := r.runs.View(ctx, acmeAnn, id); err != nil || v.CanCancel {
+		t.Fatalf("a marked run cannot be cancelled again: %+v %v", v, err)
 	}
 	// a wildcard permission is a permission
 	if _, err := r.runs.View(ctx, cxOf("acme", "usr_bob", "orders:admin:*:*"), id); err != nil {

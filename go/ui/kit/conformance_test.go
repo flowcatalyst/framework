@@ -263,6 +263,7 @@ var renderers = map[string]renderer{
 	"bar-chart":  simple(BarChart),
 	"line-chart": simple(LineChart),
 	"sparkline":  simple(Sparkline),
+	"long-run":   simple(LongRun),
 }
 
 // notYet names fixture directories that have no templ renderer yet (contract
