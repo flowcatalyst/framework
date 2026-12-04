@@ -1,0 +1,221 @@
+{
+  "description": "USAGE outbox rows (docs/metering-spec.md section 3; framework metering contract sections 3 and 4) as the Go SDK writes them into outbox_messages. Each case: the writer's clock and client code, a usage input (id, meter, quantity, occurredAt, clientCode overriding the writer's, correlationId, reference, messageGroup) and the row (id, type, messageGroup, payload as the exact text written). The payload members are in the order id, meter, quantity, occurredAt, clientCode, correlationId, reference (only when set); occurredAt is written as Java's Instant.toString; no HTML escaping. invalid: inputs the writer refuses, with the code.",
+  "cases": [
+    {
+      "name": "the writer's client, no reference, ungrouped",
+      "now": "2026-12-04T10:15:33Z",
+      "writerClientCode": "acme",
+      "usage": {
+        "id": "0ABCDEFGHJKMT",
+        "meter": "shop:fulfilment:shipment:dispatched",
+        "quantity": 1,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "corr-1"
+      },
+      "row": {
+        "id": "0ABCDEFGHJKMT",
+        "type": "USAGE",
+        "messageGroup": null,
+        "payload": "{\"id\":\"0ABCDEFGHJKMT\",\"meter\":\"shop:fulfilment:shipment:dispatched\",\"quantity\":1,\"occurredAt\":\"2026-12-04T10:15:30Z\",\"clientCode\":\"acme\",\"correlationId\":\"corr-1\"}"
+      }
+    },
+    {
+      "name": "the record's own client, a reference, the largest quantity, milliseconds kept",
+      "now": "2026-12-04T10:15:33Z",
+      "writerClientCode": "acme",
+      "usage": {
+        "id": "0ABCDEFGHJKMV",
+        "meter": "files:storage:object:bytes-written",
+        "quantity": 1000000000000,
+        "occurredAt": "2026-12-04T10:15:30.120Z",
+        "clientCode": "globex",
+        "correlationId": "corr-2",
+        "reference": "obj_<7>&"
+      },
+      "row": {
+        "id": "0ABCDEFGHJKMV",
+        "type": "USAGE",
+        "messageGroup": null,
+        "payload": "{\"id\":\"0ABCDEFGHJKMV\",\"meter\":\"files:storage:object:bytes-written\",\"quantity\":1000000000000,\"occurredAt\":\"2026-12-04T10:15:30.120Z\",\"clientCode\":\"globex\",\"correlationId\":\"corr-2\",\"reference\":\"obj_<7>&\"}"
+      }
+    },
+    {
+      "name": "a message group when the record names one; a platform-scoped writer with the record's client",
+      "now": "2026-12-04T10:15:33Z",
+      "writerClientCode": "_platform",
+      "usage": {
+        "id": "u-3",
+        "meter": "shop:sales:document:rendered",
+        "quantity": 12,
+        "occurredAt": "2026-12-04T10:15:30.000001Z",
+        "clientCode": "acme",
+        "correlationId": "corr-3",
+        "messageGroup": "acme"
+      },
+      "row": {
+        "id": "u-3",
+        "type": "USAGE",
+        "messageGroup": "acme",
+        "payload": "{\"id\":\"u-3\",\"meter\":\"shop:sales:document:rendered\",\"quantity\":12,\"occurredAt\":\"2026-12-04T10:15:30.000001Z\",\"clientCode\":\"acme\",\"correlationId\":\"corr-3\"}"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "three segments",
+      "writerClientCode": "acme",
+      "usage": {
+        "meter": "shop:sales:placed",
+        "quantity": 1,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "c"
+      },
+      "code": "METER_INVALID"
+    },
+    {
+      "name": "an upper-case segment",
+      "writerClientCode": "acme",
+      "usage": {
+        "meter": "shop:Sales:order:placed",
+        "quantity": 1,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "c"
+      },
+      "code": "METER_INVALID"
+    },
+    {
+      "name": "five segments",
+      "writerClientCode": "acme",
+      "usage": {
+        "meter": "shop:sales:order:placed:x",
+        "quantity": 1,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "c"
+      },
+      "code": "METER_INVALID"
+    },
+    {
+      "name": "zero",
+      "writerClientCode": "acme",
+      "usage": {
+        "meter": "shop:sales:order:placed",
+        "quantity": 0,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "c"
+      },
+      "code": "QUANTITY_INVALID"
+    },
+    {
+      "name": "negative",
+      "writerClientCode": "acme",
+      "usage": {
+        "meter": "shop:sales:order:placed",
+        "quantity": -5,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "c"
+      },
+      "code": "QUANTITY_INVALID"
+    },
+    {
+      "name": "over the bound",
+      "writerClientCode": "acme",
+      "usage": {
+        "meter": "shop:sales:order:placed",
+        "quantity": 1000000000001,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "c"
+      },
+      "code": "QUANTITY_INVALID"
+    },
+    {
+      "name": "no instant",
+      "writerClientCode": "acme",
+      "usage": {
+        "meter": "shop:sales:order:placed",
+        "quantity": 1,
+        "correlationId": "c"
+      },
+      "code": "OCCURRED_AT_INVALID"
+    },
+    {
+      "name": "no correlation id",
+      "writerClientCode": "acme",
+      "usage": {
+        "meter": "shop:sales:order:placed",
+        "quantity": 1,
+        "occurredAt": "2026-12-04T10:15:30Z"
+      },
+      "code": "CORRELATION_INVALID"
+    },
+    {
+      "name": "a reference of 201 characters",
+      "writerClientCode": "acme",
+      "usage": {
+        "meter": "shop:sales:order:placed",
+        "quantity": 1,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "c",
+        "reference": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"
+      },
+      "code": "REFERENCE_INVALID"
+    },
+    {
+      "name": "an id with a space",
+      "writerClientCode": "acme",
+      "usage": {
+        "meter": "shop:sales:order:placed",
+        "quantity": 1,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "c",
+        "id": "a b"
+      },
+      "code": "USAGE_ID_INVALID"
+    },
+    {
+      "name": "an id of 65 characters",
+      "writerClientCode": "acme",
+      "usage": {
+        "meter": "shop:sales:order:placed",
+        "quantity": 1,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "c",
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "code": "USAGE_ID_INVALID"
+    },
+    {
+      "name": "no client anywhere",
+      "writerClientCode": "",
+      "usage": {
+        "meter": "shop:sales:order:placed",
+        "quantity": 1,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "c"
+      },
+      "code": "CLIENT_INVALID"
+    },
+    {
+      "name": "only the platform client",
+      "writerClientCode": "_platform",
+      "usage": {
+        "meter": "shop:sales:order:placed",
+        "quantity": 1,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "c"
+      },
+      "code": "CLIENT_INVALID"
+    },
+    {
+      "name": "a blank client",
+      "writerClientCode": "acme",
+      "usage": {
+        "meter": "shop:sales:order:placed",
+        "quantity": 1,
+        "occurredAt": "2026-12-04T10:15:30Z",
+        "correlationId": "c",
+        "clientCode": "  "
+      },
+      "code": "CLIENT_INVALID"
+    }
+  ]
+}

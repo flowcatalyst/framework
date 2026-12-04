@@ -201,9 +201,29 @@ func (f *fakePlatform) handle(w http.ResponseWriter, r *http.Request) {
 		f.sync(w, r, rec)
 	case instancePath.MatchString(r.URL.Path):
 		f.instance(w, r, rec)
+	case r.URL.Path == "/api/usage/check":
+		f.usageCheck(w, r)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// usageCheck answers POST /api/usage/check with the answer set by respond("usage-check", ...), or
+// an allowed check without a quota.
+func (f *fakePlatform) usageCheck(w http.ResponseWriter, r *http.Request) {
+	if !f.authorised(r) {
+		http.Error(w, `{"error":"UNAUTHENTICATED"}`, http.StatusUnauthorized)
+		return
+	}
+	f.mu.Lock()
+	c, ok := f.canned["usage-check"]
+	f.mu.Unlock()
+	if !ok {
+		c = cannedAnswer{status: 200, body: `{"outcome":"ALLOWED","meter":"orders:fulfilment:shipment:dispatched","quantity":1}`}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(c.status)
+	_, _ = io.WriteString(w, c.body)
 }
 
 func (f *fakePlatform) token(w http.ResponseWriter, body string) {

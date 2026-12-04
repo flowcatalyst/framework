@@ -42,6 +42,9 @@ const (
 	CategoryPush
 	// CategoryFlags is the application's code-declared feature flags; only with [WithFlags].
 	CategoryFlags
+	// CategoryMeters is the application's meters (metering contract section 2); only after
+	// [Metering].
+	CategoryMeters
 )
 
 func (c Category) String() string {
@@ -66,6 +69,8 @@ func (c Category) String() string {
 		return "PUSH"
 	case CategoryFlags:
 		return "FLAGS"
+	case CategoryMeters:
+		return "METERS"
 	}
 	return "UNKNOWN"
 }
@@ -230,7 +235,8 @@ func (p *Platform) steps() []step {
 // Sync pushes the definitions to the platform (flowcatalyst contract section 2): one SDK call per
 // category, in the order roles, event types, connections, dispatch pools, subscriptions,
 // processes, scheduled jobs, docs, then (push.driver=platform with [WithPushes]) the push
-// gateway's rules and ticket keys, so one category's failure does not stop the others. A dry run
+// gateway's rules and ticket keys, the feature flags ([WithFlags]) and the meters ([Metering]), so
+// one category's failure does not stop the others. A dry run
 // validates (the catalog was validated at Build) and reports what would be sent; it makes no
 // request. It returns a [*SyncError], with the report, when any category failed after all were
 // attempted. Sync is idempotent; removing a definition from code does not delete it on the
@@ -273,6 +279,11 @@ func (p *Platform) Sync(ctx context.Context, mode SyncMode) (SyncReport, error) 
 	}
 	if p.flags != nil {
 		res := p.syncFlags(ctx, mode)
+		p.log.InfoContext(ctx, "sync "+res.Describe())
+		report.Categories = append(report.Categories, res)
+	}
+	if p.meters != nil {
+		res := p.syncMeters(ctx, mode)
 		p.log.InfoContext(ctx, "sync "+res.Describe())
 		report.Categories = append(report.Categories, res)
 	}

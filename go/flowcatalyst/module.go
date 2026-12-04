@@ -18,6 +18,7 @@ import (
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/locks"
+	"github.com/flowcatalyst/framework/go/metering"
 	"github.com/flowcatalyst/framework/go/push"
 )
 
@@ -73,7 +74,9 @@ type Platform struct {
 	cfg     buildConfig
 	pushes  *push.Pushes
 	flags   FlagDefinitions
-	guard   operatorsOnlyGuard
+	// meters are the declared meters the sync sends (set by Metering)
+	meters *metering.Declared
+	guard  operatorsOnlyGuard
 
 	targetBase string
 	ready      atomic.Bool

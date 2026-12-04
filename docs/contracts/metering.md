@@ -1,8 +1,11 @@
 # Contract: metering and usage statements
 
-Status: **written 2026-12-03 for plan item N4; approved 2026-12-04, not built.** The owner ruled
-one point on 2026-12-03 and confirmed the other seven on 2026-12-04 (section 13). It
-needs platform work before anything can be built end to end (section 12). Go first, then Java.
+Status: **written 2026-12-03 for plan item N4; approved 2026-12-04; the framework's half built in
+Go 2026-12-04 (`go/metering`, section 15); Java not built.** The owner ruled one point on 2026-12-03
+and confirmed the other seven on 2026-12-04 (section 13). It works end to end only against a
+platform with its half deployed (section 12; built on the platform's branch `platform/metering`,
+not released when this was written). Section 15 lists what the build settled and where it differs
+from this text, for the owner.
 
 An application that serves many clients sooner or later has to answer two questions: how much did
 this client use this month, and may this client do this expensive thing now? Answered inside one
@@ -274,3 +277,92 @@ Confirmed by the owner on 2026-12-04, as written:
    of the period, the peak, or the average?
 4. Which platform features are metered from the start beside mail (events delivered, dispatch jobs,
    push messages, stored bytes)?
+
+## 15. As built in Go (2026-12-04)
+
+The framework's half, package `go/metering` with the test kit `go/metering/meteringtest`, the
+platform adapter `flowcatalyst.Metering` and the sync category `METERS` in `go/flowcatalyst`. Read
+against the platform's specification (`docs/metering-spec.md` on the platform's branch
+`platform/metering`, at commit `bef1f5a0`) for the paths and payloads.
+
+**API.**
+
+- `metering.NewMeter(code, unit, name, description) Meter`, a package-level value; `metering.Declare(app,
+  meters...) *Declared` (module and component `metering`, the three settings of section 8);
+  `Declared.Definitions() []Definition`.
+- `metering.Build(ctx, b, declared, metering.WithPlatform(p), metering.WithDatabase(db)) (*Meters,
+  error)`; `flowcatalyst.Metering(platform, declared) metering.Platform` gives the platform and adds the
+  meters to the sync.
+- `Meters.Record(cx, meter, quantity, metering.Reference(ref)) (usecase.Step, error)`: the step goes
+  in the plan.
+- `Meters.Check(ctx, cx, meter, quantity, metering.AllowWhenUnavailable | metering.RefuseWhenUnavailable)
+  (Answer, error)`; `Answer` is sealed: `Allowed`, `Exceeded`, `Unavailable`, each with `Refusal() error`
+  (nil, `*QuotaError`, `*UnavailableError`).
+
+**What the build settled where the text is open.**
+
+1. *How a record becomes a plan step.* The write path gained one generic step, `usecase.ItemStep`
+   (write-path contract section 7, amendment 2026-12-04): a row of `outbox_messages` of a type a
+   framework module owns (the closed set has `USAGE`), written in plan order with the `Context`'s
+   client in `client_id`. It is neither an aggregate step nor an append, so a plan of an event and a
+   usage record is allowed (the audit row names the event's subject). A malformed item is
+   `INTERNAL` / `INVALID_OUTBOX_ITEM`; a failure to write it `INTERNAL` / `OUTBOX`.
+2. *"Fails when the plan is built".* `Record` returns an error for a bug: the zero `Context`, the
+   platform's own context (`fw.PlatformClient`: usage always names a client), a meter not given to
+   `Declare`, a quantity outside 1 to 10^12, a reference over 200 characters, and a correlation id over
+   100 characters (the platform refuses it). Returned from `Execute`, it is `INTERNAL` / `EXECUTE`.
+3. *The row.* The id is a TSID the module generates (no option to choose one); no message group and no
+   `pg_notify` (the platform's specification section 3.1). The payload is byte for byte the platform
+   Go SDK's (`conformance/outbox/outbox-usage.json`, copied from the platform at `0e4ccd6d`; its cases
+   for a caller's id, a message group, a missing instant, correlation id or client have no way in
+   through the framework and are skipped with the reason).
+4. *Meter codes.* Each segment is `[a-z][a-z0-9-]*`, the platform's rule, stricter than the event-type
+   segment of the flowcatalyst contract. The first segment is checked against the application's code
+   on the platform (`flowcatalyst.application`) with the platform driver, and against the application's
+   name with the log driver. A name is 1 to 100 characters and a description at most 1000, as the
+   platform's sync requires.
+5. *The check's cache.* An allowed answer with a quota is kept with its headroom (quota minus use in the
+   tightest window); a later check for more than the headroom asks again. An exceeded answer answers
+   from the cache only a quantity that cannot fit its window either; a smaller one asks again. An
+   unavailable answer is never cached. At most 10,000 entries per process.
+6. *Metrics.* `fw_usage_checks_total{meter,outcome}` has the outcomes `allowed`, `exceeded`,
+   `unavailable`, `allowed_cached` and `exceeded_cached`. `fw_usage_recorded_total{meter}` counts the
+   rows written in the attempt's transaction (an attempt that then rolls back has been counted).
+7. *A check the platform refuses* (`4xx`: `METER_NOT_FOUND`, `METER_NOT_OWNED`, `CLIENT_NOT_FOUND`,
+   `CLIENT_FORBIDDEN`, `INVALID_CHECK`) is *unavailable*, decided by the check's choice, and logged at
+   `ERROR` with the status and the code, because it is a bug (a meter not synced, a client not served).
+   A timeout, a `5xx` or an answer that cannot be read is *unavailable* and logged at `WARN`.
+8. *The refusals' shape.* `Exceeded.Refusal()` is `429 QUOTA_EXCEEDED` with the details `meter`, `window`
+   and `windowEndsAt`, and `Retry-After` to the end of the window; the quota and the use are not shown
+   to the caller (open question 1). `httpfw` gained `RetryAfterError` for this ([http](http.md) section
+   5, amendment 2026-12-04). `Unavailable.Refusal()` is `503 UNAVAILABLE` with `Retry-After: 1`.
+   `Exceeded` carries `RetryAfter` for a dispatch handler or a job that asks to run again.
+9. *The log driver* needs `metering.WithDatabase(db)`. A loop `metering-log` (every second) marks the
+   committed `USAGE` rows handled (status 1, as the platform's processor marks a row it sent) and logs one
+   `INFO` line for each, after the commit, so a rolled-back attempt logs nothing. Every check is allowed
+   without asking.
+10. *The check's span.* One `CLIENT` span `POST flowcatalyst` (`fw.http.service` `flowcatalyst`,
+    `fw.http.path` `/api/usage/check`), whose `traceparent` the request carries; the token refresh after
+    a `401` is inside it.
+11. *Sync.* `METERS` is sent after `FLAGS`. With no meter declared nothing is sent: the platform's sync
+    takes the payload as the set and would retire every meter.
+
+**Not built: `fw_usage_refused_total` and the `ERROR` line for a refused item (section 4).** The
+framework never sees the answer to a `USAGE` row: the platform's outbox processor drains the
+application's outbox and, for a terminal refusal, keeps the row with the code at the start of its
+`error_message`. Counting refusals in the service would need a sweep over the outbox's failed `USAGE`
+rows, which the contract does not describe. For the owner: amend section 4 to say a refusal is seen on
+the platform (and in the row), or rule that the framework reads the failed rows.
+
+**Where the platform's half differs from this text** (its specification section 11, for the owner;
+none changes the framework's code):
+
+- The batch answers `status` `SUCCESS` / `BAD_REQUEST` / `FORBIDDEN` with the contract's result in a
+  `code` member (section 4 names only the codes); `DUPLICATE` is a `SUCCESS`.
+- The batch endpoint does not answer `429` yet (section 4 describes one).
+- An `occurredAt` older than the ledger's retention (400 days) or more than 31 days ahead is refused
+  `INVALID_ITEM`; section 6 counts every late instant as `LATE`.
+- The exceeded window reported is the one that ends last; `clientCode` may be the identifier or the
+  `clt_` id; the deduplication key is per application, not platform-wide.
+- The platform's outbox processor must be released before any application writes a `USAGE` row: an
+  older one posts the row to the bare platform URL and fails it.
