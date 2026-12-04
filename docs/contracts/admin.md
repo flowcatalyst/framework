@@ -587,3 +587,11 @@ and the rules are in the [partitions contract](partitions.md), sections 10 to 13
 `partitions/partitionsadmin`; the Java one is the module `framework-partitions-admin` (`PartitionsAdminModule`, listed after
 `AdminModule` and `PartitionsModule`; `framework-admin` does not depend on `framework-partitions`). `AdminDefinitions` lists its two
 permissions like any section's, and the FlowCatalyst module's start-up refusal (section 3a, rule 4) covers them in Java as in Go.
+
+## 16. Server-rendered pages (2026-12-04)
+
+The sections above have server-rendered pages too, for a service whose UI is the server-rendered kit (owner
+ruling 2026-12-04, application template decision 5 (c)): the shell, `about`, `config`, `event-types`, `roles`,
+`users`, `activity` and (Java) `platform-config`, in Go's `go/ui/fwui/adminui` and Java's
+`io.flowcatalyst.framework.ui.admin`. They call the operations of this contract in process and add no wire. The
+contract is [admin-ui.md](admin-ui.md).

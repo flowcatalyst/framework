@@ -532,3 +532,11 @@ theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
 - Seven template utilities, the select chevron, the markdown code font and the hand-built pixel sizes stay
   outside the tokens until option 1 (rule 5), rather than redefining Tailwind's palette entries to point at
   tokens, which would have kept the markup but given `red-600` a second meaning.
+
+## 19. A page's edit of the shell (added 2026-12-04)
+
+For the admin pages ([admin-ui.md](admin-ui.md), section 11): a page may edit the shell's props for that page,
+Go `views.WithShellEdit(func(kit.AppShellProps) kit.AppShellProps)` (a page option), Java a `Views.page` overload
+taking a `UnaryOperator<Props.AppShell>`. The edit applies to what the application's shell function answered for
+the request, before the theme is filled in; without a shell, or (Go) with the application's own shell component,
+it does nothing. Without it the output is unchanged, byte for byte.
