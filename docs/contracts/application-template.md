@@ -1,8 +1,9 @@
 # Contract: the application template (`fw new`)
 
-Status: **written 2026-12-04 for plan item N9, on the owner's request of that day; awaiting the
-owner. Nothing is built.** Section 15 lists the decisions the owner is asked to take; until they
-are taken, every "recommended" in this text is a proposal. It depends on things that do not exist
+Status: **approved 2026-12-04 for plan item N9 (every decision of section 15 and the three open
+questions of section 16 ruled by the owner that day). Nothing is built.** Where the owner's ruling
+differs from what the text recommended (decisions 5 and 11), the ruling at the top of section 15
+governs until the sections it touches are rewritten with the build. It depends on things that do not exist
 yet (section 12), and some of them are the platform's. Go first; Java later (section 10).
 
 A team that starts a service on the framework today copies an example. The examples are honest
@@ -560,7 +561,7 @@ Each is a proposal; "recommended" is the one this text is written to.
   `config/secrets.local.yaml`; `fcdev db upgrade` keeps the application databases across a major
   version. A team with its own PostgreSQL sets the URL instead. No compose file. The service's tests
   are unchanged (the framework's own embedded PostgreSQL in `fwtest`).
-- Decisions 12 to 24 and open question 1 are still open.
+- Decisions 12 to 24 confirmed as recommended, and open question 1: the default HTTP port is 8091.
 
 1. **Where `fw` lives.** (a) Its own module `go/fwcli`, tagged after the other four with a manifest
    of their versions; (b) a command in the core module (`go/cmd/fw`), which cannot know the versions
@@ -636,8 +637,7 @@ Each is a proposal; "recommended" is the one this text is written to.
 
 ## 16. Open questions
 
-1. The template's default HTTP port (8091 is what `tickets-trial` uses locally; any free port that
-   is not 8080 or 15432 will do).
+1. ~~The template's default HTTP port.~~ **Ruled (owner, 2026-12-04): 8091**, as proposed.
 2. ~~Whether the field-worker role of section 9.1 should be client-managed.~~ **Ruled (owner,
    2026-12-04): client-managed.** A client's own administrators assign it to their own people, because
    field workers are the client's staff and nothing about them is shared or needs central control. The
