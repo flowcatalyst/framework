@@ -325,9 +325,51 @@ public final class UseCases {
       LOG.error("BUG: use case {} planned a push that breaks the push contract: {}", useCase.name(), oversize);
       return done(failed(UseCaseError.ofStep("INVALID_PUSH", null, true)));
     }
-    return joined == null
-        ? persist(useCase, context, command, plan)
-        : persistJoined(useCase, context, command, plan, joined);
+    String malformed = malformedItem(plan);
+    if (malformed != null) {
+      LOG.error("BUG: use case {} planned a malformed outbox item: {}", useCase.name(), malformed);
+      return done(failed(UseCaseError.ofStep("INVALID_OUTBOX_ITEM", null, true)));
+    }
+    Attempt<E> attempted =
+        joined == null
+            ? persist(useCase, context, command, plan)
+            : persistJoined(useCase, context, command, plan, joined);
+    if (attempted instanceof Done<E> d && d.result() instanceof UseCaseResult.Committed<E>) {
+      runAfterCommit(useCase, plan);
+    }
+    return attempted;
+  }
+
+  /** The first malformed outbox item of the plan, described; null when every item may be written. */
+  private static @Nullable String malformedItem(Plan<?> plan) {
+    for (Plan.Placed placed : plan.moduleSteps()) {
+      if (placed.step() instanceof ModuleStep.Item item) {
+        String problem = item.item().problem();
+        if (problem != null) {
+          return problem;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Runs the plan's after-commit functions in plan order (write-path contract section 7, amendment
+   * 2026-12-04), inside the run's span. An exception is logged and the run stays committed.
+   */
+  private static void runAfterCommit(UseCase<?, ?> useCase, Plan<?> plan) {
+    for (Plan.Placed placed : plan.moduleSteps()) {
+      if (placed.step() instanceof ModuleStep.AfterCommit after) {
+        try {
+          after.fn().run();
+        } catch (RuntimeException e) {
+          LOG.error(
+              "an after-commit function of use case {} failed; the run stays committed",
+              useCase.name(),
+              e);
+        }
+      }
+    }
   }
 
   /** The first push over push.max-data-bytes, described; null when every push fits. */
@@ -403,8 +445,10 @@ public final class UseCases {
     step[0] = "PERSIST";
     List<Plan.Appended<?>> appends = plan.appends();
     List<Plan.Pushed> pushes = plan.pushes();
+    List<Plan.Placed> modules = plan.moduleSteps();
     int next = 0;
     int nextPush = 0;
+    int nextModule = 0;
     List<Plan.Step> steps = plan.steps();
     for (int i = 0; i < steps.size(); i++) {
       if (!apply(steps.get(i), tx)) {
@@ -419,6 +463,14 @@ public final class UseCases {
           PushOutbox.insert(tx.connection(), pushes.get(nextPush++).push(), context.client(), clock.instant());
         }
         step[0] = "PERSIST";
+      }
+      while (nextModule < modules.size() && modules.get(nextModule).after() == i + 1) {
+        if (modules.get(nextModule++).step() instanceof ModuleStep.Item item) {
+          step[0] = "OUTBOX";
+          sink.writeItem(tx, context, item.item());
+          item.written().run();
+          step[0] = "PERSIST";
+        }
       }
     }
 

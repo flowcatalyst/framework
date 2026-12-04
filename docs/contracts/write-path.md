@@ -308,7 +308,7 @@ processor reads them unchanged:
   `APPEND_ONLY_PLAN`. At step 3 an item of an unknown type, without an id or with an id over 26
   characters, or without a payload, fails as `INTERNAL` / `INVALID_OUTBOX_ITEM`, logged as a bug; a
   failure to write it is `INTERNAL` with the step code `OUTBOX`. An application never makes one:
-  it calls the module (`metering.Meters.Record`). Java and Rust not yet.
+  it calls the module (`metering.Meters.Record`). Java built 2026-12-04 (below); Rust not yet.
 - *Amended 2026-12-04 (mail contract, section 15; coordinator ruling): a function run after the
   commit, as a plan step.* A framework module that counts or logs what a run wrote adds
   `usecase.AfterCommit(fn)` (Go, `fn func(ctx context.Context)`) to the plan: a step that writes
@@ -322,8 +322,8 @@ processor reads them unchanged:
   is released, and the caller's transaction may still roll back afterwards. A panic in `fn` is
   recovered and logged at ERROR, and the run stays committed; a nil `fn` does nothing. A `NoChange`
   plan has no steps, so it carries none. It is the modules' seam (the mail module's metric and log
-  line); an application's after-commit work is a receiver of the event, not this. Java and Rust not
-  yet.
+  line); an application's after-commit work is a receiver of the event, not this. Java built
+  2026-12-04 (below); Rust not yet.
 - *Amended 2026-12-04 (mail contract, sections 4 and 15): the item type `MAIL`, an item outside a
   run, and a group of steps.* The closed set of item types is `USAGE` and `MAIL` (Go
   `usecase.OutboxMail`, an outbound mail, delivered to `POST /api/mail/batch`); a mail row is written
@@ -334,7 +334,26 @@ processor reads them unchanged:
   refuse is an error and nothing is written. `usecase.Steps(steps...)` is one value standing for
   several steps, which `NewPlan` puts in its place in order, so a module whose one thing needs two
   steps (a mail: its row, then its report after the commit) hands the caller one; a nil step in it
-  is refused like any nil step. Java and Rust not yet.
+  is refused like any nil step. Java built 2026-12-04 (below); Rust not yet.
+- *Java (2026-12-04): the three amendments above.* A Java plan's steps each carry an event, so a
+  module's step is a type of its own, `ModuleStep` (sealed: `Item`, `AfterCommit`, `Group`), made
+  with `ModuleStep.item(OutboxItem, Runnable written)` (or without `written`),
+  `ModuleStep.afterCommit(Runnable)` and `ModuleStep.steps(ModuleStep...)` (Go's `Steps`), and added
+  with `Plan.andStep(step)`, which opens groups and places each step right after the event steps
+  added so far (the plan's last component, `List<Plan.Placed> moduleSteps`, as appends and pushes are
+  placed). An item is written after the appends and pushes of the step it follows, through
+  `Sink.writeItem(tx, context, item)` (a default that throws, so a sink that does not know items
+  fails at `OUTBOX`); `OutboxWriter.writeItem(tx, context, item)` is the same row in the caller's
+  transaction and throws `IllegalArgumentException` for a malformed item. `OutboxItem(Type type,
+  String id, String payload)` is a record whose type is the enum `OutboxItem.Type` (`USAGE`,
+  `MAIL`), so an unknown type cannot be built: the runner's step-3 refusal (`INVALID_OUTBOX_ITEM`)
+  covers the id (1 to 26 characters) and the payload (not empty), named by `OutboxItem.problem()`.
+  An after-commit function is a `Runnable`, run after the attempt's connection is closed and before
+  `run` returns, inside the run's span (Java's span travels in a `ScopedValue`, so a line logged in
+  it carries `trace_id` and `span_id` through the `MDC`); a `RuntimeException` from it is logged at
+  ERROR and the run stays `Committed`. A null step is refused where the group or the step is made
+  (`NullPointerException` from `List.copyOf`; inside `execute` that is `INTERNAL` / `EXECUTE`, as in
+  Go). Tests: `ModuleStepTest`.
 - *Amended 2026-12-04 (document-links contract, section 7 and decision 12, approved by the owner):
   a module's own statement as a plan step.* A framework module that writes a row of its own table
   with a use case's change (the document-links module: the link's row, and the revocation of a
@@ -350,8 +369,9 @@ processor reads them unchanged:
   aggregate step (never the audit row's subject, never version-checked) nor an append, so a plan of
   events and such steps with no aggregate step is allowed and not `APPEND_ONLY_PLAN`. An
   application never makes one: it calls the module (`doclinks.Link.Step`, `doclinks.Links.Revoke`);
-  its own rows are aggregates or appends. Java follows with the Java mail port, which settles how a
-  Java plan carries a module's row (`plan.andMail`); Rust not yet.
+  its own rows are aggregates or appends. Java: the Java mail port settled how a Java plan carries a
+  module's row, a `ModuleStep` (the Java note above), not `plan.andMail`; a statement step of its
+  own is not built in Java (no Java module needs one yet). Rust not yet.
 
 Nothing in M2 reads the outbox; delivering it is the platform's job (M3).
 

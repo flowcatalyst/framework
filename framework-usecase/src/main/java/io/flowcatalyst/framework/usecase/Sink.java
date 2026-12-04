@@ -35,6 +35,21 @@ public interface Sink {
   }
 
   /**
+   * Writes a framework module's outbox item ({@link ModuleStep.Item}; write-path contract section
+   * 7, amendment 2026-12-04), for the context's client. Called by the runner in plan order, with an
+   * item it has already checked. The default refuses, so a sink that does not know items fails the
+   * attempt at step {@code OUTBOX} rather than dropping them.
+   *
+   * @param tx the attempt's transaction
+   * @param context who is acting
+   * @param item the item
+   * @throws Exception on any failure; the attempt rolls back
+   */
+  default void writeItem(Tx tx, Context context, OutboxItem item) throws Exception {
+    throw new UnsupportedOperationException(getClass().getName() + " does not write outbox items");
+  }
+
+  /**
    * Writes the audit row.
    *
    * @param tx the attempt's transaction

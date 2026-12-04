@@ -40,6 +40,8 @@ import tools.jackson.databind.node.ObjectNode;
  *       platform's outbox processor sends unchanged. The context's client is the item's {@code
  *       clientCode}, unless the job names a {@code platformClientId} or the context's client is
  *       {@link ClientId#PLATFORM}.
+ *   <li>A module's item ({@link #writeItem}): type {@code USAGE} or {@code MAIL}, the item's id and
+ *       payload, no message group.
  *   <li>The audit row: type {@code AUDIT_LOG}, no message group, the SDK's audit payload, whose
  *       {@code clientCode} is the entry's client unless that is {@link ClientId#PLATFORM}.
  * </ul>
@@ -116,6 +118,29 @@ public final class OutboxWriter implements Sink {
               context.client().value()));
     }
     insert(tx, rows);
+  }
+
+  /**
+   * Writes a framework module's outbox item in {@code tx}, for {@code context}'s client: type the
+   * item's, row id the item's, no message group, the payload unchanged, the trace context in {@code
+   * headers} (write-path contract section 7, amendment 2026-12-04). The runner calls it for a plan's
+   * {@link ModuleStep.Item}; a module that writes its row outside a use case (mail's {@code
+   * Mails.send}) calls it in a transaction it owns. An item the runner would refuse is refused here
+   * and nothing is written.
+   *
+   * @param tx the caller's transaction
+   * @param context who is acting, for which client
+   * @param item the item
+   * @throws IllegalArgumentException when the item is malformed ({@link OutboxItem#problem})
+   * @throws SQLException on a database error
+   */
+  @Override
+  public void writeItem(Tx tx, Context context, OutboxItem item) throws SQLException {
+    String problem = item.problem();
+    if (problem != null) {
+      throw new IllegalArgumentException(problem);
+    }
+    insert(tx, List.of(new Row(item.id(), item.type().name(), null, item.payload(), context.client().value())));
   }
 
   @Override

@@ -17,13 +17,17 @@ import java.util.List;
  *     follows, in the order they were added
  * @param pushes pushes to clients ({@link #andPush}), each written right after the step it follows
  *     (after the appends of that step), in the order they were added
+ * @param moduleSteps the steps of framework modules ({@link #andStep}): outbox items, each written
+ *     right after the step it follows (after its appends and pushes), and functions run after the
+ *     commit; groups already opened, in the order they were added
  */
 public record Plan<E extends DomainEvent>(
     E result,
     List<Step> steps,
     List<DispatchJob> dispatchJobs,
     List<Appended<?>> appends,
-    List<Pushed> pushes)
+    List<Pushed> pushes,
+    List<Placed> moduleSteps)
     implements Decision<E> {
 
   /** One write of a plan, with the event it produces. */
@@ -97,6 +101,26 @@ public record Plan<E extends DomainEvent>(
   public record Pushed(int after, Push push) {}
 
   /**
+   * A framework module's step of the plan ({@link #andStep}).
+   *
+   * @param after how many steps are written before it (1 for the first)
+   * @param step an {@link ModuleStep.Item} or an {@link ModuleStep.AfterCommit}, never a group
+   */
+  public record Placed(int after, ModuleStep step) {
+
+    /**
+     * Refuses a group: {@link #andStep} opens groups.
+     *
+     * @throws IllegalArgumentException for a group
+     */
+    public Placed {
+      if (step instanceof ModuleStep.Group) {
+        throw new IllegalArgumentException("a group of module steps is opened by Plan.andStep");
+      }
+    }
+  }
+
+  /**
    * Copies the lists, and requires at least one step and appends that each follow one.
    *
    * @throws IllegalArgumentException when there is no step (a plan of appends only is refused: the
@@ -108,6 +132,7 @@ public record Plan<E extends DomainEvent>(
     dispatchJobs = List.copyOf(dispatchJobs);
     appends = List.copyOf(appends);
     pushes = List.copyOf(pushes);
+    moduleSteps = List.copyOf(moduleSteps);
     if (steps.isEmpty()) {
       throw new IllegalArgumentException(
           appends.isEmpty()
@@ -130,6 +155,32 @@ public record Plan<E extends DomainEvent>(
       }
       last = p.after();
     }
+    last = 1;
+    for (Placed m : moduleSteps) {
+      if (m.after() < last || m.after() > steps.size()) {
+        throw new IllegalArgumentException(
+            "a module step follows a step: position " + m.after() + " of " + steps.size() + " steps");
+      }
+      last = m.after();
+    }
+  }
+
+  /**
+   * A plan without module steps.
+   *
+   * @param result the first event
+   * @param steps the writes in order
+   * @param dispatchJobs the dispatch jobs
+   * @param appends the append-only rows
+   * @param pushes the pushes
+   */
+  public Plan(
+      E result,
+      List<Step> steps,
+      List<DispatchJob> dispatchJobs,
+      List<Appended<?>> appends,
+      List<Pushed> pushes) {
+    this(result, steps, dispatchJobs, appends, pushes, List.of());
   }
 
   /**
@@ -141,7 +192,7 @@ public record Plan<E extends DomainEvent>(
    * @param appends the append-only rows
    */
   public Plan(E result, List<Step> steps, List<DispatchJob> dispatchJobs, List<Appended<?>> appends) {
-    this(result, steps, dispatchJobs, appends, List.of());
+    this(result, steps, dispatchJobs, appends, List.of(), List.of());
   }
 
   /**
@@ -152,7 +203,7 @@ public record Plan<E extends DomainEvent>(
    * @param dispatchJobs the dispatch jobs
    */
   public Plan(E result, List<Step> steps, List<DispatchJob> dispatchJobs) {
-    this(result, steps, dispatchJobs, List.of(), List.of());
+    this(result, steps, dispatchJobs, List.of(), List.of(), List.of());
   }
 
   /**
@@ -162,7 +213,7 @@ public record Plan<E extends DomainEvent>(
    * @param steps the writes in order
    */
   public Plan(E result, List<Step> steps) {
-    this(result, steps, List.of(), List.of(), List.of());
+    this(result, steps, List.of(), List.of(), List.of(), List.of());
   }
 
   /**
@@ -254,7 +305,7 @@ public record Plan<E extends DomainEvent>(
   public Plan<E> andDispatch(DispatchJob job) {
     List<DispatchJob> more = new ArrayList<>(dispatchJobs);
     more.add(job);
-    return new Plan<>(result, steps, more, appends, pushes);
+    return new Plan<>(result, steps, more, appends, pushes, moduleSteps);
   }
 
   /**
@@ -272,7 +323,7 @@ public record Plan<E extends DomainEvent>(
   public <R> Plan<E> andAppend(R row, Appender<? super R> appender) {
     List<Appended<?>> more = new ArrayList<>(appends);
     more.add(new Appended<>(steps.size(), row, appender));
-    return new Plan<>(result, steps, dispatchJobs, more, pushes);
+    return new Plan<>(result, steps, dispatchJobs, more, pushes, moduleSteps);
   }
 
   /**
@@ -290,12 +341,32 @@ public record Plan<E extends DomainEvent>(
   public Plan<E> andPush(Push push) {
     List<Pushed> more = new ArrayList<>(pushes);
     more.add(new Pushed(steps.size(), push));
-    return new Plan<>(result, steps, dispatchJobs, appends, more);
+    return new Plan<>(result, steps, dispatchJobs, appends, more, moduleSteps);
+  }
+
+  /**
+   * Adds a framework module's step (write-path contract section 7, amendments 2026-12-04), placed
+   * right after the steps added so far: an outbox item of the module's type (written after that
+   * step's appends and pushes, in the attempt's transaction), or a function run after the commit. A
+   * group is opened here, its steps in order. A module step is not an event: a plan still carries
+   * its event, and a {@link Decision#noChange()} carries no step. An application adds the step a
+   * module returned (metering's {@code Meters.record}, mail's {@code Mails.mail}) and never makes
+   * one.
+   *
+   * @param step the module's step
+   * @return the extended plan
+   */
+  public Plan<E> andStep(ModuleStep step) {
+    List<Placed> more = new ArrayList<>(moduleSteps);
+    for (ModuleStep s : step.flatten()) {
+      more.add(new Placed(steps.size(), s));
+    }
+    return new Plan<>(result, steps, dispatchJobs, appends, pushes, more);
   }
 
   private Plan<E> with(Step step) {
     List<Step> more = new ArrayList<>(steps);
     more.add(step);
-    return new Plan<>(result, more, dispatchJobs, appends, pushes);
+    return new Plan<>(result, more, dispatchJobs, appends, pushes, moduleSteps);
   }
 }
