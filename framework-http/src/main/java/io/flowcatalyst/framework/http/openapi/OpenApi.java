@@ -162,6 +162,28 @@ public final class OpenApi {
   }
 
   /**
+   * The document of the declared operations as the start-up check builds it: without a title (when
+   * {@link #info} was not given) and without requiring a security scheme. For an adapter that reads
+   * the operations' schemas from it (the MCP adapter describes its tools from it).
+   *
+   * @param declarations what the modules declared
+   * @return the document text or the problems
+   */
+  public static OpenApiDocument operationsDocument(Declarations declarations) {
+    return Emitter.emit(declarations.contributions(Contribution.class), true);
+  }
+
+  /**
+   * {@link #operationsDocument(Declarations)} from the service lookup, while services are built.
+   *
+   * @param lookup the service lookup
+   * @return the document text or the problems
+   */
+  public static OpenApiDocument operationsDocument(Lookup lookup) {
+    return Emitter.emit(lookup.contributions(Contribution.class), true);
+  }
+
+  /**
    * Writes the document from the declarations, or lists every problem.
    *
    * @param declarations what the modules declared

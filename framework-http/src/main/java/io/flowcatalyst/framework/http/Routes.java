@@ -36,7 +36,8 @@ public final class Routes {
       String registrant,
       Handler handler,
       RouteOptions options,
-      boolean serverOwn) {}
+      boolean serverOwn,
+      @Nullable Operation<?, ?> operation) {}
 
   private record SpaMount(String registrant, Spa spa) {}
 
@@ -243,7 +244,7 @@ public final class Routes {
     RoutePattern parsed = RoutePattern.parse(pattern);
     synchronized (state) {
       requireOpen();
-      state.registrations.add(new Registration(method, parsed, registrant, handler, options, serverOwn));
+      state.registrations.add(new Registration(method, parsed, registrant, handler, options, serverOwn, null));
     }
   }
 
@@ -390,7 +391,8 @@ public final class Routes {
               registrant,
               OperationRoute.handler(operation, handler),
               route,
-              serverOwn));
+              serverOwn,
+              operation));
     }
   }
 
@@ -472,6 +474,7 @@ public final class Routes {
     Router router = new Router();
     List<String> lines = new ArrayList<>();
     java.util.Set<String> serverOwn = new java.util.HashSet<>();
+    Map<Operation<?, ?>, Router.Compiled> operations = new java.util.IdentityHashMap<>();
     for (Registration r : registrations) {
       String key = r.method() + " " + r.pattern().shape();
       Registration first = seen.putIfAbsent(key, r);
@@ -519,6 +522,10 @@ public final class Routes {
               pipeline);
       router.add(route);
       compiled.add(route);
+      Operation<?, ?> bound = r.operation();
+      if (bound != null) {
+        operations.put(bound, route);
+      }
       if (r.serverOwn() && !r.pattern().text().contains("{")) {
         serverOwn.add(r.method() + " " + r.pattern().text());
         if (r.method() == Method.GET) {
@@ -551,7 +558,7 @@ public final class Routes {
       throw new StartupException(problems);
     }
     return new Dispatcher(
-        router, global, resolver, clock, metrics, lines, spa, cors, unavailability, serverOwn, tracing);
+        router, global, resolver, clock, metrics, lines, spa, cors, unavailability, serverOwn, tracing, operations);
   }
 
   /** The operation rules of OpenAPI contract section 3. */

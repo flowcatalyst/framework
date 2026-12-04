@@ -14,13 +14,26 @@ import io.flowcatalyst.framework.trace.Kind;
 import io.flowcatalyst.framework.trace.Origin;
 import io.flowcatalyst.framework.trace.Span;
 import io.flowcatalyst.framework.trace.SpanContext;
+import io.flowcatalyst.framework.trace.Trace;
 import io.flowcatalyst.framework.trace.TraceHeaders;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -48,6 +61,8 @@ public final class Dispatcher {
   private final Set<String> serverOwn;
   private final DrainSignal drain = new DrainSignal();
   private final RequestTracing tracing;
+  private final Map<Operation<?, ?>, Router.Compiled> operations;
+  private final Middleware<Request, Response> innerErrorMapping;
 
   Dispatcher(
       Router router,
@@ -60,8 +75,11 @@ public final class Dispatcher {
       @Nullable CorsPolicy cors,
       @Nullable Unavailability unavailability,
       Set<String> serverOwn,
-      RequestTracing tracing) {
+      RequestTracing tracing,
+      Map<Operation<?, ?>, Router.Compiled> operations) {
     this.tracing = tracing;
+    IdentityHashMap<Operation<?, ?>, Router.Compiled> bound = new IdentityHashMap<>(operations);
+    this.operations = Collections.unmodifiableMap(bound);
     this.router = router;
     this.resolver = resolver;
     this.spa = spa;
@@ -73,7 +91,8 @@ public final class Dispatcher {
     if (cors != null) {
       all.add(Cors.middleware(cors)); // outside the error mapping: errors carry the headers too
     }
-    all.add(FrameworkMiddleware.errorMapping(detectors));
+    this.innerErrorMapping = FrameworkMiddleware.errorMapping(detectors);
+    all.add(innerErrorMapping);
     all.add(FrameworkMiddleware.accessLog(clock, metrics, detectors));
     // the server's own routes (health, metrics) run without the application's global middleware
     this.serverOwnPipeline = Pipeline.of(List.copyOf(all), this::route);
@@ -138,6 +157,7 @@ public final class Dispatcher {
     Response response;
     try {
       request.setDrain(drain);
+      request.setDispatcher(this);
       response =
           (serverOwn.contains(request.method() + " " + request.path()) ? serverOwnPipeline : pipeline)
               .handle(request);
@@ -279,6 +299,150 @@ public final class Dispatcher {
       span.keep(KeepReason.ASKED);
     }
     ContextPlacement.place(span, context);
+  }
+
+  /**
+   * Runs a bound operation's route in process for {@code outer} ({@link OperationCalls#call}): the
+   * error mapping around the route's middleware and handler, in an {@code INTERNAL} span beneath the
+   * active span.
+   */
+  OperationResult call(Request outer, Operation<?, ?> operation, OperationCall call) {
+    Router.Compiled route = operations.get(operation);
+    if (route == null) {
+      throw new IllegalStateException("the operation " + operation.label() + " is not bound in this server");
+    }
+    Context context = outer.contextOrNull();
+    if (route.requiresContext() && context == null) {
+      throw new IllegalStateException(
+          "operation " + operation.label() + " requires a context and the calling route has none");
+    }
+    String pattern = route.pattern().text();
+    Map<String, String> params = new LinkedHashMap<>();
+    StringBuilder path = new StringBuilder();
+    for (int i = 0; i < route.pattern().segments().size(); i++) {
+      path.append('/');
+      if (!route.pattern().isParam(i)) {
+        path.append(route.pattern().segments().get(i));
+        continue;
+      }
+      String name = route.pattern().paramNames().get(params.size());
+      String value = call.path().get(name);
+      if (value == null) {
+        throw new IllegalArgumentException("the call gives no value for the path parameter '" + name + "'");
+      }
+      params.put(name, value);
+      path.append(URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20"));
+    }
+    Map<String, List<String>> headers = new LinkedHashMap<>();
+    for (String name : List.of("authorization", "user-agent", "x-forwarded-for")) {
+      List<String> values = outer.headers(name);
+      if (!values.isEmpty()) {
+        headers.put(name, values);
+      }
+    }
+    headers.put("x-correlation-id", List.of(outer.correlationId().value()));
+    byte[] body = call.body();
+    if (body.length > 0) {
+      headers.put("content-type", List.of("application/json"));
+    }
+    RawRequest raw =
+        new RawRequest(
+            operation.method(),
+            path.toString(),
+            query(call.query()),
+            headers,
+            new ByteArrayInputStream(body),
+            body.length,
+            outer.serverMaxBodyBytes(),
+            outer.protocol(),
+            outer.remoteAddress());
+    Request inner = Request.of(raw);
+    inner.bind(pattern, params, route.acceptsForms(), route.maxBodyBytes());
+    inner.setDrain(drain);
+    inner.setDispatcher(this);
+    inner.copyAttributesFrom(outer);
+    if (route.requiresContext() && context != null) {
+      inner.setContext(context);
+    }
+    Pipeline<Request, Response> run =
+        Pipeline.of(
+            List.of(innerErrorMapping),
+            r -> {
+              tooLarge(r);
+              return route.pipeline().handle(r);
+            });
+    return Trace.call(
+        Kind.INTERNAL,
+        "call " + operation.method() + " " + pattern,
+        List.of(Attr.string("http.route", pattern)),
+        span -> {
+          inner.setSpan(span, false);
+          Response response;
+          try {
+            response = run.handle(inner);
+          } catch (Exception e) {
+            // the error mapping answers every exception; this is not reached
+            throw new IllegalStateException("the error mapping let a failure through", e);
+          }
+          int status = response.status();
+          span.set(Attr.integer("http.response.status_code", status));
+          if (status >= 500) {
+            span.failWith("answered " + status, null);
+          }
+          Kept kept = new Kept(call.maxResponseBytes());
+          try {
+            response.writeBody(kept);
+          } catch (IOException e) {
+            throw new UncheckedIOException("the response of " + operation.label() + " could not be read", e);
+          }
+          return new OperationResult(status, response.headers(), kept.over ? new byte[0] : kept.bytes(), kept.over);
+        });
+  }
+
+  /** The query of an in-process call, its names in order, form-encoded; null when it has none. */
+  private static @Nullable String query(Map<String, List<String>> query) {
+    StringBuilder sb = new StringBuilder();
+    for (Map.Entry<String, List<String>> e : new TreeMap<>(query).entrySet()) {
+      for (String v : e.getValue()) {
+        if (!sb.isEmpty()) {
+          sb.append('&');
+        }
+        sb.append(URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8))
+            .append('=')
+            .append(URLEncoder.encode(v, StandardCharsets.UTF_8));
+      }
+    }
+    return sb.isEmpty() ? null : sb.toString();
+  }
+
+  /** Keeps a response body in memory up to a limit; past it, keeps nothing and says so. */
+  private static final class Kept extends OutputStream {
+    private final long limit;
+    private ByteArrayOutputStream buf = new ByteArrayOutputStream();
+    boolean over;
+
+    Kept(long limit) {
+      this.limit = limit;
+    }
+
+    @Override
+    public void write(int b) {
+      write(new byte[] {(byte) b}, 0, 1);
+    }
+
+    @Override
+    public void write(byte[] b, int off, int len) {
+      if (over || (long) buf.size() + len > limit) {
+        over = true;
+        buf = new ByteArrayOutputStream();
+        return;
+      }
+      buf.write(b, off, len);
+    }
+
+    byte[] bytes() {
+      return buf.toByteArray();
+    }
   }
 
   private static void tooLarge(Request request) {

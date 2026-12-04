@@ -72,6 +72,7 @@ public final class Request {
   private long routeMaxBodyBytes = -1;
   private @Nullable Context context;
   private DrainSignal drain = DrainSignal.never();
+  private @Nullable Dispatcher dispatcher;
   private Span span = Span.none();
   private boolean callerSampled;
   private byte @Nullable [] cachedBody;
@@ -589,6 +590,31 @@ public final class Request {
 
   void setContext(Context value) {
     this.context = value;
+  }
+
+  /** The context when the route resolved one, else null: for the in-process call of an operation. */
+  @Nullable Context contextOrNull() {
+    return context;
+  }
+
+  /** The dispatcher's: who runs a typed operation in process for this request ({@link OperationCalls}). */
+  void setDispatcher(Dispatcher value) {
+    this.dispatcher = value;
+  }
+
+  /** The dispatcher serving this request, or null for a bare {@link Request#of}. */
+  @Nullable Dispatcher dispatcher() {
+    return dispatcher;
+  }
+
+  /** The server's body limit, before a route's own replaced it. */
+  long serverMaxBodyBytes() {
+    return raw.maxBodyBytes();
+  }
+
+  /** Copies what middleware set on {@code outer}, for a request run in process on its behalf. */
+  void copyAttributesFrom(Request outer) {
+    attributes.putAll(outer.attributes);
   }
 
   /** The dispatcher's: the request's span, and whether the caller's {@code traceparent} said sampled. */
