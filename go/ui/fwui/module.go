@@ -1,6 +1,8 @@
 package fwui
 
 import (
+	"context"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -28,9 +30,10 @@ func Declare(app *fw.App) *Declared {
 type Option func(*options)
 
 type options struct {
-	assets   []assets.Option
-	views    []views.Option
-	compress bool
+	assets      []assets.Option
+	views       []views.Option
+	compress    bool
+	clientTheme func(context.Context, fw.Context) (views.ClientTheme, error)
 }
 
 // WithAssets passes options to assets.Load: a prefix other than /fw-ui/, application files from an
@@ -53,6 +56,40 @@ func WithViews(opts ...views.Option) Option {
 // (contract section 12). Pages and streams are compressed by wrapping the whole server
 // (compress.Handler around srv.Handler()), which passes the compressed files through as they are.
 func CompressAssets() Option { return func(o *options) { o.compress = true } }
+
+// WithTheme serves the application's theme, the file name read from the root of fsys (one CSS file of design
+// token values, contract server-rendered-ui.md section 18 rule 7), as an asset, and links it after the kit's
+// stylesheet: assets.WithFiles and views.WithTheme in one. Build fails when the file is missing or fails
+// theme.CheckFile.
+func WithTheme(fsys fs.FS, name string) Option {
+	return func(o *options) {
+		o.assets = append(o.assets, assets.WithFiles(fsys, name))
+		o.views = append(o.views, views.WithTheme(name))
+	}
+}
+
+// WithClientTheme lets each client override token values and the shell's logo (contract section 18 rules 9 to
+// 12): source returns the theme of the context's client, typically a client setting
+// (clientsettings.Read with a Setting[views.ClientTheme] whose rule is views.ClientTheme.Problem); the zero
+// value is "no override". Build registers GET <prefix>client/theme.css with the context resolved, so the
+// stylesheet is always the requester's own client's. A document of a route without a context gets no
+// override. A failing source or a refused theme is logged (without the values) and the page renders with the
+// application's theme. Without this option nothing is registered and no source is called.
+func WithClientTheme(source func(ctx context.Context, cx fw.Context) (views.ClientTheme, error)) Option {
+	return func(o *options) { o.clientTheme = source }
+}
+
+// clientThemeSource adapts a source over the framework's context to the views' source over the request: a
+// request without a context has no override.
+func clientThemeSource(source func(context.Context, fw.Context) (views.ClientTheme, error)) func(*http.Request) (views.ClientTheme, error) {
+	return func(r *http.Request) (views.ClientTheme, error) {
+		cx, ok := httpfw.ContextIfAny(r)
+		if !ok {
+			return views.ClientTheme{}, nil
+		}
+		return source(r.Context(), cx)
+	}
+}
 
 // Module is the built module.
 type Module struct {
@@ -98,6 +135,11 @@ func build(environment string, log *slog.Logger, opts []Option) (*Module, error)
 	if environment == "local" || environment == "test" {
 		viewOpts = append([]views.Option{views.WithPlainHTTPCookies()}, viewOpts...)
 	}
+	if o.clientTheme != nil {
+		viewOpts = append(slices.Clone(viewOpts), views.WithClientTheme(clientThemeSource(o.clientTheme), func(r *http.Request, err error) {
+			log.WarnContext(r.Context(), "ui: the client theme is not applied", "error", err)
+		}))
+	}
 	v, err := views.New(a, viewOpts...)
 	if err != nil {
 		return fail(err)
@@ -110,5 +152,12 @@ func build(environment string, log *slog.Logger, opts []Option) (*Module, error)
 	rt := httpfw.NewRoutes(ModuleID)
 	rt.Handle("GET "+a.Prefix()+"{file}", serve)
 	rt.Handle("GET "+assets.SpriteAliasPath, serve)
+	if o.clientTheme != nil {
+		clientCSS := v.ClientThemeHandler()
+		rt.Handle("GET "+v.ClientThemePath(), func(w http.ResponseWriter, r *http.Request) error {
+			clientCSS.ServeHTTP(w, r)
+			return nil
+		}, httpfw.RequiresContext())
+	}
 	return &Module{assets: a, views: v, routes: rt, logr: log}, nil
 }

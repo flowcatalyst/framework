@@ -39,6 +39,7 @@ import (
 	"github.com/flowcatalyst/framework/go/ui/i18n"
 	"github.com/flowcatalyst/framework/go/ui/kit"
 	"github.com/flowcatalyst/framework/go/ui/look"
+	"github.com/flowcatalyst/framework/go/ui/theme"
 )
 
 // DefaultLoginParam is the query parameter the sign-in page takes the return path in
@@ -50,8 +51,11 @@ type Views struct {
 	assets       *assets.Assets
 	look         look.Look
 	titleSuffix  string
-	shell        func(*http.Request) templ.Component
+	shellProps   func(*http.Request) kit.AppShellProps
+	shellComp    func(*http.Request) templ.Component
 	stylesheets  []string
+	clientTheme  func(*http.Request) (ClientTheme, error)
+	reportTheme  func(*http.Request, error)
 	sessionExpr  string
 	csp          string
 	flashes      map[string]look.Flash
@@ -68,6 +72,9 @@ type config struct {
 	shell        func(*http.Request) kit.AppShellProps
 	shellComp    func(*http.Request) templ.Component
 	stylesheets  []string
+	theme        string
+	clientTheme  func(*http.Request) (ClientTheme, error)
+	reportTheme  func(*http.Request, error)
 	loginPath    string
 	loginParam   string
 	hashes       []string
@@ -192,10 +199,18 @@ func New(a *assets.Assets, opts ...Option) (*Views, error) {
 	if err := checkStylesheets(a, l.Stylesheet(), c.stylesheets); err != nil {
 		return nil, err
 	}
+	extra := c.stylesheets
+	if c.theme != "" {
+		if err := checkTheme(a, c.theme); err != nil {
+			return nil, err
+		}
+		extra = append([]string{c.theme}, extra...)
+	}
 	v := &Views{
-		assets: a, look: l, titleSuffix: c.titleSuffix, shell: shellComponent(c), csp: csp,
+		assets: a, look: l, titleSuffix: c.titleSuffix, shellProps: c.shell, shellComp: c.shellComp, csp: csp,
 		flashes: c.flashes, plainCookies: c.plainCookies,
-		stylesheets: stylesheetNames(l.Stylesheet(), c.stylesheets),
+		stylesheets: stylesheetNames(l.Stylesheet(), extra),
+		clientTheme: c.clientTheme, reportTheme: c.reportTheme,
 	}
 	if c.locales != nil {
 		v.locales, v.bundle = i18n.NewResolver(*c.locales), c.locales.Bundle
@@ -216,23 +231,36 @@ func New(a *assets.Assets, opts ...Option) (*Views, error) {
 	return v, nil
 }
 
-// shellComponent is the shell of the configuration: the application's own, the kit's [kit.AppShell]
-// built from the props (the theme filled in from the cookies when the props leave it empty), or nil.
-func shellComponent(c config) func(*http.Request) templ.Component {
-	if c.shellComp != nil {
-		return c.shellComp
+// shellFor is the request's shell: the application's own, the kit's [kit.AppShell] built from the props (the
+// theme filled in from the cookies, and the brand from the client's theme, when the props leave them empty), or
+// nil.
+func (v *Views) shellFor(r *http.Request, brand kit.Brand) templ.Component {
+	if v.shellComp != nil {
+		return v.shellComp(r)
 	}
-	props := c.shell
-	if props == nil {
+	if v.shellProps == nil {
 		return nil
 	}
-	return func(r *http.Request) templ.Component {
-		p := props(r)
-		if p.Theme == "" {
-			p.Theme, _ = kit.ThemeFromRequest(r)
-		}
-		return kit.AppShell(p)
+	p := v.shellProps(r)
+	if p.Theme == "" {
+		p.Theme, _ = kit.ThemeFromRequest(r)
 	}
+	if p.Brand == (kit.Brand{}) {
+		p.Brand = brand
+	}
+	return kit.AppShell(p)
+}
+
+// checkTheme fails unless the application's theme is a CSS asset that passes [theme.CheckFile].
+func checkTheme(a *assets.Assets, name string) error {
+	body, ok := a.Content(name)
+	if !ok || !strings.HasSuffix(name, ".css") {
+		return fmt.Errorf("views: theme %q is not a CSS asset (assets: %s)", name, strings.Join(a.Names(), ", "))
+	}
+	if err := theme.CheckFile(body); err != nil {
+		return fmt.Errorf("views: theme %s: %w", name, err)
+	}
+	return nil
 }
 
 // checkStylesheets fails unless the look's stylesheet and every extra one is a CSS asset.
@@ -339,12 +367,13 @@ func (v *Views) Page(w http.ResponseWriter, r *http.Request, title string, conte
 }
 
 func (v *Views) document(w http.ResponseWriter, r *http.Request, c pageConfig, title string, content templ.Component) error {
-	// The shell is asked first: a request it gives no shell for is rendered, attributes included, as a
-	// document without one.
-	var shell templ.Component
-	if v.shell != nil {
-		shell = v.shell(r)
+	// The client's theme first (its brand fills the kit's shell), then the shell: a request it gives no shell
+	// for is rendered, attributes included, as a document without one.
+	client, clientCSS, err := v.clientThemeFor(r)
+	if err != nil {
+		v.report(r, err)
 	}
+	shell := v.shellFor(r, client.Brand)
 	flashes, hadFlashCookie := v.takeFlash(r, v.context(r))
 	p := documentProps{
 		look:           v.look,
@@ -357,6 +386,10 @@ func (v *Views) document(w http.ResponseWriter, r *http.Request, c pageConfig, t
 	}
 	for _, s := range v.stylesheets {
 		p.cssURLs = append(p.cssURLs, v.assets.URL(s))
+	}
+	if clientCSS != "" {
+		version, _ := cssVersion(clientCSS)
+		p.cssURLs = append(p.cssURLs, v.ClientThemePath()+"?v="+version)
 	}
 	seen := []string{"datastar.js"} // a script named twice (or Datastar again) is included once, in order
 	for _, s := range c.scripts {
@@ -380,7 +413,7 @@ func (v *Views) document(w http.ResponseWriter, r *http.Request, c pageConfig, t
 		w.Header().Add("Set-Cookie", v.flashCookie(r, "", 0))
 	}
 	w.WriteHeader(c.status)
-	_, err := w.Write(buf.Bytes())
+	_, err = w.Write(buf.Bytes())
 	return err
 }
 

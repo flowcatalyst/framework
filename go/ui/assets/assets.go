@@ -269,6 +269,16 @@ func contentType(ext string) string {
 // Prefix is the URL path the files are served under (with both slashes).
 func (a *Assets) Prefix() string { return a.prefix }
 
+// Content returns a copy of a served file's bytes, and false for an unknown name. The views read an
+// application's theme with it to check the file at build.
+func (a *Assets) Content(name string) ([]byte, bool) {
+	f, ok := a.files[name]
+	if !ok {
+		return nil, false
+	}
+	return slices.Clone(f.body), true
+}
+
 // Names lists the served file names, sorted.
 func (a *Assets) Names() []string { return slices.Clone(a.names) }
 
