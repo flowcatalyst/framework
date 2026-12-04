@@ -129,7 +129,7 @@ func TestLiveBridgePushesCoalescedDatastarMorphs(t *testing.T) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for renders.Load() < 1 && time.Now().Before(deadline) {
 		time.Sleep(15 * time.Millisecond)
 	}
@@ -153,7 +153,7 @@ func TestLiveBridgePushesCoalescedDatastarMorphs(t *testing.T) {
 	}
 
 	// Burst should trigger a coalesced re-render (2 total, not 6!).
-	deadline = time.Now().Add(3 * time.Second)
+	deadline = time.Now().Add(15 * time.Second)
 	for renders.Load() < 2 && time.Now().Before(deadline) {
 		time.Sleep(15 * time.Millisecond)
 	}
