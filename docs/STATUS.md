@@ -192,9 +192,10 @@ row of `implementation-plan.md`) or a milestone.
   the name as text** (no `SerializedLambda`, by ruling) and cannot compare the getter's type. The
   framework's own validators and the two Go examples use `FieldOf`; their OpenAPI documents are
   unchanged. An application moves its plain field reads to `FieldOf` mechanically.
-- **Skills for coding agents** (2026-12-03): `skills/` holds ten `SKILL.md` files, one per task of
+- **Skills for coding agents** (2026-12-03): `skills/` holds twelve `SKILL.md` files, one per task of
   an application developer (use case, HTTP operation, events and dispatch, long run, object store,
-  protected field, MCP tool, schema, flags and settings, testing), for an application to copy into
+  protected field, MCP tool, schema, flags and settings, testing; metering and mail added
+  2026-12-04, Go only, each saying the platform's half is not yet deployed or not built), for an application to copy into
   its `.agents/skills/` and `.claude/skills/`; see
   [Skills for coding agents](https://docs.flowcatalyst.tech/framework/coding-agents/). The test
   `go/internal/skillscheck` reads every skill and fails for a Go or Java API name that does not

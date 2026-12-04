@@ -1,0 +1,133 @@
+---
+name: flowcatalyst-metering
+description: Use when an application built on the FlowCatalyst framework must count what a client uses (documents rendered, shipments dispatched, pages, bytes) for the platform's usage statements, or must stop expensive work when a client's quota is used up (Go `metering`; Java not built). Covers declaring a meter, recording usage in a use case, checking a quota before the work, the drivers, refused usage rows, tests with meteringtest, and what never to build (a usage table, a counter of your own, prices, a USAGE row by hand).
+---
+
+# Metering usage
+
+A **meter** is a named quantity that adds up, declared in code and synced to the platform. A use
+case **records** usage on it as one `USAGE` row of the outbox, written in its transaction, so the
+usage is counted exactly when the change that caused it commits, and once. A **check** asks the
+platform whether a client may use more before expensive work. The platform owns the counts, the
+quotas (an operator sets them per client) and the statements, and stops at the statement: there are
+no prices anywhere.
+
+Built in Go only (package `metering`, test kit `metering/meteringtest`); Java is not built. There is
+no docs page yet.
+
+**It needs the platform's metering half.** That half is built on the platform but not yet deployed.
+A platform without it fails every `USAGE` row its outbox processor meets, and a check against it is
+unavailable. Until the platform your service talks to has it, run with `metering.driver=log`, which
+is allowed only when `APP_ENV` is `local` or `test`: each committed `USAGE` row is logged once in
+place of delivery, and every check is allowed. Do not deploy code that records usage before then.
+
+## Is it a meter
+
+| You want | Use |
+|---|---|
+| What a client used, for its statement or a quota: documents, shipments, pages, bytes | a meter |
+| To protect the service from too many requests | rate limiting, never a meter |
+| A limit that must hold exactly (at most five users on a plan) | state in your own aggregate, checked in the use case |
+| An operational count (requests, latency, errors) | a metric |
+| A price, an invoice | nothing in the application: the platform stops at the statement |
+
+## Before you start
+
+1. Find `metering.Declare` and `metering.Build` in the application. A new meter is one more argument
+   of `Declare`.
+2. Choose the code `{application}:{subdomain}:{aggregate}:{meter}`, each segment `[a-z][a-z0-9-]*`,
+   the first the application's code on the platform. The unit is a label (`count`, `pages`,
+   `bytes`), never converted. Never change a unit once usage is recorded: a new unit is a new meter.
+3. Decide, for each check, what happens when the platform cannot be asked (below).
+
+Meters are package-level values. The wiring, from the package's documentation:
+
+```go
+var ShipmentsDispatched = metering.NewMeter("orders:fulfilment:shipment:dispatched", "count",
+	"Shipments dispatched", "One per shipment handed to a carrier.")
+
+declared := metering.Declare(app, ShipmentsDispatched)
+// in the build function, after flowcatalyst.Build:
+meters, err := metering.Build(ctx, b, declared, metering.WithPlatform(flowcatalyst.Metering(platform, declared)),
+	metering.WithDatabase(db), metering.WithLocks(locks))
+```
+
+`flowcatalyst.Metering` also adds the meters to `sync` (the category `METERS`).
+
+## Recording
+
+In the use case's `Execute`, with the step in the plan (from the framework's tests):
+
+```go
+rec, err := e.meters.Record(cx, dispatched, 1, metering.Reference(id))
+if err != nil {
+	return nil, err
+}
+return usecase.NewPlan(e.dispatched(cx, id), usecase.Insert(usecase.NewFresh(cx, shipment{id: id}), shipmentRepo{}), rec), nil
+```
+
+An error from `Record` is a bug (an undeclared meter, a quantity outside 1 to 10^12, a reference over
+200 characters, the platform's own context): return it.
+
+## Checking a quota
+
+Before the work, from a route or a handler (from the package's documentation):
+
+```go
+answer, err := meters.Check(ctx, cx, DocumentsRendered, int64(pages), metering.RefuseWhenUnavailable)
+if err != nil {
+	return nil, err
+}
+if refusal := answer.Refusal(); refusal != nil {
+	return nil, refusal // 429 QUOTA_EXCEEDED or 503 UNAVAILABLE
+}
+```
+
+| Answer | Means | Do |
+|---|---|---|
+| `metering.Allowed` | go ahead (`Limited` and `Remaining` when a quota is set; `NotAsked` when the platform could not be asked and you allowed it) | the work, then record it |
+| `metering.Exceeded` | the quantity would take the client over a quota | from a route, return `Refusal()` (`429 QUOTA_EXCEEDED`, `Retry-After` to the window's end); from a dispatch handler or a job, skip the work or ask to run again after `RetryAfter` |
+| `metering.Unavailable` | the platform could not be asked and you chose to refuse | from a route, return `Refusal()` (`503`); from a handler, return an error so the job is retried |
+
+`AllowWhenUnavailable` or `RefuseWhenUnavailable` is required at every check, with no default:
+letting work through unbilled during an outage is a business decision made where the work is.
+
+## Rules
+
+- **Record only in the use case that caused the usage, as a step of its plan.** It then commits with
+  the change and is counted once; recorded anywhere else it can be lost or counted twice.
+- **Never write a `USAGE` row yourself** (`usecase.ItemStep`, `OutboxWriter.WriteItem`): they are the
+  framework modules' seam, and the payload must be the platform's byte for byte.
+- **Never record per HTTP request, and never in a no-change outcome.** A request count is rate
+  limiting; a use case that changed nothing used nothing.
+- **Usage is always for the `Context`'s client, never a client named in request input.** The
+  platform's own context names no client and is refused.
+- **The reference is an id** (an order's, a file's). Never a person's name, address or e-mail: the
+  ledger is kept as written and an application's erasure does not reach it.
+- **The check is advisory, cached and never a permission.** Two checks at one moment may both pass,
+  and an answer is kept per client and meter for `metering.check.cache-ttl` (default `10s`). The
+  operation still checks the caller's permission; a limit that must hold exactly is your aggregate's.
+- **Check before the work, not after.** A check after the work stops nothing.
+- **No local usage table, no counter of your own, no prices, no invoices, no statement.** The count
+  every replica shares and the statement are the platform's; a second count disagrees with it.
+- **A `USAGE` row the platform refuses is a bug, not an outcome.** With the `platform` driver the
+  loop `metering-refusals` counts each once in `fw_usage_refused_total{meter,code}` and logs one
+  `ERROR` line: alert on it. It needs `metering.WithDatabase(db)` (unless
+  `metering.refusals.interval` is `0s`) and, with more than one replica, `metering.WithLocks`.
+- **Never touch a refused row.** Do not write the header key `fw-usage-refusal-counted`, and do not
+  change a row's status or message to silence it: requeueing is an operator's act. Add no sweep or
+  table of your own for refusals.
+- **`metering.driver=log` only when `APP_ENV` is `local` or `test`.** Start-up refuses it elsewhere;
+  it also needs `metering.WithDatabase(db)`.
+
+## When you are done
+
+- A use-case test builds the module with `metering.WithPlatform(meteringtest.New(app))` and
+  `metering.WithDatabase(db)`, runs the use case and reads the rows with `meteringtest.Recorded`: one
+  row with the meter, the quantity, the reference and the client.
+- A test shows that a rejected command or a failed run records nothing.
+- A test sets an exceeded answer with `Platform.Answer` and shows the route answers `429` and the work
+  was not done; one with `Platform.Fail` shows the choice made when the platform cannot be asked.
+- The meter is given to `metering.Declare`, and `flowcatalyst.Metering` is in the wiring, so `sync`
+  sends it.
+- An alert exists on `fw_usage_refused_total`.

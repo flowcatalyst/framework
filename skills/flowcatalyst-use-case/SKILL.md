@@ -66,7 +66,8 @@ fail where it should be acknowledged.
   for another system is a **dispatch job in the plan**, done later in a receiver. A mail is a step of
   the plan too (Go: the step `mails.Mail(cx, m)` returns, for a message from `mail.New`, given to
   `NewPlan`; Java not yet): the platform sends it once the transaction commits, and only when its
-  half of mail exists.
+  half of mail exists (the skill `flowcatalyst-mail`). Usage on a meter is recorded the same way
+  (the skill `flowcatalyst-metering`).
 - **No transaction of your own, and no write outside the plan.** A row written on the side has no
   version check, no event and no audit row.
 - **Every query on an aggregate's table names the client.** `find` and every write of the root row

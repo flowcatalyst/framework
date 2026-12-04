@@ -1,0 +1,134 @@
+---
+name: flowcatalyst-mail
+description: Use when an application built on the FlowCatalyst framework must send an e-mail (a notification, an invoice notice, a sign-in code) or react to whether one was delivered, bounced or dropped (Go `mail`; Java not built). Covers declaring message types, building a message and sending it from a use case or a receiver, outcomes on a named dispatch endpoint, the log driver, tests with mailtest, and what never to add (an SMTP client, a provider SDK or credential, attachments, a signed URL in a body).
+---
+
+# Sending mail
+
+Mail is always sent by the **platform**. The application declares its **message types** in code
+(synced to the platform), renders each mail itself, and writes it as a `MAIL` row of the outbox in
+the transaction of the change that causes it. Limits, repeat and loop protection, the suppression
+list, pausing and the sender identities are the platform's. Outcomes (sent, delivered, bounced,
+complained, dropped) come back as platform events.
+
+**Nothing is sent yet.** The framework's half is built in Go (package `mail`, test kit
+`mail/mailtest`); the platform's half is not built. Until it is, a `MAIL` row waits in the outbox,
+`sync` reports the category `MAIL_TYPES` as failed, and no outcome arrives. Java is not built. There
+is no docs page. Write the code to this shape now; locally the `log` driver prints each mail.
+
+## Before you start
+
+1. Find `mail.Declare` and the module's `Build` in the application. A new type is one more argument
+   of `Declare`; a type that was not declared cannot be sent.
+2. Choose the code `{application}:{subdomain}:{aggregate}:{message}`, the first segment the
+   application's code on the platform, and a name and description for the operator's pages.
+3. Choose the repeat window (`mail.RepeatWindow`, 0 to 24 hours, default 10 minutes): the platform
+   drops a mail whose recipient, subject and bodies were sent within it. `0` for a sign-in code.
+4. Render the bodies in the application, in the recipient's language: templ or JTE with the i18n
+   catalogs for the HTML, a plain function for the text.
+
+| Part | Go |
+|---|---|
+| Type, a package-level value | `mail.NewType(code, name, description, mail.RepeatWindow(d))` |
+| Declaration and build | `declared := mail.Declare(app, types...)`; `mails, err := declared.Build(ctx, b, outbox, db)` with the outbox's declaration (`usecase.Declare`) and the default database |
+| Sync of the types | `flowcatalyst.Build(ctx, b, d, flowcatalyst.WithMail(declared))` |
+| Outcomes | `flowcatalyst.OnMailOutcomes(fc, flowcatalyst.MailOutcomesEndpoint, handler)`, after `flowcatalyst.Build`, before `fc.Routes()` |
+
+## Sending from a use case
+
+From the package's documentation, in `Execute`:
+
+```go
+var InvoiceIssued = mail.NewType("orders:billing:invoice:issued", "Invoice issued",
+	"Sent to the customer when an invoice is issued.", mail.RepeatWindow(time.Hour))
+
+m, err := mail.New(InvoiceIssued,
+	mail.To(mail.Named(customer.Email, customer.Name)),
+	mail.Subject(subject), mail.Text(text), mail.HTML(html),
+	mail.Reference("invoice:"+invoice.ID))
+if err != nil {
+	return nil, err
+}
+mailed, err := mails.Mail(cx, m)
+if err != nil {
+	return nil, err
+}
+return usecase.NewPlan(issued, usecase.Update(invoice, repo), mailed), nil
+```
+
+The other options of `mail.New`: `mail.Cc`, `mail.Bcc` (with `mail.Addr` or `mail.Named`),
+`mail.ReplyTo`, `mail.Sender` (the code of an identity the platform holds; never a From address),
+`mail.IdempotencyKey` (the platform refuses a second mail with the key for 7 days) and
+`mail.ExpiresAt` (not sent after it; take the instant from the injected clock). `mail.New` returns a
+`*mail.InvalidMessageError` whose `Reason` names what is wrong (`NO_RECIPIENT`, `INVALID_ADDRESS`,
+`HEADER_INJECTION`, `SIGNED_URL`, ...) and whose text names the field, never its value.
+
+| Where you are | Send with |
+|---|---|
+| A use case's `Execute` | the step `mails.Mail(cx, m)` returns, in the plan |
+| A receiver that only notifies, inside `flowcatalyst.Once` | `mails.Send(ctx, tx.Conn(), cx, m)` in the `Once` transaction |
+| Neither, and no transaction at hand | `mails.SendAlone(ctx, cx, m)` |
+
+## Outcomes
+
+On a named dispatch endpoint of their own, the work inside `flowcatalyst.Once` (a delivery can come
+twice). `cx` is the mail's client. Checked against the framework:
+
+```go
+return flowcatalyst.OnMailOutcomes(fc, flowcatalyst.MailOutcomesEndpoint, func(ctx context.Context, cx fw.Context, meta flowcatalyst.DeliveryMeta, o flowcatalyst.MailOutcome) (flowcatalyst.DispatchResult, error) {
+	bounced, ok := o.(flowcatalyst.MailBounced)
+	if !ok || !bounced.Permanent {
+		return flowcatalyst.Ack{}, nil // only a hard bounce changes anything here
+	}
+	_, err := flowcatalyst.Once(ctx, meta, db, "invoice-mail-bounced", func(ctx context.Context, tx *database.Tx) (struct{}, error) {
+		// a use case joined with RunJoined(ctx, cx, cmd, tx) marks the record bounced.Reference names
+		return struct{}{}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return flowcatalyst.Ack{}, nil
+})
+```
+
+The outcomes are `MailSent`, `MailDelivered`, `MailBounced` (`Permanent`), `MailComplained`,
+`MailDropped` (`Reason`: `REPEAT`, `SUPPRESSED`, `RECIPIENT_LIMITED`, `LIMITED`, `SANDBOXED`,
+`EXPIRED`), `MailTypePaused` and `MailTypeResumed`.
+
+## Rules
+
+- **Never add an SMTP client, a provider SDK (SES, SendGrid, Postmark) or a provider credential.**
+  The platform holds the provider, the sender reputation and the limits; a private sender bypasses
+  all three. Do not add one while the platform's half is missing either.
+- **Never write a `MAIL` row yourself** (`usecase.ItemStep`, `OutboxWriter.WriteItem`): they are the
+  framework modules' seam, and `mail.New` has already checked what the platform would refuse.
+- **Call `Mail` in `Execute`, once per mail.** The message id is made there, so a retried attempt
+  writes a row of its own; the mail is written only if the change commits. A no-change outcome has
+  no steps, so it sends nothing.
+- **Correlate outcomes by `mail.Reference`** (an id such as `invoice:inv_7`), not by the message id,
+  which is not returned.
+- **Do not log the recipient's address.** An outcome carries it in clear; with the `platform` driver
+  the module logs only the id, the type, the client and the recipient count.
+- **No attachments, and never a signed URL in a body.** A signed URL dies with the credentials that
+  signed it, and `mail.New` refuses an S3 presigned one (`SIGNED_URL`). Link to a route of the
+  application, behind the sign-in, that checks the reader and redirects to a fresh
+  `objectstore.ReadURL`. A link that works without a sign-in is not built: do not build a token
+  route of your own.
+- **Do not rebuild the platform's controls.** No rate limit, repeat check, suppression list or pause
+  in the service, and no exemption from the limits in code: only a platform operator marks a type
+  essential.
+- **The `log` driver is the default only when `APP_ENV` is `local` or `test`**, and refused
+  elsewhere. It writes nothing and logs each mail after the commit, with the addresses, the subject
+  and the text body, so a developer can read a sign-in link from the console.
+
+## When you are done
+
+- A use-case test runs with `mail.driver=platform` (`MAIL_DRIVER=platform`) and the outbox
+  migrations, and reads the rows with `mailtest.Written`: one row per mail, with `Item.Type`,
+  `Item.To`, `Item.Subject`, `Item.Reference` and the client. Do not add a recording driver: with
+  `log` nothing is written to read.
+- A test shows that a rejected command or a failed run writes no `MAIL` row.
+- An outcome handler is tested with `fakeplatform.MailOutcomeJob` and `fakeplatform.DeliverTo` to
+  its endpoint; the same job delivered twice has one effect.
+- The type is given to `mail.Declare` and the declaration to `flowcatalyst.WithMail`.
+- No log line, span, event or audit row in the change carries an address or a body.

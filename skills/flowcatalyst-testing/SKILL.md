@@ -89,6 +89,8 @@ void aRejectedCommandWritesNothing() {
 | HTTP without a port | `httpfw.Compile(tables, opts...)` or `Server.Handler()` with `net/http/httptest` | `TestClient`, `TestResponse` (main jar of `framework-http`) |
 | A signed-in caller | `authtest.Start(clock)`; the auth module's `Testing()`, then `Cookie(ctx, auth.User(...))` | `AuthTesting.of(app).cookie(principal)`; `TestOidcProvider` (test-jar of `framework-auth`) |
 | The platform | `fakeplatform.Start()`; `JobFromOutbox`, `JobFromEvent`, `Deliver`, `DeliverTo`, `Fire` | `FakePlatform`, `ReceiverTesting` (test-jar of `framework-flowcatalyst`) |
+| Usage and quota checks (skill `flowcatalyst-metering`) | `meteringtest.New(app)` for the check, `meteringtest.Recorded(ctx, db)` for the rows | not built |
+| Mail (skill `flowcatalyst-mail`) | `mailtest.Written(ctx, db)`, with `mail.driver=platform` | not built |
 | The OpenAPI document | `fwtest.OpenAPI(t, web)` | `OpenApiTesting.assertCommitted`, `assertBuilds` |
 
 The contract suites (Go `locks/lockstest`, `objectstore/objectstoretest`, `auth/storetest`; Java

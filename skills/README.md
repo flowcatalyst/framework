@@ -49,6 +49,8 @@ does not have, refers to a skill that does not exist, or links a docs page that 
 | `flowcatalyst-object-store` | files, signed URLs, uploads | written |
 | `flowcatalyst-protected-field` | field-level encryption with a key per client | written |
 | `flowcatalyst-mcp-tool` | exposing an operation to agents as a tool | written |
+| `flowcatalyst-metering` | recording a client's usage on a meter, checking a quota | written |
+| `flowcatalyst-mail` | outbound mail through the platform, and its outcomes | written |
 | `flowcatalyst-schema` | migrations, checked SQL, partitioned tables | written |
 | `flowcatalyst-flags-and-settings` | feature flags, client settings, configuration, secrets | written |
 | `flowcatalyst-testing` | the test kits and what a test must assert | written |
