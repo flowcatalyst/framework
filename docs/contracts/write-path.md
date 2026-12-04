@@ -304,6 +304,19 @@ processor reads them unchanged:
   characters, or without a payload, fails as `INTERNAL` / `INVALID_OUTBOX_ITEM`, logged as a bug; a
   failure to write it is `INTERNAL` with the step code `OUTBOX`. An application never makes one:
   it calls the module (`metering.Meters.Record`). Java and Rust not yet.
+- *Amended 2026-12-04 (mail contract, section 15; coordinator ruling): a function run after the
+  commit, as a plan step.* A framework module that counts or logs what a run wrote adds
+  `usecase.AfterCommit(fn)` (Go) to the plan: a step that writes nothing, is neither an aggregate
+  step nor an append (so a plan of events and such steps is not `APPEND_ONLY_PLAN`), and whose `fn`
+  the runner calls once, in plan order with the other such steps, after the run's transaction
+  commits and before `Run` returns. It runs for the attempt that committed only: never for an
+  attempt discarded by a conflict, never when the run fails or rolls back. **Limit:** in a joined
+  run (section 4a) the runner cannot see the caller's commit, so `fn` runs when the run's savepoint
+  is released, and the caller's transaction may still roll back afterwards. A panic in `fn` is
+  recovered and logged at ERROR, and the run stays committed; a nil `fn` does nothing. A `NoChange`
+  plan has no steps, so it carries none. It is the modules' seam (the mail module's metric and log
+  line); an application's after-commit work is a receiver of the event, not this. Java and Rust not
+  yet.
 
 Nothing in M2 reads the outbox; delivering it is the platform's job (M3).
 

@@ -198,6 +198,9 @@ func attemptOnce[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx
 			}
 			continue
 		}
+		if _, ok := s.(afterCommitStep); ok {
+			continue
+		}
 		client, _, isAggregate := s.aggregate()
 		if !isAggregate {
 			appends++
@@ -247,6 +250,7 @@ func persist[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.
 		return zero, failure(log, *step, err)
 	}
 	committed = true
+	runAfterCommit(ctx, plan.steps, log)
 	return plan.first, nil
 }
 
@@ -339,7 +343,7 @@ func attrsAny(attrs []slog.Attr) []any {
 }
 
 // write applies the plan's steps in order (a push as a row of fw_push_outbox, step code PUSH; an
-// outbox item as a row of outbox_messages, step code OUTBOX), then the events, the dispatch jobs and the audit row on
+// outbox item as a row of outbox_messages, step code OUTBOX; an after-commit step is skipped), then the events, the dispatch jobs and the audit row on
 // tx, setting *step before each. false means an aggregate was stale (a conflict). The caller owns the
 // transaction: begin, commit or release, and rollback.
 func write[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Context, cmd C, plan *Plan[E], tx *database.Tx, log *slog.Logger, step *string) (bool, error) {
@@ -361,6 +365,9 @@ func write[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx fw.Co
 			}
 			*step = stepPersist
 			continue
+		}
+		if _, isAfter := s.(afterCommitStep); isAfter {
+			continue // run by persist or persistJoined once the writes are committed
 		}
 		ok, err := s.apply(ctx, tx)
 		if err != nil {
@@ -417,5 +424,6 @@ func persistJoined[C any, E event.Event](ctx context.Context, d *Defined[C, E], 
 		return zero, failure(log, *step, err)
 	}
 	released = true
+	runAfterCommit(ctx, plan.steps, log)
 	return plan.first, nil
 }
