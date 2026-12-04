@@ -135,4 +135,49 @@ class ObjectStoresModuleTest {
     assertThatIllegalArgumentException().isThrownBy(() -> ObjectStoreFactories.folder(Path.of("relative/dir")));
     assertThatIllegalArgumentException().isThrownBy(() -> ObjectStoreFactories.memory().withMaxBytes(0));
   }
+
+  @Test
+  void theCleanupLoopAbortsUploadsOlderThanTheMaxAgeFirstAtStartup() throws Exception {
+    Path folder = dir.resolve("objects");
+    // two uploads as any implementation of the contract leaves them (section 16.1)
+    Path old = folder.resolve(".uploads/" + "0".repeat(32));
+    Path fresh = folder.resolve(".uploads/" + "1".repeat(32));
+    for (Path p : java.util.List.of(old, fresh)) {
+      Files.createDirectories(p);
+      Files.write(p.resolve("1"), new byte[] {1});
+    }
+    long now = java.time.Instant.now().getEpochSecond();
+    Files.writeString(old.resolve("meta"), "a/b\napplication/octet-stream\n" + (now - 25 * 3600) + "\n");
+    Files.writeString(fresh.resolve("meta"), "a/c\napplication/octet-stream\n" + (now - 3600) + "\n");
+    ObjectStoresModule m = ObjectStoresModule.builder().store("f", ObjectStoreFactories.folder(folder)).build();
+    try (App app = start(m, Map.of("APP_ENV", "test"))) {
+      assertThat(app.get(io.flowcatalyst.framework.core.Background.class).names()).contains(ObjectStoresModule.CLEANUP_LOOP);
+      long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+      while (Files.exists(old) && System.nanoTime() < until) {
+        Thread.sleep(50);
+      }
+      assertThat(old).doesNotExist();
+      assertThat(fresh.resolve("meta")).exists();
+    }
+  }
+
+  @Test
+  void aModuleWithOnlyStoresThatSignElsewhereNeedsNoneOfTheSettings() {
+    ObjectStore plain =
+        new ObjectStore() {
+          @Override
+          public String name() { return "p"; }
+          @Override
+          public void put(String key, byte[] content) {}
+          @Override
+          public java.util.Optional<byte[]> get(String key) { return java.util.Optional.empty(); }
+          @Override
+          public void delete(String key) {}
+        };
+    try (App app = start(ObjectStoresModule.builder().store("p", (n, l) -> plain).build(), Map.of("APP_ENV", "prod"))) {
+      ObjectStores stores = app.get(ObjectStores.class);
+      assertThat(stores.verifySignedRequest("GET", "p", "v=1")).isInstanceOf(SignedUrlCheck.Invalid.class);
+      assertThat(app.get(io.flowcatalyst.framework.core.Background.class).names()).doesNotContain(ObjectStoresModule.CLEANUP_LOOP);
+    }
+  }
 }

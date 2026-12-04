@@ -93,4 +93,59 @@ class FolderObjectStoreTest extends ObjectStoreContract {
     s.put("x", new byte[] {1});
     assertThatThrownBy(() -> s.put("x/y", new byte[] {1})).isInstanceOf(ObjectStoreException.class);
   }
+
+  @Test
+  void anUnfinishedUploadIsAHiddenFolderInTheLayoutEveryImplementationShares() throws IOException {
+    ObjectStore s = store();
+    Upload up = ObjectStoreCapabilities.startUpload(s, "v/video.mp4", "video/mp4");
+    ObjectStoreCapabilities.writePart(s, up, 2, new java.io.ByteArrayInputStream(new byte[] {1, 2, 3}), 3);
+    Path folder = dir.resolve(".uploads").resolve(up.id());
+    String[] meta = Files.readString(folder.resolve("meta")).split("\n", -1);
+    assertThat(meta).hasSize(4);
+    assertThat(meta[0]).isEqualTo("v/video.mp4");
+    assertThat(meta[1]).isEqualTo("video/mp4");
+    assertThat(Long.parseLong(meta[2])).isPositive();
+    assertThat(Files.readAllBytes(folder.resolve("2"))).containsExactly(1, 2, 3);
+    // the first 32 hexadecimal digits of the SHA-256 of the bytes, in double quotes
+    assertThat(Files.readString(folder.resolve("2.tag"))).isEqualTo("\"039058c6f2c0cb492c533b0a4d14ef77\"");
+    assertThat(ObjectStoreCapabilities.list(s, ListOptions.all()).entries()).isEmpty();
+    ObjectStoreCapabilities.abortUpload(s, up);
+    assertThat(folder).doesNotExist();
+  }
+
+  @Test
+  void anUploadAnotherImplementationStartedCanBeCompletedHere() throws IOException {
+    String id = "ab".repeat(16);
+    Path folder = dir.resolve(".uploads").resolve(id);
+    Files.createDirectories(folder);
+    Files.writeString(folder.resolve("meta"), "shared/x.bin\ntext/plain\n1796292000\n");
+    Files.write(folder.resolve("1"), new byte[] {9, 9});
+    Files.writeString(folder.resolve("1.tag"), "\"abc\"");
+    UploadResult<Long> done = ObjectStoreCapabilities.completeUpload(store(), new Upload("shared/x.bin", id), java.util.List.of(new Part(1, "abc")));
+    assertThat(done).isEqualTo(new UploadResult.Done<>(2L));
+    assertThat(store().read("shared/x.bin").orElseThrow().contentType()).isEqualTo("text/plain");
+    assertThat(folder).doesNotExist();
+  }
+
+  @Test
+  void aStreamThatFailsLeavesTheEarlierValueAndNoTemporaryFile() throws IOException {
+    store().put("s/a", new byte[] {1});
+    java.io.InputStream broken =
+        new java.io.InputStream() {
+          private int n;
+
+          @Override
+          public int read() throws IOException {
+            if (n++ > 10) {
+              throw new IOException("the source broke");
+            }
+            return 7;
+          }
+        };
+    assertThatThrownBy(() -> ObjectStoreCapabilities.write(store(), "s/a", broken, WriteOptions.of(null))).isInstanceOf(ObjectStoreException.class);
+    assertThat(store().get("s/a")).contains(new byte[] {1});
+    try (var files = Files.walk(dir)) {
+      assertThat(files.filter(Files::isRegularFile).map(p -> dir.relativize(p).toString())).containsExactly("s/a");
+    }
+  }
 }
