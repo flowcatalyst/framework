@@ -354,6 +354,7 @@ func (d *Dispatcher) route(w http.ResponseWriter, r *http.Request) error {
 		route := m.route
 		st.route = route.pattern.text
 		st.acceptForms = route.acceptForms
+		st.openToHeld = route.openToHeld
 		for name, v := range m.params {
 			r.SetPathValue(name, v)
 		}

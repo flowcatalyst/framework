@@ -1,8 +1,10 @@
 package httpfw_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -439,4 +441,34 @@ func TestRoutesCannotBeRegisteredAfterCompile(t *testing.T) {
 		}
 	}()
 	rt.Handle("GET /late", echoRoute("late"))
+}
+
+// A route marked OpenToHeldClients says so to the resolver (the client lifecycle's gate reads it);
+// a typed operation bound with the mark too, and no other route.
+func TestTheResolverSeesARouteOpenToHeldClients(t *testing.T) {
+	t.Parallel()
+	op := httpfw.Get[map[string]bool]("/typed").ID("typedHeld").RequiresContext().Build()
+	rt := httpfw.NewRoutes("t")
+	rt.HandleContext("GET /open", func(http.ResponseWriter, *http.Request, fw.Context) error { return nil }, httpfw.OpenToHeldClients())
+	rt.HandleContext("GET /closed", func(http.ResponseWriter, *http.Request, fw.Context) error { return nil })
+	rt.Bind(httpfw.Handle(op, func(context.Context, fw.Context, httpfw.In[httpfw.NoBody]) (map[string]bool, error) {
+		return map[string]bool{}, nil
+	}, httpfw.OpenToHeldClients()))
+	seen := map[string]bool{}
+	resolver := resolverFunc(func(r *http.Request) (fw.Context, error) {
+		seen[r.URL.Path] = httpfw.RouteOpenToHeldClients(r)
+		return fixedContext()(r)
+	})
+	d := compile(t, []httpfw.Option{httpfw.WithResolver(resolver), httpfw.WithDeclared(op)}, rt)
+	for _, p := range []string{"/open", "/closed", "/typed"} {
+		if r := do(d, "GET", p, ""); r.status != 200 && r.status != 204 {
+			t.Fatalf("%s: %d %s", p, r.status, r.body)
+		}
+	}
+	if !seen["/open"] || seen["/closed"] || !seen["/typed"] {
+		t.Fatalf("the resolver saw %v", seen)
+	}
+	if httpfw.RouteOpenToHeldClients(httptest.NewRequest("GET", "/x", nil)) {
+		t.Fatal("a request outside the dispatcher")
+	}
 }

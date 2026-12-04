@@ -11,6 +11,7 @@ type compiled struct {
 	registrant      string
 	requiresContext bool
 	acceptForms     bool
+	openToHeld      bool  // OpenToHeldClients: a client that is held may still call it
 	maxBody         int64 // the route's body limit (MaxBody, else http.max-body-bytes)
 	handler         HandlerFunc
 }

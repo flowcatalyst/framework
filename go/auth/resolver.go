@@ -1,9 +1,11 @@
 package auth
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/flowcatalyst/framework/go/fw"
@@ -19,6 +21,25 @@ type ContextResolver struct {
 	authorities *authorities
 	field       *fieldRuntime // nil when field workers are not enabled
 	log         *slog.Logger
+	gate        atomic.Pointer[ClientGate]
+}
+
+// ClientGate decides, right after a request's Context is resolved, whether the application serves
+// the Context's client (the client lifecycle's gate, contract tenant-lifecycle section 8): nil lets
+// the request through, an error (a 403 or a 503 with its envelope) refuses it before any handler.
+// openToHeld says the route was registered with httpfw.OpenToHeldClients. It is not called for the
+// platform client.
+type ClientGate func(ctx context.Context, cx fw.Context, openToHeld bool) error
+
+// GateClients installs the client lifecycle's gate on the resolver: clientlifecycle's
+// Registry.Check. Call it in the build function, before the server serves; a second call replaces
+// the first. The auth module does not import the lifecycle module: this is the seam it fills.
+func (m *Module) GateClients(g ClientGate) {
+	if g == nil {
+		m.resolver.gate.Store(nil)
+		return
+	}
+	m.resolver.gate.Store(&g)
 }
 
 func unauthenticated() error { return httpfw.Unauthenticated("authentication is required") }
@@ -30,7 +51,16 @@ func (c *ContextResolver) Resolve(r *http.Request) (fw.Context, error) {
 		return fw.Context{}, err
 	}
 	stateOf(r).setAuthenticated(&a)
-	return c.authorities.context(a, r)
+	cx, err := c.authorities.context(a, r)
+	if err != nil {
+		return fw.Context{}, err
+	}
+	if g := c.gate.Load(); g != nil && cx.Client() != PlatformClient {
+		if err := (*g)(r.Context(), cx, httpfw.RouteOpenToHeldClients(r)); err != nil {
+			return fw.Context{}, err
+		}
+	}
+	return cx, nil
 }
 
 func (c *ContextResolver) authenticate(r *http.Request) (Authenticated, error) {

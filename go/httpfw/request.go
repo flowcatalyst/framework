@@ -28,6 +28,7 @@ type reqState struct {
 	cx          fw.Context
 	hasCx       bool
 	acceptForms bool            // the matched route was registered with AcceptForms
+	openToHeld  bool            // the matched route was registered with OpenToHeldClients
 	draining    <-chan struct{} // closed when the server's shutdown begins (Draining)
 	span        *trace.Span     // the request's SERVER span; one that does nothing without a tracer
 	dispatcher  *Dispatcher     // the dispatcher serving the request, for CallOperation
@@ -41,6 +42,15 @@ func stateOf(r *http.Request) *reqState {
 		return st
 	}
 	panic("httpfw: the request did not come through the framework's dispatcher")
+}
+
+// RouteOpenToHeldClients reports whether the matched route was registered with
+// [OpenToHeldClients]. A ContextResolver's gate reads it; false outside the framework's dispatcher.
+func RouteOpenToHeldClients(r *http.Request) bool {
+	if st, ok := r.Context().Value(stateKey{}).(*reqState); ok {
+		return st.openToHeld
+	}
+	return false
 }
 
 // CorrelationID returns the request's correlation id: the valid X-Correlation-Id the caller sent,

@@ -43,6 +43,7 @@ type RouteOption interface{ apply(*routeOptions) }
 type routeOptions struct {
 	requiresContext bool
 	acceptForms     bool
+	openToHeld      bool
 	middleware      []Middleware
 	maxBody         int64 // the route's body limit when maxBodySet, else http.max-body-bytes
 	maxBodySet      bool
@@ -55,6 +56,14 @@ func (f routeOptionFunc) apply(o *routeOptions) { f(o) }
 // RequiresContext resolves the fw.Context before the handler runs (ContextOf reads it).
 func RequiresContext() RouteOption {
 	return routeOptionFunc(func(o *routeOptions) { o.requiresContext = true })
+}
+
+// OpenToHeldClients marks a route that a client the application holds (suspended, or announced
+// for offboarding) may still call, such as the export routes of the client lifecycle (contract
+// tenant-lifecycle section 8). The mark is read by the gate the lifecycle fills
+// ([RouteOpenToHeldClients]); without a gate it changes nothing.
+func OpenToHeldClients() RouteOption {
+	return routeOptionFunc(func(o *routeOptions) { o.openToHeld = true })
 }
 
 // AcceptForms declares a route that server-rendered pages post to: the sessions CSRF check
@@ -321,7 +330,7 @@ func Compile(tables []*Routes, opts ...Option) (*Dispatcher, error) {
 		for _, mw := range slices.Backward(r.opts.middleware) {
 			h = mw(h)
 		}
-		c := &compiled{pattern: r.pattern, registrant: r.registrant, requiresContext: r.opts.requiresContext, acceptForms: r.opts.acceptForms, maxBody: limit, handler: h}
+		c := &compiled{pattern: r.pattern, registrant: r.registrant, requiresContext: r.opts.requiresContext, acceptForms: r.opts.acceptForms, openToHeld: r.opts.openToHeld, maxBody: limit, handler: h}
 		rt.add(c)
 		routes = append(routes, c)
 		if r.desc != nil {

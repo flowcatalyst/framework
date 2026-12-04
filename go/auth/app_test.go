@@ -155,6 +155,9 @@ func testRoutes() *httpfw.Routes {
 	rt.HandleContext("GET /api/clients/{client}/things", func(w http.ResponseWriter, _ *http.Request, cx fw.Context) error {
 		return httpfw.JSON(w, 200, map[string]any{"client": cx.Client().String()})
 	})
+	rt.HandleContext("GET /api/held", func(w http.ResponseWriter, _ *http.Request, cx fw.Context) error {
+		return httpfw.JSON(w, 200, map[string]any{"client": cx.Client().String()})
+	}, httpfw.OpenToHeldClients())
 	rt.HandleContext("GET /page", func(w http.ResponseWriter, _ *http.Request, _ fw.Context) error {
 		httpfw.HTML(w, 200, "<h1>hello</h1>")
 		return nil
