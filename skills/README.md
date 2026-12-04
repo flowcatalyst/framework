@@ -56,4 +56,5 @@ does not have, refers to a skill that does not exist, or links a docs page that 
 | `flowcatalyst-flags-and-settings` | feature flags, client settings, configuration, secrets | written |
 | `flowcatalyst-testing` | the test kits and what a test must assert | written |
 | `flowcatalyst-ui-theme` | the kit's look: the design tokens, the application's theme, a client's override | written |
+| `flowcatalyst-admin-pages` | the admin area of a server-rendered service: the framework's pages and the application's own section | written |
 | `flowcatalyst-client-lifecycle` | clients that arrive, are held and leave; the export and the purge | written |

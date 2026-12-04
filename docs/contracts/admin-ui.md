@@ -1,6 +1,6 @@
 # Contract: the server-rendered admin pages
 
-Status: **written 2026-12-04**, before the code, for the owner's ruling of that day on the application
+Status: **written 2026-12-04**, before the code; **built in Go and Java 2026-12-04** (STATUS row GAU), for the owner's ruling of that day on the application
 template's decision 5 (c) ([application template](application-template.md) section 15): the admin area of a
 server-rendered service (the shell and the framework's sections) is built in Go's `go/ui` modules and Java's
 `framework-ui`, as its own plan item, before the template, which uses it from its first version. Go first,
