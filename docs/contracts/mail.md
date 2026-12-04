@@ -312,7 +312,8 @@ SDKs' drainers upgraded first because an old drainer posts an unknown type to th
     answer for "unknown" and "expired"). It is specified and built with mail, not before. Until
     then an application links only to routes behind its sign-in. *Specified 2026-12-04 as a
     contract of its own, [document links](document-links.md), approved by the owner the same day
-    as recommended (its section 17); Go builds it in `go/doclinks`, Java with the Java mail port.*
+    as recommended (its section 17); built in Go in `go/doclinks` and in Java in
+    `framework-document-links` (2026-12-04).*
 
 ## 14. Open questions
 
@@ -424,11 +425,12 @@ outcomes of its own mails only, for the mail's client. Data that does not decode
 outcome event type the framework does not know is acknowledged and logged at WARN (not rejected, so a
 new platform event does not fill the dead-letter queue).
 
-**Not built.** The admin section `mail` (a later slice, section 10), the Java document links (left out of
-the Java mail port, section 16), a span of its own for a send (the database statement's span covers the
-write). The document-link route of ruling 12 is no longer waiting: its contract,
-[document links](document-links.md), was approved 2026-12-04 and is built in Go in `go/doclinks`;
-a mail that gives a document without a sign-in carries a `doclinks` link, made in the same use case.
+**Not built.** The admin section `mail` (a later slice, section 10), a span of its own for a send (the
+database statement's span covers the write). The document-link route of ruling 12 is no longer waiting:
+its contract, [document links](document-links.md), was approved 2026-12-04 and is built in Go in
+`go/doclinks` and in Java in `framework-document-links` (left out of the Java mail port, section 16,
+and built after it the same day); a mail that gives a document without a sign-in carries a document
+link, made in the same use case.
 
 ## 16. What the Java build settled (2026-12-04)
 
@@ -489,6 +491,6 @@ delivers for an outcome.
    type rejects the delivery.
 9. *Document links are not part of this port.* Ruling 12's route was out of scope for the Java mail
    work (the build's brief, 2026-12-04, written before the document-links contract was approved);
-   Java's document links are still to build (document-links contract section 15). Java's
-   `ModuleStep` carries an outbox item and an after-commit function, not a statement of a module's
-   own table (Go's `usecase.Statement`), so that port adds the statement step first.
+   Java's document links were built after it (document-links contract section 20), and added the
+   statement step they needed first: `ModuleStep.statement` (write-path section 7), Go's
+   `usecase.Statement`.

@@ -5,8 +5,8 @@ written.** It specifies the route of [mail](mail.md) ruling 12 (section 13), whi
 that contract left waiting for "a section of its own, approved before it is built, because a token
 design is a security decision". Security-sensitive: read section 2 before changing anything here.
 Go first: **built in Go 2026-12-04** (package `go/doclinks`, section 19 for what the build
-settled). Java follows with the Java mail port (mail ruling 10), which settles how a Java plan
-carries the row and the revocation (section 15); Java is not built.
+settled), **and in Java 2026-12-04** (module `framework-document-links`, section 20 for what the
+Java build settled: a plan carries the row and the revocation as a module's statement step).
 
 A mail sometimes has to give its reader a document without a sign-in: an invoice sent to a customer
 who has no account. A signed object-store URL cannot be the link, because an S3 presigned URL stops
@@ -139,7 +139,7 @@ Go    link, err := links.New(cx, doclinks.Document{Store: "invoices", Key: key,
       return usecase.NewPlan(issued, usecase.Update(invoice, repo), link.Step(), step), nil
 Java  DocumentLink link = links.create(context, Document.of("invoices", key).downloadAs("invoice-2026-11.pdf"),
               "invoice:" + id, LinkOptions.expiresIn(Duration.ofDays(30)));
-      ... plan = link.addTo(plan).andMail(message);
+      return link.addTo(Plan.save(invoice, repo, issued)).andStep(mails.mail(context, message));
 ```
 
 - **`New` writes nothing.** It checks the document and the options, makes the id and the secret,
@@ -304,7 +304,7 @@ Java  links.revoke(context, Revocation.byReference("invoice:" + id)).addTo(plan)
   cache it.
 - The write path had no step for an update that is not an aggregate's. Decision 12 adds one for a
   module's own statement, written in plan order (write-path section 7, amendment 2026-12-04: Go
-  `usecase.Statement`), as the mail build added `usecase.ItemStep`.
+  `usecase.Statement`, Java `ModuleStep.statement`), as the mail build added `usecase.ItemStep`.
 
 ## 8. Retention
 
@@ -388,7 +388,8 @@ The limiter should be the Redis one when there is more than one replica.
 
 ## 13. What a test kit gives
 
-`doclinks/doclinkstest` (Java: `DocumentLinksTesting`, in the module's test-jar):
+`doclinks/doclinkstest` (Java: `DocumentLinksTesting`, in the module's main jar as every Java test
+kit is; section 20):
 
 - `Records(ctx, db)`: the committed rows, as values without any secret (none is stored), to assert
   that a use case wrote its link with the right store, key, reference, expiry and limit, or revoked
@@ -485,7 +486,10 @@ srv, err := httpfw.NewServer(b, web, []*httpfw.Routes{api, objectroutes.New(stor
 ## 15. Java
 
 Module `framework-document-links` (package `io.flowcatalyst.framework.doclinks`), after Go, with the
-same migration file byte for byte and the same vectors:
+same migration file byte for byte and the same vectors. This is the sketch written before the build;
+section 20 has what was built where it differs (the refusal page is `refusalPage`, the gate is
+`clientGate(Function<Lookup, ClientGate>)`, the plan step is a statement step, not `andMail`, and
+the test kit is in the main jar):
 
 - `DocumentLinksModule.builder()` with `limit(Middleware)` (required), `clientPrefix(Function<ClientId,
   String>)`, `clientGate()` (the client-lifecycle registry, when Java has it), `unavailablePage(
@@ -593,6 +597,9 @@ write-path section 7).
 
 ## 18. When it is built, other contracts change
 
+*Done with the Java build, 2026-12-04*: write-path section 7 (`ModuleStep.statement`); the Java
+client lifecycle's `TransitionRuns.FRAMEWORK_TABLES`; `CLAUDE.md` and the skills.
+
 *Done with the Go build, 2026-12-04*: mail section 11, ruling 12 and section 15; client lifecycle
 section 9.4, step 6; write-path section 7 (`usecase.Statement`); `CLAUDE.md` and the skills
 (`flowcatalyst-document-link`, and `flowcatalyst-mail` points to it). The site's mail page does not
@@ -611,7 +618,7 @@ exist yet (mail is not documented on the site until the platform sends it).
 ## 19. What the Go build settled (2026-12-04)
 
 Built in `go/doclinks`, with `usecase.Statement` (write-path section 7, amendment 2026-12-04) and a
-row in `clientlifecycle.FrameworkTables()`. Java is not built. Where the sketch of section 14 left
+row in `clientlifecycle.FrameworkTables()`. Java followed the same day (section 20). Where the sketch of section 14 left
 something open, or the text was silent:
 
 **API.**
@@ -674,10 +681,90 @@ doclinks.RefusalHeaders(); doclinks.RedirectExpiry; DefaultExpiry; MinExpiry; Ma
   (`httpfw.Compile`, or the server's), not the route table: a table is sealed once compiled, and the
   framework's error mapping and middleware belong to the answer.
 - **The migration** is `go/doclinks/migrations/V0001__create_document_links.sql`; Java copies it
-  byte for byte when it is built. It also checks `max_uses` between 1 and 1,000.
+  byte for byte (section 20). It also checks `max_uses` between 1 and 1,000.
 - **The vectors** are `conformance/document-links/links.json`, written by a short script on the
   standard library from this text (not by `go/doclinks`): secrets and their hashes (4), URLs (4),
   query strings with the secret they carry or their refusal (16), and ids (13). Go runs them in
-  `go/doclinks/vectors_internal_test.go`; Rust has no reader.
+  `go/doclinks/vectors_internal_test.go`, Java in `VectorsTest` (section 20); Rust has no reader.
 - **Purge**: `fw_document_links` is deleted in batches of 1,000 by id
   (`clientlifecycle.FrameworkTables()`); `*clientlifecycle.Registry` is a `doclinks.ClientGate`.
+
+## 20. What the Java build settled (2026-12-04)
+
+Built in `framework-document-links` (package `io.flowcatalyst.framework.doclinks`), with
+`ModuleStep.statement` in `framework-usecase` (write-path section 7, amendment 2026-12-04, Java) and
+a row `fw_document_links` in the Java client lifecycle's `TransitionRuns.FRAMEWORK_TABLES` (so in
+`ClientRegistry.frameworkTables()`), between `fw_feature_flag_overrides` and `fw_idempotency_keys`,
+deleted in batches of 1,000 by id as in Go. Everything of section 19 holds for Java unless it is
+named here.
+
+**API.**
+
+```
+DocumentLinksModule.builder()
+    .limit(Middleware<Request, Response>)                 // required
+    .clientPrefix(Function<ClientId, String>)             // default DocumentLinksModule::defaultClientPrefix
+    .clientGate(lookup -> lookup.get(ClientRegistry.class)::onlyActive)
+    .refusalPage(Function<Locale, byte[]>)
+    .build();
+DocumentLinksModule.table(); DocumentLinksModule.PUBLIC_BASE_URL; DocumentLinksModule.PATH; DocumentLinksModule.ID
+
+DocumentLinks links = app.get(DocumentLinks.class);
+DocumentLink link = links.create(context, Document.of(store, key).downloadAs(name), reference,
+    LinkOptions.expiresIn(Duration.ofDays(30)).maxUses(5));   // or create(context, document, reference)
+link.id(); link.url(); link.step(); link.addTo(plan);
+links.write(tx, link);                                        // Tx: the caller's transaction
+links.revoke(context, Revocation.byId(id) /* or Revocation.byReference(ref) */).addTo(plan);  // a RevokeStep
+DocumentLinks.defaultRefusalPage(); DocumentLinks.refusalHeaders();
+DocumentLinks.REDIRECT_EXPIRY, DEFAULT_EXPIRY, MIN_EXPIRY, MAX_EXPIRY, MAX_USES_LIMIT, RETENTION, DEFAULT_PATH, TABLE_NAME, ID_PREFIX
+InvalidDocumentLinkException: reason() (enum Reason), field()
+```
+
+- **The plan step** is `ModuleStep.steps(ModuleStep.statement(context, insert),
+  ModuleStep.afterCommit(report))`, Go's `Link.Step()`. `link.addTo(plan)` is
+  `plan.andStep(link.step())`. Section 15's `andMail` is not used: the mail is its own step
+  (`mails.mail(context, mail)`), added beside the link's. A Java module step always follows a step of
+  the plan (write-path section 7), so a plan made with `Plan.emit` alone and a link writes the event
+  first; the order does not matter here, since the link and the mail commit together either way.
+- **No zero link, no zero revocation.** `DocumentLink` has no public constructor, and `Revocation`
+  is a sealed interface of `ById` and `ByReference`, so Go's `ErrZeroLink` and `ErrZeroRevocation`
+  have no Java counterpart. `write` refuses a link made by another `DocumentLinks` with an
+  `IllegalArgumentException`. The `Context`'s client `_platform` (`ClientId.PLATFORM`) is
+  `NO_CLIENT`, as in Go; Java has no `Context` without a client.
+- **The refusal page** is `refusalPage(Function<Locale, byte[]>)`, Go's `RefusalPage`; section 15
+  called it `unavailablePage`. The `Locale` is `Locale.forLanguageTag` of the tag Go would pass
+  (the first tag of `Accept-Language`, lower case, `[a-z0-9-]{1,35}`), and `Locale.ROOT` when there
+  is none. A null or empty answer is the framework's page; `defaultRefusalPage()` is Go's page byte
+  for byte (`VectorsTest` pins its length and SHA-256).
+- **The client gate** is `clientGate(Function<Lookup, ClientGate>)`: the module does not depend on
+  the client lifecycle, and `ClientGate.onlyActive(Collection<ClientId>)` is satisfied by
+  `ClientRegistry::onlyActive`. The function is called once when the module is built. An exception
+  from the gate is a `503`.
+- **The `503`** is the framework's envelope (`UNAVAILABLE`, `Retry-After: 1`), but the route builds
+  it and logs the `WARN` itself rather than throwing to the framework's error mapping, so that it
+  keeps the route's `Cache-Control` and `Referrer-Policy`. The text of an object store's error is
+  withheld; a database error's text is kept, as in Go.
+- **`405` and `429`** carry `Cache-Control: private, no-store` and `Referrer-Policy: no-referrer`
+  as well, as in Go. The rate limit is a `Pipeline` of the given middleware around the `GET`
+  handler; the other six methods answer `405` before it.
+- **Start-up** reports, beside section 12's problems, a missing default database
+  (`DatabaseModule`). The partition registration is read from `Partitions.tables()`, the stores from
+  `ObjectStores`; a missing module of either is the problem of section 12. **The base URL's
+  fallback** `auth.public-base-url` is read from `Config.statuses()`, as the MCP module reads it, so
+  it applies only when a module declares that setting (the auth module does).
+- **The test kit is in the main jar** (section 13 said the test-jar), as every Java test kit is
+  (`WrittenMail`, `SpaTesting`, `LongRunTestPlatform`): `DocumentLinksTesting.records(DataSource)`
+  answering `LinkRecord` values (no secret), `find(text)`, `visit(TestClient, url)` and
+  `visit(TestClient, Method, url, Map<String, String> headers)` answering the `TestResponse`
+  (only the link's path and query are sent), `isRefused(answer)`, `isRefusedWith(answer, page)` and
+  `alike(a, b)`, which leaves out the per-request headers of section 19. There is no back door.
+- **Logs** are SLF4J key-value pairs with the same messages and keys as Go's; the refusal line is at
+  `DEBUG`, so an application sees it only with `io.flowcatalyst.framework.doclinks` at `DEBUG`.
+  **Metrics** and **span attributes** have Go's names and labels.
+- **The migration** is `framework-document-links/src/main/resources/db/migration/document-links/V0001__create_document_links.sql`,
+  a copy of Go's; `ModuleTest.theMigrationIsGosByteForByte` compares the two files.
+- **Tests:** `LinksTest` (Go's `links_test.go`, thirteen), `ModuleTest` (`module_test.go`, with the
+  fallback and the migration), `VectorsTest` (every section of `links.json`, the language and the
+  base-URL check), `StatementStepTest` in `framework-usecase`, and the purge in
+  `framework-client-lifecycle`'s `LifecycleTest`, whose rig wires the module with
+  `clientGate(lookup -> lookup.get(ClientRegistry.class)::onlyActive)`.

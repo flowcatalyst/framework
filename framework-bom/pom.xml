@@ -257,6 +257,11 @@
       </dependency>
       <dependency>
         <groupId>io.flowcatalyst.framework</groupId>
+        <artifactId>framework-document-links</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.flowcatalyst.framework</groupId>
         <artifactId>framework-client-lifecycle</artifactId>
         <version>${project.version}</version>
       </dependency>
