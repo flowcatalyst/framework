@@ -90,6 +90,13 @@
       <artifactId>framework-push</artifactId>
       <optional>true</optional>
     </dependency>
+    <!-- LongRunReceiverModule (the receiving half of long-running operations); optional: an
+         application without long runs does not get the long-run module. -->
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-longrun</artifactId>
+      <optional>true</optional>
+    </dependency>
     <!-- The outbox table for the outbox health check's tests (framework-http no longer brings it). -->
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>

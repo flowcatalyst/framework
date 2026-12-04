@@ -362,6 +362,9 @@ public final class FlowCatalystModule implements Module {
             }
             return DefinitionCatalog.empty();
           }
+          // Event types a module declares under the application's code (the long-run module's
+          // end event), unless the application declared the code itself.
+          contributions.addAll(applicationEventTypes(lookup, client.application().value(), contributions));
           Config config = lookup.get(Config.class);
           List<Problem> problems = new ArrayList<>();
           DefinitionCatalog catalog = null;
@@ -565,6 +568,26 @@ public final class FlowCatalystModule implements Module {
         clientSecret.orElseThrow(),
         timeout,
         config.find(SUBSCRIPTION_TARGET_BASE_URL).orElse(null));
+  }
+
+  /**
+   * The event types contributed as {@link ApplicationEventType}, with the application's code, that
+   * the contributions do not already declare.
+   */
+  private static List<Definitions.Contribution> applicationEventTypes(
+      io.flowcatalyst.framework.core.Lookup lookup, String application, List<Definitions.Contribution> declared) {
+    List<Definitions.Contribution> out = new ArrayList<>();
+    for (ApplicationEventType t : lookup.contributions(ApplicationEventType.class)) {
+      Definition.EventType definition = t.definition(application);
+      boolean already = false;
+      for (Definitions.Contribution c : declared) {
+        already |= c.definition() instanceof Definition.EventType e && e.code().equals(definition.code());
+      }
+      if (!already) {
+        out.add(new Definitions.Contribution(t.module(), definition));
+      }
+    }
+    return out;
   }
 
   private static void require(List<Problem> problems, Setting<?> setting, boolean present) {
