@@ -571,6 +571,11 @@ public final class UseCases {
    */
   private <C, E extends DomainEvent> Attempt<E> failure(
       UseCase<C, E> useCase, Context context, String step, Throwable cause) {
+    RefusedWriteException refusal = firstRefusal(cause);
+    if (refusal != null) {
+      // a write refused the run with an expected error: the error is the result, as one execute returned
+      return returned(useCase, context, step, refusal.error());
+    }
     SQLException sql = firstSqlException(cause);
     if (sql != null) {
       String state = sql.getSQLState();
@@ -591,6 +596,17 @@ public final class UseCases {
     ErrorLog.add(failedLine(useCase, context, step), cause)
         .log("use case {} failed at step {}", useCase.name(), step);
     return done(failed(UseCaseError.ofStep(step, cause, true)));
+  }
+
+  private static @Nullable RefusedWriteException firstRefusal(Throwable start) {
+    Throwable t = start;
+    for (int depth = 0; t != null && depth < 20; depth++) {
+      if (t instanceof RefusedWriteException refused) {
+        return refused;
+      }
+      t = t.getCause();
+    }
+    return null;
   }
 
   private static @Nullable InvalidPushException firstInvalidPush(Throwable start) {

@@ -133,10 +133,15 @@ Outcome of a failed write:
 | stale aggregate (row count 0) | conflict: apply the policy |
 | SQLSTATE `40001` or `40P01` (serialization failure, deadlock) | conflict: apply the policy |
 | `23505` | `CONFLICT` / `UNIQUE_VIOLATION`, not retried |
+| a write refuses the run with an expected error (Go: a repository or step returns a `*usecase.Error`; Java: it throws `RefusedWriteException(UseCaseError)`, amendment 2026-12-04) | that error is the result, not retried; logged once at `ERROR` only when it is `INTERNAL` |
 | any other exception from a phase, a repository or the database | `INTERNAL`, code naming the step (`VALIDATE`, `AUTHORIZE`, `LOAD`, `EXECUTE`, `BEGIN`, `PERSIST`, `PUSH` (a push to clients, [push contract](push.md) section 2), `OUTBOX`, `AUDIT`, `COMMIT`); the cause is logged, never put in the error message |
 | a plan with another client's aggregate | `INTERNAL` / `CROSS_CLIENT_WRITE` (step 3), not retried |
 | a plan of appends only (no aggregate step) | `INTERNAL` / `APPEND_ONLY_PLAN` (step 3), not retried |
 | the thread is interrupted while waiting between attempts | `INTERNAL` / `INTERRUPTED`, the interrupt flag is restored |
+
+A refusal from a write is for a rule that can only be decided inside the attempt's transaction,
+such as a count taken under a lock (the long-run start step's `LONG_RUN_LIMIT`, long-running
+operations contract section 5). A rule that can be decided before it belongs in execute.
 
 Every failed attempt rolls back fully. **Conflict policy:** `fail` returns `CONFLICT` with code
 `STALE_AGGREGATE`. `retry(n, backoff)` runs the whole use case again from step 1, up to `n`

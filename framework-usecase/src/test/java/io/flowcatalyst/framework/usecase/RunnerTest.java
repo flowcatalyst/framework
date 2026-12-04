@@ -502,6 +502,38 @@ class RunnerTest {
   }
 
   @Test
+  void aWriteThatRefusesTheRunIsTheResultAndRollsTheAttemptBack() {
+    pg.execute(LOG_DDL);
+    AtomicInteger attempts = new AtomicInteger();
+    Appender<LogLine> refusing =
+        (tx, line) -> {
+          attempts.incrementAndGet();
+          throw new RefusedWriteException(
+              UseCaseError.businessRule("TOO_MANY", "Too many are in progress.").withDetails(Map.of("limit", "2")));
+        };
+    UseCase<CreateThing, ThingEvent> useCase =
+        UseCase.named("create-thing", CreateThing.class, ThingEvent.class)
+            .authorize(Authorize.PUBLIC)
+            .conflict(ConflictPolicy.retry(3, Duration.ofMillis(1)))
+            .execute(
+                (c, cmd) -> {
+                  Thing t = Thing.create(new ThingId(cmd.id()), c.client(), cmd.name(), cmd.code());
+                  return Plan.save(t, repo, eventFor(c, THING_CREATED, t)).andAppend(new LogLine(cmd.id(), "refused"), refusing);
+                });
+
+    UseCaseError error = error(useCases.run(useCase, ctx(acme), new CreateThing("t1", "n", "c")));
+
+    // the error as the write gave it, not INTERNAL; the save before it is rolled back; no retry
+    assertThat(error.kind()).isEqualTo(ErrorKind.BUSINESS_RULE);
+    assertThat(error.code()).isEqualTo("TOO_MANY");
+    assertThat(error.details()).containsEntry("limit", "2");
+    assertThat(thingCount()).isZero();
+    assertThat(sink.events).isEmpty();
+    assertThat(sink.audits).isEmpty();
+    assertThat(attempts).hasValue(1);
+  }
+
+  @Test
   void aThrowingPhaseIsInternalAndNeverLeaksTheCauseMessage() {
     for (String phase : new String[] {"VALIDATE", "AUTHORIZE", "EXECUTE"}) {
       UseCase.Builder<CreateThing, ThingEvent> b =
