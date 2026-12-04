@@ -64,7 +64,9 @@ public final class DefinitionSync {
     /** Documentation pages; the Java SDK cannot sync these yet, so they are always skipped. */
     DOCS,
     /** Feature flags declared via {@code FlagsModule}. */
-    FLAGS
+    FLAGS,
+    /** Meters declared on {@code MeteringModule} with {@link PlatformMetering#platform()}. */
+    METERS
   }
 
   private record Step(
@@ -78,6 +80,7 @@ public final class DefinitionSync {
   private final Supplier<JobTargets> jobTargets;
   private final OperatorsOnlyGuard guard;
   private final List<FlagDefinition> flagDefinitions;
+  private final List<PlatformMetering.MeterDefinition> meters;
 
   DefinitionSync(PlatformClient client, DefinitionCatalog catalog, Supplier<JobTargets> jobTargets) {
     this(client, catalog, jobTargets, OperatorsOnlyGuard.NONE, List.of());
@@ -93,11 +96,22 @@ public final class DefinitionSync {
       Supplier<JobTargets> jobTargets,
       OperatorsOnlyGuard guard,
       List<FlagDefinition> flagDefinitions) {
+    this(client, catalog, jobTargets, guard, flagDefinitions, List.of());
+  }
+
+  DefinitionSync(
+      PlatformClient client,
+      DefinitionCatalog catalog,
+      Supplier<JobTargets> jobTargets,
+      OperatorsOnlyGuard guard,
+      List<FlagDefinition> flagDefinitions,
+      List<PlatformMetering.MeterDefinition> meters) {
     this.client = client;
     this.catalog = catalog;
     this.jobTargets = jobTargets;
     this.guard = guard;
     this.flagDefinitions = List.copyOf(flagDefinitions);
+    this.meters = List.copyOf(meters);
   }
 
   /**
@@ -132,6 +146,12 @@ public final class DefinitionSync {
       CategoryResult flagResult = PlatformFlags.syncCategory(client, flagDefinitions, mode);
       LOG.info("sync {}", flagResult.describe());
       results.add(flagResult);
+    }
+    if (!meters.isEmpty()) {
+      // after the flags, as in Go; nothing is sent when no meter is declared
+      CategoryResult meterResult = PlatformMetering.syncCategory(client, meters, mode);
+      LOG.info("sync {}", meterResult.describe());
+      results.add(meterResult);
     }
     SyncReport report = new SyncReport(mode, results);
     if (report.hasFailures()) {

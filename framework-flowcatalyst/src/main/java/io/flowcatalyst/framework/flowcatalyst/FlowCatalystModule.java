@@ -398,7 +398,8 @@ public final class FlowCatalystModule implements Module {
                       config.get(RECEIVERS_PATH));
                 },
                 lookup.get(OperatorsOnlyGuard.class),
-                lookup.contributions(FlagDefinition.class)));
+                lookup.contributions(FlagDefinition.class),
+                lookup.contributions(PlatformMetering.MeterDefinition.class)));
     app.command(new SyncCommand());
   }
 

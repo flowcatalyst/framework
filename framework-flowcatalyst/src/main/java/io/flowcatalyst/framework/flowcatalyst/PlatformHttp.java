@@ -69,8 +69,20 @@ final class PlatformHttp {
    * @see #call(String, String, Map, Object)
    */
   JsonNode call(String method, String path, Map<String, @Nullable String> query, @Nullable Object body, Map<String, String> headers) {
+    return call(method, path, query, body, headers, timeout);
+  }
+
+  /**
+   * Calls the platform with extra request headers and a wait of its own for the answer, shorter
+   * than {@code flowcatalyst.timeout} (the usage check's {@code metering.check.timeout}).
+   *
+   * @param wait the longest wait for each request's answer
+   * @see #call(String, String, Map, Object, Map)
+   */
+  JsonNode call(
+      String method, String path, Map<String, @Nullable String> query, @Nullable Object body, Map<String, String> headers, Duration wait) {
     for (int attempt = 0; ; attempt++) {
-      HttpResponse<String> response = send(method, path, query, body, headers);
+      HttpResponse<String> response = send(method, path, query, body, headers, wait);
       if (response.statusCode() == 401 && attempt == 0) {
         clearToken.run();
         continue;
@@ -80,7 +92,7 @@ final class PlatformHttp {
   }
 
   private HttpResponse<String> send(
-      String method, String path, Map<String, @Nullable String> query, @Nullable Object body, Map<String, String> headers) {
+      String method, String path, Map<String, @Nullable String> query, @Nullable Object body, Map<String, String> headers, Duration wait) {
     StringBuilder uri = new StringBuilder(base).append(path);
     char sep = '?';
     for (Map.Entry<String, @Nullable String> e : query.entrySet()) {
@@ -90,7 +102,7 @@ final class PlatformHttp {
       }
     }
     HttpRequest.Builder request =
-        HttpRequest.newBuilder(URI.create(uri.toString())).timeout(timeout).header("Authorization", "Bearer " + token.get()).header("Accept", "application/json");
+        HttpRequest.newBuilder(URI.create(uri.toString())).timeout(wait).header("Authorization", "Bearer " + token.get()).header("Accept", "application/json");
     for (Map.Entry<String, String> h : headers.entrySet()) {
       request.header(h.getKey(), h.getValue());
     }
@@ -116,7 +128,7 @@ final class PlatformHttp {
     Map<String, String> hdrs =
         (ifNoneMatch == null || ifNoneMatch.isBlank()) ? Map.of() : Map.of("If-None-Match", ifNoneMatch);
     for (int attempt = 0; ; attempt++) {
-      HttpResponse<String> response = send("GET", path, Map.of(), null, hdrs);
+      HttpResponse<String> response = send("GET", path, Map.of(), null, hdrs, timeout);
       if (response.statusCode() == 401 && attempt == 0) {
         clearToken.run();
         continue;

@@ -1,11 +1,11 @@
 # Contract: metering and usage statements
 
 Status: **written 2026-12-03 for plan item N4; approved 2026-12-04; the framework's half built in
-Go 2026-12-04 (`go/metering`, section 15); Java not built.** The owner ruled one point on 2026-12-03,
+Go 2026-12-04 (`go/metering`, section 15) and in Java 2026-12-04 (`framework-metering`, section 16).** The owner ruled one point on 2026-12-03,
 confirmed seven on 2026-12-04 and ruled one more that day, on refused rows (section 13). It works end to end only against a
 platform with its half deployed (section 12; built on the platform's branch `platform/metering`,
 not released when this was written). Section 15 lists what the build settled and where it differs
-from this text, for the owner.
+from this text, for the owner; section 16 lists where Java differs from Go.
 
 An application that serves many clients sooner or later has to answer two questions: how much did
 this client use this month, and may this client do this expensive thing now? Answered inside one
@@ -413,3 +413,61 @@ none changes the framework's code):
   `clt_` id; the deduplication key is per application, not platform-wide.
 - The platform's outbox processor must be released before any application writes a `USAGE` row: an
   older one posts the row to the bare platform URL and fails it.
+
+## 16. As built in Java (2026-12-04)
+
+The framework's half in Java: the module `framework-metering` (package
+`io.flowcatalyst.framework.metering`, with the test kit `MeteringTestPlatform` in the main jar), the
+platform adapter `PlatformMetering` and the sync category `METERS` in `framework-flowcatalyst`. The
+rules, the payload, the cache, the metrics, the log lines, the refusals loop and its SQL are Go's
+(section 15); the same vectors (`conformance/outbox/outbox-usage.json`) are compared, with the same
+cases skipped for the same reasons.
+
+**API.**
+
+- `new Meter(code, unit, name, description)`, a record held as a constant;
+  `MeteringModule.builder().meter(m)....platform(PlatformMetering.platform()).locks().build()` (module and
+  component `metering`, the four settings of section 8 as `MeteringModule.DRIVER`, `CHECK_CACHE_TTL`,
+  `CHECK_TIMEOUT`, `REFUSALS_INTERVAL`); the service `Meters`.
+- `Meters.record(Context, Meter, long quantity)` and `record(Context, Meter, long, String reference)`
+  return a `ModuleStep` for `plan.andStep(...)` (write-path contract section 7, Java note).
+- `Meters.check(Context, Meter, long quantity, WhenUnavailable.ALLOW | REFUSE)` returns the sealed
+  `Answer`: `Allowed`, `Exceeded`, `Unavailable`, each with `Optional<RuntimeException> refusal()` and
+  `throwIfRefused()`.
+
+**Where Java differs from Go, and what it decided where the text left a choice** (for the owner):
+
+1. *A bug throws.* `record` and `check` throw `IllegalArgumentException` where Go returns an error (the
+   platform's own context, a meter not given to the builder, a quantity out of range, a reference over
+   200 characters, a correlation id over 100). Thrown from `execute`, it is `INTERNAL` / `EXECUTE`, as
+   in Go. An empty reference is refused too, where Go's `Reference("")` means none: a record without a
+   reference is the three-argument `record`.
+2. *Which meter.* A meter is the declared one when it is equal to it (a record: code, unit, name and
+   description), not by identity; one with a declared code but another unit is refused as "not given".
+3. *`WhenUnavailable` is an enum*, so the "no choice" and "unknown choice" bugs of Go cannot be
+   written; a `null` is a `NullPointerException`.
+4. *The refusals are exceptions.* `Exceeded.refusal()` is `QuotaExceededException`, an `HttpException`
+   (`429 QUOTA_EXCEEDED`, details `meter`, `window`, `windowEndsAt`) that overrides `toResponse()` to
+   add `Retry-After` (whole seconds, rounded up, at least 1): every place that answers an
+   `HttpException` (routes, the dispatch receiver, MCP) answers it the same way. So `framework-metering`
+   depends on `framework-http`; Go's `RetryAfterError` had no Java counterpart to amend.
+   `Unavailable.refusal()` is `QuotaUnavailableException`, which the module registers with
+   `Unavailability` at boot: `503 UNAVAILABLE` with `Retry-After: 1`, logged at `WARN`.
+5. *The check's wait.* `metering.check.timeout` is passed to `MeteringPlatform.check(question, timeout)`
+   (Java has no context deadline); `PlatformMetering` gives it to the HTTP request as its timeout
+   (`PlatformHttp` gained a call with a wait of its own). A check is asked on the caller's thread, so its
+   `CLIENT` span is a child of the caller's.
+6. *The database.* Both drivers use the default database instance of `DatabaseModule` (Go's
+   `WithDatabase`); there is no option to name another. With `metering.refusals.interval` `0s` and the
+   platform driver the module needs no database.
+7. *The platform and the sync.* `MeteringModule.PlatformFactory` makes the platform from the
+   application's services; its default method `register(app, meters)` lets `PlatformMetering.platform()`
+   contribute the meters to the sync (Go's `flowcatalyst.Metering(platform, declared)`). The test kit's
+   factory contributes nothing. `framework-metering` is an optional dependency of
+   `framework-flowcatalyst`: an application that does not meter never loads `PlatformMetering`.
+8. *The log driver* checks the meter codes against the application's name (`App.builder().name(...)`)
+   at boot, when it is set.
+9. *The test kit.* `MeteringTestPlatform(application)` stands in for the platform (`answer(client, meter,
+   Reply)`, `fail(exception)`, `disable()`, `questions()`, `factory()`), and
+   `MeteringTestPlatform.recorded(dataSource)` reads the `USAGE` rows back. A refusal by the platform is
+   `CheckRefusedException(status, code)` (Go's `RefusedError`).
