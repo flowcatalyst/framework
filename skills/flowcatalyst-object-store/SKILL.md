@@ -12,10 +12,10 @@ of a deployed service.
 
 Full page: <https://docs.flowcatalyst.tech/framework/core/object-stores/>.
 
-**Java has the whole-value operations only**: `put`, `get`, `read` and `delete` on `ObjectStore`
-(`framework-objectstore`, `framework-objectstore-s3`). Signed URLs, streaming, listing and multipart
-uploads are Go only so far, so every `objectstore.` function below is Go. In Java a value is held in
-memory whole (64 MiB by default) and there is nothing for larger files yet.
+Both languages have every operation below. In Java the capabilities are static methods of
+`ObjectStoreCapabilities` (`readUrl`, `writeUrl`, `open`, `write`, `list`, `startUpload`, `partUrl`,
+`writePart`, `completeUpload`, `abortUpload`), and the signed routes are `ObjectRoutesModule` in
+`framework-objectstore-routes`.
 
 ## Before you start
 
@@ -32,27 +32,32 @@ memory whole (64 MiB by default) and there is nothing for larger files yet.
 | The value | Who moves the bytes | Use |
 |---|---|---|
 | Fits the whole-value limit (64 MiB), already in memory | your code | Go `Put`, `PutObject`, `Get`, `GetObject`; Java `put`, `get`, `read` |
-| Large, or produced piece by piece (an export) | your code | `objectstore.Write`, and `objectstore.Open` to read it |
-| Read by a browser, a phone or through a link | the client | `objectstore.ReadURL` |
-| Up to 5 GiB, one request is acceptable | the client | `objectstore.WriteURL` |
-| Large, on a connection where one request may fail | the client | a multipart upload: `StartUpload`, `PartURL`, `CompleteUpload`, `AbortUpload` |
-| The keys under a prefix (a clean-up, an export of one client) | your code | `objectstore.List` |
+| Large, or produced piece by piece (an export) | your code | Go `objectstore.Write` and `objectstore.Open`; Java `write`, `open` |
+| Read by a browser, a phone or through a link | the client | Go `objectstore.ReadURL`; Java `readUrl` |
+| Up to 5 GiB, one request is acceptable | the client | Go `objectstore.WriteURL`; Java `writeUrl` |
+| Large, on a connection where one request may fail | the client | a multipart upload: Go `StartUpload`, `PartURL`, `CompleteUpload`, `AbortUpload`; Java the same names in camel case |
+| The keys under a prefix (a clean-up, an export of one client) | your code | Go `objectstore.List`; Java `list` |
 
-These are package functions that take the store; a driver that lacks one answers an error wrapping
-`objectstore.ErrUnsupported`. A write URL, from the framework's tests:
+These take the store; a driver that lacks one answers `objectstore.ErrUnsupported` (Java
+`ObjectStoreUnsupportedException`). An unknown upload is `ErrUploadNotFound` (Java the sealed
+`UploadResult.NotFound`). A write URL, from the framework's tests:
 
 ```go
 u, err := objectstore.WriteURL(ctx, s, k, objectstore.WriteURLOptions{ContentType: "image/jpeg", Size: int64(len(jpeg)), Expires: 5 * time.Minute})
 ```
 
-Give the client `u.Method`, `u.URL` and `u.Headers`. It sends exactly that request, with a body of
+```java
+SignedUrl u = ObjectStoreCapabilities.writeUrl(s, k, WriteUrlOptions.of("image/jpeg", jpeg.length).withExpiry(Duration.ofMinutes(5)));
+```
+
+Give the client the method, the URL and the headers. It sends exactly that request, with a body of
 exactly the signed size. A listing, a page at a time:
 
 ```go
 page, err := objectstore.List(ctx, s, objectstore.ListOptions{Prefix: base + "/", After: after, Limit: 2})
 ```
 
-Pass `page.Next` as `After` to read on, and stop when it is empty.
+Pass `page.Next` (Java `page.next()`) as `After` to read on, and stop when it is empty.
 
 ## Choosing the driver
 
@@ -63,7 +68,7 @@ Pass `page.Next` as `After` to read on, and stop when it is empty.
 | `memory` | `objectstore.Memory()` | `ObjectStoreFactories.memory()` | tests |
 
 S3 verifies its own signed URLs. `memory` and `folder` serve theirs from the application: mount
-`objectroutes.New(stores)` among the route tables and set
+`objectroutes.New(stores)` among the route tables (Java: add `new ObjectRoutesModule()`) and set
 `object-stores.signed-urls.public-base-url`. `object-stores.signed-urls.key` is a secret, so it
 comes from the environment. Without it a process signs with a random key of its own, which is
 allowed only when `APP_ENV` is `local` or `test`; set it there too when several processes share one
@@ -86,13 +91,13 @@ folder.
   because anyone who obtains the URL has the access until then. An S3 URL also dies when the role's
   credentials expire, so a link that must live for days points at a route of your own that checks
   the reader and redirects to a fresh URL.
-- **A `SignedURL` is a credential.** Never log it, and never put it on a span, in an event or in an
-  audit row. It prints as `[signed url]`, but its `URL` field is plain text: do not log the field.
+- **A `SignedURL` (Java `SignedUrl`) is a credential.** Never log it, and never put it on a span, in
+  an event or in an audit row. It prints as `[signed url]`, but its URL is plain text: do not log it.
 - **Never proxy large bytes through a handler, never hand a client AWS credentials**, and never sign
   with a second AWS client: the bytes travel between the client and the store.
 - **A large value is `Write` and `Open`**, not `Put` and `Get` with a raised `MaxBytes`: the
-  whole-value limit protects the memory of every replica. The stream limit (`MaxStreamBytes`, 5 GiB)
-  is separate.
+  whole-value limit protects the memory of every replica. The stream limit (`MaxStreamBytes`, Java
+  `withMaxStreamBytes`, 5 GiB) is separate.
 - **In a multipart upload every part but the last is at least 5 MiB**, the client reports each
   part's `ETag`, and the value exists only after `CompleteUpload`. Keep the `Upload` in your own
   table between requests.

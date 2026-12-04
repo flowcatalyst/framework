@@ -5,8 +5,8 @@ plane, which had built its own `SetArchive` (put, get, delete by key; a folder a
 AWS SDK 2.59.1) and will switch to this.
 
 **Amended 2026-12-03 for plan item N7** (sections 10 to 20): signed URLs, streaming, listing and
-multipart uploads. **Built in Go 2026-12-03** (section 19 says exactly what); Java and Rust not yet,
-and sections 1 to 9 remain all that they implement. The points the amendment decides beyond the plan
+multipart uploads. **Built in Go 2026-12-03** (section 19 says exactly what) **and in Java
+2026-12-04** (section 22); Rust not yet, and sections 1 to 9 remain all that it implements. The points the amendment decides beyond the plan
 row are listed in section 20 for the owner to confirm.
 
 An object store keeps named byte values. It follows the lock-store pattern (config-and-code
@@ -605,6 +605,48 @@ application routes; nothing on the platform; URLs first. This amendment adds:
 3. An S3-compatible service in local development that browsers reach at another address than the
    application does needs a public endpoint for signing. Wanted, or is `folder` the answer locally?
 4. Are POST-policy uploads (a size range on S3) wanted for clients that cannot know the size?
-5. Java and Rust: the same amendment; a shared vector for section 13 (`conformance/objectstore/`)
-   should be written with the second implementation, from the worked example the Go tests hold.
+5. Rust: the same amendment. Java was built 2026-12-04 (section 22) and checks the worked example
+   of section 13.2 in a test of its own; the shared vector for section 13
+   (`conformance/objectstore/`) is still to be written.
 6. Spans and metrics for object-store calls (tracing contract).
+
+## 22. Java (built 2026-12-04)
+
+`ObjectStore` is unchanged. The four capabilities are the optional driver interfaces `Presigner`,
+`Streamer`, `Lister` and `Multiparter` in `framework-objectstore`; applications call the static
+methods of `ObjectStoreCapabilities`, which check the arguments and throw
+`ObjectStoreUnsupportedException` (an `UnsupportedOperationException` naming the store) for a driver
+without the interface: `readUrl`, `writeUrl` (a `SignedUrl` record: method, URL, headers, expiry),
+`open` (`Optional<ObjectStream>`: body, size, content type), `write`, `list` (`Page` with
+`Page.Entry`), `startUpload`, `partUrl`, `writePart`, `completeUpload`, `abortUpload`,
+`abortUploadsBefore` (`Upload`, `Part`). Options are records (`ReadUrlOptions`, `WriteUrlOptions`,
+`WriteOptions`, `ListOptions`, `PartUrlOptions`). The driver checks of section 19 are there too
+(`checkDownloadName`, `checkPrefix`, `checkStreamSize`, `checkParts`, `bareEtag`, `checkUpload`).
+Limits: `withMaxStreamBytes` on `ObjectStoreFactories.memory()`, `folder(...)` and
+`S3ObjectStores.s3(...)`; `withUploadCleanup(false)` on the last. The settings of section 13.5 are
+`ObjectStoresModule.SIGNED_URLS_KEY`, `SIGNED_URLS_PUBLIC_BASE_URL`, `SIGNED_URLS_PATH`,
+`UPLOADS_MAX_AGE` and `UPLOADS_CLEANUP_INTERVAL`, and the loop is `CLEANUP_LOOP`. The signed routes
+are `ObjectRoutesModule` in the module `framework-objectstore-routes` (the only object-store module
+that depends on `framework-http`), over `ObjectStores.verifySignedRequest`, `signedPath` and
+`maxSignedBody`; it is a module the application adds, where Go mounts a route table.
+
+Java-shaped points:
+
+- Failures: a refused argument is `IllegalArgumentException` and a service failure
+  `ObjectStoreException`, as before. **Upload not found** (section 16, rule 5) is not an exception
+  but the sealed `UploadResult<T>`: `Done(value)` or `NotFound(store, key)`, which `partUrl`,
+  `writePart` and `completeUpload` answer. The verdict on a signed request is the sealed
+  `SignedUrlCheck`: `Allowed(SignedRequest)`, `Expired(expiredAt)` or `Invalid(reason)`.
+- `auth.public-base-url` is read as the default of `object-stores.signed-urls.public-base-url`
+  from the application's settings when a module declared it, so `framework-objectstore` does not
+  depend on `framework-auth`.
+- The s3 driver's `writePart` always holds the part in memory (the SDK resends the body on a retry),
+  so a part the application writes itself is at most 2 GiB; parts sent by a client to a part URL
+  are not limited by this. A streamed value's size is `-1` when an S3-compatible service sends no
+  `Content-Length`, as in Go.
+- The folder driver keeps the layout of section 16.1 byte for byte (the `meta` file is the key, the
+  content type and the start time in seconds, a line each), so a Java and a Go process can share an
+  unfinished upload in one folder. Its whole-value `put` writes the content type before the value,
+  as it did before the amendment; a streamed write and a completed upload write it after.
+- The routes answer `HEAD` themselves with the headers of a `GET` and no body (the stream is closed
+  without being read).
