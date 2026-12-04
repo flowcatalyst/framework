@@ -333,6 +333,11 @@ public final class UseCases {
       LOG.error("BUG: use case {} planned a malformed outbox item: {}", useCase.name(), malformed);
       return done(failed(UseCaseError.ofStep("INVALID_OUTBOX_ITEM", null, true)));
     }
+    String statement = malformedStatement(plan, context);
+    if (statement != null) {
+      LOG.error("BUG: use case {} planned a malformed statement step: {}", useCase.name(), statement);
+      return done(failed(UseCaseError.ofStep(statement, null, true)));
+    }
     Attempt<E> attempted =
         joined == null
             ? persist(useCase, context, command, plan)
@@ -350,6 +355,25 @@ public final class UseCases {
         String problem = item.item().problem();
         if (problem != null) {
           return problem;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The code of the first malformed statement step (write-path contract section 7, amendment
+   * 2026-12-04): {@code INVALID_STATEMENT} for one without a function, {@code CROSS_CLIENT_WRITE} for
+   * one made for another client than the run's; null when every statement may run.
+   */
+  private static @Nullable String malformedStatement(Plan<?> plan, Context context) {
+    for (Plan.Placed placed : plan.moduleSteps()) {
+      if (placed.step() instanceof ModuleStep.Statement st) {
+        if (st.write() == null) { // only code outside NullAway's checks can make one
+          return "INVALID_STATEMENT";
+        }
+        if (!context.client().equals(st.client())) {
+          return "CROSS_CLIENT_WRITE";
         }
       }
     }
@@ -468,11 +492,17 @@ public final class UseCases {
         step[0] = "PERSIST";
       }
       while (nextModule < modules.size() && modules.get(nextModule).after() == i + 1) {
-        if (modules.get(nextModule++).step() instanceof ModuleStep.Item item) {
-          step[0] = "OUTBOX";
-          sink.writeItem(tx, context, item.item());
-          item.written().run();
-          step[0] = "PERSIST";
+        switch (modules.get(nextModule++).step()) {
+          case ModuleStep.Item item -> {
+            step[0] = "OUTBOX";
+            sink.writeItem(tx, context, item.item());
+            item.written().run();
+            step[0] = "PERSIST";
+          }
+          // a module's own statement: classified as an aggregate step's failure (PERSIST)
+          case ModuleStep.Statement statement -> statement.write().write(tx);
+          case ModuleStep.AfterCommit after -> {}
+          case ModuleStep.Group group -> throw new IllegalStateException("a plan holds no group of module steps");
         }
       }
     }

@@ -378,8 +378,21 @@ processor reads them unchanged:
   events and such steps with no aggregate step is allowed and not `APPEND_ONLY_PLAN`. An
   application never makes one: it calls the module (`doclinks.Link.Step`, `doclinks.Links.Revoke`);
   its own rows are aggregates or appends. Java: the Java mail port settled how a Java plan carries a
-  module's row, a `ModuleStep` (the Java note above), not `plan.andMail`; a statement step of its
-  own is not built in Java (no Java module needs one yet). Rust not yet.
+  module's row, a `ModuleStep` (the Java note above), not `plan.andMail`; Java built the statement
+  step with the document links (2026-12-04, below). Rust not yet.
+- *Java (2026-12-04): the statement step.* `ModuleStep.Statement(ClientId client, ModuleStep.Write
+  write)`, the fourth kind of the sealed `ModuleStep`, made with `ModuleStep.statement(Context,
+  Write)` (bound to that `Context`'s client) and added with `Plan.andStep` like the others: placed
+  right after the event steps added so far, and written there with the items, in the order the
+  module steps were added. `Write` is `void write(Tx tx) throws SQLException`. At step 3, before the
+  transaction begins, the runner refuses a statement made for another client than the run's
+  (`INTERNAL` / `CROSS_CLIENT_WRITE`) and one whose function is null (`INTERNAL` /
+  `INVALID_STATEMENT`, which only code outside NullAway's checks can make), both logged at ERROR as
+  bugs; what the function throws is classified as an aggregate step's failure (`PERSIST`, a conflict,
+  `UNIQUE_VIOLATION`). As in Go, a statement is not version-checked and never the audit row's subject.
+  Unlike Go, a Java module step always follows a step of the plan (a Java plan begins with a step
+  that carries its event), so a statement runs after the first step: before an aggregate's write
+  only when the plan begins with `Plan.emit`. Tests: `StatementStepTest`.
 
 Nothing in M2 reads the outbox; delivering it is the platform's job (M3).
 

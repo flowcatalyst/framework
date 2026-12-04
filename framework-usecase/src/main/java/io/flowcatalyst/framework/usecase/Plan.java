@@ -104,7 +104,8 @@ public record Plan<E extends DomainEvent>(
    * A framework module's step of the plan ({@link #andStep}).
    *
    * @param after how many steps are written before it (1 for the first)
-   * @param step an {@link ModuleStep.Item} or an {@link ModuleStep.AfterCommit}, never a group
+   * @param step an {@link ModuleStep.Item}, a {@link ModuleStep.Statement} or an {@link
+   *     ModuleStep.AfterCommit}, never a group
    */
   public record Placed(int after, ModuleStep step) {
 
@@ -346,12 +347,13 @@ public record Plan<E extends DomainEvent>(
 
   /**
    * Adds a framework module's step (write-path contract section 7, amendments 2026-12-04), placed
-   * right after the steps added so far: an outbox item of the module's type (written after that
-   * step's appends and pushes, in the attempt's transaction), or a function run after the commit. A
-   * group is opened here, its steps in order. A module step is not an event: a plan still carries
+   * right after the steps added so far: an outbox item of the module's type or a statement of the
+   * module's own (written after that step's appends and pushes, in the attempt's transaction, in the
+   * order they were added), or a function run after the commit. A group is opened here, its steps in
+   * order. A module step is not an event: a plan still carries
    * its event, and a {@link Decision#noChange()} carries no step. An application adds the step a
-   * module returned (metering's {@code Meters.record}, mail's {@code Mails.mail}) and never makes
-   * one.
+   * module returned (metering's {@code Meters.record}, mail's {@code Mails.mail}, a document link's
+   * {@code addTo}) and never makes one.
    *
    * @param step the module's step
    * @return the extended plan

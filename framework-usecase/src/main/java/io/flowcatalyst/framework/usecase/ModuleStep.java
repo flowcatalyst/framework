@@ -1,20 +1,25 @@
 package io.flowcatalyst.framework.usecase;
 
+import io.flowcatalyst.framework.context.ClientId;
+import io.flowcatalyst.framework.context.Context;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * A step a framework module adds to a plan ({@link Plan#andStep}): an outbox row of a type the
- * module owns, a function run after the commit, or several of these given as one (write-path
- * contract section 7, amendments 2026-12-04). None of them is an event, an aggregate or an append:
- * a module step is never the audit row's subject and never the use case's result, and a plan still
- * needs its event.
+ * module owns, a statement of the module's own, a function run after the commit, or several of
+ * these given as one (write-path contract section 7, amendments 2026-12-04). None of them is an
+ * event, an aggregate or an append: a module step is never the audit row's subject and never the
+ * use case's result, and a plan still needs its event.
  *
- * <p>It is the modules' seam (metering's usage record, mail's row and its report). An application
- * adds the step a module hands it and never makes one itself: its own rows are aggregates or
- * appends, and its after-commit work is a receiver of the event.
+ * <p>It is the modules' seam (metering's usage record, mail's row and its report, a document link's
+ * row and the revocation of links). An application adds the step a module hands it and never makes
+ * one itself: its own rows are aggregates or appends, and its after-commit work is a receiver of the
+ * event.
  */
-public sealed interface ModuleStep permits ModuleStep.Item, ModuleStep.AfterCommit, ModuleStep.Group {
+public sealed interface ModuleStep
+    permits ModuleStep.Item, ModuleStep.Statement, ModuleStep.AfterCommit, ModuleStep.Group {
 
   /**
    * Writes an outbox row in the attempt's transaction, in plan order, for the {@code Context}'s
@@ -26,6 +31,37 @@ public sealed interface ModuleStep permits ModuleStep.Item, ModuleStep.AfterComm
    * @param written called once the row is written in the attempt's transaction (before the commit)
    */
   record Item(OutboxItem item, Runnable written) implements ModuleStep {}
+
+  /**
+   * Runs a framework module's own statement (a row of the module's table, or an update of its rows)
+   * in the attempt's transaction, in plan order (write-path contract section 7, amendment
+   * 2026-12-04; Go's {@code usecase.Statement}). It is bound to the client of the {@code Context} it
+   * was made for: at step 3 a statement made for another client than the run's fails the run as
+   * {@code INTERNAL} / {@code CROSS_CLIENT_WRITE}, and one without a function as {@code INTERNAL} /
+   * {@code INVALID_STATEMENT}, both logged as bugs, before the transaction begins. Its function runs
+   * once per attempt (under the savepoint of a joined run) and must touch rows of that client only.
+   * What it throws is classified as an aggregate step's failure: a serialization failure or deadlock
+   * is a conflict (the attempt runs again, {@code execute} included, so the module makes a new step),
+   * a unique violation is {@code CONFLICT} / {@code UNIQUE_VIOLATION}, anything else {@code INTERNAL}
+   * / {@code PERSIST}. It is never version-checked.
+   *
+   * @param client the client it writes for
+   * @param write the statement
+   */
+  record Statement(ClientId client, Write write) implements ModuleStep {}
+
+  /** The work of a {@link Statement}: SQL on the attempt's transaction. */
+  @FunctionalInterface
+  interface Write {
+
+    /**
+     * Runs the statement.
+     *
+     * @param tx the attempt's transaction
+     * @throws SQLException on a database error; the attempt rolls back
+     */
+    void write(Tx tx) throws SQLException;
+  }
 
   /**
    * Writes nothing; its function runs once after the run's transaction commits, in plan order with
@@ -75,6 +111,18 @@ public sealed interface ModuleStep permits ModuleStep.Item, ModuleStep.AfterComm
   }
 
   /**
+   * The step that runs a module's own statement in the attempt's transaction, for {@code context}'s
+   * client.
+   *
+   * @param context the Context the statement is made for; a run of another client refuses it
+   * @param write the statement
+   * @return the step
+   */
+  static ModuleStep statement(Context context, Write write) {
+    return new Statement(context.client(), write);
+  }
+
+  /**
    * The step that runs {@code fn} after the commit.
    *
    * @param fn the function
@@ -97,7 +145,7 @@ public sealed interface ModuleStep permits ModuleStep.Item, ModuleStep.AfterComm
   /**
    * The steps this one stands for: itself, or a group's steps, groups opened in order.
    *
-   * @return the item and after-commit steps, in order
+   * @return the item, statement and after-commit steps, in order
    */
   default List<ModuleStep> flatten() {
     List<ModuleStep> into = new ArrayList<>();
