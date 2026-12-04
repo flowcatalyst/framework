@@ -18,6 +18,9 @@ const (
 	// OutboxUsage is a usage record (metering contract section 4), delivered to
 	// POST /api/usage/batch. The metering module's Record makes it.
 	OutboxUsage OutboxItemType = "USAGE"
+	// OutboxMail is an outbound mail (mail contract section 5), delivered to POST /api/mail/batch.
+	// The mail module's Mails.Mail and Mails.Send make it.
+	OutboxMail OutboxItemType = "MAIL"
 )
 
 // maxItemID is the longest outbox row id (outbox_messages.id is VARCHAR(26)).
@@ -60,16 +63,18 @@ func (itemStep) apply(context.Context, *database.Tx) (bool, error) {
 }
 
 // check is step 3 for an item: a known type, an id that fits the column, a payload.
-func (s itemStep) check() error {
-	switch s.item.Type {
-	case OutboxUsage:
+func (s itemStep) check() error { return s.item.check() }
+
+func (item OutboxItem) check() error {
+	switch item.Type {
+	case OutboxUsage, OutboxMail:
 	default:
-		return fmt.Errorf("an outbox item of the unknown type '%s'", s.item.Type)
+		return fmt.Errorf("an outbox item of the unknown type '%s'", item.Type)
 	}
-	if s.item.ID == "" || len(s.item.ID) > maxItemID {
-		return fmt.Errorf("an outbox item id is 1 to %d characters, not %d", maxItemID, len(s.item.ID))
+	if item.ID == "" || len(item.ID) > maxItemID {
+		return fmt.Errorf("an outbox item id is 1 to %d characters, not %d", maxItemID, len(item.ID))
 	}
-	if s.item.Payload == "" {
+	if item.Payload == "" {
 		return errors.New("an outbox item without a payload")
 	}
 	return nil
@@ -83,4 +88,21 @@ func (r *Runner) writeItem(ctx context.Context, tx *database.Tx, cx fw.Context, 
 		s.written()
 	}
 	return nil
+}
+
+// WriteItem writes item to the outbox in tx, a transaction the caller owns, for cx's client: the
+// row [ItemStep] writes in a run (no message group, the trace context in headers), for a framework
+// module that writes its row outside a use case, such as the mail module's Send. An item that
+// [ItemStep] would refuse is an error here, and nothing is written.
+func (w *OutboxWriter) WriteItem(ctx context.Context, tx *database.Tx, cx fw.Context, item OutboxItem) error {
+	if cx.IsZero() {
+		return fw.ErrZeroContext
+	}
+	if tx == nil {
+		return errors.New("usecase: WriteItem needs a transaction")
+	}
+	if err := item.check(); err != nil {
+		return fmt.Errorf("usecase: %w", err)
+	}
+	return w.insert(ctx, tx, []outboxRow{{id: item.ID, typ: string(item.Type), payload: item.Payload, client: cx.Client().String()}})
 }

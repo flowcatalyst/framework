@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/flowcatalyst/framework/go/database"
@@ -140,9 +141,38 @@ type Plan[E event.Event] struct {
 	reason   string
 }
 
-// NewPlan returns a plan whose result is first, with the writes in order.
+// NewPlan returns a plan whose result is first, with the writes in order. A step from [Steps]
+// stands for its steps, in its place.
 func NewPlan[E event.Event](first E, steps ...Step) *Plan[E] {
-	return &Plan[E]{first: first, events: []event.Event{first}, steps: steps}
+	return &Plan[E]{first: first, events: []event.Event{first}, steps: flatten(nil, steps)}
+}
+
+// stepGroup is several steps given as one, from [Steps].
+type stepGroup struct{ steps []Step }
+
+// Steps returns one step that stands for steps, in order: [NewPlan] puts them in its place. It is
+// for a framework module whose one thing needs more than one step, such as the mail module's
+// Mails.Mail (a row and its report after the commit), so the caller adds one value. A nil step in
+// it is refused like any nil step of the plan.
+func Steps(steps ...Step) Step { return stepGroup{steps: append([]Step(nil), steps...)} }
+
+func (stepGroup) step()                                  {}
+func (stepGroup) aggregate() (fw.ClientID, Entity, bool) { return fw.ClientID{}, Entity{}, false }
+
+// apply is never called: NewPlan replaces a group by its steps.
+func (stepGroup) apply(context.Context, *database.Tx) (bool, error) {
+	return false, errors.New("usecase: a group of steps is replaced by its steps in NewPlan")
+}
+
+func flatten(into, steps []Step) []Step {
+	for _, s := range steps {
+		if g, ok := s.(stepGroup); ok {
+			into = flatten(into, g.steps)
+			continue
+		}
+		into = append(into, s)
+	}
+	return into
 }
 
 // NoChange returns a plan for an idempotent no-op: Validate and Authorize succeeded, Execute

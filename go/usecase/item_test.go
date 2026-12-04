@@ -43,7 +43,7 @@ func TestAMalformedOutboxItemFailsTheRun(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	for name, item := range map[string]usecase.OutboxItem{
-		"unknown type": {Type: "MAIL", ID: "a", Payload: "{}"},
+		"unknown type": {Type: "NOTICE", ID: "a", Payload: "{}"},
 		"no id":        {Type: usecase.OutboxUsage, Payload: "{}"},
 		"long id":      {Type: usecase.OutboxUsage, ID: strings.Repeat("a", 27), Payload: "{}"},
 		"no payload":   {Type: usecase.OutboxUsage, ID: "a"},

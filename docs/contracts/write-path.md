@@ -317,6 +317,17 @@ processor reads them unchanged:
   plan has no steps, so it carries none. It is the modules' seam (the mail module's metric and log
   line); an application's after-commit work is a receiver of the event, not this. Java and Rust not
   yet.
+- *Amended 2026-12-04 (mail contract, sections 4 and 15): the item type `MAIL`, an item outside a
+  run, and a group of steps.* The closed set of item types is `USAGE` and `MAIL` (Go
+  `usecase.OutboxMail`, an outbound mail, delivered to `POST /api/mail/batch`); a mail row is written
+  by the mail module's step (`mail.Mails.Mail`), and a failure to write it is `INTERNAL` with the
+  step code `OUTBOX`. `OutboxWriter.WriteItem(ctx, tx, cx, item)` writes the row an item step
+  writes (the same checks, no message group, the trace context in `headers`) in a transaction the
+  caller owns, for a module that writes outside a use case (`Mails.Send`); an item the step would
+  refuse is an error and nothing is written. `usecase.Steps(steps...)` is one value standing for
+  several steps, which `NewPlan` puts in its place in order, so a module whose one thing needs two
+  steps (a mail: its row, then its report after the commit) hands the caller one; a nil step in it
+  is refused like any nil step. Java and Rust not yet.
 
 Nothing in M2 reads the outbox; delivering it is the platform's job (M3).
 
