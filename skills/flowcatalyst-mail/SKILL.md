@@ -118,8 +118,8 @@ The outcomes are `MailSent`, `MailDelivered`, `MailBounced` (`Permanent`), `Mail
 - **No attachments, and never a signed URL in a body.** A signed URL dies with the credentials that
   signed it, and the builder refuses an S3 presigned one (`SIGNED_URL`). Link to a route of the
   application, behind the sign-in, that checks the reader and redirects to a fresh
-  `objectstore.ReadURL`; for a reader without an account, a document link (skill
-  `flowcatalyst-document-link`), made in the same use case. Never a token route of your own.
+  `objectstore.ReadURL`; for a reader without an account, a document link (Go only;
+  skill `flowcatalyst-document-link`), made in the same use case. Never a token route of your own.
 - **Do not rebuild the platform's controls.** No rate limit, repeat check, suppression list or pause
   in the service, and no exemption from the limits in code: only a platform operator marks a type
   essential.
