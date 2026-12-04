@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-testing
-description: Use when writing or fixing tests in an application built on the FlowCatalyst framework (Go `fwtest`, `usecase/usecasetest`, `flowcatalyst/fakeplatform`, `auth/authtest`, `longrun/longruntest`; Java `TestClient` in `framework-http` and the test-jars of `framework-database`, `framework-redis`, `framework-flowcatalyst` and `framework-auth`, `LongRunTestPlatform` in `framework-longrun`), to decide which test kit to use, what a test of a use case, an HTTP operation or a dispatch handler must assert, fixing the clock and the ids, and what a test must never do.
+description: Use when writing or fixing tests in an application built on the FlowCatalyst framework (Go `fwtest`, `usecase/usecasetest`, `flowcatalyst/fakeplatform`, `auth/authtest`, `longrun/longruntest`, `clientlifecycle/clientlifecycletest`; Java `TestClient` in `framework-http` and the test-jars of `framework-database`, `framework-redis`, `framework-flowcatalyst` and `framework-auth`, `LongRunTestPlatform` in `framework-longrun`), to decide which test kit to use, what a test of a use case, an HTTP operation or a dispatch handler must assert, fixing the clock and the ids, and what a test must never do.
 ---
 
 # Testing an application
@@ -60,6 +60,7 @@ func open(t *testing.T) *database.DB {
 | A dispatch handler or a scheduled job | a signed delivery, built from the outbox row your use case wrote | the handler's answer; that a second delivery of the same job does not repeat its effect; a reject for data it can never process |
 | A repository (Go) | `usecasetest.Repository(t, usecasetest.Harness{...})` | the contract's subtests pass |
 | A long run | Go `longruntest.New(runs, db, clock)`, then `Run(ctx)`; Java `LongRunTestPlatform.of(runs, clock)`, then `run()` | the run's end state and what its steps wrote |
+| A client lifecycle hook (Go only) | `clientlifecycletest.New(registry, runs, db, clock, application)`; `Serve`, `Suspend`, `Offboard`, then `Announce(ctx)` and `Run(ctx)` | the client's state; the hook's rows; after a purge, no rows, no objects and one proof; see the skill `flowcatalyst-client-lifecycle` |
 | A page of the SPA | a few journeys with the browser kit, which is used from a checkout of the framework | the journey; a clean content security policy; axe |
 
 A rejection that writes nothing, from the Java orders example:
@@ -132,6 +133,8 @@ driver. Application code that takes a lock uses the memory lock store in its tes
 - **Replace a collaborator by passing a fake to the constructor**, so that everything else stays
   wired as in production. In Java `AppBuilder.override(type, instance)` is for an object built deep
   inside a module, and only when `APP_ENV` is `test`.
+- **Drive the client lifecycle with `clientlifecycletest`, not by writing `fw_clients` rows**: the
+  hooks and the gate are what the test is for.
 - **Drive a long run with `longruntest` (Java `LongRunTestPlatform`), never together with the local driver.** The local
   driver delivers one job at a time and says nothing about timing or order.
 - **Keep business rules out of HTTP and browser tests.** They are slower there and fail for reasons

@@ -134,6 +134,8 @@ DispatchJob.builder("orders:sales:payment-reminder", reminders).scheduledFor(due
   delivery is worse than none.
 - **No in-process timer** (`time.AfterFunc`, a goroutine, a scheduled executor), **no loop over a
   due-date table, no workflow engine.** One is lost on a restart; the other is load needing a lock.
+- **Do not check a client's state in a handler.** With the client lifecycle (Go) the receiver holds
+  a held client's deliveries before any handler runs; see the skill `flowcatalyst-client-lifecycle`.
 - In Go, register handlers before `fc.Routes()`; in Java, in the module's `boot`. Registration
   closes at start-up, and a late one is an error.
 
