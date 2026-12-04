@@ -1,7 +1,9 @@
 # Contract: long-running operations
 
 Status: **written and built in Go 2026-12-03** (`go/longrun`, with the receiving half in
-`go/flowcatalyst`), for plan item N8. Java not yet. The plan's row fixes the outline; the points this
+`go/flowcatalyst`), for plan item N8; **built in Java 2026-12-04** (`framework-longrun`, with the
+receiving half `LongRunReceiverModule` in `framework-flowcatalyst`; section 23 has the Java names and
+differences). The plan's row fixes the outline; the points this
 contract decides beyond it are listed in section 21 (confirmed by the owner 2026-12-03), and what it leaves
 open is in section 22. The six build choices at the end of section 21 were confirmed on 2026-12-04. Not built anywhere: the progress component of the UI kit (section 18). Signed download links for
 results were added the same day, after plan item N7 (section 11).
@@ -524,7 +526,10 @@ notice a failed run at once ([client lifecycle](tenant-lifecycle.md)).
   body that is cached, logged by clients and pushed. A store that cannot sign or cannot list (a
   memory or folder store without the signed routes) answers as without the option. A step that
   writes a result larger than it wants in memory uses `objectstore.Write`. Neither the record nor
-  the step function changed.
+  the step function changed. In Java (2026-12-04) the option is `LongRunModule.builder().signedResults()`,
+  which needs `objectStores()` (start-up refuses it alone), and the expiry is
+  `LongRuns.RESULT_LINK_EXPIRY`; a store that cannot list or sign is one whose capability call throws
+  `ObjectStoreUnsupportedException`.
 
 The object is the application's. Dropping the run's partition does not delete it (section 22).
 
@@ -715,7 +720,8 @@ Until then an application renders the view itself and subscribes to the topic th
 - Pausing and resuming a run by hand, restarting a failed run, changing a run's parameters.
 - Multipart uploads of a result by a client (plan item N7 has them; a run's result is written by the step).
 - A list across clients, and an admin section.
-- The Java side.
+
+The Java side was here until 2026-12-04; it is built (section 23).
 
 ## 20. What the platform must provide
 
@@ -815,5 +821,64 @@ What the build decided beyond the three rulings, confirmed by the owner on 2026-
 6. **What the platform does with a held job in a message group.** The contract keeps the deadline
    timer out of the run's group to be safe, and puts a retry in it; whether a job with `scheduledFor`
    holds up later jobs of its group should be read from the platform's source and written here.
-7. **Java:** the same contract; the module follows `framework-usecase` for the start step and
-   `framework-flowcatalyst` for the receiving half.
+7. **Java.** *Answered 2026-12-04: built, section 23.* The same contract; the module follows
+   `framework-usecase` for the start step and `framework-flowcatalyst` for the receiving half.
+
+## 23. Java (built 2026-12-04)
+
+The module is `framework-longrun` (package `io.flowcatalyst.framework.longrun`); the receiving half is
+`LongRunReceiverModule` in `framework-flowcatalyst`. The migration is Go's, byte for byte (a test
+compares the files), so a Go and a Java service read one table the same way, and the job payloads,
+the push data and the end event's data are the same JSON.
+
+The names, against section 14:
+
+- `LongRunModule.builder()` with `basePath`, `readAll`, `cancelAll`, `pushes()`, `objectStores()`,
+  `signedResults()`, `locks()`, `localDelivery()` and `build()`: the options of Go's `Build`, each
+  taking its object from the application (`Pushes`, `ObjectStores`, the default lock instance)
+  instead of an argument. `LongRunModule.table(retention)` is `longrun.Table`; the eight settings
+  are the module's `Setting` constants (`DELIVERY_BUDGET` … `REPAIR_GRACE`).
+- `Kind.of(name, P.class, C.class, R.class)` with `maxActive`, `timeLimit` and `stepAttempts` is
+  `longrun.NewKind`; the classes are the JSON types, read by Jackson, not by reflection for wiring.
+- `LongRuns` (from `app.get(LongRuns.class)`) is Go's `*Runs`: `handle(kind, step)`,
+  `start(context, kind, params)`, `deliver(context, delivery)`, `deliverTo(application, target)`,
+  `deliversLocally()`, `read`, `view`, `accepted`, `list`, `cancel`, `repair()`, `path(id)`, and the
+  static `jobCodePattern`, `ownTopicPattern` and `anyTopicPattern`. The routes are bound by the module.
+- A step function is `StepFunction<P, C, R>`: `run(Context, Step<P, C, R>)` answers a
+  `StepOutcome` (sealed: `Continue`, `Done`, `Fail`) made with `step.continueWith`, `step.done`,
+  `step.doneWithObject` and `step.fail`; an exception is a failure that may pass. `Step.tx()` is the
+  transaction; `Step.checkpointOr(first)` reads the checkpoint.
+- The end event is the record `Ended` and its type `Ended.type(application)`.
+- The test kit is `LongRunTestPlatform.of(runs, clock)`, Go's `longruntest`: `jobs()`, `deliver(job)`,
+  `run()`, `context(job)`; its deliveries run as `svc_longruntest`.
+
+Java-shaped points:
+
+- **Starting is a sealed result.** `start` answers `Starting`: `Started` (its `id()`, `runId()` and
+  `plan(event)` / `addTo(plan, event)`, the plan step of section 5) or `Refused(UseCaseError)` for
+  parameters larger than `longrun.max-checkpoint-bytes` (`LONG_RUN_PARAMS_TOO_LARGE`). The kind's limit is counted inside the attempt's
+  transaction, so the start step refuses it with `RefusedWriteException` (write-path contract
+  section 4), and the use case fails with `LONG_RUN_LIMIT` (`409`, details `kind` and `limit`) and
+  no retry, where Go's repository returns a `*usecase.Error`.
+- **A delivery's decision is sealed:** `Disposition.Ack` or `Disposition.Retry(in)`; the receiving
+  half maps `Retry` to `DispatchResult.defer`.
+- **The reads answer `Outcome`** (`framework-http`'s `Ok` or `Failed(ServiceError)`), so a route returns
+  them as they are; `read` (client rule only) answers `Optional<Run>`.
+- **The receiving half is a module**, listed after `LongRunModule`, where Go has the function
+  `ServeLongRuns`; the start-up problems and the warning are those of section 13. It adds the end
+  event's type to the synced definitions through a contribution of `framework-flowcatalyst`'s catalog,
+  skipped when the application declared the code itself.
+- **Pushes** go through `framework-push`'s `Pushes` (the outbox or the log), as every Java push does;
+  Java has no driver that sends a push to the platform directly.
+- **Start-up problems** that Go reports as a panic (a kind given two step functions, a kind that
+  breaks a rule of section 4) are a `StartupException` from `handle`, called in a module's `boot`,
+  naming every problem of the kind. A kind is a record, so there is no kind "not made by `NewKind`".
+- **The local driver** takes the application's code from `App.name()`; it is the same loop
+  (`long-runs-local`, every 250 ms, the target `http://long-runs.invalid/dispatch/long-runs`, the
+  principal `svc_longrun_local`, status `1` on a handled row), refused outside `local` and `test`
+  and by `LongRunReceiverModule` when the platform is enabled.
+- **Spans:** a local delivery is a `CONSUMER` span of the module's own, as in Go; a platform delivery's
+  span is the receiver's.
+
+Not built in Java either: the progress components of the UI kits (section 18) and the clean-up of
+result objects (section 22, question 2).
