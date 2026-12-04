@@ -167,4 +167,70 @@ class DispatchJobTest {
     assertThat(new java.util.ArrayList<>(keyed.keySet())).endsWith("descriptor", "connectionId", "idempotencyKey");
     assertThat(writer.dispatchJobPayload(acme, "j5", job().externalId("inv_1").build())).doesNotContainKeys("idempotencyKey", "connectionId");
   }
+
+  // A dispatch job can be scheduled and bounded (section 7a, amendment 2026-12-03): the platform
+  // holds it until scheduledFor and expires it at expiresAt. This is the framework's durable timer.
+
+  static final java.time.Instant DUE = java.time.Instant.parse("2026-12-06T09:30:00Z");
+
+  static Map<String, Object> item(DispatchJob job) {
+    OutboxWriter writer = new OutboxWriter(new io.flowcatalyst.framework.core.Ids(() -> java.time.Instant.EPOCH), () -> java.time.Instant.EPOCH);
+    return writer.dispatchJobPayload(
+        io.flowcatalyst.framework.context.Context.of(new io.flowcatalyst.framework.context.ClientId("acme")), "job-1", job);
+  }
+
+  @Test
+  void aJobIsScheduledAndBoundedOnlyWhenAsked() {
+    assertThat(item(job().build())).doesNotContainKeys("scheduledFor", "expiresAt");
+    DispatchJob timed = job().scheduledFor(DUE).expiresAt(DUE.plus(java.time.Duration.ofHours(24))).build();
+    assertThat(timed.scheduledFor()).isEqualTo(DUE);
+    assertThat(item(timed))
+        .containsEntry("scheduledFor", "2026-12-06T09:30:00Z")
+        .containsEntry("expiresAt", "2026-12-07T09:30:00Z");
+  }
+
+  @Test
+  void theInstantsAreWrittenInUtcWithAFractionOf0369Digits() {
+    java.time.Instant sast = java.time.OffsetDateTime.parse("2026-12-06T11:30:00.481+02:00").toInstant();
+    assertThat(item(job().scheduledFor(sast).build())).containsEntry("scheduledFor", "2026-12-06T09:30:00.481Z");
+    assertThat(item(job().scheduledFor(DUE.plusNanos(481_000)).build()))
+        .containsEntry("scheduledFor", "2026-12-06T09:30:00.000481Z");
+    assertThat(item(job().scheduledFor(DUE.plusNanos(1)).build()))
+        .containsEntry("scheduledFor", "2026-12-06T09:30:00.000000001Z");
+  }
+
+  @Test
+  void theTimerFieldsAreWrittenLast() {
+    DispatchJob j = job().idempotencyKey("remind:ord_1").expiresAt(DUE.plus(java.time.Duration.ofHours(1))).scheduledFor(DUE).build();
+    String text = Json.newMapper().writeValueAsString(item(j));
+    assertThat(text)
+        .endsWith("\"idempotencyKey\":\"remind:ord_1\",\"scheduledFor\":\"2026-12-06T09:30:00Z\",\"expiresAt\":\"2026-12-06T10:30:00Z\"}");
+  }
+
+  @Test
+  void theTimerFieldsAreChecked() {
+    // Java has no zero time: null is refused where Go refuses the zero time
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> job().scheduledFor(nullInstant()))
+        .withMessage("scheduledFor must be an instant, not null");
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> job().expiresAt(nullInstant()))
+        .withMessage("expiresAt must be an instant, not null");
+    assertThatIllegalArgumentException()
+        .as("expiry at the due instant")
+        .isThrownBy(() -> job().scheduledFor(DUE).expiresAt(DUE).build())
+        .withMessage("expiresAt must be after scheduledFor");
+    assertThatIllegalArgumentException()
+        .as("expiry before it is due")
+        .isThrownBy(() -> job().scheduledFor(DUE).expiresAt(DUE.minusSeconds(1)).build())
+        .withMessage("expiresAt must be after scheduledFor");
+    assertThat(job().expiresAt(DUE).build().expiresAt()).as("an expiry alone").isEqualTo(DUE);
+    // the builder has no clock: an instant in the past is accepted (deliverable at once)
+    assertThat(job().scheduledFor(java.time.Instant.EPOCH).build().scheduledFor()).isEqualTo(java.time.Instant.EPOCH);
+  }
+
+  @SuppressWarnings("NullAway")
+  private static java.time.Instant nullInstant() {
+    return null;
+  }
 }

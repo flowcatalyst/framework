@@ -207,6 +207,13 @@ public final class OutboxWriter implements Sink {
     putIfSet(payload, "descriptor", job.descriptor());
     putIfSet(payload, "connectionId", job.connectionId());
     putIfSet(payload, "idempotencyKey", job.idempotencyKey());
+    // Instant.toString: UTC, Z, a fraction of 0, 3, 6 or 9 digits, which the platform reads as RFC 3339
+    if (job.scheduledFor() != null) {
+      payload.put("scheduledFor", job.scheduledFor().toString());
+    }
+    if (job.expiresAt() != null) {
+      payload.put("expiresAt", job.expiresAt().toString());
+    }
     return payload;
   }
 

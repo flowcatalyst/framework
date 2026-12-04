@@ -21,7 +21,9 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -86,7 +88,9 @@ class DispatchJobOutboxTest {
       @Nullable String queue,
       @Nullable String descriptor,
       @Nullable String connectionId,
-      @Nullable String idempotencyKey) {}
+      @Nullable String idempotencyKey,
+      @Nullable String scheduledFor,
+      @Nullable String expiresAt) {}
 
   /** Go {@code dispatchjob.Metadata}. */
   record GoMetadata(String key, String value) {}
@@ -200,6 +204,8 @@ class DispatchJobOutboxTest {
         .descriptor("invoice export")
         .connectionId("0HZXEQ5Y8JY55")
         .idempotencyKey("export:inv_1")
+        .scheduledFor(Instant.parse("2026-10-11T06:00:00Z"))
+        .expiresAt(Instant.parse("2026-10-11T18:00:00.250Z"))
         .build();
   }
 
@@ -254,7 +260,8 @@ class DispatchJobOutboxTest {
                 + "\"mode\":\"BLOCK_ON_ERROR\",\"sequence\":2,\"timeoutSeconds\":45,\"maxRetries\":5,"
                 + "\"metadata\":[{\"key\":\"invoice\",\"value\":\"inv_1\"},{\"key\":\"batch\",\"value\":\"nightly\"}],"
                 + "\"queue\":\"HIGH_PRIORITY\",\"descriptor\":\"invoice export\","
-                + "\"connectionId\":\"0HZXEQ5Y8JY55\",\"idempotencyKey\":\"export:inv_1\"}");
+                + "\"connectionId\":\"0HZXEQ5Y8JY55\",\"idempotencyKey\":\"export:inv_1\","
+                + "\"scheduledFor\":\"2026-10-11T06:00:00Z\",\"expiresAt\":\"2026-10-11T18:00:00.250Z\"}");
 
     // The same transaction wrote the event and the audit row; the job sits between them in order.
     assertThat(rows("SELECT type FROM outbox_messages ORDER BY type"))
@@ -304,11 +311,14 @@ class DispatchJobOutboxTest {
     assertThat(item.clientCode()).isNull();
     assertThat(item.connectionId()).isEqualTo("0HZXEQ5Y8JY55");
     assertThat(item.idempotencyKey()).isEqualTo("export:inv_1");
+    // the platform parses both as RFC 3339 (jobInstant)
+    assertThat(OffsetDateTime.parse(item.scheduledFor()).toInstant())
+        .isEqualTo(Instant.parse("2026-10-11T06:00:00Z"));
+    assertThat(OffsetDateTime.parse(item.expiresAt()).toInstant())
+        .isEqualTo(Instant.parse("2026-10-11T18:00:00.250Z"));
     // Fields the batch endpoint ignores are never sent.
     JsonNode tree = strict.readTree(payload);
-    for (String ignored :
-        Set.of(
-            "headers", "retryStrategy", "scheduledFor", "expiresAt", "causationId")) {
+    for (String ignored : Set.of("headers", "retryStrategy", "causationId")) {
       assertThat(tree.has(ignored)).as(ignored).isFalse();
     }
   }
@@ -412,6 +422,55 @@ class DispatchJobOutboxTest {
     JsonNode item = onlyJobPayload();
     assertThat(item.get("idempotencyKey").asString()).isEqualTo("export:inv_2");
     assertThat(item.get("connectionId").asString()).isEqualTo("con_0HZXEQ5Y8J");
+  }
+
+  // A durable timer (section 7a, amendment 2026-12-03): a dispatch job to the application's own
+  // named endpoint, scheduled from the injected clock, written with the change that needs it.
+
+  record Place(String id) {}
+
+  static final URI REMINDERS = URI.create("https://orders.example.com/fc/dispatch/reminders");
+
+  UseCase<Place, ThingEvent> place(InstantSource clock, URI reminders) {
+    return UseCase.named("place-thing", Place.class, ThingEvent.class)
+        .authorize(Authorize.PUBLIC)
+        .execute(
+            (c, cmd) -> {
+              Thing t = Thing.create(new ThingId(cmd.id()), c.client(), "bolt", "B-1");
+              Instant due = clock.instant().plus(Duration.ofHours(72));
+              DispatchJob reminder =
+                  DispatchJob.builder("orders:sales:payment-reminder", reminders)
+                      .jsonPayload(Map.of("thingId", cmd.id()))
+                      .scheduledFor(due)
+                      .expiresAt(due.plus(Duration.ofHours(24)))
+                      .idempotencyKey("remind:" + cmd.id())
+                      .build();
+              ThingEvent placed =
+                  new ThingEvent(events.metadata(c, CREATED, t.id()), cmd.id(), t.name(), t.code());
+              return Plan.save(t, repo, placed).andDispatch(reminder);
+            });
+  }
+
+  @Test
+  void aTimerIsAJobScheduledFromTheInjectedClockAndCommittedWithTheChange() throws Exception {
+    UseCaseResult<ThingEvent> r = useCases.run(place(clock, REMINDERS), ctx(), new Place("t-timer"));
+    assertThat(r).isInstanceOf(UseCaseResult.Committed.class);
+    JsonNode item = onlyJobPayload();
+    assertThat(item.get("targetUrl").asString()).isEqualTo(REMINDERS.toString());
+    assertThat(item.get("scheduledFor").asString()).isEqualTo("2026-10-13T08:00:00Z");
+    assertThat(item.get("expiresAt").asString()).isEqualTo("2026-10-14T08:00:00Z");
+    assertThat(item.get("idempotencyKey").asString()).isEqualTo("remind:t-timer");
+    GoBatchItem decoded = strict.readValue(item.toString(), GoBatchItem.class);
+    assertThat(decoded.scheduledFor()).isEqualTo("2026-10-13T08:00:00Z");
+  }
+
+  @Test
+  void aTimerWhoseUseCaseFailsIsNeverSet() {
+    useCases.run(place(clock, REMINDERS), ctx(), new Place("t-timer-2"));
+    // the same id again: a unique violation rolls the attempt back, and its timer with it
+    UseCaseResult<ThingEvent> r = useCases.run(place(clock, REMINDERS), ctx(), new Place("t-timer-2"));
+    assertThat(r).isInstanceOf(UseCaseResult.Failed.class);
+    assertThat(pg.query("SELECT count(*) FROM outbox_messages WHERE type = 'DISPATCH_JOB'")).isEqualTo("1");
   }
 
   @Test

@@ -25,6 +25,9 @@ import (
 const (
 	outboxVector     = "outbox/outbox.json"
 	outboxPushVector = "outbox/outbox-push.json"
+	// outboxTimersVector holds the scheduled and bounded jobs (write-path contract section 7a,
+	// amendment 2026-12-03), apart from outbox.json because the Rust writer has no timers yet.
+	outboxTimersVector = "outbox/outbox-timers.json"
 )
 
 type outboxDoc struct {
@@ -138,6 +141,10 @@ func TestOutboxVector(t *testing.T) { checkOutboxVector(t, outboxVector) }
 // amendment 17.17) with the same writer and compares them the same way, and checks that a push the
 // vector lists as invalid is refused with its code.
 func TestOutboxPushVector(t *testing.T) { checkOutboxVector(t, outboxPushVector) }
+
+// TestOutboxTimersVector writes outbox-timers.json's scheduled and bounded dispatch jobs (the
+// durable timers) and compares them the same way, and checks the builder's refusals of them.
+func TestOutboxTimersVector(t *testing.T) { checkOutboxVector(t, outboxTimersVector) }
 
 func checkOutboxVector(t *testing.T, file string) {
 	t.Helper()
@@ -390,6 +397,8 @@ func dispatchJob(t *testing.T, raw jsontext.Value) (usecase.DispatchJob, error) 
 		Descriptor       *string        `json:"descriptor"`
 		IdempotencyKey   *string        `json:"idempotencyKey"`
 		ConnectionID     *string        `json:"connectionId"`
+		ScheduledFor     *string        `json:"scheduledFor"`
+		ExpiresAt        *string        `json:"expiresAt"`
 	}
 	if err := json.Unmarshal(raw, &j, json.RejectUnknownMembers(false)); err != nil {
 		t.Fatal(err)
@@ -447,6 +456,18 @@ func dispatchJob(t *testing.T, raw jsontext.Value) (usecase.DispatchJob, error) 
 	str(j.Descriptor, usecase.Descriptor)
 	str(j.IdempotencyKey, usecase.IdempotencyKey)
 	str(j.ConnectionID, usecase.ConnectionID)
+	for _, f := range []struct {
+		v   *string
+		opt func(time.Time) usecase.JobOption
+	}{{j.ScheduledFor, usecase.ScheduledFor}, {j.ExpiresAt, usecase.ExpiresAt}} {
+		if f.v != nil {
+			at, err := time.Parse(time.RFC3339Nano, *f.v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts = append(opts, f.opt(at))
+		}
+	}
 	return usecase.NewDispatchJob(j.Code, j.TargetURL, opts...)
 }
 

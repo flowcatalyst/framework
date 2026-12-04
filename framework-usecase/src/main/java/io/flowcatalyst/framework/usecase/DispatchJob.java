@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.usecase;
 
 import java.net.URI;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -49,6 +50,9 @@ import org.jspecify.annotations.Nullable;
  * @param descriptor a short label, or null
  * @param connectionId the platform's id of the connection the job is delivered through, or null
  * @param idempotencyKey makes the create idempotent on the platform, or null
+ * @param scheduledFor the platform does not deliver the job before this instant, or null to deliver
+ *     it at once (a durable timer)
+ * @param expiresAt the platform does not deliver the job after this instant, or null for no bound
  */
 public record DispatchJob(
     @Nullable String id,
@@ -75,7 +79,9 @@ public record DispatchJob(
     @Nullable Queue queue,
     @Nullable String descriptor,
     @Nullable String connectionId,
-    @Nullable String idempotencyKey) {
+    @Nullable String idempotencyKey,
+    @Nullable Instant scheduledFor,
+    @Nullable Instant expiresAt) {
 
   /** The platform's job kinds. */
   public enum Kind {
@@ -146,6 +152,9 @@ public record DispatchJob(
                 > IDEMPOTENCY_KEY_MAX)) {
       throw new IllegalArgumentException(
           "idempotencyKey must not be blank and at most " + IDEMPOTENCY_KEY_MAX + " bytes (UTF-8)");
+    }
+    if (scheduledFor != null && expiresAt != null && !expiresAt.isAfter(scheduledFor)) {
+      throw new IllegalArgumentException("expiresAt must be after scheduledFor");
     }
     positive("sequence", sequence);
     positive("timeoutSeconds", timeoutSeconds);
@@ -239,6 +248,8 @@ public record DispatchJob(
     private @Nullable String descriptor;
     private @Nullable String connectionId;
     private @Nullable String idempotencyKey;
+    private @Nullable Instant scheduledFor;
+    private @Nullable Instant expiresAt;
 
     private Builder(String code, URI targetUrl) {
       this.code = code;
@@ -516,6 +527,45 @@ public record DispatchJob(
     }
 
     /**
+     * Delays the job: the platform does not deliver it before this instant. This is the framework's
+     * durable timer: a deadline, a reminder or a process manager's timeout is a job to the
+     * application's own receiver, written in the use case's transaction and scheduled for the
+     * instant it is due. Take the instant from the injected {@code InstantSource}, never the wall
+     * clock; one in the past is deliverable at once. A timer cannot be taken back: the handler
+     * decides from the state it finds (and answers {@code Ack} when there is nothing left to do),
+     * and {@link #idempotencyKey} keeps a use case that runs twice from setting it twice.
+     *
+     * @param value the instant the job is due; not null
+     * @return this builder
+     * @throws IllegalArgumentException when the value is null
+     */
+    public Builder scheduledFor(Instant value) {
+      this.scheduledFor = instant("scheduledFor", value);
+      return this;
+    }
+
+    /**
+     * Bounds the job: the platform does not deliver it after this instant, and a job still
+     * undelivered then becomes {@code EXPIRED}. Use it when a late delivery is worse than none.
+     * With {@link #scheduledFor} it must be after it ({@link #build()} refuses it otherwise).
+     *
+     * @param value the last instant the job may be delivered at; not null
+     * @return this builder
+     * @throws IllegalArgumentException when the value is null
+     */
+    public Builder expiresAt(Instant value) {
+      this.expiresAt = instant("expiresAt", value);
+      return this;
+    }
+
+    private static Instant instant(String field, @Nullable Instant value) {
+      if (value == null) {
+        throw new IllegalArgumentException(field + " must be an instant, not null");
+      }
+      return value;
+    }
+
+    /**
      * Builds and validates the job.
      *
      * @return the job
@@ -552,7 +602,9 @@ public record DispatchJob(
           queue,
           descriptor,
           connectionId,
-          idempotencyKey);
+          idempotencyKey,
+          scheduledFor,
+          expiresAt);
     }
   }
 }

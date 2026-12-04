@@ -32,11 +32,13 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Writes and checks {@code conformance/outbox/outbox.json} (the rows the outbox writer stores) and
  * {@code conformance/migrations/outbox.json} (the history of the outbox migration set), which the
- * Rust implementation reads.
+ * Rust implementation reads, and {@code conformance/outbox/outbox-timers.json} (scheduled and
+ * bounded dispatch jobs, section 7a amendment 2026-12-03), which Go reads and Rust does not yet.
  */
 class OutboxConformanceTest {
 
   private static final String FILE = "outbox/outbox.json";
+  private static final String TIMERS_FILE = "outbox/outbox-timers.json";
   private final ObjectMapper json = Json.newMapper();
 
   record Line(String sku, int quantity) {}
@@ -62,7 +64,16 @@ class OutboxConformanceTest {
 
   @Test
   void outboxVectors() throws Exception {
-    ObjectNode doc = JsonVectors.read(FILE);
+    vectors(FILE, true);
+  }
+
+  @Test
+  void timerVectors() throws Exception {
+    vectors(TIMERS_FILE, false);
+  }
+
+  private void vectors(String file, boolean checkHistory) throws Exception {
+    ObjectNode doc = JsonVectors.read(file);
     try (PostgresFixture pg = PostgresFixture.start()) {
       HikariConfig config = new HikariConfig();
       config.setJdbcUrl(pg.jdbcUrl());
@@ -73,8 +84,10 @@ class OutboxConformanceTest {
             "main",
             ds,
             List.of(new MigrationSet(OutboxModule.ID, OutboxConformanceTest.class.getClassLoader(), "db/migration/outbox")));
-        io.flowcatalyst.framework.conformance.Conformance.check(
-            "migrations/outbox.json", history(ds, OutboxModule.ID));
+        if (checkHistory) {
+          io.flowcatalyst.framework.conformance.Conformance.check(
+              "migrations/outbox.json", history(ds, OutboxModule.ID));
+        }
 
         for (JsonNode c : doc.get("cases")) {
           ObjectNode row = (ObjectNode) c;
@@ -92,7 +105,7 @@ class OutboxConformanceTest {
         row.put("error", e.getMessage());
       }
     }
-    JsonVectors.check(FILE, doc);
+    JsonVectors.check(file, doc);
   }
 
   private ArrayNode write(HikariDataSource ds, ObjectNode c) throws Exception {
@@ -223,6 +236,8 @@ class OutboxConformanceTest {
     if (j.has("descriptor")) b.descriptor(j.get("descriptor").asString());
     if (j.has("connectionId")) b.connectionId(j.get("connectionId").asString());
     if (j.has("idempotencyKey")) b.idempotencyKey(j.get("idempotencyKey").asString());
+    if (j.has("scheduledFor")) b.scheduledFor(Instant.parse(j.get("scheduledFor").asString()));
+    if (j.has("expiresAt")) b.expiresAt(Instant.parse(j.get("expiresAt").asString()));
     return b.build();
   }
 

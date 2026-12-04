@@ -1,0 +1,342 @@
+{
+  "description" : "Scheduled and bounded dispatch jobs, the framework's durable timers (write-path contract section 7a, amendment 2026-12-03), as the Java OutboxWriter writes them into outbox_messages. The layout is that of outbox.json (read its description): for each case the context, the clock, the events, the dispatch jobs and the audit entry, and every row read back in insertion order. A job's scheduledFor and expiresAt are inputs as RFC 3339 instants; the payload writes them as Java's Instant.toString does (UTC, Z, a fraction of 0, 3, 6 or 9 digits), after idempotencyKey. invalidDispatchJobs: builder inputs and the error the builder raises. Kept apart from outbox.json because the Rust writer has no timers yet; Go reads this file.",
+  "cases" : [ {
+    "name" : "timers: scheduled and bounded, scheduled only, bounded only, every fraction",
+    "now" : "2026-12-04T10:15:31Z",
+    "context" : {
+      "client" : "acme",
+      "principal" : "user-1",
+      "correlation" : "corr-t1"
+    },
+    "events" : [ {
+      "kind" : "cancelled",
+      "eventId" : "0ABCDEFGHJKN0",
+      "type" : "shop:sales:order:cancelled",
+      "subjectId" : "ord_20",
+      "fields" : {
+        "orderId" : "ord_20",
+        "reason" : "awaiting payment"
+      }
+    } ],
+    "dispatchJobs" : [ {
+      "id" : "job-remind",
+      "code" : "shop:sales:payment-reminder",
+      "targetUrl" : "https://shop.example.com/fc/dispatch/reminders",
+      "jsonPayload" : {
+        "orderId" : "ord_20"
+      },
+      "idempotencyKey" : "remind:ord_20",
+      "scheduledFor" : "2026-12-06T09:30:00Z",
+      "expiresAt" : "2026-12-07T09:30:00Z"
+    }, {
+      "id" : "job-timeout",
+      "code" : "shop:sales:confirm-timeout",
+      "targetUrl" : "https://shop.example.com/fc/dispatch/reminders",
+      "messageGroup" : "order:ord_20",
+      "scheduledFor" : "2026-12-04T11:15:31.481Z"
+    }, {
+      "id" : "job-bounded",
+      "code" : "shop:notify",
+      "targetUrl" : "https://hooks.example.com/n",
+      "expiresAt" : "2026-12-04T10:20:00.000481Z"
+    }, {
+      "id" : "job-nanos",
+      "code" : "shop:sales:escalate",
+      "targetUrl" : "https://shop.example.com/fc/dispatch/reminders",
+      "scheduledFor" : "2026-12-05T00:00:00.123456789Z",
+      "expiresAt" : "2026-12-05T00:00:00.12345679Z"
+    } ],
+    "audit" : {
+      "entityType" : "Order",
+      "entityId" : "ord_20",
+      "operation" : "place-order",
+      "source" : "shop:sales"
+    },
+    "rows" : [ {
+      "id" : "0ABCDEFGHJKN0",
+      "type" : "EVENT",
+      "message_group" : "sales:order:ord_20",
+      "status" : 0,
+      "retry_count" : 0,
+      "client_id" : "acme",
+      "payload_size" : 347,
+      "headers" : null,
+      "error_message" : null,
+      "created_at" : "2026-12-04T10:15:31.000000Z",
+      "updated_at" : "2026-12-04T10:15:31.000000Z",
+      "payload" : {
+        "specVersion" : "1.0",
+        "type" : "shop:sales:order:cancelled",
+        "source" : "shop:sales",
+        "subject" : "sales.order.ord_20",
+        "data" : {
+          "orderId" : "ord_20",
+          "reason" : "awaiting payment"
+        },
+        "correlationId" : "corr-t1",
+        "deduplicationId" : "0ABCDEFGHJKN0",
+        "messageGroup" : "sales:order:ord_20",
+        "clientCode" : "acme",
+        "contextData" : [ {
+          "key" : "principalId",
+          "value" : "user-1"
+        } ]
+      },
+      "payloadText" : "{\"specVersion\":\"1.0\",\"type\":\"shop:sales:order:cancelled\",\"source\":\"shop:sales\",\"subject\":\"sales.order.ord_20\",\"data\":\"{\\\"orderId\\\":\\\"ord_20\\\",\\\"reason\\\":\\\"awaiting payment\\\"}\",\"correlationId\":\"corr-t1\",\"deduplicationId\":\"0ABCDEFGHJKN0\",\"messageGroup\":\"sales:order:ord_20\",\"clientCode\":\"acme\",\"contextData\":[{\"key\":\"principalId\",\"value\":\"user-1\"}]}"
+    }, {
+      "id" : "job-remind",
+      "type" : "DISPATCH_JOB",
+      "message_group" : null,
+      "status" : 0,
+      "retry_count" : 0,
+      "client_id" : "acme",
+      "payload_size" : 393,
+      "headers" : null,
+      "error_message" : null,
+      "created_at" : "2026-12-04T10:15:31.000000Z",
+      "updated_at" : "2026-12-04T10:15:31.000000Z",
+      "payload" : {
+        "id" : "job-remind",
+        "kind" : "TASK",
+        "code" : "shop:sales:payment-reminder",
+        "source" : "shop",
+        "targetUrl" : "https://shop.example.com/fc/dispatch/reminders",
+        "payload" : "{\"orderId\":\"ord_20\"}",
+        "payloadContentType" : "application/json",
+        "dataOnly" : false,
+        "correlationId" : "corr-t1",
+        "clientCode" : "acme",
+        "idempotencyKey" : "remind:ord_20",
+        "scheduledFor" : "2026-12-06T09:30:00Z",
+        "expiresAt" : "2026-12-07T09:30:00Z"
+      },
+      "payloadText" : "{\"id\":\"job-remind\",\"kind\":\"TASK\",\"code\":\"shop:sales:payment-reminder\",\"source\":\"shop\",\"targetUrl\":\"https://shop.example.com/fc/dispatch/reminders\",\"payload\":\"{\\\"orderId\\\":\\\"ord_20\\\"}\",\"payloadContentType\":\"application/json\",\"dataOnly\":false,\"correlationId\":\"corr-t1\",\"clientCode\":\"acme\",\"idempotencyKey\":\"remind:ord_20\",\"scheduledFor\":\"2026-12-06T09:30:00Z\",\"expiresAt\":\"2026-12-07T09:30:00Z\"}"
+    }, {
+      "id" : "job-timeout",
+      "type" : "DISPATCH_JOB",
+      "message_group" : "order:ord_20",
+      "status" : 0,
+      "retry_count" : 0,
+      "client_id" : "acme",
+      "payload_size" : 337,
+      "headers" : null,
+      "error_message" : null,
+      "created_at" : "2026-12-04T10:15:31.000000Z",
+      "updated_at" : "2026-12-04T10:15:31.000000Z",
+      "payload" : {
+        "id" : "job-timeout",
+        "kind" : "TASK",
+        "code" : "shop:sales:confirm-timeout",
+        "source" : "shop",
+        "targetUrl" : "https://shop.example.com/fc/dispatch/reminders",
+        "payload" : "{}",
+        "payloadContentType" : "application/json",
+        "dataOnly" : false,
+        "correlationId" : "corr-t1",
+        "clientCode" : "acme",
+        "messageGroup" : "order:ord_20",
+        "scheduledFor" : "2026-12-04T11:15:31.481Z"
+      },
+      "payloadText" : "{\"id\":\"job-timeout\",\"kind\":\"TASK\",\"code\":\"shop:sales:confirm-timeout\",\"source\":\"shop\",\"targetUrl\":\"https://shop.example.com/fc/dispatch/reminders\",\"payload\":\"{}\",\"payloadContentType\":\"application/json\",\"dataOnly\":false,\"correlationId\":\"corr-t1\",\"clientCode\":\"acme\",\"messageGroup\":\"order:ord_20\",\"scheduledFor\":\"2026-12-04T11:15:31.481Z\"}"
+    }, {
+      "id" : "job-bounded",
+      "type" : "DISPATCH_JOB",
+      "message_group" : null,
+      "status" : 0,
+      "retry_count" : 0,
+      "client_id" : "acme",
+      "payload_size" : 273,
+      "headers" : null,
+      "error_message" : null,
+      "created_at" : "2026-12-04T10:15:31.000000Z",
+      "updated_at" : "2026-12-04T10:15:31.000000Z",
+      "payload" : {
+        "id" : "job-bounded",
+        "kind" : "TASK",
+        "code" : "shop:notify",
+        "source" : "shop",
+        "targetUrl" : "https://hooks.example.com/n",
+        "payload" : "{}",
+        "payloadContentType" : "application/json",
+        "dataOnly" : false,
+        "correlationId" : "corr-t1",
+        "clientCode" : "acme",
+        "expiresAt" : "2026-12-04T10:20:00.000481Z"
+      },
+      "payloadText" : "{\"id\":\"job-bounded\",\"kind\":\"TASK\",\"code\":\"shop:notify\",\"source\":\"shop\",\"targetUrl\":\"https://hooks.example.com/n\",\"payload\":\"{}\",\"payloadContentType\":\"application/json\",\"dataOnly\":false,\"correlationId\":\"corr-t1\",\"clientCode\":\"acme\",\"expiresAt\":\"2026-12-04T10:20:00.000481Z\"}"
+    }, {
+      "id" : "job-nanos",
+      "type" : "DISPATCH_JOB",
+      "message_group" : null,
+      "status" : 0,
+      "retry_count" : 0,
+      "client_id" : "acme",
+      "payload_size" : 349,
+      "headers" : null,
+      "error_message" : null,
+      "created_at" : "2026-12-04T10:15:31.000000Z",
+      "updated_at" : "2026-12-04T10:15:31.000000Z",
+      "payload" : {
+        "id" : "job-nanos",
+        "kind" : "TASK",
+        "code" : "shop:sales:escalate",
+        "source" : "shop",
+        "targetUrl" : "https://shop.example.com/fc/dispatch/reminders",
+        "payload" : "{}",
+        "payloadContentType" : "application/json",
+        "dataOnly" : false,
+        "correlationId" : "corr-t1",
+        "clientCode" : "acme",
+        "scheduledFor" : "2026-12-05T00:00:00.123456789Z",
+        "expiresAt" : "2026-12-05T00:00:00.123456790Z"
+      },
+      "payloadText" : "{\"id\":\"job-nanos\",\"kind\":\"TASK\",\"code\":\"shop:sales:escalate\",\"source\":\"shop\",\"targetUrl\":\"https://shop.example.com/fc/dispatch/reminders\",\"payload\":\"{}\",\"payloadContentType\":\"application/json\",\"dataOnly\":false,\"correlationId\":\"corr-t1\",\"clientCode\":\"acme\",\"scheduledFor\":\"2026-12-05T00:00:00.123456789Z\",\"expiresAt\":\"2026-12-05T00:00:00.123456790Z\"}"
+    }, {
+      "id" : "<tsid>",
+      "type" : "AUDIT_LOG",
+      "message_group" : null,
+      "status" : 0,
+      "retry_count" : 0,
+      "client_id" : "acme",
+      "payload_size" : 196,
+      "headers" : null,
+      "error_message" : null,
+      "created_at" : "2026-12-04T10:15:31.000000Z",
+      "updated_at" : "2026-12-04T10:15:31.000000Z",
+      "payload" : {
+        "entityType" : "Order",
+        "entityId" : "ord_20",
+        "operation" : "place-order",
+        "principalId" : "user-1",
+        "performedAt" : "2026-12-04T10:15:31Z",
+        "source" : "shop:sales",
+        "correlationId" : "corr-t1",
+        "clientCode" : "acme"
+      },
+      "payloadText" : "{\"entityType\":\"Order\",\"entityId\":\"ord_20\",\"operation\":\"place-order\",\"principalId\":\"user-1\",\"performedAt\":\"2026-12-04T10:15:31Z\",\"source\":\"shop:sales\",\"correlationId\":\"corr-t1\",\"clientCode\":\"acme\"}"
+    } ]
+  }, {
+    "name" : "a timer in the platform's context: no clientCode, an instant already past",
+    "now" : "2026-12-04T10:15:32Z",
+    "context" : {
+      "client" : "_platform",
+      "principal" : "svc-1",
+      "correlation" : "corr-t2"
+    },
+    "events" : [ {
+      "kind" : "cancelled",
+      "eventId" : "0ABCDEFGHJKN1",
+      "type" : "shop:sales:order:cancelled",
+      "subjectId" : "ord_21",
+      "fields" : {
+        "orderId" : "ord_21",
+        "reason" : "sweep"
+      }
+    } ],
+    "dispatchJobs" : [ {
+      "id" : "job-sweep",
+      "code" : "shop:sales:sweep",
+      "targetUrl" : "https://shop.example.com/fc/dispatch/sweeps",
+      "idempotencyKey" : "sweep:2026-12-04",
+      "scheduledFor" : "2026-12-01T00:00:00Z"
+    } ],
+    "audit" : {
+      "entityType" : "Order",
+      "entityId" : "ord_21",
+      "operation" : "sweep-orders",
+      "source" : "shop:sales"
+    },
+    "rows" : [ {
+      "id" : "0ABCDEFGHJKN1",
+      "type" : "EVENT",
+      "message_group" : "sales:order:ord_21",
+      "status" : 0,
+      "retry_count" : 0,
+      "client_id" : "_platform",
+      "payload_size" : 315,
+      "headers" : null,
+      "error_message" : null,
+      "created_at" : "2026-12-04T10:15:32.000000Z",
+      "updated_at" : "2026-12-04T10:15:32.000000Z",
+      "payload" : {
+        "specVersion" : "1.0",
+        "type" : "shop:sales:order:cancelled",
+        "source" : "shop:sales",
+        "subject" : "sales.order.ord_21",
+        "data" : {
+          "orderId" : "ord_21",
+          "reason" : "sweep"
+        },
+        "correlationId" : "corr-t2",
+        "deduplicationId" : "0ABCDEFGHJKN1",
+        "messageGroup" : "sales:order:ord_21",
+        "contextData" : [ {
+          "key" : "principalId",
+          "value" : "svc-1"
+        } ]
+      },
+      "payloadText" : "{\"specVersion\":\"1.0\",\"type\":\"shop:sales:order:cancelled\",\"source\":\"shop:sales\",\"subject\":\"sales.order.ord_21\",\"data\":\"{\\\"orderId\\\":\\\"ord_21\\\",\\\"reason\\\":\\\"sweep\\\"}\",\"correlationId\":\"corr-t2\",\"deduplicationId\":\"0ABCDEFGHJKN1\",\"messageGroup\":\"sales:order:ord_21\",\"contextData\":[{\"key\":\"principalId\",\"value\":\"svc-1\"}]}"
+    }, {
+      "id" : "job-sweep",
+      "type" : "DISPATCH_JOB",
+      "message_group" : null,
+      "status" : 0,
+      "retry_count" : 0,
+      "client_id" : "_platform",
+      "payload_size" : 304,
+      "headers" : null,
+      "error_message" : null,
+      "created_at" : "2026-12-04T10:15:32.000000Z",
+      "updated_at" : "2026-12-04T10:15:32.000000Z",
+      "payload" : {
+        "id" : "job-sweep",
+        "kind" : "TASK",
+        "code" : "shop:sales:sweep",
+        "source" : "shop",
+        "targetUrl" : "https://shop.example.com/fc/dispatch/sweeps",
+        "payload" : "{}",
+        "payloadContentType" : "application/json",
+        "dataOnly" : false,
+        "correlationId" : "corr-t2",
+        "idempotencyKey" : "sweep:2026-12-04",
+        "scheduledFor" : "2026-12-01T00:00:00Z"
+      },
+      "payloadText" : "{\"id\":\"job-sweep\",\"kind\":\"TASK\",\"code\":\"shop:sales:sweep\",\"source\":\"shop\",\"targetUrl\":\"https://shop.example.com/fc/dispatch/sweeps\",\"payload\":\"{}\",\"payloadContentType\":\"application/json\",\"dataOnly\":false,\"correlationId\":\"corr-t2\",\"idempotencyKey\":\"sweep:2026-12-04\",\"scheduledFor\":\"2026-12-01T00:00:00Z\"}"
+    }, {
+      "id" : "<tsid>",
+      "type" : "AUDIT_LOG",
+      "message_group" : null,
+      "status" : 0,
+      "retry_count" : 0,
+      "client_id" : "_platform",
+      "payload_size" : 176,
+      "headers" : null,
+      "error_message" : null,
+      "created_at" : "2026-12-04T10:15:32.000000Z",
+      "updated_at" : "2026-12-04T10:15:32.000000Z",
+      "payload" : {
+        "entityType" : "Order",
+        "entityId" : "ord_21",
+        "operation" : "sweep-orders",
+        "principalId" : "svc-1",
+        "performedAt" : "2026-12-04T10:15:32Z",
+        "source" : "shop:sales",
+        "correlationId" : "corr-t2"
+      },
+      "payloadText" : "{\"entityType\":\"Order\",\"entityId\":\"ord_21\",\"operation\":\"sweep-orders\",\"principalId\":\"svc-1\",\"performedAt\":\"2026-12-04T10:15:32Z\",\"source\":\"shop:sales\",\"correlationId\":\"corr-t2\"}"
+    } ]
+  } ],
+  "invalidDispatchJobs" : [ {
+    "code" : "shop:x",
+    "targetUrl" : "https://a.example.com",
+    "scheduledFor" : "2026-12-06T09:30:00Z",
+    "expiresAt" : "2026-12-06T09:30:00Z",
+    "error" : "expiresAt must be after scheduledFor"
+  }, {
+    "code" : "shop:x",
+    "targetUrl" : "https://a.example.com",
+    "scheduledFor" : "2026-12-06T09:30:00Z",
+    "expiresAt" : "2026-12-06T09:29:59.999Z",
+    "error" : "expiresAt must be after scheduledFor"
+  } ]
+}
