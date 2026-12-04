@@ -18,6 +18,11 @@ const (
 	repoRoot  = "../../.."
 	goRoot    = "../.."
 	skillsDir = repoRoot + "/skills"
+	// templateDir is the application template's files (go/fwcli): its AGENTS.md and README.md are
+	// read as a skill is.
+	templateDir = goRoot + "/fwcli/_template/go-service"
+	// embeddedSkills is the copy of the skills fw embeds.
+	embeddedSkills = goRoot + "/fwcli/skills"
 	// docsPages is the docs site's sources, a sibling repository. The link check is skipped when
 	// it is not checked out.
 	docsPages = repoRoot + "/../flowcatalyst-docs/src/content/docs"
@@ -303,7 +308,7 @@ func readJavaTypes(t *testing.T) map[string][]string {
 func readGoAPI(t *testing.T) goAPI {
 	t.Helper()
 	api := goAPI{packages: map[string]map[string]bool{}, members: map[string]map[string]bool{}}
-	skipped := []string{"examples", "testdata", "bin", "tools", "cmd", "node_modules"}
+	skipped := []string{"examples", "testdata", "bin", "tools", "cmd", "node_modules", "_template"}
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(goRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -413,4 +418,65 @@ func receiverName(expr ast.Expr) string {
 		return e.Name
 	}
 	return ""
+}
+
+// The application template's AGENTS.md and README.md are read as a skill is (contract
+// application-template.md section 6): they name only APIs that exist, link only pages the docs site
+// has, and AGENTS.md lists every skill, since fw new copies them all. fw embeds a copy of every skill.
+func TestTheTemplatesRulesFileAndReadmeNameOnlyWhatExists(t *testing.T) {
+	entries, err := os.ReadDir(skillsDir)
+	if err != nil {
+		t.Skipf("no skills folder beside the module (%v): nothing to check", err)
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	api := readGoAPI(t)
+	javaTypes := readJavaTypes(t)
+	_, statErr := os.Stat(docsPages)
+	for _, f := range []string{"AGENTS.md", "README.md"} {
+		t.Run(f, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join(templateDir, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(raw)
+			if strings.Contains(text, "\u2014") {
+				t.Error("an em dash: write the sentence with a colon, a comma or two sentences")
+			}
+			checkGoReferences(t, api, text)
+			checkTypeReferences(t, api, javaTypes, text)
+			for _, ref := range skillName.FindAllString(text, -1) {
+				if !slices.Contains(names, ref) && !slices.Contains(notSkills, ref) {
+					t.Errorf("refers to the skill %s, which does not exist", ref)
+				}
+			}
+			if f == "AGENTS.md" {
+				if n := strings.Count(text, "\n"); n > 80 {
+					t.Errorf("%d lines: the rules file is read on every task, keep it under about 80", n)
+				}
+				for _, name := range names {
+					if !strings.Contains(text, "`"+name+"`") {
+						t.Errorf("does not list the skill %s, which fw new copies into the service", name)
+					}
+				}
+			}
+			if statErr == nil {
+				checkLinks(t, text)
+			}
+		})
+	}
+	for _, name := range names {
+		src, err := os.ReadFile(filepath.Join(skillsDir, name, "SKILL.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		copied, err := os.ReadFile(filepath.Join(embeddedSkills, name, "SKILL.md"))
+		if err != nil || string(copied) != string(src) {
+			t.Errorf("go/fwcli/skills/%s/SKILL.md is not a copy of the skill: add it to go/internal/conformance/shared-files.txt and run make -C go go-sync-shared", name)
+		}
+	}
 }

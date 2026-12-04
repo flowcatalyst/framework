@@ -1,0 +1,68 @@
+# Sample Title
+
+Sample Title (`sample-app`) is a Go service on the FlowCatalyst framework, made by `fw new`; the
+framework version it requires is in `go.mod` and `.fw/template.json`. Where code lives:
+
+- `main.go` parses the command (serve, `sync`, `openapi`); `app/` declares the modules and holds the
+  one build function, the roles and the tests through HTTP and the platform's deliveries.
+- `sampleitem/` is the aggregate: its record, events, commands, use cases, repository, receiver,
+  JSON operations, pages, admin section, definitions and permissions. A second aggregate is a second
+  package beside it, declared and built in `app/` (skill `flowcatalyst-application-layout`).
+- `sampleitem/migrations/` and `sql/` hold the schema and the checked queries; `internal/dbq/` and
+  `.fw/schema/` are generated from them.
+- `i18n/en.json` holds the messages; `config/` the settings; `web/openapi.json` the API document.
+
+## Commands
+
+- `make check` before every commit: formatting, lint, vet with the framework's analyzers, NilAway,
+  the tests, the checked SQL, and that every generated file and this file's copy are current.
+- `make generate` after a query, a `.templ` file or an operation changed; commit what it writes.
+- `make run` starts the service with `APP_ENV=local` (README.md says how to get a local platform).
+- Never use port 8080 or 15432 for anything of this service or its tests: they belong to `fcdev`.
+
+## Rules for every change
+
+- Business data is written only by a use case (`usecase.Define`), so validation, the permission
+  check, the event, the audit row and the outbox commit together or not at all.
+- Time comes from the injected clock (`fw.Clock`) and ids from the `Boot`, so a test that fixes the
+  clock fixes every instant written.
+- The client comes from the `fw.Context`, never from a request's body, path or query: input naming a
+  client is how one client reads another's data.
+- A permission is checked where data is shown and again in the use case; a role grants permissions
+  in `app/roles.go`, and the platform learns the roles from `sync`.
+- No secret in the repository: values come from the environment or the git-ignored
+  `config/secrets.local.yaml`, which the framework reads only when `APP_ENV` is `local` or `test`.
+- Generated files (`*_templ.go`, `internal/dbq/`, `.fw/schema/`, `web/openapi.json`) are committed
+  and regenerated with `make generate`, never edited by hand.
+- Tests run against a real PostgreSQL that `fwtest` starts embedded, each on a database of its own;
+  do not mock the database or the repository.
+- A deadline or a reminder is a dispatch job with `usecase.ScheduledFor`, never a timer in memory.
+- A no-op is `usecase.NoChange`, never a business-rule error.
+
+## Skills
+
+The skills in `.agents/skills/` and `.claude/skills/` describe the framework version in `go.mod`.
+Load the one the task needs:
+
+- `flowcatalyst-application-layout`: where a change goes in this service; a second aggregate.
+- `flowcatalyst-use-case`: anything that writes business data.
+- `flowcatalyst-http-operation`: a JSON operation, its permission, validation and OpenAPI.
+- `flowcatalyst-events-and-dispatch`: events, receivers, named dispatch endpoints, durable timers.
+- `flowcatalyst-schema`: migrations, checked SQL, partitioned tables.
+- `flowcatalyst-testing`: the test kits and what a test must assert.
+- `flowcatalyst-admin-pages`: the admin area and a section of the application's own.
+- `flowcatalyst-ui-theme`: the UI kit's look and the application's theme.
+- `flowcatalyst-flags-and-settings`: feature flags, client settings, configuration, secrets.
+- `flowcatalyst-long-run`: work a caller waits minutes for.
+- `flowcatalyst-object-store`: files, signed URLs, uploads.
+- `flowcatalyst-protected-field`: personal data encrypted with a key per client.
+- `flowcatalyst-mcp-tool`: an operation offered to AI agents as a tool.
+- `flowcatalyst-metering`: counting what a client uses.
+- `flowcatalyst-mail`: mail through the platform, and its outcomes.
+- `flowcatalyst-document-link`: a link in a mail that gives a document without a sign-in.
+- `flowcatalyst-client-lifecycle`: clients that arrive, are held and leave.
+
+The `flowcatalyst-*` folders are replaced by `fw skills update` when the framework version changes;
+never edit them. A rule of this application goes below, or in a skill with another prefix.
+
+## This application's rules

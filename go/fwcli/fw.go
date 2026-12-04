@@ -1,0 +1,166 @@
+package fwcli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"runtime/debug"
+	"slices"
+	"strings"
+)
+
+// Version is fw's own version: the module version it was built at (go run ...@vX.Y.Z, go
+// install), or "devel" when built from a checkout.
+func Version() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "devel"
+}
+
+const usage = `fw is the FlowCatalyst framework's tool.
+
+  fw new <directory> --module <go module path> --app <application code> --title "<display name>"
+         --aggregate <singular> --plural <plural> [--subdomain <segment>] [--port <n>]
+      Write a new Go service into a new or empty directory.
+
+  fw skills update [--dir <repository>]
+      Replace the framework's skills (.agents/skills and .claude/skills, flowcatalyst-*) with
+      this fw's; other skills are left alone.
+
+  fw skills install [--dir <repository>]
+      The same, for a repository that has none yet.
+
+  fw version
+      This fw's version and the framework modules its template requires.
+`
+
+// Main runs fw with its arguments and returns the exit code.
+func Main(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprint(stderr, usage)
+		return 2
+	}
+	var err error
+	switch args[0] {
+	case "new":
+		err = runNew(args[1:], stdout, stderr)
+	case "skills":
+		err = runSkills(args[1:], stdout, stderr)
+	case "version":
+		printVersion(stdout)
+	case "help", "-h", "--help":
+		_, _ = fmt.Fprint(stdout, usage)
+	default:
+		fmt.Fprintf(stderr, "fw: unknown command %q\n\n%s", args[0], usage)
+		return 2
+	}
+	var usageErr usageError
+	switch {
+	case errors.As(err, &usageErr):
+		fmt.Fprintf(stderr, "fw: %v\n", err)
+		return 2
+	case err != nil:
+		fmt.Fprintf(stderr, "fw: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+type usageError struct{ error }
+
+func printVersion(w io.Writer) {
+	fmt.Fprintf(w, "fw %s\n", Version())
+	set := moduleSet()
+	for _, m := range slices.Sorted(maps.Keys(set)) {
+		fmt.Fprintf(w, "  %s %s\n", m, set[m])
+	}
+}
+
+func runNew(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("fw new", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var a Answers
+	var phoneApp string
+	fs.StringVar(&a.Module, "module", "", "the Go module path of the service")
+	fs.StringVar(&a.App, "app", "", "the application's code on the platform")
+	fs.StringVar(&a.Title, "title", "", "the application's name as people read it")
+	fs.StringVar(&a.Aggregate, "aggregate", "", "the aggregate's name, singular, in kebab case (work-order)")
+	fs.StringVar(&a.Plural, "plural", "", "the aggregate's plural, in kebab case (work-orders)")
+	fs.StringVar(&a.Subdomain, "subdomain", "", "the event types' second segment (default: the plural)")
+	fs.IntVar(&a.Port, "port", DefaultPort, "the local HTTP port")
+	fs.StringVar(&phoneApp, "phone-app", "", "not built yet")
+	// the directory comes first; flags follow it
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return usageError{errors.New("fw new <directory> --module ... : the directory comes first")}
+	}
+	dir := args[0]
+	if err := fs.Parse(args[1:]); err != nil {
+		return usageError{err}
+	}
+	if fs.NArg() > 0 {
+		return usageError{fmt.Errorf("unexpected arguments %v", fs.Args())}
+	}
+	if phoneApp != "" {
+		return errors.New("--phone-app: the React Native app type is not built yet; its prerequisites " +
+			"(docs/contracts/application-template.md section 9.5) do not exist")
+	}
+	if a.Subdomain == "" {
+		a.Subdomain = a.Plural
+	}
+	if err := Generate(dir, a); err != nil {
+		return err
+	}
+	printNext(stdout, dir, a)
+	return nil
+}
+
+func runSkills(args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 || (args[0] != "update" && args[0] != "install") {
+		return usageError{errors.New("fw skills update | install [--dir <repository>]")}
+	}
+	fs := flag.NewFlagSet("fw skills "+args[0], flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dir := fs.String("dir", ".", "the repository")
+	if err := fs.Parse(args[1:]); err != nil {
+		return usageError{err}
+	}
+	res, err := UpdateSkills(*dir, args[0] == "install")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "fw %s: wrote %d skill files", Version(), len(res.Written))
+	if len(res.Removed) > 0 {
+		fmt.Fprintf(stdout, "; removed %s", strings.Join(res.Removed, ", "))
+	}
+	fmt.Fprintln(stdout, ". Commit them; never edit them.")
+	return nil
+}
+
+// printNext says what to do after fw new: the local loop, and what to ask the platform for.
+func printNext(w io.Writer, dir string, a Answers) {
+	db := strings.ReplaceAll(a.App, "-", "_")
+	fmt.Fprintf(w, `Wrote %[1]s (%[2]s, application %[3]s).
+
+Next, in %[1]s:
+  git init && git add . && git commit -m "fw new"   (fw runs no git command)
+  make check                     what CI runs; needs sqlc 1.31.1 on PATH
+  fcdev start                    a local platform on :8080, its PostgreSQL on :15432
+  fcdev init --framework --code %[3]s --name "%[4]s" --app-url http://localhost:%[5]d
+                                 the application, its service account, its login client and its
+                                 database %[6]s; writes config/secrets.local.yaml (git-ignored)
+  make run                       the service on http://localhost:%[5]d
+  go run . sync                  the event types and roles, once the platform is up
+
+On a platform environment, an anchor administrator creates:
+  - the application %[3]s                       -> flowcatalyst.application
+  - its service account                          -> flowcatalyst.client-id, flowcatalyst.client-secret,
+                                                    flowcatalyst.receivers.signing-secret, .bearer-token
+  - its login client, a public client with {public base URL}/auth/callback
+                                                 -> auth.client-id (auth.issuer, auth.public-base-url)
+  - the outbox relay pointed at the service's database
+and every deploy runs '%[3]s sync'. README.md links the docs pages.
+`, dir, a.Module, a.App, a.Title, a.Port, db)
+}

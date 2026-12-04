@@ -1,0 +1,83 @@
+# The FlowCatalyst framework's lint profile, as the framework lints itself (its go/.golangci.yml):
+#   - gochecksumtype: a sealed interface (//sumtype:decl) is switched over exhaustively;
+#   - forbidigo: time only from the injected clock, the environment only through the configuration,
+#     no global logger, no reflection for wiring;
+#   - revive `exported`: every exported name is documented.
+# Run with the pinned golangci-lint (tools/lint/go.mod): make lint.
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: standard
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - bodyclose
+    - gocritic
+    - gosec
+    - misspell
+    - revive
+    - whitespace
+    - errorlint
+    - modernize
+    - exhaustive
+    - gochecksumtype
+    - forbidigo
+  settings:
+    exhaustive:
+      default-signifies-exhaustive: false
+    gochecksumtype:
+      default-signifies-exhaustive: false
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: error-return
+        - name: error-naming
+        - name: indent-error-flow
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^time\.(Now|Since|Until)$
+          msg: time comes from the injected fw.Clock (b.Clock(), a Clock field); never the system clock
+        - pattern: ^os\.(Getenv|LookupEnv|Environ)$
+          msg: settings are declared and read through the framework's configuration, so a test can pass a map
+        - pattern: ^slog\.(Default|SetDefault)$
+          msg: no global logger; log with the context through the *slog.Logger the Boot gives
+        - pattern: ^context\.(Background|TODO)$
+          msg: take a context.Context parameter; only main and tests start from context.Background
+        - pattern: ^reflect\.
+          msg: no reflection for wiring
+    errcheck:
+      exclude-functions:
+        - (io.Closer).Close
+        - (github.com/jackc/pgx/v5.Tx).Rollback
+        - fmt.Fprintf
+        - fmt.Fprintln
+    gosec:
+      excludes:
+        - G104 # unchecked errors: revive's error-return and errcheck cover it
+        - G115 # integer conversions: checked where they matter
+        - G304 # configuration and migration files are read by a computed path by design
+  exclusions:
+    generated: lax # internal/dbq and the *_templ.go files
+    rules:
+      - linters: [gosec, bodyclose, forbidigo]
+        path: _test\.go
+      - linters: [forbidigo]
+        path: (^main\.go$|^tools/)
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - example.com/sample/service

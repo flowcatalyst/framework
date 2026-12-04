@@ -1,0 +1,166 @@
+package sampleitem
+
+import (
+	"github.com/flowcatalyst/framework/go/ui/i18n"
+	"github.com/flowcatalyst/framework/go/ui/kit"
+)
+
+// listView is what the list page renders.
+type listView struct {
+	Status   Status
+	Items    []Listed
+	Older    string // the link to the next page, "" on the last one
+	Filtered bool
+	CanOpen  bool
+	Form     openForm
+}
+
+// openForm is the open form's state: what was typed and the problem with each field.
+type openForm struct {
+	Title  string
+	Errors map[string]string // field name to message
+	Error  string            // a problem that belongs to no field
+}
+
+templ listPage(v listView) {
+	@kit.PageHeader(kit.PageHeaderProps{Title: i18n.T(ctx, "sampleitem.list.title"), Subtitle: i18n.T(ctx, "sampleitem.list.subtitle")})
+	if v.CanOpen {
+		@openSection(v.Form)
+	}
+	@kit.TableToolbar(kit.TableToolbarProps{
+		ID: "sample-items-filter", Action: ListPath, HideSearch: true, ClearHref: clearHref(v.Filtered),
+		ActiveFilterCount: activeFilters(v.Filtered), Filters: statusFilter(v.Status),
+	})
+	@kit.DataTable(kit.DataTableProps{
+		ID: "sample-items-table", BodyID: "sample-items-rows",
+		Columns: []kit.DataColumn{
+			{Label: i18n.T(ctx, "sampleitem.field.title")},
+			{Label: i18n.T(ctx, "sampleitem.field.status")},
+			{Label: i18n.T(ctx, "sampleitem.field.opened")},
+		},
+		Empty: emptyState(ctx, v),
+	}) {
+		for _, l := range v.Items {
+			@kit.TR(kit.TRProps{ID: "row-" + l.Item.ID.String()}) {
+				@kit.TD(kit.TDProps{}) {
+					<a href={ kit.SafeURL(itemHref(l.Item)) } class="font-medium text-foreground no-underline">{ l.Item.Title }</a>
+				}
+				@kit.TD(kit.TDProps{}) {
+					@statusBadge(l.Item)
+				}
+				@kit.TD(kit.TDProps{}) {
+					@kit.LocalTime(kit.LocalTimeProps{At: l.Item.OpenedAt})
+				}
+			}
+		}
+	}
+	@kit.CursorPager(kit.CursorPagerProps{ID: "sample-items-pager", NewestHref: newestHref(v), OlderHref: v.Older})
+}
+
+templ openSection(f openForm) {
+	@kit.FormSection(kit.FormSectionProps{Title: i18n.T(ctx, "sampleitem.open.title"), Card: true}) {
+		<form id="open-sample-item" method="post" action={ kit.SafeURL(ListPath) } class="flex flex-col gap-3">
+			if f.Error != "" {
+				@kit.Alert(kit.AlertProps{Variant: kit.AlertDestructive, Icon: "triangle-alert", Title: f.Error})
+			}
+			@kit.Field(kit.FieldProps{
+				Label: i18n.T(ctx, "sampleitem.field.title"), For: "open-sample-item-title", Error: f.Errors["title"],
+				ErrorID: "open-sample-item-title-err", Required: true,
+			}) {
+				@kit.Input(kit.InputProps{
+					ID: "open-sample-item-title", Name: "title", Value: f.Title, Required: true,
+					Invalid: f.Errors["title"] != "", DescribedBy: describedBy(f, "title", "open-sample-item-title-err"),
+					Attrs: templ.Attributes{"maxlength": "200", "autocomplete": "off"},
+				})
+			}
+			<div>
+				@kit.Button(kit.ButtonProps{Variant: kit.ButtonPrimary, Type: "submit", Icon: "plus"}) {
+					{ i18n.T(ctx, "sampleitem.open.submit") }
+				}
+			</div>
+		</form>
+	}
+}
+
+templ statusFilter(selected Status) {
+	@kit.FilterSelect(kit.FilterSelectProps{
+		Name: "status", Label: i18n.T(ctx, "sampleitem.field.status"), Placeholder: i18n.T(ctx, "sampleitem.status.all"),
+		Selected: string(selected), AutoSubmit: true,
+		Options: []kit.Option{
+			{Value: string(StatusOpen), Label: i18n.T(ctx, "sampleitem.status.open")},
+			{Value: string(StatusClosed), Label: i18n.T(ctx, "sampleitem.status.closed")},
+		},
+	})
+}
+
+templ statusBadge(s SampleItem) {
+	if s.Status == StatusOpen {
+		@kit.Badge(kit.BadgeProps{Variant: kit.BadgeInfo}) {
+			{ i18n.T(ctx, "sampleitem.status.open") }
+		}
+	} else {
+		@kit.Badge(kit.BadgeProps{Variant: kit.BadgeSecondary}) {
+			{ i18n.T(ctx, "sampleitem.status.closed") }
+		}
+	}
+	if s.Flagged {
+		@kit.Badge(kit.BadgeProps{Variant: kit.BadgeWarn}) {
+			{ i18n.T(ctx, "sampleitem.flagged") }
+		}
+	}
+}
+
+templ detailPage(s SampleItem, canClose bool) {
+	@kit.Breadcrumb(kit.BreadcrumbProps{Items: []kit.Crumb{{Label: i18n.T(ctx, "sampleitem.list.title"), Href: ListPath}, {Label: s.Title}}})
+	@detailPanel(s, canClose)
+}
+
+// detailPanel is the part of the detail page the close action patches.
+templ detailPanel(s SampleItem, canClose bool) {
+	<div id="sample-item-detail" class="flex flex-col gap-4">
+		@kit.PageHeader(kit.PageHeaderProps{Title: s.Title, Subtitle: s.ID.String(), Actions: closeAction(s, canClose)})
+		@kit.FormSection(kit.FormSectionProps{Title: i18n.T(ctx, "sampleitem.detail.title"), Card: true}) {
+			<div class="fc-detail-grid">
+				@kit.DetailField(kit.DetailFieldProps{Label: i18n.T(ctx, "sampleitem.field.status")}) {
+					@statusBadge(s)
+				}
+				@kit.DetailField(kit.DetailFieldProps{Label: i18n.T(ctx, "sampleitem.field.opened")}) {
+					@kit.LocalTime(kit.LocalTimeProps{At: s.OpenedAt})
+				}
+				@kit.DetailField(kit.DetailFieldProps{Label: i18n.T(ctx, "sampleitem.field.changed")}) {
+					@kit.LocalTime(kit.LocalTimeProps{At: s.ChangedAt})
+				}
+			</div>
+		}
+	</div>
+}
+
+// closeAction posts natively without JavaScript, and as a Datastar request that patches the panel
+// with it. The address travels in the form's action, never in the expression.
+templ closeAction(s SampleItem, canClose bool) {
+	if canClose && s.Status == StatusOpen {
+		<form method="post" action={ kit.SafeURL(itemHref(s) + "/close") } data-on:submit__prevent="@post(el.action)">
+			@kit.Button(kit.ButtonProps{Variant: kit.ButtonOutline, Type: "submit", Icon: "check", Attrs: templ.Attributes{"id": "close-sample-item"}}) {
+				{ i18n.T(ctx, "sampleitem.close.submit") }
+			}
+		</form>
+	}
+}
+
+templ notFoundPage() {
+	@kit.Alert(kit.AlertProps{Variant: kit.AlertDestructive, Icon: "triangle-alert", Title: i18n.T(ctx, "sampleitem.notfound.title"), Description: i18n.T(ctx, "sampleitem.notfound.detail")})
+}
+
+templ forbiddenPage() {
+	@kit.Alert(kit.AlertProps{Variant: kit.AlertDestructive, Icon: "lock", Title: i18n.T(ctx, "sampleitem.forbidden.title"), Description: i18n.T(ctx, "sampleitem.forbidden.detail")})
+}
+
+templ overviewPanel(o Overview) {
+	<ul id="sample-items-admin-counts" class="flex flex-col gap-1 text-sm">
+		for _, c := range o.Statuses {
+			<li>
+				<span class="font-medium">{ statusLabel(ctx, c.Status) }</span>: { i18n.T(ctx, "sampleitem.admin.count", i18n.Args{"total": c.Total, "flagged": c.Flagged}) }
+			</li>
+		}
+	</ul>
+}

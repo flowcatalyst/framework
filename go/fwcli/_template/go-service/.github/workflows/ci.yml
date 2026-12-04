@@ -1,0 +1,34 @@
+# What `make check` runs, on every push and pull request. PostgreSQL is the embedded server fwtest
+# starts (no service container, no Docker), so no secret is needed. Nothing is deployed.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.4" # the toolchain the framework is built and tested with
+          cache-dependency-path: |
+            go.sum
+            tools/lint/go.sum
+      - run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 # the version the framework pins
+      - run: make check
+
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.4"
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...

@@ -1,10 +1,11 @@
 # Contract: the application template (`fw new`)
 
 Status: **approved 2026-12-04 for plan item N9 (every decision of section 15 and the three open
-questions of section 16 ruled by the owner that day). Nothing is built.** Where the owner's ruling
-differs from what the text recommended (decisions 5 and 11), the ruling at the top of section 15
-governs until the sections it touches are rewritten with the build. It depends on things that do not exist
-yet (section 12), and some of them are the platform's. Go first; Java later (section 10).
+questions of section 16 ruled by the owner that day). The Go service is built (2026-12-04,
+`go/fwcli`); the phone app type (section 9) is not, because what section 9.5 lists does not exist
+yet; Java is later (section 10).** The sections below were rewritten with the build where it
+differed from the text; each such place says "As built". The owner's rulings at the top of section 15
+(decisions 5 and 11) are in the text now.
 
 A team that starts a service on the framework today copies an example. The examples are honest
 but they are not starting points: `go/examples/orders-demo` is a port of a Java demo with a
@@ -58,9 +59,10 @@ secret), because those are credentials and identities held once.
 | The command | `fw` (`fw new`, `fw skills update`, `fw version`) | the name `docs/go/design.md` already uses for the framework's tooling (`fw sql`); not `fcdev`, which is the platform's |
 | Its Go module | `github.com/flowcatalyst/framework/go/fwcli`, directory `go/fwcli/`, tag `go/fwcli/vX.Y.Z` | its own module so that it can embed the template and the skills, be tagged after the modules it names (section 11), and keep its code out of every application's module graph (recommended; decision 1) |
 | The program | `go/fwcli/cmd/fw` | run with `go run github.com/flowcatalyst/framework/go/fwcli/cmd/fw@vX.Y.Z new ...` or installed with `go install` |
-| The template's files | `go/fwcli/template/go-service/` and, for the phone app, `go/fwcli/template/phone-app/` | |
+| The template's files | `go/fwcli/_template/go-service/` and, for the phone app, `go/fwcli/_template/phone-app/` | As built: the leading `_` keeps the template's packages out of `go build ./...` and every other `./...` pattern in `go/fwcli` (the go command ignores such a directory), so the template is compiled only when it is generated; `//go:embed all:_template/go-service` still reaches it |
 | The record of a generation | `.fw/template.json` in the generated repository | read by `fw skills update` (section 7) |
-| The CI target | `make -C go template-check` (part of `go-check`) | section 11 |
+| The CI targets | `make -C go template-check` (part of `go-check`, and the Go workflow's `template` job), `make -C go template-release-check` | section 11 |
+| Changing the template | `make -C go template-edit DIR=<dir>` writes the template as a service with its own tokens; change it there (`make generate`, `make check`); `make -C go template-save DIR=<dir>` copies it back | As built: the template is that service, so it is edited as code and never by hand in its token form |
 
 ## 3. What exists today
 
@@ -97,6 +99,11 @@ Read 2026-12-04 at `261f3c08`.
   `config/*.yaml`, the environment, and `config/secrets.local.yaml` when `APP_ENV` is `local` or
   `test`). `fcdev init` also provisions no login client, so a service with sign-in cannot be run
   against it without a further manual step. Section 8.2 and decision 9.
+- **Since the build (2026-12-04)**: `fcdev init --framework` (on the platform's main, not yet in a
+  release; `fcdev` 0.37.0 does not have it) closes the two gaps of the previous paragraph: it
+  provisions a public login client and writes the framework's keys, the application's own database
+  on fcdev's PostgreSQL included, to `config/secrets.local.yaml` (section 8.2). There are seventeen
+  skills, `flowcatalyst-application-layout` among them.
 - **Phone apps**: the platform's app updates are built (`internal/platform/appupdate`, `fcdev
   updates`); the field libraries are (`@flowcatalyst/field-react-native` 0.7.0, installed from a
   git tag). The Expo config plugins, the release tooling, the offline queue, the JSON client and
@@ -119,8 +126,24 @@ fw new <directory> --module <go module path> --app <application code> --title "<
   names are derived from them by a fixed rule (`work-order` gives `WorkOrder`, `workOrder`,
   `work_order` for SQL). The plural is asked, never guessed. `--subdomain` defaults to the
   aggregate's plural.
+- As built, `fw new` refuses more, all problems reported at once: a module path whose first element
+  is not a lower-case domain (`example.com/team/service`; without a dot, `goimports` sorts the
+  service's own imports as the standard library's), or one inside the framework's; an application
+  code longer than 63 characters or naming a database that is PostgreSQL's or the platform's
+  (`flowcatalyst`, `postgres`, `template0`, `template1`, a `pg-` prefix), since `fcdev` names the
+  database after it; a segment with an empty word (`work--order`) or longer than 40 characters (the
+  `<plural>-review` endpoint name and the table's index names must stay within their limits); a
+  plural equal to the aggregate; an aggregate whose package would be a Go keyword, a package the
+  template imports or a directory of the service; a name the template's own code already declares
+  (`Status`, for example); a table the framework owns (`fw_*`, `outbox_messages`); a title with
+  other than letters, digits, spaces and `. , ' & ( ) -` (it is written into Go, JSON, YAML,
+  Markdown and a shell argument as it is), or longer than 60. A word `id` becomes `ID` in Go names
+  (`id-card` gives `IDCard`), as sqlc and Go write it.
 - `--port` is the local HTTP port written to the configuration (default 8091). `8080` and `15432`
-  are refused: they belong to a running `fcdev`.
+  are refused: they belong to a running `fcdev`; so is a port outside 1024 to 65535. As built,
+  `fcdev`'s ingestor runtime also defaults to 8091 when it runs (`--ingestor-port`,
+  `FC_INGESTOR_PORT`); the generated README says so. An open question for the owner (section 16).
+- `--phone-app` is refused, naming section 9.5, until the phone app type is built.
 - The directory must not exist or must be empty. `fw new` writes nothing outside it, needs no
   network and no database, and runs no `git` command: it does not create a repository, commit or
   push.
@@ -145,54 +168,80 @@ fw new <directory> --module <go module path> --app <application code> --title "<
   breaks generated code is found in CI, not by a user.
 - `go.sum` is part of the template, made at release for the exact module set (section 11), so
   generation is offline and the first build downloads exactly what the framework tested.
+- As built, three generated files are not only replaced: their content depends on a name's sort
+  order or length, which a token changes. `fw new` sorts `web/openapi.json`'s paths, schemas and
+  tags, and the structs of `internal/dbq/models.go`, again after the replacement, and moves the
+  columns templ writes into `*_templ.go` to where they are in the replaced `.templ` file. Each is
+  then byte for byte what `make generate` writes, which `make check` compares. A test generates the
+  template with its own tokens and requires the template back unchanged.
+- As built, the Go formatting rules depend on a name's length too (gofumpt splits a long one-line
+  function), and `goimports` groups the aggregate's import by its position in the alphabet: the
+  template writes such functions on several lines and the aggregate's import in a group of its own,
+  so that every answer set formats the same.
 
 ### 4.3 The layout
 
+As built (the golden listing of section 11, `go/fwcli/testdata/listing.txt`, has every file):
+
 ```
 <directory>/
-  go.mod                       module <module>; go 1.27; requires the framework's four modules at one tested set
+  go.mod                       module <module>; go 1.27; requires the framework's four modules at one tested set;
+                               tool directives for templ and fwvet (fwvet at the core version required)
+  go.sum                       made for that set (section 4.2)
   main.go                      the commands: serve (the default), sync, openapi
   app/
-    app.go                     NewApp, Declare (typed handles), Build (the one build function), Deps
-    roles.go                   the roles and what each grants
+    app.go                     NewApp, Declare (typed handles), Build (the one build function), Deps, the page shell
+    roles.go                   the roles, what each grants, and their declaration for sync
+    signout.go                 the sign-out form's Datastar attributes (section 4.5)
+    main_test.go               fwtest.Main and the running service the tests call
     web_test.go                operations and pages through the whole pipeline
-    receivers_test.go          signed deliveries to the named endpoint
+    receivers_test.go          signed deliveries to the named endpoint; what sync would send
     openapi_test.go            the document equals web/openapi.json
-  <aggregate>/                 the domain package
-    <aggregate>.go             the aggregate: typed id, client, version, fields, status
+  <aggregate>/                 the domain package (the aggregate's name without hyphens: workorder)
+    <aggregate>.go             the aggregate: typed id, client, version, fields, status; the module's migrations
     events.go                  the event types and their data
     commands.go                the commands and their validation (validate.FieldOf)
     usecases.go                three use cases (section 4.4)
     repository.go              the repository over the generated queries
     receiver.go                the handler on the named endpoint
     api.go                     the typed JSON operations
-    pages.templ, pages.go      the server-rendered pages
-    admin.go                   the admin section
-    definitions.go             what the platform is told (event types, roles, connection)
+    pages.templ, pages_templ.go, pages.go   the server-rendered pages
+    admin.go                   the admin section and its page
+    definitions.go             the event types the platform is told about
     permissions.go             the permissions
     migrations/V0001__create_<plural>.sql
     usecases_test.go, repository_test.go, main_test.go (fwtest.Main)
   sql/<plural>.sql             the checked queries
   sqlc.yaml, .fw/schema/, internal/dbq/
   tools/fwsql/main.go          `go run ./tools/fwsql generate|check`
-  tools/go.mod                 the pinned tools: gofumpt, golangci-lint, NilAway, templ
-  i18n/en.json                 the application's messages (decision 18)
+  tools/lint/go.mod, go.sum    the pinned lint tools: gofumpt, golangci-lint, NilAway (the framework's own tools/go.mod)
+  i18n/en.json, i18n/i18n.go   the application's messages over the kit's catalog (decision 18)
   config/application.yaml      every non-secret setting, commented
-  config/secrets.local.example.yaml   the secret keys with empty values; copy to secrets.local.yaml (git-ignored)
+  config/application-local.yaml   the platform on for APP_ENV=local (section 5)
+  config/secrets.local.example.yaml   the secret keys with empty values (section 5)
   web/openapi.json             the committed OpenAPI document
   .golangci.yml                the framework's lint profile (decision 19)
   Makefile                     check, fmt, generate, run (section 4.6)
   .github/workflows/ci.yml     section 4.7
   AGENTS.md, CLAUDE.md         section 6
   .agents/skills/flowcatalyst-*/SKILL.md, .claude/skills/flowcatalyst-*/SKILL.md   section 7
-  .fw/template.json            the fw version, the module set and the answers given
-  README.md                    run locally, register with the platform, deploy notes
+  .fw/template.json            the fw version, the module set, the answers given and the skills copied
+  README.md                    run locally, register with the platform (links the docs site)
   .gitignore                   config/secrets.local.yaml, bin/
 ```
 
 One package per aggregate, and the wiring in `app`, because that is where a second aggregate goes:
 a second package beside the first, declared and built in `app`. The command-line entry is thin
 (`main.go` only parses the command and calls `Launch`), as in `tickets-trial`.
+
+As built, where it differs from the text first written: the lint tools are a module of their own
+under `tools/lint/` (the framework's `go/tools/go.mod`, kept equal by the shared-files mechanism),
+and templ and `fwvet` are `tool` directives of the service's `go.mod`, because templ's runtime and
+fwvet's analyzers must be the versions the service builds with. The roles are in `app/roles.go` (the
+admin role grants the admin sections' permissions, which only `app` knows), not in the aggregate's
+`definitions.go`. No connection is declared: the timer needs none, and a connection is for
+subscriptions, which the template has none of (decision 7). `CLAUDE.md` is not a template file: `fw`
+writes it from `AGENTS.md`.
 
 ### 4.4 The domain: one aggregate, three use cases
 
@@ -232,15 +281,22 @@ subscribe to them.
   MCP tool would be declared over later (decision 6).
 - **The admin area**: `admin.Declare`, the config section (`adm.Config()`), and one section of the
   application's own: an overview of the client's records by status, a typed operation under
-  `/api/admin/` with its `{application}:admin:<plural>:view` permission. Because a server-rendered
-  application has no admin pages (section 3), the section's page is a server-rendered page of the
-  application's own under `/admin/<plural>`, guarded by the same permission (recommended; decision
-  5 lists the alternatives).
+  `/api/admin/` with its `{application}:admin:<plural>:view` permission. As built (decision 5 (c)):
+  the admin pages are `go/ui/fwui/adminui`'s (the shell, the config section, and the platform's
+  sections of `platformadmin`: the catalog, users and activity), and the application's own section is
+  a page under `/admin/<plural>` rendered in that shell with `Pages.Page`, guarded by the same
+  permission.
+- **Signing out**: the framework has no server-rendered sign-out yet (`/auth/logout` is a JSON
+  operation answering `endSessionUrl`). As built, the shell's sign-out is a form posting JSON with
+  Datastar attributes that then follows `endSessionUrl` (`app/signout.go`); it is not exercised by a
+  browser test (decision 17). A sign-out helper in `fwui` would replace it.
 - **The platform**: `flowcatalyst.Declare` and `Build` with the databases and a lock store, the
-  definitions in `<aggregate>/definitions.go` (the event types, the roles, the connection), the
-  receivers' routes, and the `sync` command. It is off in the generated configuration
-  (`flowcatalyst.enabled: false`) so the service starts without a platform; the receiver is still
-  tested through signed deliveries (section 4.6).
+  definitions in `<aggregate>/definitions.go` (the event types; the roles in `app/roles.go`), the
+  receivers' routes, and the `sync` command. It is off in `config/application.yaml`
+  (`flowcatalyst.enabled: false`) so the service builds, tests and starts without a platform, and on
+  in `config/application-local.yaml`, so `make run` (`APP_ENV=local`) uses the `fcdev` that `fcdev
+  init --framework` registered it with (fcdev does not write that key). The tests run with
+  `APP_ENV=test` and keep it off; the receiver is tested through signed deliveries (section 4.6).
 - **Locks**: the database driver (`dblock`), because the receivers' overlap lock and every
   framework loop need one store every replica shares; no Redis in the template.
 - **What comes free with `fw`**: health checks, the metrics endpoint, tracing with the core's
@@ -264,7 +320,7 @@ embedded (no Docker), each test on its own cloned database:
 | operations and pages | 2xx and the body; a `400` naming each bad field; each declared error; `403` without the permission; `401` without a session (the session from `auth`'s `Testing()`); a page renders and a bad form shows its errors |
 | receiver | a delivery signed with `fakeplatform.DeliverTo`, built from the outbox row the Open use case wrote, is `Ack`ed and flags the record; a second delivery changes nothing; an unusable one is rejected |
 | OpenAPI | the document equals `web/openapi.json` |
-| definitions | they validate (the check `flowcatalyst.Build` makes at start-up, reported as a `*fw.StartupError`) |
+| definitions | they validate (the check `flowcatalyst.Build` makes at start-up, reported as a `*fw.StartupError`); as built, also a dry-run sync against `fakeplatform` names the event types and the roles |
 
 No browser test is generated while the e2e kit can only be used from a checkout of the framework
 (decision 17).
@@ -272,8 +328,12 @@ No browser test is generated while the e2e kit can only be used from a checkout 
 `make check` runs what CI runs: gofumpt, golangci-lint, `go vet` with `fwvet` (built from the core
 module at the required version), NilAway, `go test -race ./...`, `go run ./tools/fwsql check`,
 `templ generate` with no diff, the OpenAPI comparison, and `cmp AGENTS.md CLAUDE.md`. `make run`
-starts the service with `APP_ENV=local` against the configured database; it needs a PostgreSQL the
-developer provides and, for sign-in, a platform (section 8.2).
+starts the service with `APP_ENV=local`: its database is the one `fcdev init --framework` made on
+fcdev's PostgreSQL, and sign-in and dispatch go to that `fcdev` (section 8.2; decision 11).
+
+As built, the tests keep their database explicit: under `APP_ENV=test` the framework also reads
+`config/secrets.local.yaml`, so each test starts the service from a temporary directory holding only
+the committed `config/application.yaml`, with the database `fwtest` made and the platform off.
 
 ### 4.7 CI
 
@@ -284,16 +344,24 @@ deployed, and no secret is needed to run it.
 
 ## 5. Configuration and secrets
 
+As built:
+
 - `config/application.yaml` holds every non-secret setting the template uses, commented with the
-  environment variable that overrides it: the database (`database.instances.main`), `http.port`,
-  the `auth.*` keys, `flowcatalyst.application` (the application code), `flowcatalyst.enabled:
-  false` and `flowcatalyst.subscription-target-base-url: http://localhost:<port>` (needed by
-  `DispatchTarget`, which works whether or not the module is enabled).
+  environment variable that overrides it: the database (`database.instances.main`, by default
+  `jdbc:postgresql://localhost:15432/<application code with - as _>` with the same user name, the
+  database `fcdev init --framework` makes; the values it writes to `secrets.local.yaml` win),
+  `http.port`, the `auth.*` keys (`auth.issuer`, `auth.client-id`, `auth.public-base-url`; the login
+  client is a public client with PKCE, so there is never an `auth.client-secret`),
+  `flowcatalyst.application` (the application code), `flowcatalyst.enabled: false`,
+  `flowcatalyst.base-url` and `flowcatalyst.subscription-target-base-url: http://localhost:<port>`
+  (needed by `DispatchTarget`, which works whether or not the module is enabled).
+- `config/application-local.yaml` sets `flowcatalyst.enabled: true` and nothing else.
 - Secrets are never in a committed file. `config/secrets.local.example.yaml` lists the secret keys
   with empty values (`database.instances.main.password`, `flowcatalyst.client-secret`,
-  `flowcatalyst.receivers.signing-secret`); the developer copies it to the git-ignored
-  `config/secrets.local.yaml`, read only when `APP_ENV` is `local` or `test`. In any other
-  environment they come from the environment.
+  `flowcatalyst.receivers.signing-secret`, `flowcatalyst.receivers.bearer-token`). `fcdev init
+  --framework` writes the git-ignored `config/secrets.local.yaml` with them and the local
+  addresses; without it the developer copies the example there. It is read only when `APP_ENV` is
+  `local` or `test`. In any other environment the values come from the environment.
 - No example value looks like a real credential.
 
 ## 6. `AGENTS.md` and `CLAUDE.md`
@@ -319,8 +387,10 @@ says:
 compared by `make check`, as in this repository (decision 12). Both belong to the application
 after generation: `fw` never rewrites them.
 
-When the template is built, `go/internal/skillscheck` also reads the template's `AGENTS.md` as it
-reads a skill, so it cannot name an API that does not exist or a page the site does not have.
+As built, `go/internal/skillscheck` reads the template's `AGENTS.md` and `README.md` as it reads a
+skill (no API that does not exist, no page or anchor the site does not have, no em dash), requires
+`AGENTS.md` to list every skill and to stay under about 80 lines, and requires `go/fwcli/skills/` to
+hold a byte-equal copy of every skill.
 
 ## 7. The skills, and `fw skills update`
 
@@ -340,9 +410,12 @@ reads a skill, so it cannot name an API that does not exist or a page the site d
   framework does not have (decision 13). It updates `.fw/template.json` if present, and never
   touches code, `AGENTS.md` or `CLAUDE.md`.
 - `fw skills install` is the same for a repository that has none yet.
-- When built, a skill of its own: `flowcatalyst-application-layout`, for "add a second aggregate"
-  or "where does this go" in a service of this shape (decision 14; owner rule: a capability comes
-  with its skill).
+- A skill of its own, `flowcatalyst-application-layout`, for "add a second aggregate" or "where
+  does this go" in a service of this shape (decision 14; owner rule: a capability comes with its
+  skill). Built.
+- As built, `fw skills install` refuses a repository that already has a `flowcatalyst-*` skill (use
+  `update`), and both commands need no `go.mod` to install into a repository that is not Go; when a
+  `go.mod` requires the core module, its version must be the `fw` version's.
 
 ## 8. What the platform needs
 
@@ -356,7 +429,7 @@ for, and which setting each answer fills.
 |---|---|---|---|
 | The application, with the code given to `--app` | an anchor administrator | the console, or the applications API | `flowcatalyst.application` |
 | Its service account: role `platform:application-service`, attached to the application, anchor scope with no client ids | an anchor administrator | `POST /api/applications/{id}/provision-service-account` | `flowcatalyst.client-id`, `flowcatalyst.client-secret` |
-| The login client, with `{public base URL}/auth/callback` as redirect URI (and the post-logout one) | an anchor administrator | `POST /api/applications/{id}/provision-login-client` | `auth.client-id`; `auth.issuer` and `auth.public-base-url` are addresses |
+| The login client, a public client, with `{public base URL}/auth/callback` as redirect URI (and the post-logout URI, only for an application that sets `auth.PostLogoutRedirect`; the template does not) | an anchor administrator | `POST /api/applications/{id}/provision-login-client` | `auth.client-id` (never a client secret); `auth.issuer` and `auth.public-base-url` are addresses |
 | The signing secret the platform signs deliveries with | comes with the service account | | `flowcatalyst.receivers.signing-secret` |
 | The outbox relay pointed at the service's database | the platform's operator | the outbox processor, or `fcdev outbox` | nothing in the service |
 | The definitions: event types, roles, the connection | the service | `<app> sync` at deploy, as the service account | nothing |
@@ -372,18 +445,27 @@ For the phone app, section 9.4.
 
 ### 8.2 Locally, with `fcdev`
 
-Running the generated service with sign-in needs a platform: `fcdev start`, then `fcdev init` with
-the application code. Today that leaves two gaps (section 3): the `.env` it writes uses other key
-names than the framework, in a file the framework does not read, and no login client is made. Until
-the platform closes them, the README gives the manual steps (copy four values into
-`config/secrets.local.yaml` under the framework's keys; provision a login client with
-`http://localhost:<port>/auth/callback`). Recommended (decision 9): `fcdev init` gains an option that
-also provisions a login client for a given local redirect URI and writes the framework's keys to
-`config/secrets.local.yaml`. That is the platform's work, not the template's: the framework must not
-start reading `.env` files, and the template must not ship a translator or a fake sign-in.
+As built (decisions 9 and 11, with the platform's `fcdev init --framework`):
 
-The service's own database is the developer's PostgreSQL (`localhost:5432/<app>` in the
-configuration), not `fcdev`'s embedded one on 15432 (decision 11).
+```sh
+fcdev start
+fcdev init --framework --code <application code> --name "<title>" --app-url http://localhost:<port>
+make run
+```
+
+`fcdev init --framework` creates the application, its service account and a public login client
+with `http://localhost:<port>/auth/callback`, a database and role named after the application code
+(`-` as `_`) on fcdev's PostgreSQL (port 15432; `--no-app-db` to skip), and writes every value the
+service needs to `config/secrets.local.yaml` under the framework's keys: `flowcatalyst.base-url`,
+`flowcatalyst.application`, `flowcatalyst.client-id`, `flowcatalyst.client-secret`,
+`flowcatalyst.receivers.signing-secret`, `flowcatalyst.receivers.bearer-token`, `auth.issuer`,
+`auth.client-id`, `auth.public-base-url` and `database.instances.main.{url,username,password}`. It
+does not write `flowcatalyst.enabled`: `config/application-local.yaml` does (section 5). The roles
+exist on the platform after the first `go run . sync`. The framework reads no `.env` file, and the
+template ships no translator and no fake sign-in.
+
+Until the platform releases it, `fcdev init --framework` needs an `fcdev` built from the platform's
+main (section 12).
 
 ## 9. The React Native app type
 
@@ -483,7 +565,10 @@ The template must fail the framework's own build the moment it stops being right
    workflow) builds `fw`, generates the service into a temporary directory with two sets of answers
    (a plain name, and a two-word aggregate with an irregular plural), points the generated module at
    this working tree with a generated `go.work` (never a committed `replace`), and runs the generated
-   service's own `make check`. With the phone app once it exists: the service again, and `mobile/`'s
+   service's own `make check`. As built: the answer sets `order`/`orders` and
+   `repair-person`/`repair-people` (subdomain `staff`, port 8092), in
+   `go/fwcli/template_check_test.go`, run by `make -C go template-check` and by
+   `make -C go template-release-check` (`GOWORK=off`, item 4). With the phone app once it exists: the service again, and `mobile/`'s
    type check, lint and tests (no native build in this repository's CI).
 2. **A golden listing.** A test compares the list of generated files and their tokens with a
    committed listing, so a review of a framework change shows what it does to a new service.
@@ -494,7 +579,11 @@ The template must fail the framework's own build the moment it stops being right
    `fwcli` is tagged last, with a manifest naming the four versions and the `go.sum` made for them.
    Its release check generates the service with `GOWORK=off` against the released versions from the
    module proxy and builds and tests it, so what `go run .../fw@vX.Y.Z new` writes is what was
-   tested. `fw version` prints the set.
+   tested. `fw version` prints the set. As built, the manifest is the template's `go.mod.tmpl` (its
+   four framework requires) and `go.sum.tmpl`; `make -C go template-release-check` is the release
+   check. Not built: a `release-go-fwcli` target that tags `fwcli` (nothing tags it yet), and the
+   `go.sum` is refreshed by hand when the set moves (`make -C go template-edit`, `go mod tidy`,
+   `template-save`).
 5. **No upgrades of generated code.** A newer framework does not rewrite an application. Moving to
    it is an ordinary dependency update; its notes and the skills (`fw skills update`) carry what
    changed.
@@ -511,7 +600,7 @@ The template must fail the framework's own build the moment it stops being right
    Platform work; the template can be built before it, with the manual steps in its README.
    **Done 2026-12-04 on the platform's main** (`fcdev init --framework`, and the application's
    database of decision 11; the platform's `docs/fcdev-apps-spec.md`, its decisions confirmed by the
-   owner); not yet in a platform release.
+   owner); not yet in a platform release. The template is built to it.
 4. For the phone app: section 9.5.
 
 ## 13. Not in scope
@@ -656,3 +745,9 @@ Each is a proposal; "recommended" is the one this text is written to.
    README keeps only what is the application's own (its name, its application code, how to run it
    locally) and links the deployment page. The template's CI checks that every link the README makes
    is a page the docs site has, the way `go/internal/skillscheck` checks the skills.
+4. **The default port and `fcdev`'s ingestor** (found in the build, 2026-12-04). `fcdev start` runs
+   its ingestor runtime by default (when it can get the runtime), and it listens on 8091, the port ruled for the template; the
+   runtime skips itself when the port is taken, but if `fcdev` starts first the service cannot bind.
+   As built, the template keeps 8091 and its README tells the developer to move the ingestor
+   (`--ingestor-port`, `FC_INGESTOR_PORT`). Either the platform moves its default or the template's
+   default moves (and `fw new` refuses fcdev's other ports: 8095, 8096, 9090). For the owner.

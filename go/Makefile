@@ -6,7 +6,7 @@
 #   go-check         everything below, in order
 #   fmt              rewrite the sources with gofumpt
 #   fmt-check        fail when a file is not gofumpt-formatted
-#   lint             golangci-lint (.golangci.yml) on all four modules (core, flowcatalyst, ui, ui/fwui)
+#   lint             golangci-lint (.golangci.yml) on all five modules (core, flowcatalyst, ui, ui/fwui, fwcli)
 #   vet              go vet with the framework's analyzers (cmd/fwvet)
 #   nilaway          NilAway over the framework's packages
 #   test             go test -race on all four modules (PostgreSQL and Redis come from fwtest)
@@ -33,6 +33,13 @@
 #                    browser check (examples/orders-demo-jte/e2e/browser-check.mjs, run unchanged). Builds the
 #                    binary into bin/, starts it on a free 127.0.0.1 port (never 8080 or 15432), runs the check
 #                    (Playwright and Chromium from the ui workspace) and stops the server by its PID.
+#   template-check   generate the application template (fwcli, `fw new`) with two answer sets into temporary
+#                    directories, point each at this checkout's four modules with a generated go.work, and run
+#                    the generated service's own `make check` (needs sqlc on PATH; minutes)
+#   template-release-check  the same with GOWORK=off: the released modules the template's go.mod names, from the
+#                    module proxy, with the go.sum it carries (what `go run .../fw@vX.Y.Z new` writes)
+#   template-edit    write the template as a service with its own tokens into DIR=<directory>, to change it there
+#                    (make generate, make check); template-save DIR=<directory> copies it back
 #   release-go       tag and push a release of the core module (github.com/flowcatalyst/framework/go): BUMP=patch|
 #                    minor|major|X.Y.Z (tag go/vX.Y.Z; the first release needs an explicit BUMP=0.1.0; checks a
 #                    clean main, no replace and no nested framework module in go.mod, build and tests, then asks
@@ -74,12 +81,17 @@ UI = cd ui &&
 # Run a command in the fwui module (go/ui/fwui: the wiring of the ui module into the core module's fw and
 # httpfw, and the orders-demo-templ example; its own go.mod, so go/ui stays free of the core module).
 FWUI = cd ui/fwui &&
+# Run a command in the fwcli module (go/fwcli: the fw command and the application template; its own go.mod,
+# standard library only, so it never enters an application's module graph).
+FWCLI = cd fwcli && GOWORK=off
+# The template's own tokens (fwcli/names.go, sample): template-edit writes the template back out as a service.
+TEMPLATE_ANSWERS = --module example.com/sample/service --app sample-app --title "Sample Title" --aggregate sample-item --plural sample-items --subdomain sample-domain --port 18091
 LINT := $(CURDIR)/bin/golangci-lint
 NILAWAY := $(CURDIR)/bin/nilaway
 
-.PHONY: release-go release-go-ui release-go-flowcatalyst release-go-fwui e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
+.PHONY: release-go release-go-ui release-go-flowcatalyst release-go-fwui template-check template-release-check template-edit template-save e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
 
-go-check: fc-modfile fmt-check lint vet nilaway test sql-check ui-verify ui-copy-check
+go-check: fc-modfile fmt-check lint vet nilaway test sql-check ui-verify ui-copy-check template-check
 
 # The pinned tools (tools/go.mod), built by the local Go into bin/.
 tools:
@@ -98,10 +110,10 @@ fc-tidy:
 	cd flowcatalyst && GOWORK=off go mod tidy
 
 fmt:
-	$(TOOL) gofumpt -w $$(find . -name '*.go' -not -name '*_templ.go' -not -path './tools/*' -not -path '*/testdata/*' -not -path '*/internal/jet/*')
+	$(TOOL) gofumpt -w $$(find . -name '*.go' -not -name '*_templ.go' -not -path './tools/*' -not -path '*/testdata/*' -not -path '*/internal/jet/*' -not -path './fwcli/_template/*')
 
 fmt-check:
-	@out=$$($(TOOL) gofumpt -l $$(find . -name '*.go' -not -name '*_templ.go' -not -path './tools/*' -not -path '*/testdata/*' -not -path '*/internal/jet/*')); \
+	@out=$$($(TOOL) gofumpt -l $$(find . -name '*.go' -not -name '*_templ.go' -not -path './tools/*' -not -path '*/testdata/*' -not -path '*/internal/jet/*' -not -path './fwcli/_template/*')); \
 	if [ -n "$$out" ]; then echo "not gofumpt-formatted (run make -C go fmt):"; echo "$$out"; exit 1; fi
 
 lint: fc-modfile tools
@@ -109,6 +121,7 @@ lint: fc-modfile tools
 	$(FC) $(LINT) run --config ../.golangci.yml ./...
 	$(UI) $(LINT) run --config ../.golangci.yml ./...
 	$(FWUI) $(LINT) run --config ../../.golangci.yml ./...
+	$(FWCLI) $(LINT) run --config ../.golangci.yml ./...
 
 vet: fc-modfile
 	$(GO) build -o bin/fwvet ./cmd/fwvet
@@ -116,23 +129,41 @@ vet: fc-modfile
 	$(FC) $(GO) vet -vettool=$(CURDIR)/bin/fwvet ./...
 	$(UI) $(GO) vet -vettool=$(CURDIR)/bin/fwvet ./...
 	$(FWUI) $(GO) vet -vettool=$(CURDIR)/bin/fwvet ./...
+	$(FWCLI) $(GO) vet -vettool=$(CURDIR)/bin/fwvet ./...
 
 nilaway: fc-modfile tools
 	$(NILAWAY) -include-pkgs=$(MODULE) ./...
 	$(FC) $(NILAWAY) -include-pkgs=$(MODULE)/flowcatalyst ./...
 	$(UI) $(NILAWAY) -include-pkgs=$(MODULE)/ui ./...
 	$(FWUI) $(NILAWAY) -include-pkgs=$(MODULE)/ui/fwui ./...
+	$(FWCLI) $(NILAWAY) -include-pkgs=$(MODULE)/fwcli ./...
 
 test: fc-modfile
 	$(GO) test -race -count=1 ./...
 	$(FC) $(GO) test -race -count=1 ./...
 	$(UI) $(GO) test -race -count=1 ./...
 	$(FWUI) $(GO) test -race -count=1 ./...
+	$(FWCLI) $(GO) test -race -count=1 ./...
 	cd mcp/interop && $(GO) test -race -count=1 ./... # the MCP endpoint against the official SDK's client; a module of its own
 
 sql-check:
 	cd examples/orders-demo && $(GO) run ./tools/fwsql check
 	$(FC) cd examples/tickets-trial && $(GO) run ./tools/fwsql check
+
+# The application template (contract docs/contracts/application-template.md section 11).
+template-check:
+	$(FWCLI) FW_TEMPLATE_CHECK=worktree $(GO) test -count=1 -timeout 40m -run TestTheGeneratedServicePassesItsOwnCheck .
+
+template-release-check:
+	$(FWCLI) FW_TEMPLATE_CHECK=release $(GO) test -count=1 -timeout 40m -run TestTheGeneratedServicePassesItsOwnCheck .
+
+template-edit:
+	@[ -n "$(DIR)" ] || { echo "usage: make -C go template-edit DIR=<new directory>"; exit 2; }
+	$(FWCLI) $(GO) run ./cmd/fw new $(abspath $(DIR)) $(TEMPLATE_ANSWERS)
+
+template-save:
+	@[ -n "$(DIR)" ] || { echo "usage: make -C go template-save DIR=<directory written by template-edit>"; exit 2; }
+	sh fwcli/template-save.sh $(abspath $(DIR))
 
 ui-copy-check:
 	@../scripts/check-ui-kit-copy.sh

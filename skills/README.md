@@ -17,9 +17,11 @@ Copy the folders into the application's repository, in both places agents look:
 - `.claude/skills/<name>/SKILL.md` (Claude Code)
 
 A skill describes the framework at the commit it sits in, including what is built and not yet in a
-release. Copy the skills from the tag of the framework version the application depends on, and copy
-them again when that version changes. An installer and an update command come with the application
-template (plan item N9).
+release. `fw new` writes every skill into both places, and `fw skills update` (or `fw skills install`
+in a repository that has none) replaces the `flowcatalyst-*` folders with those of the `fw` version
+run; it refuses when the application's `go.mod` requires another version of the framework. `fw`
+embeds the skills of the commit it is built from: `go/internal/conformance/shared-files.txt` copies
+each folder into `go/fwcli/skills/`, so a new skill gets a line there too.
 
 `go/internal/skillscheck` is a test that fails when a skill names a Go or Java API the framework
 does not have, refers to a skill that does not exist, or links a docs page that does not exist.
@@ -58,3 +60,4 @@ does not have, refers to a skill that does not exist, or links a docs page that 
 | `flowcatalyst-ui-theme` | the kit's look: the design tokens, the application's theme, a client's override | written |
 | `flowcatalyst-admin-pages` | the admin area of a server-rendered service: the framework's pages and the application's own section | written |
 | `flowcatalyst-client-lifecycle` | clients that arrive, are held and leave; the export and the purge | written |
+| `flowcatalyst-application-layout` | where a change goes in a service made by `fw new`; a second aggregate | written |

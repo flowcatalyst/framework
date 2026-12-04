@@ -1,0 +1,421 @@
+package fwcli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var update = flag.Bool("update", false, "rewrite testdata/listing.txt from the template")
+
+// plain and twoWords are the answer sets the template is tested with (contract section 11): a plain
+// name, and a two-word aggregate with an irregular plural.
+var (
+	plain = Answers{
+		Module: "example.com/acme/orders", App: "orders", Title: "Orders",
+		Aggregate: "order", Plural: "orders", Subdomain: "orders", Port: DefaultPort,
+	}
+	twoWords = Answers{
+		Module: "git.example.net/field/people", App: "field-people", Title: "Field People",
+		Aggregate: "repair-person", Plural: "repair-people", Subdomain: "staff", Port: 8092,
+	}
+)
+
+func rendered(t *testing.T, a Answers) map[string][]byte {
+	t.Helper()
+	files, err := render(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]byte{}
+	for _, f := range files {
+		if _, dup := out[f.path]; dup {
+			t.Fatalf("%s is written twice", f.path)
+		}
+		out[f.path] = f.data
+	}
+	return out
+}
+
+// Generating with the template's own tokens writes the template back, byte for byte: every token
+// is replaced by itself, and the sorted OpenAPI document is the one committed.
+func TestTheTemplatesOwnTokensWriteTheTemplate(t *testing.T) {
+	out := rendered(t, sample)
+	n := 0
+	err := walkTemplate(func(rel string, data []byte) {
+		n++
+		name := strings.TrimSuffix(rel, ".tmpl")
+		if !bytes.Equal(out[name], data) {
+			t.Errorf("%s: generating with the template's tokens changed it", rel)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 40 {
+		t.Fatalf("only %d template files", n)
+	}
+	if !bytes.Equal(out["CLAUDE.md"], out["AGENTS.md"]) {
+		t.Error("CLAUDE.md is not a copy of AGENTS.md")
+	}
+}
+
+// No template literal survives a generation with other answers: a word the replacement missed would
+// be a sample name in someone's service.
+func TestNoTemplateWordSurvives(t *testing.T) {
+	for _, a := range []Answers{plain, twoWords} {
+		for p, data := range rendered(t, a) {
+			if strings.HasPrefix(p, ".agents/") || strings.HasPrefix(p, ".claude/") || strings.HasSuffix(p, "go.sum") {
+				continue // the skills are the framework's text; checksums are not words
+			}
+			for _, word := range []string{"sample", "Sample", "SAMPLE", "18091"} {
+				if i := bytes.Index(data, []byte(word)); i >= 0 {
+					t.Errorf("%s (%s): %q is left at %q", p, a.Aggregate, word, excerpt(data, i))
+				}
+			}
+			if strings.Contains(strings.ToLower(p), "sample") {
+				t.Errorf("the path %s keeps the template's name", p)
+			}
+		}
+	}
+}
+
+func excerpt(data []byte, i int) string {
+	return string(data[max(0, i-30):min(len(data), i+30)])
+}
+
+// The listing of what fw new writes, and which tokens each template file holds, is committed: a
+// review of a framework change then shows what it does to a new service. Run
+// go test -run Listing -update to rewrite it.
+func TestTheGeneratedFilesMatchTheListing(t *testing.T) {
+	rep := replacer(twoWords)
+	var b strings.Builder
+	b.WriteString("# fw new's files for the answers twoWords (fwcli_test.go), and the tokens each template file holds.\n")
+	err := walkTemplate(func(rel string, data []byte) {
+		var held []string
+		if !strings.HasSuffix(rel, "go.sum.tmpl") {
+			held = tokensIn(string(data))
+		}
+		b.WriteString(rep.Replace(strings.TrimSuffix(rel, ".tmpl")) + "\t" + strings.Join(held, ",") + "\n")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.WriteString("# and from elsewhere\n")
+	for _, p := range slices.Sorted(maps.Keys(rendered(t, twoWords))) {
+		if p == "CLAUDE.md" || p == recordPath || strings.HasPrefix(p, "tools/lint/") {
+			b.WriteString(p + "\n")
+		}
+	}
+	names, err := skillNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.WriteString(".agents/skills/ and .claude/skills/: " + strings.Join(names, " ") + "\n")
+	got := b.String()
+	golden := filepath.Join("testdata", "listing.txt")
+	if *update {
+		if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("the generated files differ from %s; if the change is meant, run go test -run Listing -update and review the diff\n%s", golden, got)
+	}
+}
+
+// tokensIn names the tokens the replacement finds in text, as it finds them: in one pass, the
+// longest literal first at each position.
+func tokensIn(text string) []string {
+	seen := map[string]bool{}
+	for i := 0; i < len(text); {
+		matched := false
+		for _, tk := range tokens(sample) {
+			if strings.HasPrefix(text[i:], tk.from) {
+				seen[tk.name], matched = true, true
+				i += len(tk.from)
+				break
+			}
+		}
+		if !matched {
+			i++
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+func walkTemplate(f func(rel string, data []byte)) error {
+	return walkFS(templateRoot, f)
+}
+
+func TestTheAnswersAreChecked(t *testing.T) {
+	names, err := templateNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(names, "Status") || slices.Contains(names, "SampleItem") {
+		t.Fatalf("the template's own names: %v", names)
+	}
+	for _, a := range []Answers{plain, twoWords, {Module: "example.com/x", App: "id-cards", Title: "ID cards", Aggregate: "id-card", Plural: "id-cards", Subdomain: "cards", Port: 9000}} {
+		if err := a.Check(names); err != nil {
+			t.Errorf("%+v refused: %v", a, err)
+		}
+	}
+	refused := map[string]func(a *Answers){
+		"no module":               func(a *Answers) { a.Module = "" },
+		"a module without domain": func(a *Answers) { a.Module = "orders" },
+		"the framework's module":  func(a *Answers) { a.Module = "github.com/flowcatalyst/framework/go/x" },
+		"an upper-case app":       func(a *Answers) { a.App = "Orders" },
+		"a platform database":     func(a *Answers) { a.App = "flowcatalyst" },
+		"a title with a quote":    func(a *Answers) { a.Title = `Say "hi"` },
+		"a double hyphen":         func(a *Answers) { a.Aggregate = "work--order" },
+		"the same plural":         func(a *Answers) { a.Plural = a.Aggregate },
+		"a reserved package":      func(a *Answers) { a.Aggregate, a.Plural = "event", "events" },
+		"a template name":         func(a *Answers) { a.Aggregate, a.Plural = "status", "statuses" },
+		"a framework table":       func(a *Answers) { a.Aggregate, a.Plural = "fw-lock", "fw-locks" },
+		"fcdev's port":            func(a *Answers) { a.Port = 8080 },
+		"fcdev's database port":   func(a *Answers) { a.Port = 15432 },
+		"a privileged port":       func(a *Answers) { a.Port = 80 },
+		"a long aggregate":        func(a *Answers) { a.Aggregate = strings.Repeat("a", maxName+1) },
+	}
+	for name, change := range refused {
+		a := plain
+		change(&a)
+		if err := a.Check(names); err == nil {
+			t.Errorf("%s: accepted %+v", name, a)
+		}
+	}
+}
+
+func TestNameForms(t *testing.T) {
+	f := formsOf(twoWords)
+	got := []string{f.aggKebab, f.aggPascal, f.aggCamel, f.aggSnake, f.aggUpper, f.aggJoined, f.aggWords, f.aggSentence, f.plPascal, f.plSnake, f.appSnake}
+	want := []string{"repair-person", "RepairPerson", "repairPerson", "repair_person", "REPAIR_PERSON", "repairperson", "repair person", "Repair person", "RepairPeople", "repair_people", "field_people"}
+	if !slices.Equal(got, want) {
+		t.Errorf("forms %v, want %v", got, want)
+	}
+	if k, p, c, _, _, _, _ := nameForms("id-card"); k != "id-card" || p != "IDCard" || c != "idCard" {
+		t.Errorf("id-card: %s %s %s", k, p, c)
+	}
+}
+
+func TestNewWritesOnlyIntoANewOrEmptyDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "keep"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	args := []string{"new", dir, "--module", plain.Module, "--app", plain.App, "--title", plain.Title, "--aggregate", plain.Aggregate, "--plural", plain.Plural}
+	if code := Main(args, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "not empty") {
+		t.Errorf("a non-empty directory: %d %s", code, stderr.String())
+	}
+	target := filepath.Join(dir, "svc")
+	args[1] = target
+	stderr.Reset()
+	if code := Main(args, &stdout, &stderr); code != 0 {
+		t.Fatalf("fw new: %d %s", code, stderr.String())
+	}
+	for _, p := range []string{"go.mod", "CLAUDE.md", "order/order.go", ".agents/skills/flowcatalyst-use-case/SKILL.md", ".claude/skills/flowcatalyst-application-layout/SKILL.md", "tools/lint/go.mod"} {
+		if _, err := os.Stat(filepath.Join(target, p)); err != nil {
+			t.Errorf("%s was not written: %v", p, err)
+		}
+	}
+	mod, err := os.ReadFile(filepath.Join(target, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(mod), "module example.com/acme/orders\n") || strings.Contains(string(mod), "replace") {
+		t.Errorf("go.mod:\n%s", mod)
+	}
+	lint, err := os.ReadFile(filepath.Join(target, "tools/lint/go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(lint), "module example.com/acme/orders/tools/lint\n") {
+		t.Errorf("tools/lint/go.mod starts %q", strings.SplitN(string(lint), "\n", 2)[0])
+	}
+	if !strings.Contains(stdout.String(), "fcdev init --framework --code orders") {
+		t.Errorf("the next steps:\n%s", stdout.String())
+	}
+	var r Record
+	raw, err := os.ReadFile(filepath.Join(target, recordPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Answers != plain || r.Modules[frameworkModule] == "" || len(r.Modules) != 4 {
+		t.Errorf("record %+v", r)
+	}
+}
+
+func TestThePhoneAppIsNotBuilt(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Main([]string{
+		"new", filepath.Join(t.TempDir(), "x"), "--module", plain.Module, "--app", plain.App, "--title", plain.Title,
+		"--aggregate", plain.Aggregate, "--plural", plain.Plural, "--phone-app", "field",
+	}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "not built") {
+		t.Errorf("--phone-app: %d %s", code, stderr.String())
+	}
+}
+
+func TestSkillsUpdateReplacesOnlyTheFrameworksSkills(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := UpdateSkills(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateSkills(dir, true); err == nil {
+		t.Error("a second install was accepted")
+	}
+	stale := filepath.Join(dir, ".claude/skills/flowcatalyst-gone/SKILL.md")
+	own := filepath.Join(dir, ".claude/skills/acme-billing/SKILL.md")
+	edited := filepath.Join(dir, ".agents/skills/flowcatalyst-use-case/SKILL.md")
+	for _, p := range []string{stale, own} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(edited, []byte("edited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := UpdateSkills(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Error("a skill this fw does not have was kept")
+	}
+	if _, err := os.Stat(own); err != nil {
+		t.Error("the application's own skill was removed")
+	}
+	if got, _ := os.ReadFile(edited); string(got) == "edited" {
+		t.Error("an edited framework skill was kept")
+	}
+	if !slices.Contains(res.Removed, filepath.Join(".claude/skills", "flowcatalyst-gone")) {
+		t.Errorf("removed %v", res.Removed)
+	}
+}
+
+func TestSkillsUpdateRefusesAnotherFrameworkVersion(t *testing.T) {
+	dir := t.TempDir()
+	mod := "module example.com/x\n\ngo 1.27\n\nrequire (\n\tgithub.com/flowcatalyst/framework/go v0.0.1\n)\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateSkills(dir, false); !errors.Is(err, ErrVersionMismatch) {
+		t.Errorf("another version: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".agents")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("a refused update wrote skills")
+	}
+	right := strings.Replace(mod, "v0.0.1", moduleSet()[frameworkModule], 1)
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(right), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateSkills(dir, false); err != nil {
+		t.Errorf("the right version: %v", err)
+	}
+}
+
+// The template requires the framework's four modules, and nothing replaces them.
+func TestTheTemplateRequiresTheFourModules(t *testing.T) {
+	set := moduleSet()
+	for _, m := range []string{frameworkModule, frameworkModule + "/ui", frameworkModule + "/ui/fwui", frameworkModule + "/flowcatalyst"} {
+		if !strings.HasPrefix(set[m], "v") {
+			t.Errorf("the template does not require %s", m)
+		}
+	}
+	mod, err := templateFS.ReadFile(templateRoot + "/go.mod.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(mod), "replace") {
+		t.Error("the template's go.mod replaces a module")
+	}
+}
+
+func TestSortOpenAPI(t *testing.T) {
+	in := `{
+  "paths": {
+    "/b": {
+      "x": 1
+    },
+    "/a": {
+      "y": [
+        1
+      ]
+    }
+  },
+  "tags": [
+    {
+      "name": "z"
+    },
+    {
+      "name": "a"
+    }
+  ]
+}`
+	want := `{
+  "paths": {
+    "/a": {
+      "y": [
+        1
+      ]
+    },
+    "/b": {
+      "x": 1
+    }
+  },
+  "tags": [
+    {
+      "name": "a"
+    },
+    {
+      "name": "z"
+    }
+  ]
+}`
+	if got := sortOpenAPI(in); got != want {
+		t.Errorf("got\n%s", got)
+	}
+}
+
+// walkFS calls f with every template file's path (relative to root) and content.
+func walkFS(root string, f func(rel string, data []byte)) error {
+	return fs.WalkDir(templateFS, root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := templateFS.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		f(strings.TrimPrefix(p, root+"/"), data)
+		return nil
+	})
+}
+
+func TestSortModels(t *testing.T) {
+	in := "package dbq\n\nimport (\n\t\"time\"\n)\n\ntype Outbox struct {\n\tA time.Time\n}\n\ntype Orders struct {\n\tB int\n}\n"
+	want := "package dbq\n\nimport (\n\t\"time\"\n)\n\ntype Orders struct {\n\tB int\n}\n\ntype Outbox struct {\n\tA time.Time\n}\n"
+	if got := sortModels(in); got != want {
+		t.Errorf("got\n%s", got)
+	}
+}
