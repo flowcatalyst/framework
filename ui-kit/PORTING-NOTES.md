@@ -212,3 +212,22 @@ Decisions the build made (owner to confirm; recorded in `docs/contracts/server-r
 - **File upload goes through the form.** A direct upload to an object store with a signed URL is not possible from a server-rendered page under the page policy (`connect-src 'self'`, `form-action 'self'`), and is not built.
 
 Checked in Chrome against the gallery (Datastar 1.0.5): see `gallery/CHECKS.md`, "Added 2026-12-03". Not checked: Firefox, Safari (iOS Safari fires no `contextmenu` event, which `context-menu.md` says), screen readers, touch.
+
+## Added 2026-12-04: the long-run component
+
+`long-run.md` (fixtures `long-run`, 15 cases), at the owner's request, for the long-running operations
+contract (section 18). It composes the kit's `tag`, `progress`, `alert` and `button`; it has no fc-web
+original. The decisions are in the contract's section 18; for a template author:
+
+- **The component opens its own stream** while the run is active: the root carries
+  `data-live-url` and `data-init="@get(el.dataset.liveUrl, {retry: 'always'})"`. A patch morphs the root
+  by id and leaves the attribute as it was, so Datastar does not run `data-init` again (the mechanism
+  of the form-dialog note above, used on purpose here). A final state renders without the attribute.
+- **`retry: 'always'`** reopens a stream that a replica ended at shutdown; the server answers `204`
+  for a run that has ended, which is the one answer that stops Datastar 1.0.5's retries (checked in
+  the bundle: a non-200 answer other than 204 and a redirect is retried under `always`).
+- **The cancel button posts JSON (the signals) to the UI module's route**, not to the API's JSON
+  route: Datastar applies an `application/json` answer as signals, and the page needs the component
+  patched.
+- The gallery shows the goldens at rest (without the live hook). Not checked in a browser here: the
+  stream and the cancel are checked by the Go and Java servers' tests, which read the patches.

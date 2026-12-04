@@ -1,0 +1,9 @@
+{
+  "props": {
+    "id": "long-run-run_0HZXEQ5Y8JY5Z",
+    "title": "Orders export",
+    "state": "SUCCEEDED",
+    "resultHref": "/api/long-runs/run_0HZXEQ5Y8JY5Z/result"
+  },
+  "source": "long-run.md Parts, Result link (no resultName: the catalog's label)"
+}

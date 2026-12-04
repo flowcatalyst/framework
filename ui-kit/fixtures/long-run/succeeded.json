@@ -1,0 +1,15 @@
+{
+  "props": {
+    "id": "long-run-run_0HZXEQ5Y8JY5Z",
+    "title": "Orders export",
+    "state": "SUCCEEDED",
+    "done": 1000,
+    "total": 1000,
+    "resultHref": "/api/long-runs/run_0HZXEQ5Y8JY5Z/result",
+    "resultName": "orders.csv",
+    "cancelAction": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/cancel",
+    "live": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/live"
+  },
+  "source": "long-run.md Structure (the second example)",
+  "notes": "a final state has no bar, no live hook and no cancel button, whatever was given"
+}

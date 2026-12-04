@@ -2029,4 +2029,30 @@
   .fc-chart-empty { margin: 0; font-size: 13px; color: var(--muted-foreground); }
   .fc-sparkline { display: inline-block; vertical-align: middle; overflow: visible; }
   .fc-sparkline .fc-chart-line { stroke-width: 1.5; }
+
+  /* ---------------------------------------------- long run (long-run.md) */
+  .fc-long-run {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 16px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--card);
+  }
+  .fc-long-run-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .fc-long-run-title { min-width: 0; font-size: 1rem; font-weight: 600; color: var(--fc-text-strong); }
+  .fc-long-run-count {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+  }
+  .fc-long-run-note { margin: 0; font-size: 13px; color: var(--fc-text); }
+  .fc-long-run-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 }

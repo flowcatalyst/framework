@@ -1,0 +1,12 @@
+{
+  "props": {
+    "id": "long-run-run_0HZXEQ5Y8JY5Z",
+    "title": "Orders export",
+    "state": "CANCELLED",
+    "done": 300,
+    "total": 1000,
+    "cancelRequested": true
+  },
+  "source": "long-run.md Options, state CANCELLED",
+  "notes": "no stop note once the run has ended"
+}

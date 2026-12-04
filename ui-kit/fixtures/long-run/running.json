@@ -1,0 +1,12 @@
+{
+  "props": {
+    "id": "long-run-run_0HZXEQ5Y8JY5Z",
+    "title": "Orders export",
+    "state": "RUNNING",
+    "done": 300,
+    "total": 1000,
+    "cancelAction": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/cancel",
+    "live": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/live"
+  },
+  "source": "long-run.md Structure (the first example)"
+}

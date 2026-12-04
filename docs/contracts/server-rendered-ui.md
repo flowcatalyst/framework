@@ -337,3 +337,22 @@ Rules that these components add to the contract:
 the calendar; arrow-key navigation, checkboxes and drag and drop in the tree; horizontal bars, pies, a second
 axis, a logarithmic axis and a tooltip of the kit's own in charts; recently used items and nested pages in the
 command palette; a failed state and free-order steps in the stepper.
+
+## 17. The long-run component (added 2026-12-04)
+
+`long-run.md` (fixture directory `long-run`, 15 cases): one long-running operation's state, bar, count,
+failure, result link and cancel button, for the long-running operations contract (section 18 there, which
+holds its decisions). Go `kit.LongRun`, Java `Kit.longRun`; the server-rendered modules over a run's view are
+Go `fwui.LongRuns` and Java `LongRunViews`.
+
+Rules it adds:
+
+1. **The component opens its own stream** while the run is active, from an attribute: `data-live-url` holds the
+   path and `data-init` reads it (`@get(el.dataset.liveUrl, {retry: 'always'})`), so the path never enters the
+   expression. The path and the cancel path are local paths (the check of `autocomplete.md`'s `path`); anything
+   else is refused.
+2. **A patch of the component is a morph by its id** (`long-run-{run id}`), which leaves the live attribute as it
+   was, so the stream is never opened twice. The server ends the stream after rendering a final state and answers
+   `204` to a stream asked for a run that has ended.
+3. Refused, as section 3 rule 5 refuses a variant: an unknown state, a negative count, a live or cancel path that
+   is not a local path.

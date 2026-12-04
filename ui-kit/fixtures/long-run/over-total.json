@@ -1,0 +1,12 @@
+{
+  "props": {
+    "id": "long-run-run_0HZXEQ5Y8JY5Z",
+    "title": "Orders export",
+    "state": "RUNNING",
+    "done": 1200,
+    "total": 1000,
+    "live": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/live"
+  },
+  "source": "long-run.md Options, Bar and count (value at most total)",
+  "notes": "the count says what the run said; the bar is full"
+}

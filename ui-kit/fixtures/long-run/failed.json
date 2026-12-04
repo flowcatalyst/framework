@@ -1,0 +1,11 @@
+{
+  "props": {
+    "id": "long-run-run_0HZXEQ5Y8JY5Z",
+    "title": "Orders report",
+    "state": "FAILED",
+    "errorMessage": "There are no orders to report on.",
+    "resultHref": "/api/long-runs/run_0HZXEQ5Y8JY5Z/result"
+  },
+  "source": "long-run.md Parts, Error",
+  "notes": "a result link is shown only for SUCCEEDED"
+}

@@ -1,0 +1,11 @@
+{
+  "props": {
+    "id": "long-run-run_0HZXEQ5Y8JY5Z",
+    "title": "Price import",
+    "state": "RUNNING",
+    "done": 40,
+    "live": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/live"
+  },
+  "source": "long-run.md Options, Bar and count (a total of 0 is unknown)",
+  "notes": "no cancelAction: the viewer may not cancel, so no actions"
+}

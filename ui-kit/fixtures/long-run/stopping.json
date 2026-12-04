@@ -1,0 +1,13 @@
+{
+  "props": {
+    "id": "long-run-run_0HZXEQ5Y8JY5Z",
+    "title": "Orders export",
+    "state": "RUNNING",
+    "done": 300,
+    "total": 1000,
+    "cancelRequested": true,
+    "cancelAction": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/cancel",
+    "live": "/ui/long-runs/run_0HZXEQ5Y8JY5Z/live"
+  },
+  "source": "long-run.md Parts, Stop note and Cancel button (no button once a cancel was asked for)"
+}

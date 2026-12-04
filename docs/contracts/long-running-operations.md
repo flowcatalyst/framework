@@ -5,8 +5,10 @@ Status: **written and built in Go 2026-12-03** (`go/longrun`, with the receiving
 receiving half `LongRunReceiverModule` in `framework-flowcatalyst`; section 23 has the Java names and
 differences). The plan's row fixes the outline; the points this
 contract decides beyond it are listed in section 21 (confirmed by the owner 2026-12-03), and what it leaves
-open is in section 22. The six build choices at the end of section 21 were confirmed on 2026-12-04. Not built anywhere: the progress component of the UI kit (section 18). Signed download links for
-results were added the same day, after plan item N7 (section 11).
+open is in section 22. The six build choices at the end of section 21 were confirmed on 2026-12-04. The progress component of
+the UI kits (section 18) was built on 2026-12-04, at the owner's request, in both server-rendered kits and
+the SPA kit; it added `canCancel` to the view (section 12.1). Signed download links for
+results were added on 2026-12-03, after plan item N7 (section 11).
 
 *Added 2026-12-03 by owner ruling, built in Go:* a slow repair loop for runs whose jobs the platform
 lost (section 9.1), a local driver that delivers the jobs in process when `APP_ENV` is `local` or
@@ -556,7 +558,7 @@ The view:
 
 ```json
 {"id":"run_0HZXEQ5Y8JY5Z","kind":"orders-export","state":"RUNNING",
- "createdAt":"…","startedAt":"…","updatedAt":"…","cancelRequested":false,"steps":3,
+ "createdAt":"…","startedAt":"…","updatedAt":"…","cancelRequested":false,"canCancel":true,"steps":3,
  "progress":{"done":300,"total":1000},
  "topic":"orders:long-run:prn_1:run_0HZXEQ5Y8JY5Z"}
 ```
@@ -565,6 +567,13 @@ and, as they apply: `finishedAt`; `progress.detail`; `nextAttemptAt` and `stepFa
 failed step waits; `result`; `resultObject` (`contentType`, `fileName`, `bytes`, `href`); `error`
 (`code`, `message`); `topic` only when pushes are written for the run. The parameters and the
 checkpoint are never in the view.
+
+`canCancel` *(added 2026-12-04, for the progress component of section 18)* is the reader's: true when
+the run is `QUEUED` or `RUNNING`, carries no cancel mark, and the reader may cancel it (section 12.2:
+its starter, or a holder of the cancel-all permission). A view is always answered to one reader (the
+read, the list, the cancel and the `202` of a start), so a page shows the cancel button from the
+view alone and never works the rule out again. It is a hint for the page: the cancel route still
+applies the rule.
 
 ### 12.2 Who may read and cancel
 
@@ -637,7 +646,11 @@ partitions, options)`, `longrun.Table(retention)`, `longrun.NewKind[P, C, R](nam
 `Runs.Routes()`, `Runs.Accepted`, `Runs.View`, `Runs.List`, `Runs.Cancel`, `Runs.Read`, and in the
 FlowCatalyst module `flowcatalyst.ServeLongRuns(platform, runs)`. Added 2026-12-03: the options
 `longrun.WithLocks(locks)` and `longrun.WithLocalDelivery()`, `Runs.Repair(ctx)` (one pass of the
-repair loop, now), `Runs.DeliversLocally()`, the event `longrun.Ended` and `longrun.EndedType(application)`.
+repair loop, now), `Runs.DeliversLocally()`, the event `longrun.Ended` and `longrun.EndedType(application)`. Added
+2026-12-04, in the UI module (`go/ui/fwui`, section 18): `fwui.NewLongRuns(mod, runs, pushes, options)`
+with `LongRuns.Routes()`, `LongRuns.Show(ctx, cx, id)`, `LongRuns.Component(view)` and
+`LongRuns.Props(ctx, view)`, and the options `fwui.LongRunPrefix`, `fwui.LongRunTitle` and
+`fwui.LongRunLive`; in the kit `kit.LongRun(kit.LongRunProps)`.
 
 ## 15. Tracing, logs and metrics
 
@@ -697,17 +710,67 @@ forgotten registration is a start-up problem and not a failed insert on the firs
 A retention is at least one week (the partition manager's rule), which is longer than the longest
 time limit, so a run is never dropped while it can still change.
 
-## 18. The progress component of the UI kit (not built)
+## 18. The progress component of the UI kit (built 2026-12-04)
 
-Planned, and left out of this build:
+A run's reader waits for it on a page. The component shows that page one run: its state, a bar and a
+count, a retry or stop note, why it failed, a link to its result, and a button that asks for it to
+stop. It is the view of section 12.1 and nothing more: the read route stays the truth, a push is a
+hint to read it again, and nothing polls while pushes are written.
 
-- **Server-rendered (`go/ui/fwui`):** a component that renders a run's view as a progress bar, its
-  state, its error and a cancel button, wrapped in `fwui.Live` on the run's topic, so that a push
-  morphs it without a polling loop.
-- **The SPA kit (`ui-kit`):** a composable that reads the run, subscribes to its topic and reads again
-  on a push, and a component on top of it.
+**The markup** is a component of the UI kit, `long-run` (`ui-kit/components/long-run.md`, fixtures
+`ui-kit/fixtures/long-run`, catalog keys `kit.long_run.*` in English and Afrikaans). Both
+server-rendered kits render it from the same props and pass the same fixtures: Go `kit.LongRun`
+(`go/ui/kit`), Java `Kit.longRun` (`framework-ui`). It composes the kit's own `tag`, `progress`,
+`alert` and `button`. The props are the view's fields, mapped and never computed: the state, the
+counts, `cancelRequested`, `retrying` (a failed step waits: the view has `nextAttemptAt`), the error
+message, the result link (`resultObject.href`, the result route of section 11; **never a signed
+URL**), and the two paths of the server's routes below. The cancel button is given its path only when
+the view's `canCancel` is true, and the kit shows it only while the run is active and carries no mark.
 
-Until then an application renders the view itself and subscribes to the topic the view names.
+**Server-rendered, the module** (Go `fwui.NewLongRuns`, Java `LongRunViews`) reads the run as the
+caller with `Runs.View` / `LongRuns.view` (so the read rule of section 12.2 and its `404` apply) and
+serves two routes under a prefix given in code (default `/ui`), both requiring a `Context`:
+
+| Route | What it does |
+|---|---|
+| `GET {prefix}/long-runs/{id}/live` | A Datastar stream (`fwui.Live`, `PushLive.stream`) watching the topic the view names. It renders the component on connect and after each burst of pushes, morphing it by its id (`long-run-{run id}`). After it renders a final state it ends; a run that is already final when the stream is asked for is answered `204`, which ends the browser's retries. A view without a topic (no push module, or a principal that cannot be a topic segment) falls back to the bridge's slow interval. |
+| `POST {prefix}/long-runs/{id}/cancel` | `Runs.Cancel` / `LongRuns.cancel` (the cancel rule of section 12.2 and its `403`/`404`), then the component patched with the view it answers. A refusal is a flash message (`Module.Fail` in Go). |
+
+The component opens the stream itself, from an attribute (`data-init` reads the path from
+`data-live-url`, with Datastar's `retry: 'always'`, so a stream a shutting-down replica ended is
+opened again elsewhere), only while the run is active. The live route's own guard is the read rule:
+the bridge does not apply the push module's topic rules, and needs none, because `Runs.View` already
+decided that this caller may see this run. A run's title for the reader comes from the application
+by kind (Go `fwui.LongRunTitle`, Java `title`); without one the kit's catalog says "Background work".
+
+**The SPA kit** (`ui/packages/ui`, Vue) has a composable, `useLongRun({load, cancel, initial, hub})`,
+over the page's push hub (`useLiveRecord`): `load` and `cancel` are the application's own generated
+`getLongRun` and `cancelLongRun` calls, and `initial` a view in hand (the `202` answer). It holds the
+topic the view names (a view without a topic is read and not followed), reads again on a
+`long-run.changed` push for that run or a `reset`, and releases the topic when the run is final, so a
+late read can never make a final run active again. A push's version is `steps × 4` plus a rank of the
+state (`QUEUED` 0, `RUNNING` 1, final 2), which rises with every push of a run. `cancel()` keeps the
+view the cancel answers and then reads again, because a cancel request writes no push. The component
+`FwLongRun` (`:run`, `title`, `labels`) renders it with Nuxt UI under the kit's rules: the same states
+and words (the catalog's English strings, replaceable through `labels`; the package has no catalog of
+its own), the state in a `role="status"` region, the result link `resultObject.href` as given (never a
+URL it builds), and the cancel button only with the view's `canCancel` while the run is active.
+
+Decided in the build (2026-12-04), not ruled by the owner:
+
+1. **The view says whether its reader may cancel** (`canCancel`, section 12.1), instead of the page
+   working the cancel rule out, which it cannot do from the view (it has no starter) and should not
+   repeat.
+2. **The server-rendered cancel posts to the UI module's own route**, not to the JSON route of
+   section 12.1: Datastar would apply a JSON answer as signals, and the page needs the component
+   patched. Both routes call the same `Cancel`, so the rule is one.
+3. **The component carries its own stream**: one component is one stream (one push watch). A page that
+   shows many runs at once would open many streams; it renders them without `live` and keeps the list
+   current itself (not built here: a list of runs).
+4. **The bar is shown only while the run is active**; a final run shows its count, its failure or its
+   result. A `QUEUED` run, and a run whose total is unknown, has an indeterminate bar, never a bar at 0.
+5. **Numbers are plain digits** ("300 of 1000"), so both kits render the same text in every language.
+6. **The live route answers `204` for a final run**, which is what stops Datastar's `retry: 'always'`.
 
 ## 19. Not in scope
 
@@ -880,5 +943,8 @@ Java-shaped points:
 - **Spans:** a local delivery is a `CONSUMER` span of the module's own, as in Go; a platform delivery's
   span is the receiver's.
 
-Not built in Java either: the progress components of the UI kits (section 18) and the clean-up of
-result objects (section 22, question 2).
+The progress component (section 18) is `Kit.longRun(Props.LongRun)` in the kit and `LongRunViews`
+in `framework-ui` (which takes `framework-longrun` as an optional dependency, as it takes
+`framework-push`).
+
+Not built in Java either: the clean-up of result objects (section 22, question 2).
