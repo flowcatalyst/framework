@@ -132,6 +132,17 @@ public final class Pushes {
   }
 
   /**
+   * The application's code, the first segment of every topic ({@link
+   * PushModule.Builder#application}). A module that writes pushes of its own builds its topics on
+   * it (the long-run module's {@code {application}:long-run:{principal}:{run}}).
+   *
+   * @return the code
+   */
+  public String application() {
+    return application;
+  }
+
+  /**
    * The declared topic rules (data, for a gateway to apply).
    *
    * @return the rules
