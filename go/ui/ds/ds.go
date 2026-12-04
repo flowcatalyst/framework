@@ -208,7 +208,8 @@ type SSE struct {
 }
 
 // NewSSE starts a `text/event-stream` response: it sets the headers
-// (`Content-Type: text/event-stream`, `Cache-Control: no-cache`, and
+// (`Content-Type: text/event-stream`, `Cache-Control: no-cache` unless the
+// handler set `no-store`, which is kept, and
 // `Connection: keep-alive` for HTTP/1.1 only), writes the status line and
 // flushes. A ResponseWriter that cannot flush makes every later call return
 // the error (net/http's and its wrappers that implement Unwrap can).
@@ -216,7 +217,9 @@ func NewSSE(w http.ResponseWriter, r *http.Request) *SSE {
 	s := &SSE{w: w, rc: http.NewResponseController(w), ctx: r.Context()}
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
-	h.Set("Cache-Control", "no-cache")
+	if h.Get("Cache-Control") != "no-store" { // kept: an answer that must not be stored
+		h.Set("Cache-Control", "no-cache")
+	}
 	if r.ProtoMajor == 1 && r.ProtoMinor == 1 {
 		h.Set("Connection", "keep-alive")
 	}

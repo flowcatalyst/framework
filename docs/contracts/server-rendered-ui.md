@@ -104,7 +104,8 @@ The Go module's packages that are plain `net/http` (`kit`, `ds`, `assets`, `view
    - no inline `<script>`, no `<style>` element, no `on*` attribute.
 4. Document headers: `Content-Security-Policy` (section 6), `Cross-Origin-Opener-Policy: same-origin`,
    `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `X-Content-Type-Options: nosniff`,
-   `Cache-Control: private, no-cache`.
+   `Cache-Control: private, no-cache`, unless the handler set `Cache-Control: no-store` before the page was
+   answered: that is kept (section 20).
 5. The same template yields the same fragment both ways (a test renders one page as a document and as a patch and
    compares the `#fw-page` element).
 6. Flash messages given to a document render into its flash stack (section 9); a Datastar answer ignores them and
@@ -540,3 +541,12 @@ Go `views.WithShellEdit(func(kit.AppShellProps) kit.AppShellProps)` (a page opti
 taking a `UnaryOperator<Props.AppShell>`. The edit applies to what the application's shell function answered for
 the request, before the theme is filled in; without a shell, or (Go) with the application's own shell component,
 it does nothing. Without it the output is unchanged, byte for byte.
+
+## 20. An answer that must not be stored (added 2026-12-04)
+
+An answer that carries a credential shown once (the admin pages' invitation link, [admin-ui.md](admin-ui.md),
+section 6) is `Cache-Control: no-store`. Go: the handler sets the header before it answers; a document (section 3,
+item 4) and a Datastar stream (the stream's `no-cache`) keep a `no-store` the handler set and otherwise set their
+own value as before. Only `no-store` is kept: any other value the handler set is replaced as before. Java: the
+handler sets it on the `Response` the page or the stream returned (`Response.header` replaces), so `Views` is
+unchanged.

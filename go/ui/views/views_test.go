@@ -1046,3 +1046,76 @@ func TestAssetsAreServedHashedCachedAndConditional(t *testing.T) {
 		t.Error("an unknown asset is 404")
 	}
 }
+
+// A page's shell edit (server-rendered-ui.md section 19) changes that page's shell only; without it
+// the document is the same byte for byte.
+func TestAShellEditChangesThatPageOnly(t *testing.T) {
+	v := newRig(t, true).views
+	page := func(opts ...views.PageOption) string {
+		rec := httptest.NewRecorder()
+		if err := v.Page(rec, httptest.NewRequest(http.MethodGet, "/admin/users", http.NoBody), "Users", text("<p>users</p>"), opts...); err != nil {
+			t.Fatal(err)
+		}
+		return rec.Body.String()
+	}
+	plain := page()
+	edited := page(views.WithShellEdit(func(p kit.AppShellProps) kit.AppShellProps {
+		if p.User.Name != "Ada" {
+			t.Errorf("the edit got %+v, not the shell's answer", p.User)
+		}
+		p.Nav = []kit.NavGroup{{Label: "Admin", Items: []kit.NavItem{{Label: "Users", Href: "/admin/users", Current: true}}}}
+		return p
+	}))
+	if !strings.Contains(edited, `href="/admin/users"`) || strings.Contains(edited, `href="/orders"`) || !strings.Contains(edited, "Ada") {
+		t.Fatalf("the edited shell:\n%s", edited)
+	}
+	if again := page(views.WithShellEdit(func(p kit.AppShellProps) kit.AppShellProps { return p })); again != plain {
+		t.Fatalf("an edit that changes nothing changed the document")
+	}
+	// without a shell the edit does nothing
+	bare := newRig(t, false).views
+	rec := httptest.NewRecorder()
+	called := false
+	if err := bare.Page(rec, httptest.NewRequest(http.MethodGet, "/x", http.NoBody), "X", text("<p>x</p>"),
+		views.WithShellEdit(func(p kit.AppShellProps) kit.AppShellProps { called = true; return p })); err != nil {
+		t.Fatal(err)
+	}
+	if called || strings.Contains(rec.Body.String(), "fc-sidebar") {
+		t.Fatalf("a shell edit without a shell ran or drew a shell")
+	}
+}
+
+// A handler's Cache-Control: no-store (a credential shown once) is kept by a document and by a stream
+// (server-rendered-ui.md section 20); any other value is replaced.
+func TestNoStoreSetByTheHandlerIsKept(t *testing.T) {
+	v := newRig(t, true).views
+	for _, set := range []string{"no-store", "public, max-age=60"} {
+		want := "private, no-cache"
+		if set == "no-store" {
+			want = "no-store"
+		}
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Cache-Control", set)
+		if err := v.Page(rec, httptest.NewRequest(http.MethodGet, "/x", http.NoBody), "X", text("<p>x</p>")); err != nil {
+			t.Fatal(err)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != want {
+			t.Errorf("document after %q: %q, want %q", set, got, want)
+		}
+		if set == "no-store" {
+			want = "no-store"
+		} else {
+			want = "no-cache"
+		}
+		rec = httptest.NewRecorder()
+		rec.Header().Set("Cache-Control", set)
+		req := httptest.NewRequest(http.MethodGet, "/x", http.NoBody)
+		req.Header.Set("Datastar-Request", "true")
+		if err := v.Stream(rec, req, func(p *views.Patches) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != want {
+			t.Errorf("stream after %q: %q, want %q", set, got, want)
+		}
+	}
+}

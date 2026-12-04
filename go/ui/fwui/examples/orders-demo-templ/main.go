@@ -18,6 +18,7 @@ import (
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/ui/fwui"
+	"github.com/flowcatalyst/framework/go/ui/fwui/adminui"
 	"github.com/flowcatalyst/framework/go/ui/fwui/examples/orders-demo-templ/internal/orders"
 	"github.com/flowcatalyst/framework/go/ui/views"
 )
@@ -70,13 +71,26 @@ func newApp(port int) *fw.App {
 func build(app *fw.App) fw.BuildFunc {
 	web := httpfw.Declare(app)
 	ui := fwui.Declare(app)
+	adm := declareAdmin(web)
 	return func(_ context.Context, b *fw.Boot) (fw.Serve, error) {
 		mod, err := ui.Build(b, fwui.WithViews(views.WithTitleSuffix(" - Orders demo"), views.WithShell(orders.Shell)))
 		if err != nil {
 			return nil, err
 		}
+		store := orders.Seeded(b.Clock().Now())
 		pages := httpfw.NewRoutes("orders-ui")
-		orders.New(mod.Views(), orders.Seeded(b.Clock().Now()), b.Clock()).Register(pages)
-		return httpfw.NewServer(b, web, []*httpfw.Routes{mod.Routes(), pages})
+		orders.New(mod.Views(), store, b.Clock()).Register(pages)
+		// The admin pages: about, configuration and the demo's own section, in one place.
+		admRoutes, err := adm.Build(b)
+		if err != nil {
+			return nil, err
+		}
+		adminPages, err := adminui.New(mod, adm, adminui.BackTo("/orders"))
+		if err != nil {
+			return nil, err
+		}
+		return httpfw.NewServer(b, web,
+			[]*httpfw.Routes{mod.Routes(), pages, admRoutes, adminPages.Routes(), adminRoutes(adminPages, store)},
+			httpfw.WithResolver(demoAdministrator{}))
 	}
 }

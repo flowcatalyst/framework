@@ -14,7 +14,7 @@ in-process call of an operation, which these pages use the same way).
 
 Why a contract of its own: the pages sit between three contracts (the admin wire, the server-rendered kit and
 the i18n catalogs) and add routes, permissions and an answer for every failure that none of them has. The
-server-rendered UI contract gains one amendment (section 11 here).
+server-rendered UI contract gains two amendments (section 11 here).
 
 ## 1. What it is
 
@@ -65,8 +65,11 @@ read no platform client and parse no platform answer.
 2. **The answer** is decoded into the page's own view types, structural copies of the wire (as the Vue
    pages' are). An unknown field is ignored; a missing optional one is absent.
 3. **An operation that is not bound** in the server that serves the page (its module's routes were not given to
-   the same server) is a wiring defect: the page answers `500` and the log names the operation.
-4. **Failures** come back as the operation's error envelope (`{"error": {"code", "message", "details"?}}`):
+   the same server) is a wiring defect, and start-up already refuses it: the server refuses every declared operation
+   that is not bound (found by the build, 2026-12-04). The pages keep a guard all the same: should the call find no
+   route, the page answers `500` and the log names the operation.
+4. **Failures** come back as the operation's error envelope (`{"error": code, "message": ..., "details"?: {field:
+   message}}`, the http contract's):
    - a `4xx` is shown with its message (the platform modules pass on the platform's reasons in its words, admin
      contract section 12.1 rule 4);
    - `502 PLATFORM_ERROR`, `502 PLATFORM_UNAVAILABLE`, `502 PLATFORM_FORBIDDEN` and `503
@@ -254,8 +257,8 @@ from the operations) is shown as it came. A refusal's message from the platform 
    permissions; each action route refuses (`403`) without its permission and calls no operation.
 4. **A drawer patch**: a Datastar request for a record answers one patch of the drawer's content; a navigation
    to the same route answers a document with the record's page.
-5. **Failures**: a `502 PLATFORM_ERROR` shows its message; a `404` in a drawer shows "not found"; an operation
-   that is not bound answers `500`.
+5. **Failures**: a `502 PLATFORM_ERROR` shows its message; a `404` in a drawer shows "not found"; a server
+   whose platform operations are not bound does not start.
 6. **Credentials once**: the invitation link appears only in the invite answer, with `Cache-Control: no-store`,
    and not in the list that follows.
 7. **The application's own section page** renders in the admin shell with its breadcrumbs.
@@ -267,13 +270,18 @@ the component level. A page is a composition of components that are each held to
 language decodes for itself; golden HTML for a page would pin its composition and break on every change to a
 component. The behaviours above are the shared check, written out in each language's tests.
 
-## 11. Amendment to the server-rendered UI contract (section 5)
+## 11. Amendments to the server-rendered UI contract (its sections 19 and 20)
 
 **A page may edit the shell's props for that page** (added 2026-12-04, for the admin pages): Go
 `views.WithShellEdit(func(kit.AppShellProps) kit.AppShellProps)`, a page option; Java a `Views.page` overload
 taking a `UnaryOperator<Props.AppShell>`. The edit is applied to the props the application's shell function
 answered for the request, before the theme is filled in. Without a shell, or (Go) with the application's own
-shell component, the edit does nothing. Without the option the output is unchanged, byte for byte.
+shell component, the edit does nothing. Without the option the output is unchanged, byte for byte. Its section
+19 there.
+
+**An answer that must not be stored keeps `Cache-Control: no-store`** (added 2026-12-04, found by the build:
+a document and a Datastar stream replaced the header). Go: a document and a stream keep a `no-store` the handler
+set; Java: the handler sets it on the `Response` it returns. Its section 20 there.
 
 ## 12. Not built
 

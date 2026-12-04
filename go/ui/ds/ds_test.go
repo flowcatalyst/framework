@@ -427,3 +427,12 @@ func TestReadSignals(t *testing.T) {
 		}
 	})
 }
+
+func TestStreamKeepsANoStoreTheHandlerSet(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Cache-Control", "no-store")
+	NewSSE(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control %q, want no-store", got)
+	}
+}

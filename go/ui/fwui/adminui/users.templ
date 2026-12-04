@@ -1,0 +1,271 @@
+package adminui
+
+import (
+	"strings"
+
+	"github.com/flowcatalyst/framework/go/ui/kit"
+)
+
+func invitationVariant(status string) kit.BadgeVariant {
+	if status == "EXPIRED" {
+		return kit.BadgeWarn
+	}
+	return kit.BadgeInfo
+}
+
+templ usersFilters(q listQuery) {
+	@kit.FilterSelect(kit.FilterSelectProps{
+		Name: "show", Label: t(ctx, "admin.users.show"), Placeholder: t(ctx, "admin.users.show.any"), Selected: q.get("show"), AutoSubmit: true,
+		Options: []kit.Option{
+			{Value: "PENDING", Label: t(ctx, "admin.users.show.PENDING")},
+			{Value: "EXPIRED", Label: t(ctx, "admin.users.show.EXPIRED")},
+			{Value: "INACTIVE", Label: t(ctx, "admin.users.show.INACTIVE")},
+		},
+	})
+}
+
+templ inviteButton() {
+	@kit.Button(kit.ButtonProps{Variant: kit.ButtonPrimary, Icon: "user-plus", Attrs: templ.Attributes{"id": "admin-invite-open", "data-on:click": kit.ShowModal(inviteDialogID), "aria-haspopup": "dialog"}}) {
+		{ t(ctx, "admin.users.invite") }
+	}
+}
+
+templ usersPage(m usersModel) {
+	<div data-signals:admin-sel="''">
+		if m.CanInvite {
+			@kit.PageHeader(kit.PageHeaderProps{Title: t(ctx, "admin.section.users.title"), Subtitle: t(ctx, "admin.users.subtitle"), Actions: inviteButton()})
+		} else {
+			@kit.PageHeader(kit.PageHeaderProps{Title: t(ctx, "admin.section.users.title"), Subtitle: t(ctx, "admin.users.subtitle")})
+		}
+		@usersList(m)
+		@drawerFrame(t(ctx, "admin.users.drawer"))
+		if m.CanInvite {
+			@inviteDialog(m.Invite)
+		}
+		if m.Link != "" {
+			@linkDialog(m.Link, m.LinkFor, "")
+		}
+	</div>
+}
+
+templ usersList(m usersModel) {
+	<div id={ listRegionID } class="flex flex-col gap-4">
+		@kit.TableToolbar(toolbar(m.Query, t(ctx, "admin.users.search"), usersFilters(m.Query)))
+		if m.Failure != nil {
+			@failureAlert(m.Failure)
+		} else {
+			@kit.DataTable(kit.DataTableProps{
+				ID: "admin-users", BodyID: "admin-rows",
+				Columns: []kit.DataColumn{{Label: t(ctx, "admin.users.name")}, {Label: t(ctx, "admin.users.email")}, {Label: t(ctx, "admin.users.roles")}, {Label: t(ctx, "admin.users.invitation")}},
+				Empty:   emptyIf(len(m.Rows) == 0, t(ctx, "admin.users.empty")),
+			}) {
+				for _, u := range m.Rows {
+					@kit.TR(kit.TRProps{ID: "row-" + rowID(u.ID)}) {
+						@kit.TD(kit.TDProps{}) {
+							@recordLink(recordHref(m.Query.path, u.ID), u.ID, u.Name)
+						}
+						@kit.TD(kit.TDProps{}) {
+							{ u.Email }
+						}
+						@kit.TD(kit.TDProps{Class: "text-sm"}) {
+							{ shortRoles(u.Roles) }
+						}
+						@kit.TD(kit.TDProps{}) {
+							if u.Invitation != "" {
+								@badge(invitationVariant(u.Invitation), u.Invitation)
+							} else if u.Inactive {
+								<span class="fc-muted text-sm">{ t(ctx, "admin.users.inactive") }</span>
+							}
+						}
+					}
+				}
+			}
+			@kit.CursorPager(withSummary(ctx, m.Query.pager(m.Next), len(m.Rows)))
+		}
+	</div>
+}
+
+func shortRoles(roles []string) string {
+	out := make([]string, 0, len(roles))
+	for _, r := range roles {
+		out = append(out, shortRole(r))
+	}
+	return strings.Join(out, ", ")
+}
+
+func describedBy(f inviteForm, field string) string {
+	if f.err(field) == "" {
+		return ""
+	}
+	return "admin-invite-" + field + "-err"
+}
+
+templ inviteDialog(f inviteForm) {
+	@kit.FormDialog(kit.FormDialogProps{
+		ID: inviteDialogID, Title: t(ctx, "admin.users.invite.title"), Description: t(ctx, "admin.users.invite.description"),
+		Action: sectionPath(Users), SubmitLabel: t(ctx, "admin.users.invite.submit"), Signal: "adminInvite", Open: f.Open, Error: f.FormError,
+	}) {
+		@kit.Field(kit.FieldProps{Label: t(ctx, "admin.users.email"), For: "admin-invite-email", Error: f.err("email"), Required: true}) {
+			@kit.Input(kit.InputProps{ID: "admin-invite-email", Name: "email", Type: "email", Value: f.Email, Required: true, Invalid: f.err("email") != "", DescribedBy: describedBy(f, "email"), Attrs: templ.Attributes{"autocomplete": "off", "maxlength": "254"}})
+		}
+		@kit.Field(kit.FieldProps{Label: t(ctx, "admin.users.name"), For: "admin-invite-name", Error: f.err("name"), Required: true}) {
+			@kit.Input(kit.InputProps{ID: "admin-invite-name", Name: "name", Value: f.Name, Required: true, Invalid: f.err("name") != "", DescribedBy: describedBy(f, "name"), Attrs: templ.Attributes{"autocomplete": "off", "maxlength": "200"}})
+		}
+		@kit.Field(kit.FieldProps{Label: t(ctx, "admin.users.client"), For: "admin-invite-clientId", Description: t(ctx, "admin.users.client.help"), Error: f.err("clientId"), Required: true}) {
+			@kit.Input(kit.InputProps{ID: "admin-invite-clientId", Name: "clientId", Value: f.ClientID, Required: true, Invalid: f.err("clientId") != "", DescribedBy: describedBy(f, "clientId"), Attrs: templ.Attributes{"autocomplete": "off", "maxlength": "100"}})
+		}
+		if len(f.Choices) > 0 {
+			<fieldset class="flex flex-col gap-2" aria-describedby={ describedBy(f, "roles") }>
+				<legend class="fc-field-label">{ t(ctx, "admin.users.roles") } <span class="fc-required" aria-hidden="true">*</span></legend>
+				if f.err("roles") != "" {
+					<p id="admin-invite-roles-err" class="fc-field-error" role="alert">{ f.err("roles") }</p>
+				}
+				for i, role := range f.Choices {
+					@kit.Checkbox(kit.CheckboxProps{ID: "admin-invite-role-" + itoa(i), Name: "roles", Value: role.Name, Checked: contains(f.Roles, role.Name), Label: role.DisplayName + " (" + shortRole(role.Name) + ")"})
+				}
+			</fieldset>
+		} else {
+			@kit.Field(kit.FieldProps{Label: t(ctx, "admin.users.roles"), For: "admin-invite-roles", Description: t(ctx, "admin.users.roles.help"), Error: f.err("roles"), Required: true}) {
+				@kit.Input(kit.InputProps{ID: "admin-invite-roles", Name: "roles", Value: strings.Join(f.Roles, ", "), Required: true, Invalid: f.err("roles") != "", DescribedBy: describedBy(f, "roles"), Attrs: templ.Attributes{"autocomplete": "off"}})
+			}
+		}
+		@kit.Switch(kit.SwitchProps{ID: "admin-invite-link", Name: "link", Value: "on", Checked: f.AsLink, Label: t(ctx, "admin.users.invite.as_link")})
+		<p class="fc-muted text-sm">{ t(ctx, "admin.users.invite.as_link.help") }</p>
+	}
+}
+
+// linkDialog shows an invitation link once: opened by the answer that carries it, removed from the
+// page when it closes.
+templ linkDialog(link, who, expires string) {
+	@kit.Dialog(kit.DialogProps{
+		ID: linkDialogID, Title: t(ctx, "admin.users.link.title"), Description: t(ctx, "admin.users.link.description", map[string]any{"name": who}),
+		Persistent: true, Closable: true, Footer: linkDialogFooter(),
+		Attrs: templ.Attributes{"open": true, "data-init": "el.removeAttribute('open'); el.showModal()", "data-on:close": "el.remove()"},
+	}) {
+		@kit.Input(kit.InputProps{ID: "admin-invite-link-value", Value: link, Attrs: templ.Attributes{"readonly": true, "aria-label": t(ctx, "admin.users.link.title")}})
+		if expires != "" {
+			<p class="fc-muted text-sm pt-2">
+				{ t(ctx, "admin.users.link.expires") }
+				@kit.LocalTime(kit.LocalTimeProps{At: at(expires)})
+			</p>
+		}
+	}
+}
+
+templ linkDialogFooter() {
+	<button type="button" class="fc-btn fc-btn-primary" data-on:click={ kit.CloseDialog }>{ t(ctx, "admin.close") }</button>
+}
+
+// linkPage is a record's page with the link dialog open (a native post that asked for a link).
+templ linkPage(page templ.Component, dialog templ.Component) {
+	@page
+	@dialog
+}
+
+templ userDrawer(u userView, acts usersAction) {
+	@kit.DrawerContent(kit.DrawerProps{
+		ID: drawerID, Signal: drawerSignal, Label: t(ctx, "admin.users.drawer"), Title: u.Name, Subtitle: u.Email,
+		BodyID: drawerBodyID, Extras: invitationBadge(u), Footer: closeButton(),
+	}) {
+		@userBody(u, acts)
+	}
+}
+
+templ invitationBadge(u userView) {
+	if u.Invitation != "" {
+		@badge(invitationVariant(u.Invitation), u.Invitation)
+	}
+}
+
+templ userRecord(u userView, acts usersAction) {
+	@kit.PageHeader(kit.PageHeaderProps{Title: u.Name, Subtitle: u.Email, Actions: invitationBadge(u)})
+	@userBody(u, acts)
+}
+
+func signIn(idp string) string {
+	if idp == "OIDC" {
+		return "admin.users.sign_in.OIDC"
+	}
+	return "admin.users.sign_in.password"
+}
+
+templ userBody(u userView, acts usersAction) {
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.users.user")}) {
+		<div class="fc-detail-grid">
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.users.name"), Value: u.Name})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.users.email"), Value: u.Email})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.users.client"), Value: u.ClientID})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.users.sign_in"), Value: t(ctx, signIn(u.IdpType))})
+			if u.Active {
+				@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.users.account"), Value: t(ctx, "admin.users.active")})
+			} else {
+				@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.users.account"), Value: t(ctx, "admin.users.inactive")})
+			}
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.users.last_login")}) {
+				@kit.LocalTime(kit.LocalTimeProps{At: at(u.LastLoginAt), Empty: t(ctx, "admin.users.never")})
+			}
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.users.created")}) {
+				@kit.LocalTime(kit.LocalTimeProps{At: at(u.CreatedAt)})
+			}
+		</div>
+	}
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.users.roles"), Description: t(ctx, "admin.users.roles.description")}) {
+		if len(u.Roles) == 0 {
+			<p class="fc-muted text-sm">{ t(ctx, "admin.users.no_roles") }</p>
+		} else {
+			<ul class="flex flex-col gap-1" id="admin-user-roles">
+				for _, role := range u.Roles {
+					<li class="fc-code">{ role }</li>
+				}
+			</ul>
+		}
+	}
+	if u.Invitation != "" {
+		@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.users.invitation"), Description: t(ctx, invitationText(u))}) {
+			if u.Active && (acts.CanResend || acts.CanRevoke) {
+				<div class="flex flex-wrap gap-2" id="admin-invitation-actions">
+					if acts.CanResend {
+						@resendForm(u.ID, false)
+						@resendForm(u.ID, true)
+					}
+					if acts.CanRevoke {
+						@kit.Button(kit.ButtonProps{Variant: kit.ButtonDestructive, Icon: "ban", Attrs: templ.Attributes{"id": "admin-revoke-open", "data-on:click": kit.ShowModal(revokeDialogID), "aria-haspopup": "dialog"}}) {
+							{ t(ctx, "admin.users.revoke") }
+						}
+						@kit.ConfirmDialog(kit.ConfirmDialogProps{
+							ID: revokeDialogID, Action: recordHref(sectionPath(Users), u.ID) + "/revoke", Title: t(ctx, "admin.users.revoke.title"),
+							Message: t(ctx, "admin.users.revoke.message", map[string]any{"name": u.Name}), ConfirmLabel: t(ctx, "admin.users.revoke"),
+							Tone: kit.ToneDanger, FormAttrs: templ.Attributes{"data-on:submit": kit.SubmitConfirm},
+						})
+					}
+				</div>
+			}
+		}
+	}
+}
+
+func invitationText(u userView) string {
+	switch {
+	case !u.Active:
+		return "admin.users.invitation.revoked"
+	case u.Invitation == "PENDING":
+		return "admin.users.invitation.pending"
+	}
+	return "admin.users.invitation.expired"
+}
+
+templ resendForm(id string, asLink bool) {
+	<form method="post" action={ kit.SafeURL(recordHref(sectionPath(Users), id) + "/resend") } data-on:submit={ kit.SubmitForm }>
+		if asLink {
+			<input type="hidden" name="link" value="true"/>
+			@kit.Button(kit.ButtonProps{Type: "submit", Variant: kit.ButtonOutline, Icon: "link", Attrs: templ.Attributes{"id": "admin-resend-link"}}) {
+				{ t(ctx, "admin.users.resend_link") }
+			}
+		} else {
+			<input type="hidden" name="link" value="false"/>
+			@kit.Button(kit.ButtonProps{Type: "submit", Variant: kit.ButtonOutline, Icon: "mail", Attrs: templ.Attributes{"id": "admin-resend-email"}}) {
+				{ t(ctx, "admin.users.resend_email") }
+			}
+		}
+	</form>
+}

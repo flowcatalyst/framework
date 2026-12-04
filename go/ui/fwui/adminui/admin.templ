@@ -1,0 +1,407 @@
+package adminui
+
+import (
+	"encoding/json"
+	"strconv"
+
+	"github.com/flowcatalyst/framework/go/ui/kit"
+)
+
+// openRecord selects a row and loads its drawer: the id travels in data-id, never in the expression.
+const openRecord = "$adminSel = el.dataset.id; @get(el.href)"
+
+// closeDrawer closes the page's drawer.
+const closeDrawer = "$adminSel = ''"
+
+// liveFilters submits a list's toolbar through Datastar: the form's fields go in the query string.
+const liveFilters = "@get(el.action, {contentType: 'form'})"
+
+func sectionPath(id string) string { return Base + "/" + id }
+
+// adminPage is every admin page: the breadcrumbs, the content and the place a dialog the server opens
+// is put.
+templ adminPage(crumbs []kit.Crumb, content templ.Component) {
+	<div class="flex flex-col gap-4">
+		@kit.Breadcrumb(kit.BreadcrumbProps{Items: crumbs})
+		@content
+		<div id={ dialogsID }></div>
+	</div>
+}
+
+templ refusedPage() {
+	@kit.Alert(kit.AlertProps{Variant: kit.AlertDestructive, Icon: "lock", Title: t(ctx, "admin.refused.title"), Description: t(ctx, "admin.refused.detail"), ID: "admin-refused"})
+}
+
+templ failureAlert(f *failure) {
+	@kit.Alert(kit.AlertProps{Variant: kit.AlertDestructive, Icon: "triangle-alert", Title: t(ctx, "admin.failure.title"), Description: f.Message, ID: "admin-failure"})
+}
+
+// toolbar is a list page's toolbar: the search, the filters and the live submit.
+func toolbar(q listQuery, search string, filters templ.Component, hidden ...kit.HiddenField) kit.TableToolbarProps {
+	count := len(q.filters)
+	if q.get("q") != "" {
+		count--
+	}
+	for _, h := range hidden {
+		if q.get(h.Name) != "" {
+			count--
+		}
+	}
+	return kit.TableToolbarProps{
+		ID: "admin-filters", Action: q.path, SearchPlaceholder: search, SearchValue: q.get("q"), HideSearch: search == "",
+		ClearHref: q.clearHref(), ActiveFilterCount: count, Hidden: hidden, Filters: filters,
+		FormAttrs: templ.Attributes{"data-on:submit": liveFilters},
+	}
+}
+
+templ applyButton() {
+	<div class="pt-2">
+		@kit.Button(kit.ButtonProps{Type: "submit", Variant: kit.ButtonPrimary, Size: kit.ButtonSm}) {
+			{ t(ctx, "admin.filters.apply") }
+		}
+	</div>
+}
+
+templ textFilter(name, label, value, placeholder string) {
+	@kit.Field(kit.FieldProps{Label: label, For: "admin-filter-" + name}) {
+		@kit.Input(kit.InputProps{ID: "admin-filter-" + name, Name: name, Value: value, Placeholder: placeholder})
+	}
+}
+
+templ drawerFrame(label string) {
+	@kit.Drawer(kit.DrawerProps{ID: drawerID, Signal: drawerSignal, Label: label, BodyID: drawerBodyID}) {
+		<p class="fc-muted text-sm">{ t(ctx, "admin.drawer.empty") }</p>
+	}
+}
+
+templ closeButton() {
+	<button type="button" class="fc-btn fc-btn-text" data-on:click={ closeDrawer }>{ t(ctx, "admin.close") }</button>
+}
+
+templ recordLink(href, id, text string) {
+	<a href={ kit.SafeURL(href) } data-id={ id } class="font-medium text-foreground no-underline" data-on:click__prevent={ openRecord }>{ text }</a>
+}
+
+templ badge(variant kit.BadgeVariant, text string) {
+	@kit.Badge(kit.BadgeProps{Variant: variant}) {
+		{ text }
+	}
+}
+
+func checkVariant(status string) kit.BadgeVariant {
+	switch status {
+	case "UP":
+		return kit.BadgeSuccess
+	case "TIMED_OUT":
+		return kit.BadgeWarn
+	}
+	return kit.BadgeDestructive
+}
+
+templ readyBadge(ready bool) {
+	if ready {
+		@badge(kit.BadgeSuccess, t(ctx, "admin.health.ready"))
+	} else {
+		@badge(kit.BadgeDestructive, t(ctx, "admin.health.not_ready"))
+	}
+}
+
+templ checksTable(checks []checkView) {
+	@kit.DataTable(kit.DataTableProps{
+		ID: "admin-checks", BodyID: "admin-checks-rows",
+		Columns: []kit.DataColumn{{Label: t(ctx, "admin.health.check")}, {Label: t(ctx, "admin.health.status")}, {Label: t(ctx, "admin.health.critical")}},
+		Empty:   emptyIf(len(checks) == 0, t(ctx, "admin.health.none")),
+	}) {
+		for _, c := range checks {
+			@kit.TR(kit.TRProps{}) {
+				@kit.TD(kit.TDProps{Class: "fc-code"}) {
+					{ c.Name }
+				}
+				@kit.TD(kit.TDProps{}) {
+					@badge(checkVariant(c.Status), c.Status)
+				}
+				@kit.TD(kit.TDProps{}) {
+					{ yesNo(ctx, c.Critical) }
+				}
+			}
+		}
+	}
+}
+
+func emptyIf(empty bool, message string) *kit.EmptyStateProps {
+	if !empty {
+		return nil
+	}
+	return &kit.EmptyStateProps{Message: message}
+}
+
+// ---- about --------------------------------------------------------------------------------------
+templ aboutPage(a aboutView, f *failure) {
+	@kit.PageHeader(kit.PageHeaderProps{Title: t(ctx, "admin.section.about.title"), Subtitle: t(ctx, "admin.about.subtitle")})
+	if f != nil {
+		@failureAlert(f)
+	} else {
+		@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.about.application"), Card: true, Actions: readyBadge(a.Ready)}) {
+			<div class="fc-detail-grid" id="admin-about">
+				@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.about.name"), Value: a.Application})
+				@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.about.environment"), Value: a.Environment})
+				@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.about.framework"), Value: a.Framework})
+				@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.about.started")}) {
+					@kit.LocalTime(kit.LocalTimeProps{At: at(a.StartedAt)})
+				}
+			</div>
+		}
+		@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.health.title")}) {
+			@checksTable(a.Checks)
+		}
+	}
+}
+
+// ---- config -------------------------------------------------------------------------------------
+
+func stateVariant(state string) kit.BadgeVariant {
+	switch state {
+	case "SET":
+		return kit.BadgeSuccess
+	case "DEFAULT":
+		return kit.BadgeInfo
+	}
+	return kit.BadgeWarn
+}
+
+templ configFilters(q listQuery) {
+	@kit.FilterSelect(kit.FilterSelectProps{
+		Name: "state", Label: t(ctx, "admin.config.state"), Placeholder: t(ctx, "admin.config.any_state"), Selected: q.get("state"), AutoSubmit: true,
+		Options: []kit.Option{{Value: "SET", Label: t(ctx, "admin.config.state.SET")}, {Value: "DEFAULT", Label: t(ctx, "admin.config.state.DEFAULT")}, {Value: "UNSET", Label: t(ctx, "admin.config.state.UNSET")}},
+	})
+}
+
+templ configPage(q listQuery, c configView, f *failure) {
+	@kit.PageHeader(kit.PageHeaderProps{Title: t(ctx, "admin.section.config.title"), Subtitle: t(ctx, "admin.config.subtitle")})
+	<div id={ listRegionID } class="flex flex-col gap-4">
+		@kit.TableToolbar(toolbar(q, t(ctx, "admin.config.search"), configFilters(q)))
+		if f != nil {
+			@failureAlert(f)
+		} else {
+			<p class="fc-muted text-sm" id="admin-config-counts">
+				{ t(ctx, "admin.config.counts", map[string]any{"environment": c.Environment, "set": c.Set, "defaulted": c.Defaulted, "unset": c.Unset}) }
+			</p>
+			@kit.DataTable(kit.DataTableProps{
+				ID: "admin-config", BodyID: "admin-config-rows",
+				Columns: []kit.DataColumn{{Label: t(ctx, "admin.config.key")}, {Label: t(ctx, "admin.config.module")}, {Label: t(ctx, "admin.config.state")}, {Label: t(ctx, "admin.config.source")}, {Label: t(ctx, "admin.config.value")}},
+				Empty:   emptyIf(len(c.Settings) == 0, t(ctx, "admin.config.empty")),
+			}) {
+				for _, s := range c.Settings {
+					@kit.TR(kit.TRProps{}) {
+						@kit.TD(kit.TDProps{}) {
+							<div class="fc-code">{ s.Key }</div>
+							if s.Description != "" {
+								<div class="fc-muted text-xs">{ s.Description }</div>
+							}
+						}
+						@kit.TD(kit.TDProps{}) {
+							{ s.Module }
+						}
+						@kit.TD(kit.TDProps{}) {
+							@badge(stateVariant(s.State), t(ctx, "admin.config.state."+s.State))
+						}
+						@kit.TD(kit.TDProps{Class: "text-sm"}) {
+							{ s.Source }
+						}
+						@kit.TD(kit.TDProps{Class: "fc-code"}) {
+							if s.Withheld {
+								<span class="fc-muted">{ t(ctx, "admin.config.withheld") }</span>
+							} else if s.Value != nil {
+								{ *s.Value }
+							}
+						}
+					}
+				}
+			}
+			@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.health.title"), Actions: readyBadge(c.Health.Ready)}) {
+				@checksTable(c.Health.Checks)
+			}
+		}
+	</div>
+}
+
+// ---- event types --------------------------------------------------------------------------------
+
+func eventTypeVariant(status string) kit.BadgeVariant {
+	if status == "CURRENT" {
+		return kit.BadgeSuccess
+	}
+	return kit.BadgeSecondary
+}
+
+templ eventTypeFilters(q listQuery) {
+	@kit.FilterSelect(kit.FilterSelectProps{
+		Name: "status", Label: t(ctx, "admin.event_types.status"), Placeholder: t(ctx, "admin.event_types.any_status"), Selected: q.get("status"), AutoSubmit: true,
+		Options: []kit.Option{{Value: "CURRENT", Label: "CURRENT"}, {Value: "ARCHIVED", Label: "ARCHIVED"}},
+	})
+}
+
+templ eventTypesPage(q listQuery, page pageOf[eventTypeView], f *failure) {
+	<div data-signals:admin-sel="''">
+		@kit.PageHeader(kit.PageHeaderProps{Title: t(ctx, "admin.section.event-types.title"), Subtitle: t(ctx, "admin.event_types.subtitle")})
+		<div id={ listRegionID } class="flex flex-col gap-4">
+			@kit.TableToolbar(toolbar(q, t(ctx, "admin.event_types.search"), eventTypeFilters(q)))
+			if f != nil {
+				@failureAlert(f)
+			} else {
+				@kit.DataTable(kit.DataTableProps{
+					ID: "admin-event-types", BodyID: "admin-rows",
+					Columns: []kit.DataColumn{{Label: t(ctx, "admin.event_types.code")}, {Label: t(ctx, "admin.event_types.name")}, {Label: t(ctx, "admin.event_types.status")}, {Label: t(ctx, "admin.event_types.versions"), Class: "text-right"}},
+					Empty:   emptyIf(len(page.Items) == 0, t(ctx, "admin.event_types.empty")),
+				}) {
+					for _, e := range page.Items {
+						@kit.TR(kit.TRProps{ID: "row-" + rowID(e.ID)}) {
+							@kit.TD(kit.TDProps{Class: "fc-code"}) {
+								@recordLink(recordHref(q.path, e.ID), e.ID, e.Code)
+							}
+							@kit.TD(kit.TDProps{}) {
+								{ e.Name }
+							}
+							@kit.TD(kit.TDProps{}) {
+								@badge(eventTypeVariant(e.Status), e.Status)
+							}
+							@kit.TD(kit.TDProps{Class: "text-right tabular-nums"}) {
+								{ strconv.Itoa(e.VersionCount) }
+							}
+						}
+					}
+				}
+				@kit.CursorPager(withSummary(ctx, q.pager(page.NextCursor), len(page.Items)))
+			}
+		</div>
+		@drawerFrame(t(ctx, "admin.event_types.drawer"))
+	</div>
+}
+
+templ eventTypeDrawer(d eventTypeDetailView) {
+	@kit.DrawerContent(kit.DrawerProps{
+		ID: drawerID, Signal: drawerSignal, Label: t(ctx, "admin.event_types.drawer"), Title: d.EventType.Code, Subtitle: d.EventType.Name,
+		BodyID: drawerBodyID, Extras: badge(eventTypeVariant(d.EventType.Status), d.EventType.Status), Footer: closeButton(),
+	}) {
+		@eventTypeBody(d)
+	}
+}
+
+templ eventTypeRecord(d eventTypeDetailView) {
+	@kit.PageHeader(kit.PageHeaderProps{Title: d.EventType.Code, Subtitle: d.EventType.Name, Actions: badge(eventTypeVariant(d.EventType.Status), d.EventType.Status)})
+	@eventTypeBody(d)
+}
+
+templ eventTypeBody(d eventTypeDetailView) {
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.details")}) {
+		<div class="fc-detail-grid">
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.event_types.subdomain"), Value: d.EventType.Subdomain})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.event_types.aggregate"), Value: d.EventType.Aggregate})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.event_types.event"), Value: d.EventType.Event})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.event_types.description"), Value: d.EventType.Description, Span: true})
+		</div>
+	}
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.event_types.versions")}) {
+		if len(d.Versions) == 0 {
+			<p class="fc-muted text-sm">{ t(ctx, "admin.event_types.no_versions") }</p>
+		}
+		for _, sv := range d.Versions {
+			<div class="flex flex-col gap-2" data-version={ sv.Version }>
+				<div class="flex items-center gap-2">
+					<span class="fc-code">{ sv.Version }</span>
+					@badge(kit.BadgeOutline, sv.Status)
+				</div>
+				if sv.Schema != nil {
+					@jsonText(*sv.Schema, t(ctx, "admin.event_types.schema"))
+				}
+			</div>
+		}
+	}
+}
+
+// jsonText shows a JSON text: pretty when it is valid JSON, as it came otherwise (a cut payload).
+templ jsonText(text, label string) {
+	if json.Valid([]byte(text)) {
+		@kit.JSONBlock(kit.JSONBlockProps{Value: json.RawMessage(text)})
+	} else {
+		@kit.CodeBlock(kit.CodeBlockProps{Label: label}) {
+			{ text }
+		}
+	}
+}
+
+// ---- roles --------------------------------------------------------------------------------------
+templ rolesPage(q listQuery, page pageOf[roleView], f *failure) {
+	<div data-signals:admin-sel="''">
+		@kit.PageHeader(kit.PageHeaderProps{Title: t(ctx, "admin.section.roles.title"), Subtitle: t(ctx, "admin.roles.subtitle")})
+		<div id={ listRegionID } class="flex flex-col gap-4">
+			@kit.TableToolbar(toolbar(q, t(ctx, "admin.roles.search"), nil))
+			if f != nil {
+				@failureAlert(f)
+			} else {
+				@kit.DataTable(kit.DataTableProps{
+					ID: "admin-roles", BodyID: "admin-rows",
+					Columns: []kit.DataColumn{{Label: t(ctx, "admin.roles.name")}, {Label: t(ctx, "admin.roles.display_name")}, {Label: t(ctx, "admin.roles.source")}, {Label: t(ctx, "admin.roles.client_managed")}, {Label: t(ctx, "admin.roles.permissions"), Class: "text-right"}},
+					Empty:   emptyIf(len(page.Items) == 0, t(ctx, "admin.roles.empty")),
+				}) {
+					for _, role := range page.Items {
+						@kit.TR(kit.TRProps{ID: "row-" + rowID(role.Name)}) {
+							@kit.TD(kit.TDProps{Class: "fc-code"}) {
+								@recordLink(recordHref(q.path, role.Name), role.Name, role.Name)
+							}
+							@kit.TD(kit.TDProps{}) {
+								{ role.DisplayName }
+							}
+							@kit.TD(kit.TDProps{}) {
+								{ role.Source }
+							}
+							@kit.TD(kit.TDProps{}) {
+								{ yesNo(ctx, role.ClientManaged) }
+							}
+							@kit.TD(kit.TDProps{Class: "text-right tabular-nums"}) {
+								{ strconv.Itoa(role.PermissionCount) }
+							}
+						}
+					}
+				}
+				@kit.CursorPager(withSummary(ctx, q.pager(page.NextCursor), len(page.Items)))
+			}
+		</div>
+		@drawerFrame(t(ctx, "admin.roles.drawer"))
+	</div>
+}
+
+templ roleDrawer(d roleDetailView) {
+	@kit.DrawerContent(kit.DrawerProps{
+		ID: drawerID, Signal: drawerSignal, Label: t(ctx, "admin.roles.drawer"), Title: d.Role.DisplayName, Subtitle: d.Role.Name,
+		BodyID: drawerBodyID, Footer: closeButton(),
+	}) {
+		@roleBody(d)
+	}
+}
+
+templ roleRecord(d roleDetailView) {
+	@kit.PageHeader(kit.PageHeaderProps{Title: d.Role.DisplayName, Subtitle: d.Role.Name})
+	@roleBody(d)
+}
+
+templ roleBody(d roleDetailView) {
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.details")}) {
+		<div class="fc-detail-grid">
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.roles.source"), Value: d.Role.Source})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.roles.client_managed"), Value: yesNo(ctx, d.Role.ClientManaged)})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.roles.description"), Value: d.Role.Description, Span: true})
+		</div>
+	}
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.roles.permissions")}) {
+		if len(d.Permissions) == 0 {
+			<p class="fc-muted text-sm">{ t(ctx, "admin.roles.no_permissions") }</p>
+		} else {
+			<ul class="flex flex-col gap-1" id="admin-role-permissions">
+				for _, perm := range d.Permissions {
+					<li class="fc-code">{ perm }</li>
+				}
+			</ul>
+		}
+	}
+}

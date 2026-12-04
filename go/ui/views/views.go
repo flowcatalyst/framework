@@ -234,7 +234,7 @@ func New(a *assets.Assets, opts ...Option) (*Views, error) {
 // shellFor is the request's shell: the application's own, the kit's [kit.AppShell] built from the props (the
 // theme filled in from the cookies, and the brand from the client's theme, when the props leave them empty), or
 // nil.
-func (v *Views) shellFor(r *http.Request, brand kit.Brand) templ.Component {
+func (v *Views) shellFor(r *http.Request, brand kit.Brand, edit func(kit.AppShellProps) kit.AppShellProps) templ.Component {
 	if v.shellComp != nil {
 		return v.shellComp(r)
 	}
@@ -242,6 +242,9 @@ func (v *Views) shellFor(r *http.Request, brand kit.Brand) templ.Component {
 		return nil
 	}
 	p := v.shellProps(r)
+	if edit != nil {
+		p = edit(p)
+	}
 	if p.Theme == "" {
 		p.Theme, _ = kit.ThemeFromRequest(r)
 	}
@@ -297,9 +300,19 @@ func sessionExpiredExpr(path, param string) string {
 type PageOption func(*pageConfig)
 
 type pageConfig struct {
-	status  int
-	flashes []look.Flash
-	scripts []string
+	status    int
+	flashes   []look.Flash
+	scripts   []string
+	shellEdit func(kit.AppShellProps) kit.AppShellProps
+}
+
+// WithShellEdit edits the shell's props for this page (server-rendered UI contract section 19): fn
+// gets what the shell function of [WithShell] answered for the request and returns the props the
+// document renders, before the theme and the brand are filled in. The admin pages replace the
+// navigation with it. Without [WithShell] (no shell, or the application's own [WithShellComponent]) it
+// does nothing.
+func WithShellEdit(fn func(kit.AppShellProps) kit.AppShellProps) PageOption {
+	return func(c *pageConfig) { c.shellEdit = fn }
 }
 
 // WithStatus sets the status of the full document (a re-rendered form is 422). A Datastar answer is
@@ -373,7 +386,7 @@ func (v *Views) document(w http.ResponseWriter, r *http.Request, c pageConfig, t
 	if err != nil {
 		v.report(r, err)
 	}
-	shell := v.shellFor(r, client.Brand)
+	shell := v.shellFor(r, client.Brand, c.shellEdit)
 	flashes, hadFlashCookie := v.takeFlash(r, v.context(r))
 	p := documentProps{
 		look:           v.look,
@@ -408,7 +421,9 @@ func (v *Views) document(w http.ResponseWriter, r *http.Request, c pageConfig, t
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "private, no-cache")
+	if h.Get("Cache-Control") != "no-store" { // a credential shown once (server-rendered-ui.md section 20)
+		h.Set("Cache-Control", "private, no-cache")
+	}
 	if hadFlashCookie {
 		w.Header().Add("Set-Cookie", v.flashCookie(r, "", 0))
 	}

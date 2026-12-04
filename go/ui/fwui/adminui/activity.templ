@@ -1,0 +1,300 @@
+package adminui
+
+import (
+	"strconv"
+
+	"github.com/flowcatalyst/framework/go/ui/kit"
+)
+
+func jobVariant(status string) kit.BadgeVariant {
+	switch status {
+	case "COMPLETED":
+		return kit.BadgeSuccess
+	case "FAILED", "ERROR":
+		return kit.BadgeDestructive
+	case "QUEUED", "IN_PROGRESS":
+		return kit.BadgeInfo
+	case "PENDING", "CANCELLED":
+		return kit.BadgeSecondary
+	}
+	return kit.BadgeOutline
+}
+
+// activitySwitch is the two views of the activity page, as links.
+templ activitySwitch(jobs bool) {
+	<nav class="flex gap-2" aria-label={ t(ctx, "admin.activity.show") } id="admin-activity-switch">
+		if jobs {
+			@kit.Button(kit.ButtonProps{Variant: kit.ButtonOutline, Size: kit.ButtonSm, Href: sectionPath(Activity)}) {
+				{ t(ctx, "admin.activity.events") }
+			}
+			@kit.Button(kit.ButtonProps{Variant: kit.ButtonPrimary, Size: kit.ButtonSm, Href: sectionPath(Activity) + "?view=jobs", Attrs: templ.Attributes{"aria-current": "page"}}) {
+				{ t(ctx, "admin.activity.jobs") }
+			}
+		} else {
+			@kit.Button(kit.ButtonProps{Variant: kit.ButtonPrimary, Size: kit.ButtonSm, Href: sectionPath(Activity), Attrs: templ.Attributes{"aria-current": "page"}}) {
+				{ t(ctx, "admin.activity.events") }
+			}
+			@kit.Button(kit.ButtonProps{Variant: kit.ButtonOutline, Size: kit.ButtonSm, Href: sectionPath(Activity) + "?view=jobs"}) {
+				{ t(ctx, "admin.activity.jobs") }
+			}
+		}
+	</nav>
+}
+
+templ sinceFilter(q listQuery) {
+	@kit.Field(kit.FieldProps{Label: t(ctx, "admin.activity.since"), For: "admin-filter-since"}) {
+		@kit.Input(kit.InputProps{ID: "admin-filter-since", Name: "since", Type: "datetime-local", Value: q.get("since")})
+	}
+}
+
+templ eventFilters(q listQuery) {
+	<div class="flex flex-col gap-3">
+		@textFilter("type", t(ctx, "admin.activity.type"), q.get("type"), t(ctx, "admin.activity.type.placeholder"))
+		@textFilter("correlationId", t(ctx, "admin.activity.correlation"), q.get("correlationId"), "")
+		@sinceFilter(q)
+		@applyButton()
+	</div>
+}
+
+templ jobFilters(q listQuery) {
+	<div class="flex flex-col gap-3">
+		@textFilter("status", t(ctx, "admin.activity.state"), q.get("status"), "FAILED")
+		@textFilter("code", t(ctx, "admin.activity.code"), q.get("code"), t(ctx, "admin.activity.type.placeholder"))
+		@sinceFilter(q)
+		@applyButton()
+	</div>
+}
+
+templ activityHeader(jobs bool) {
+	@kit.PageHeader(kit.PageHeaderProps{Title: t(ctx, "admin.section.activity.title"), Subtitle: t(ctx, "admin.activity.subtitle"), Actions: activitySwitch(jobs)})
+}
+
+templ eventsPage(q listQuery, page pageOf[eventView], f *failure) {
+	<div data-signals:admin-sel="''">
+		@activityHeader(false)
+		<div id={ listRegionID } class="flex flex-col gap-4">
+			@kit.TableToolbar(toolbar(q, "", eventFilters(q)))
+			if f != nil {
+				@failureAlert(f)
+			} else {
+				@kit.DataTable(kit.DataTableProps{
+					ID: "admin-events", BodyID: "admin-rows",
+					Columns: []kit.DataColumn{{Label: t(ctx, "admin.activity.type")}, {Label: t(ctx, "admin.activity.subject")}, {Label: t(ctx, "admin.activity.client")}, {Label: t(ctx, "admin.activity.time")}},
+					Empty:   emptyIf(len(page.Items) == 0, t(ctx, "admin.activity.no_events")),
+				}) {
+					for _, e := range page.Items {
+						@kit.TR(kit.TRProps{ID: "row-" + rowID(e.ID)}) {
+							@kit.TD(kit.TDProps{Class: "fc-code"}) {
+								@recordLink(recordHref(q.path+"/events", e.ID), e.ID, e.Type)
+							}
+							@kit.TD(kit.TDProps{}) {
+								{ e.Subject }
+							}
+							@kit.TD(kit.TDProps{}) {
+								{ e.ClientID }
+							}
+							@kit.TD(kit.TDProps{}) {
+								@kit.LocalTime(kit.LocalTimeProps{At: at(e.Time)})
+							}
+						}
+					}
+				}
+				@kit.CursorPager(withSummary(ctx, q.pager(page.NextCursor), len(page.Items)))
+			}
+		</div>
+		@drawerFrame(t(ctx, "admin.activity.event"))
+	</div>
+}
+
+templ jobsPage(q listQuery, page pageOf[dispatchJobView], f *failure) {
+	<div data-signals:admin-sel="''">
+		@activityHeader(true)
+		<div id={ listRegionID } class="flex flex-col gap-4">
+			@kit.TableToolbar(toolbar(q, "", jobFilters(q), kit.HiddenField{Name: "view", Value: "jobs"}))
+			if f != nil {
+				@failureAlert(f)
+			} else {
+				@kit.DataTable(kit.DataTableProps{
+					ID: "admin-jobs", BodyID: "admin-rows",
+					Columns: []kit.DataColumn{{Label: t(ctx, "admin.activity.code")}, {Label: t(ctx, "admin.activity.state")}, {Label: t(ctx, "admin.activity.kind")}, {Label: t(ctx, "admin.activity.attempts"), Class: "text-right"}, {Label: t(ctx, "admin.activity.created")}},
+					Empty:   emptyIf(len(page.Items) == 0, t(ctx, "admin.activity.no_jobs")),
+				}) {
+					for _, j := range page.Items {
+						@kit.TR(kit.TRProps{ID: "row-" + rowID(j.ID)}) {
+							@kit.TD(kit.TDProps{Class: "fc-code"}) {
+								@recordLink(recordHref(q.path+"/jobs", j.ID), j.ID, j.Code)
+							}
+							@kit.TD(kit.TDProps{}) {
+								@badge(jobVariant(j.Status), j.Status)
+							}
+							@kit.TD(kit.TDProps{}) {
+								{ j.Kind }
+							}
+							@kit.TD(kit.TDProps{Class: "text-right tabular-nums"}) {
+								{ strconv.Itoa(j.AttemptCount) }
+							}
+							@kit.TD(kit.TDProps{}) {
+								@kit.LocalTime(kit.LocalTimeProps{At: at(j.CreatedAt)})
+							}
+						}
+					}
+				}
+				@kit.CursorPager(withSummary(ctx, q.pager(page.NextCursor), len(page.Items)))
+			}
+		</div>
+		@drawerFrame(t(ctx, "admin.activity.job"))
+	</div>
+}
+
+templ eventDrawer(d eventDetailView) {
+	@kit.DrawerContent(kit.DrawerProps{
+		ID: drawerID, Signal: drawerSignal, Label: t(ctx, "admin.activity.event"), Title: d.Event.Type, Subtitle: d.Event.ID,
+		BodyID: drawerBodyID, Footer: closeButton(), Size: kit.DrawerWide,
+	}) {
+		@eventBody(d)
+	}
+}
+
+templ eventRecord(d eventDetailView) {
+	@kit.PageHeader(kit.PageHeaderProps{Title: d.Event.Type, Subtitle: d.Event.ID})
+	@eventBody(d)
+}
+
+templ eventBody(d eventDetailView) {
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.details")}) {
+		<div class="fc-detail-grid">
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.source"), Value: d.Event.Source})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.subject"), Value: d.Event.Subject})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.time")}) {
+				@kit.LocalTime(kit.LocalTimeProps{At: at(d.Event.Time)})
+			}
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.client"), Value: d.Event.ClientID})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.message_group"), Value: d.Event.MessageGroup})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.correlation"), Value: d.Event.CorrelationID})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.causation"), Value: d.CausationID})
+		</div>
+	}
+	if len(d.Context) > 0 {
+		@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.activity.context")}) {
+			<div class="fc-detail-grid">
+				for _, c := range d.Context {
+					@kit.DetailField(kit.DetailFieldProps{Label: c.Key, Value: c.Value})
+				}
+			</div>
+		}
+	}
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.activity.payload")}) {
+		if d.Data == nil {
+			<p class="fc-muted text-sm">{ t(ctx, "admin.activity.no_payload") }</p>
+		} else {
+			if d.DataTruncated {
+				<p class="fc-muted text-sm" id="admin-payload-cut">{ t(ctx, "admin.activity.payload_cut") }</p>
+			}
+			@jsonText(*d.Data, t(ctx, "admin.activity.payload"))
+		}
+	}
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.activity.jobs")}) {
+		if len(d.DispatchJobs) == 0 {
+			<p class="fc-muted text-sm">{ t(ctx, "admin.activity.no_jobs") }</p>
+		} else {
+			<ul class="flex flex-col gap-1" id="admin-event-jobs">
+				for _, j := range d.DispatchJobs {
+					<li class="flex items-center gap-2">
+						@recordLink(recordHref(sectionPath(Activity)+"/jobs", j.ID), j.ID, j.Code)
+						@badge(jobVariant(j.Status), j.Status)
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+templ jobDrawer(d dispatchJobDetailView) {
+	@kit.DrawerContent(kit.DrawerProps{
+		ID: drawerID, Signal: drawerSignal, Label: t(ctx, "admin.activity.job"), Title: d.Job.Code, Subtitle: d.Job.ID,
+		BodyID: drawerBodyID, Extras: badge(jobVariant(d.Job.Status), d.Job.Status), Footer: closeButton(), Size: kit.DrawerWide,
+	}) {
+		@jobBody(d)
+	}
+}
+
+templ jobRecord(d dispatchJobDetailView) {
+	@kit.PageHeader(kit.PageHeaderProps{Title: d.Job.Code, Subtitle: d.Job.ID, Actions: badge(jobVariant(d.Job.Status), d.Job.Status)})
+	@jobBody(d)
+}
+
+func optInt(p *int) string {
+	if p == nil {
+		return ""
+	}
+	return strconv.Itoa(*p)
+}
+
+templ jobBody(d dispatchJobDetailView) {
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.details")}) {
+		<div class="fc-detail-grid">
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.kind"), Value: d.Job.Kind})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.mode"), Value: d.Job.Mode})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.client"), Value: d.Job.ClientID})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.message_group"), Value: d.Job.MessageGroup})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.created")}) {
+				@kit.LocalTime(kit.LocalTimeProps{At: at(d.Job.CreatedAt)})
+			}
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.completed")}) {
+				@kit.LocalTime(kit.LocalTimeProps{At: at(d.Job.CompletedAt)})
+			}
+			if d.Job.EventID != "" {
+				@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.event")}) {
+					@recordLink(recordHref(sectionPath(Activity)+"/events", d.Job.EventID), d.Job.EventID, d.Job.EventID)
+				}
+			}
+		</div>
+	}
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.activity.target"), Description: t(ctx, "admin.activity.target.description")}) {
+		<p class="fc-mono" id="admin-job-target">{ d.Job.TargetURL }</p>
+	}
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.activity.retries")}) {
+		<div class="fc-detail-grid">
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.protocol"), Value: d.Protocol})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.timeout"), Value: optInt(d.TimeoutSeconds)})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.max_retries"), Value: optInt(d.MaxRetries)})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.strategy"), Value: d.RetryStrategy})
+			@kit.DetailField(kit.DetailFieldProps{Label: t(ctx, "admin.activity.last_error"), Value: d.LastError, Span: true})
+		</div>
+	}
+	@kit.FormSection(kit.FormSectionProps{Title: t(ctx, "admin.activity.attempts")}) {
+		if len(d.Attempts) == 0 {
+			<p class="fc-muted text-sm">{ t(ctx, "admin.activity.no_attempts") }</p>
+		}
+		for _, a := range d.Attempts {
+			<div class="flex flex-col gap-1" data-attempt={ strconv.Itoa(a.AttemptNumber) }>
+				<div class="flex flex-wrap items-center gap-2 text-sm">
+					<span class="font-medium">{ t(ctx, "admin.activity.attempt", map[string]any{"number": a.AttemptNumber}) }</span>
+					if a.Success {
+						@badge(kit.BadgeSuccess, t(ctx, "admin.activity.succeeded"))
+					} else {
+						@badge(kit.BadgeDestructive, t(ctx, "admin.activity.failed"))
+					}
+					if a.ResponseCode != nil {
+						<span class="tabular-nums">{ strconv.Itoa(*a.ResponseCode) }</span>
+					}
+					if a.DurationMillis != nil {
+						<span class="fc-muted tabular-nums">{ strconv.FormatInt(*a.DurationMillis, 10) } ms</span>
+					}
+					@kit.LocalTime(kit.LocalTimeProps{At: at(a.AttemptedAt)})
+				</div>
+				if a.ErrorMessage != "" {
+					<p class="text-sm text-destructive">{ a.ErrorType } { a.ErrorMessage }</p>
+				}
+				if a.ResponseBody != nil {
+					if a.ResponseBodyTruncated {
+						<p class="fc-muted text-sm">{ t(ctx, "admin.activity.response_cut") }</p>
+					}
+					@kit.CodeBlock(kit.CodeBlockProps{Label: t(ctx, "admin.activity.response")}) {
+						{ *a.ResponseBody }
+					}
+				}
+			</div>
+		}
+	}
+}
