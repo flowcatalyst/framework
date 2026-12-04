@@ -78,10 +78,10 @@ Read 2026-12-04 at `261f3c08`.
   the second option. The shared admin pages exist **only** for the Nuxt UI package; a
   server-rendered application has the admin registry and its operations but no admin pages
   (docs page `/framework/ui/overview/`, "Shared admin pages: No").
-- **Released Go modules**: the core (`go/v0.5.0` the newest tag), `go/ui` (`go/ui/v0.6.1`) and
-  `go/flowcatalyst` (`go/flowcatalyst/v0.3.5`). **`go/ui/fwui` has never been released**: its
-  `go.mod` requires the core and `go/ui` at `v0.0.0` with a `replace`, and there is no release
-  target for it. A service outside this repository cannot import it today.
+- **Released Go modules** (when this was written): the core (`go/v0.5.0` the newest tag), `go/ui`
+  (`go/ui/v0.6.1`) and `go/flowcatalyst` (`go/flowcatalyst/v0.3.5`); `go/ui/fwui` had never been
+  released. **Since 2026-12-04** (section 12, item 1): `go/v0.6.0`, `go/ui/v0.7.0`,
+  `go/flowcatalyst/v0.4.0` and the first `go/ui/fwui/v0.1.0`, with `make -C go release-go-fwui`.
 - **Checked SQL** in an application is a 20-line `tools/fwsql/main.go` over `sqlfw.Main` naming the
   migration sets, an `sqlc.yaml`, the committed `.fw/schema/` and `internal/dbq/`; `sqlc` v1.31.1
   must be on `PATH`.
@@ -503,10 +503,15 @@ The template must fail the framework's own build the moment it stops being right
 
 1. **A released `go/ui/fwui`** (a tag `go/ui/fwui/vX.Y.Z` and a `release-go-fwui` target like the
    other three). Without it no service outside this repository can render pages. Framework work.
+   **Done 2026-12-04:** `go/ui/fwui/v0.1.0`, requiring `go/v0.6.0` and `go/ui/v0.7.0`.
 2. **Server-rendered admin pages**, if the owner chooses option (c) of decision 5. Framework work,
-   a plan item of its own.
+   a plan item of its own. **Done 2026-12-04** (`go/ui/fwui/adminui`, `docs/contracts/admin-ui.md`;
+   in the release above).
 3. **`fcdev init` writing the framework's keys and provisioning a login client** (decision 9).
    Platform work; the template can be built before it, with the manual steps in its README.
+   **Done 2026-12-04 on the platform's main** (`fcdev init --framework`, and the application's
+   database of decision 11; the platform's `docs/fcdev-apps-spec.md`, its decisions confirmed by the
+   owner); not yet in a platform release.
 4. For the phone app: section 9.5.
 
 ## 13. Not in scope
