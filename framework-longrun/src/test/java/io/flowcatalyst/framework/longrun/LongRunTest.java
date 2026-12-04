@@ -19,6 +19,8 @@ import io.flowcatalyst.framework.http.Outcome;
 import io.flowcatalyst.framework.http.TestResponse;
 import io.flowcatalyst.framework.http.openapi.OpenApi;
 import io.flowcatalyst.framework.http.openapi.OpenApiDocument;
+import io.flowcatalyst.framework.objectstore.SignedRequest;
+import io.flowcatalyst.framework.objectstore.SignedUrlCheck;
 import io.flowcatalyst.framework.push.Rule;
 import io.flowcatalyst.framework.usecase.UseCaseError;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
@@ -630,6 +632,73 @@ class LongRunTest extends Rigs {
     a = r.call("GET", "/api/long-runs/" + id + "/result", "acme usr_ann");
     assertThat(a.status()).isEqualTo(404);
     assertThat(a.tree().path("message").asString()).isEqualTo("The result of this run is no longer kept.");
+  }
+
+  static Rig.Options signingResults() {
+    return Rig.Options.defaults().module(b -> b.readAll(READ_ALL).cancelAll(CANCEL_ALL).signedResults());
+  }
+
+  @Test
+  void aResultIsARedirectToAShortLivedSignedUrlWhenTheModuleSignsResults() throws Exception {
+    Rig r = rig(signingResults().env("OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL", "http://files.test"));
+    String id = r.startReport(ACME_ANN, Rig.ReportParams.titled("November"));
+    r.deliverAll();
+    Run run = r.read(ACME_ANN, id);
+    assertThat(run.state()).isEqualTo(State.SUCCEEDED);
+    ResultObject object = run.object();
+    assertThat(object).isNotNull();
+    TestResponse a = r.call("GET", "/api/long-runs/" + id + "/result", "acme usr_ann");
+    assertThat(a.status()).isEqualTo(303);
+    assertThat(a.body()).isEmpty();
+    assertThat(a.header("Cache-Control")).isEqualTo("private, no-store");
+    assertThat(a.header("Referrer-Policy")).isEqualTo("no-referrer");
+    // the location is a URL this application signed: for this object, as a download, for a minute
+    URI loc = URI.create(String.valueOf(a.header("Location")));
+    assertThat(loc.getScheme()).isEqualTo("http");
+    assertThat(loc.getHost()).isEqualTo("files.test");
+    String path = loc.getRawPath();
+    SignedUrlCheck check = r.stores().verifySignedRequest("GET", path.substring(path.lastIndexOf('/') + 1), loc.getRawQuery());
+    assertThat(check).isInstanceOf(SignedUrlCheck.Allowed.class);
+    SignedRequest signed = ((SignedUrlCheck.Allowed) check).request();
+    assertThat(signed.store().name()).isEqualTo("reports");
+    assertThat(signed.method()).isEqualTo("GET");
+    assertThat(signed.key()).isEqualTo(object.key());
+    assertThat(signed.downloadName()).isEqualTo("orders.csv");
+    assertThat(loc.getRawQuery()).contains("exp=" + r.clock.instant().plus(LongRuns.RESULT_LINK_EXPIRY).getEpochSecond() + "&");
+    // the view's link stays the route's path, never a signed URL
+    TestResponse view = r.call("GET", "/api/long-runs/" + id, "acme usr_ann");
+    assertThat(view.tree().path("resultObject").path("href").asString()).isEqualTo("/api/long-runs/" + id + "/result");
+    assertThat(view.body()).doesNotContain("files.test").doesNotContain("sig=");
+    // the read rule comes first: nobody else is given a URL
+    for (String caller : List.of("globex usr_al", "acme usr_bob", "")) {
+      TestResponse other = r.call("GET", "/api/long-runs/" + id + "/result", caller);
+      assertThat(other.status()).as(caller).isNotEqualTo(303);
+      assertThat(other.header("Location")).as(caller).isNull();
+    }
+    // an object that is no longer kept is a 404 here, not a redirect to the store's error
+    r.stores().get("reports").delete(object.key());
+    a = r.call("GET", "/api/long-runs/" + id + "/result", "acme usr_ann");
+    assertThat(a.status()).isEqualTo(404);
+    assertThat(a.header("Location")).isNull();
+    assertThat(a.tree().path("message").asString()).isEqualTo("The result of this run is no longer kept.");
+  }
+
+  @Test
+  void aStoreThatCannotSignStillServesTheResultThroughTheApplication() throws Exception {
+    // no public base URL: the memory store cannot sign a URL
+    Rig r = rig(signingResults());
+    String id = r.startReport(ACME_ANN, Rig.ReportParams.titled("November"));
+    r.deliverAll();
+    TestResponse a = r.call("GET", "/api/long-runs/" + id + "/result", "acme usr_ann");
+    assertThat(a.status()).isEqualTo(200);
+    assertThat(a.body()).isEqualTo("order,total\n1,10.00\n2,12.50\n");
+    assertThat(a.header("Location")).isNull();
+  }
+
+  @Test
+  void signedResultsNeedTheObjectStores() throws Exception {
+    String problems = String.join("\n", refused(signingResults().withBare()));
+    assertThat(problems).contains("signedResults() needs objectStores()");
   }
 
   // ---- pushes ---------------------------------------------------------------------------------------

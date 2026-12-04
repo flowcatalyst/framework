@@ -138,6 +138,12 @@ public final class LongRuns {
    */
   public static final URI LOCAL_TARGET = URI.create("http://long-runs.invalid/dispatch/" + ENDPOINT_NAME);
 
+  /**
+   * How long the signed URL of a result works ({@link LongRunModule.Builder#signedResults()}). It is
+   * short because the result route makes a new one for every request it allows.
+   */
+  public static final Duration RESULT_LINK_EXPIRY = Duration.ofMinutes(1);
+
   /** The principal the local deliveries run as. */
   public static final String LOCAL_PRINCIPAL = "svc_longrun_local";
 
@@ -219,7 +225,8 @@ public final class LongRuns {
       String base,
       @Nullable String readAll,
       @Nullable String cancelAll,
-      boolean local) {}
+      boolean local,
+      boolean signResults) {}
 
   /** Where the runs' jobs are delivered: the application's code and the endpoint's address. */
   private record Endpoint(String application, URI target) {}

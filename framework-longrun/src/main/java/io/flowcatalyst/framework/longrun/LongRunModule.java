@@ -253,6 +253,9 @@ public final class LongRunModule implements Module {
     Duration repairGrace = config.get(REPAIR_GRACE);
     range(problems, REPAIR_GRACE, repairGrace, Duration.ofMinutes(1), Duration.ofHours(24));
     String env = config.environment();
+    if (b.signResults && !b.objectStores) {
+      problems.add(Problem.of(ID, null, "signedResults() needs objectStores(): the result route reads the object from the stores"));
+    }
     if (b.local && !env.equals("local") && !env.equals("test")) {
       problems.add(
           Problem.of(
@@ -284,7 +287,8 @@ public final class LongRunModule implements Module {
             base,
             b.readAll,
             b.cancelAll,
-            b.local));
+            b.local,
+            b.signResults));
   }
 
   /** Refuses to start when fw_long_runs is not registered with the partition manager. */
@@ -368,6 +372,7 @@ public final class LongRunModule implements Module {
     private boolean objectStores;
     private boolean locks;
     private boolean local;
+    private boolean signResults;
 
     private Builder() {}
 
@@ -423,8 +428,7 @@ public final class LongRunModule implements Module {
     /**
      * Lets the result route read a run's result object from the object stores (contract section 11),
      * through this application. Without it the route does not exist and a view's result object has
-     * no link. Signed result links (Go's {@code WithSignedResults}) are not built in Java yet: they
-     * follow the Java object-store port.
+     * no link. With {@link #signedResults()} the route redirects to a signed URL instead.
      *
      * @return this
      */
@@ -442,6 +446,25 @@ public final class LongRunModule implements Module {
      */
     public Builder locks() {
       this.locks = true;
+      return this;
+    }
+
+    /**
+     * Makes the result route answer {@code 303} with a signed read URL of the result object (contract
+     * section 11, Go's {@code longrun.WithSignedResults}), so that the bytes go from the store to the
+     * caller and not through this process. It needs {@link #objectStores()}. The read rule is
+     * checked first, on every request; then the key is looked up, so that a value that is gone is
+     * the route's {@code 404}; then the URL is made, as a download with the run's file name, working
+     * for {@link LongRuns#RESULT_LINK_EXPIRY}. A store that cannot sign or cannot list ({@code
+     * ObjectStoreUnsupportedException}: a memory or folder store without {@code
+     * object-stores.signed-urls.public-base-url}) keeps the answer without it: the bytes through this
+     * process. A view, a push, an event and the result never carry a signed URL: the view's link
+     * stays the path of the result route.
+     *
+     * @return this
+     */
+    public Builder signedResults() {
+      this.signResults = true;
       return this;
     }
 
