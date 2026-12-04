@@ -1,6 +1,6 @@
 # Status
 
-Last verified against commit 8ab2be04 (2026-12-04). Update this line, this page and the matching page
+Last verified against commit aa74694d (2026-12-04). Update this line, this page and the matching page
 on the docs site (<https://docs.flowcatalyst.tech/framework/>, repository `flowcatalyst-docs`) with any
 change to public API or behaviour.
 
