@@ -201,6 +201,13 @@ func attemptOnce[C any, E event.Event](ctx context.Context, d *Defined[C, E], cx
 		if _, ok := s.(afterCommitStep); ok {
 			continue
 		}
+		if st, ok := s.(statementStep); ok {
+			if code, err := st.check(cx); err != nil {
+				log.ErrorContext(ctx, "BUG: a statement step is malformed", slog.String("error", err.Error()))
+				return zero, false, "", logged(code, err)
+			}
+			continue
+		}
 		client, _, isAggregate := s.aggregate()
 		if !isAggregate {
 			appends++
