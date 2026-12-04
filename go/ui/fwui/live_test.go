@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -152,16 +153,11 @@ func TestLiveBridgePushesCoalescedDatastarMorphs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Burst should trigger a coalesced re-render (2 total, not 6!).
-	deadline = time.Now().Add(15 * time.Second)
-	for renders.Load() < 2 && time.Now().Before(deadline) {
-		time.Sleep(15 * time.Millisecond)
-	}
-	time.Sleep(100 * time.Millisecond)
+	// Burst should trigger a coalesced re-render (2 total, not 6!). The stream is read until the
+	// patch has arrived: a render is counted before its patch reaches the wire.
+	text := readUntil(resp.Body, `<div id="board">v2</div>`, 15*time.Second)
+	time.Sleep(100 * time.Millisecond) // a render the coalescing failed to prevent would be counted now
 	cancel()
-
-	body, _ := io.ReadAll(resp.Body)
-	text := string(body)
 	if !strings.Contains(text, "event: datastar-patch-elements") || !strings.Contains(text, `<div id="board">v2</div>`) {
 		t.Fatalf("expected coalesced v2 patch in SSE output, got:\n%s", text)
 	}
@@ -206,15 +202,45 @@ func TestLiveBridgeFallbackPollWithoutPushHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for renders.Load() < 2 && time.Now().Before(deadline) {
-		time.Sleep(15 * time.Millisecond)
-	}
-	time.Sleep(25 * time.Millisecond)
+	text := readUntil(resp.Body, `<div id="board">p2</div>`, 15*time.Second)
 	cancel()
-	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if !strings.Contains(string(body), `<div id="board">p2</div>`) {
-		t.Fatalf("expected fallback poll p2 in SSE body, got:\n%s", string(body))
+	if !strings.Contains(text, `<div id="board">p2</div>`) {
+		t.Fatalf("expected fallback poll p2 in SSE body, got:\n%s", text)
 	}
+}
+
+// readUntil reads the stream until it holds want or d has passed, and returns what it read. The
+// read goes on in a goroutine that ends when the caller cancels the request.
+func readUntil(body io.Reader, want string, d time.Duration) string {
+	var (
+		mu  sync.Mutex
+		got strings.Builder
+	)
+	found := make(chan struct{})
+	go func() {
+		buf := make([]byte, 4096)
+		closed := false
+		for {
+			n, err := body.Read(buf)
+			mu.Lock()
+			got.Write(buf[:n])
+			has := strings.Contains(got.String(), want)
+			mu.Unlock()
+			if has && !closed {
+				close(found)
+				closed = true
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	select {
+	case <-found:
+	case <-time.After(d):
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return got.String()
 }
