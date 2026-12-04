@@ -155,12 +155,12 @@ Next, in %[1]s:
   go run . sync                  the event types and roles, once the platform is up
 
 On a platform environment, an anchor administrator creates:
-  - the application %[3]s                       -> flowcatalyst.application
+  - %-44[7]s -> flowcatalyst.application
   - its service account                          -> flowcatalyst.client-id, flowcatalyst.client-secret,
                                                     flowcatalyst.receivers.signing-secret, .bearer-token
   - its login client, a public client with {public base URL}/auth/callback
                                                  -> auth.client-id (auth.issuer, auth.public-base-url)
   - the outbox relay pointed at the service's database
 and every deploy runs '%[3]s sync'. README.md links the docs pages.
-`, dir, a.Module, a.App, a.Title, a.Port, db)
+`, dir, a.Module, a.App, a.Title, a.Port, db, "the application "+a.App)
 }
