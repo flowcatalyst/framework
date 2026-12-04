@@ -1,16 +1,17 @@
 ---
 name: flowcatalyst-protected-field
-description: Use when storing personal data in an application built on the FlowCatalyst framework (Go `protect`; Go only so far), which means encrypting a field such as a name, an address, contact details or an identity or account number with a key per client, finding a row by a protected value, showing the value after a permission check, or erasing a client's data. Covers what to protect and what to leave plain, sealing and opening, equality search, every failure, erasure, and what must never be done with a plaintext or the key.
+description: Use when storing personal data in an application built on the FlowCatalyst framework (Go `protect`, Java `framework-protect`), which means encrypting a field such as a name, an address, contact details or an identity or account number with a key per client, finding a row by a protected value, showing the value after a permission check, or erasing a client's data. Covers what to protect and what to leave plain, sealing and opening, equality search, every failure, erasure, and what must never be done with a plaintext or the key.
 ---
 
 # Protecting a field
 
 A **protected field** is stored as ciphertext that only its client's key opens. While the program
-holds the plaintext it holds it in `protect.Value`, which cannot be printed, logged or encoded as
-JSON. Destroying a client's key makes every protected value of that client unreadable in the
+holds the plaintext it holds it in `protect.Value` (Java `ProtectedValue`), which cannot be
+printed, logged or encoded as JSON. Destroying a client's key makes every protected value of that client unreadable in the
 database, in every replica and in every backup, without touching a row.
 
-Go only so far (`protect`). Java does not have it: do not write a substitute there.
+Go `protect` and Java `framework-protect` share the stored form: either opens what the other sealed.
+Go names are used below; the Java names are under "In Java".
 
 Full page: <https://docs.flowcatalyst.tech/framework/core/data-protection/>.
 The key is a per-client secret: <https://docs.flowcatalyst.tech/framework/core/secrets/>.
@@ -129,10 +130,18 @@ Test the errors with `errors.Is`.
   events sealed under it must stay readable.
 - **Do not add another crypto library, a key service, a KMS driver or a key per record.**
 
+## In Java
+
+`ProtectModule.builder().fields(...).locks().build()` beside `SecretsModule` and `LocksModule`
+provides `Protector`. Fields are `static final` (`ProtectedField.of(label, String::strip)`); calls
+are `seal`, `open`, `index`, `searchValues`, `needsReseal`, `destroy`, with the `Context` first.
+`open` returns `Opening.Opened` or `Opening.Erased`; the failures are one `ProtectException` whose
+`kind()` is `NO_KEY`, `ERASED`, `UNAVAILABLE`, `MALFORMED` or `READ_ONLY`. Tests use
+`SecretStores.memory(new MemorySecretStore())`.
+
 ## When you are done
 
-- The tests build the module over `secrets.Memory` and `locks.Memory()`, with `APP_ENV` set to
-  `test`.
+- The tests build the module over the memory secret and lock stores, with `APP_ENV` set to `test`.
 - A test shows a record of a client whose key was destroyed as erased, not as an error.
 - A test finds a row by a value written with other spacing or capitals, where the field is searched.
 - Every call of `Reveal` in the change sits after a permission check and fills a response.
