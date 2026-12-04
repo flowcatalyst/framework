@@ -539,6 +539,11 @@ The template must fail the framework's own build the moment it stops being right
 
 Each is a proposal; "recommended" is the one this text is written to.
 
+**Owner rulings so far (2026-12-04):** decisions 1 to 4 are confirmed as recommended: `fw` in its own
+module `go/fwcli` with a manifest of the other modules' versions; literal tokens and whole-file
+overlays; the aggregate's name asked with `--aggregate` and `--plural`; server-rendered pages only in
+the first version. Decisions 5 to 24 and open question 1 are still open.
+
 1. **Where `fw` lives.** (a) Its own module `go/fwcli`, tagged after the other four with a manifest
    of their versions; (b) a command in the core module (`go/cmd/fw`), which cannot know the versions
    of `go/ui`, `go/ui/fwui` and `go/flowcatalyst` released after it. Recommended: (a).
