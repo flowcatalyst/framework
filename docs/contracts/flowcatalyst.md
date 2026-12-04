@@ -98,6 +98,12 @@ segment must equal `flowcatalyst.application`); a bad one fails start-up.
   wildcards match by the platform's rule). In Java the module takes the admin sections from the registry itself;
   the refusal is made even when `flowcatalyst.enabled` is false, and `DefinitionSync.run` makes it again before it
   sends anything (`IllegalStateException`, "the definitions are not sent").
+- **Mail types (2026-12-04, Go, [mail contract](mail.md) sections 2 and 15).** With `WithMail` the
+  module checks that every message type's code starts with `flowcatalyst.application` and syncs the
+  types as the category `MAIL_TYPES`, right after `EVENT_TYPES`, to
+  `POST /api/applications/{app}/mail-types/sync` (a route the platform does not have yet).
+  `OnMailOutcomes` adds the subscription of the platform's mail outcome events to the catalog at
+  build time, as `ServeLongRuns` adds its event type.
 - **Docs sync:** the platform has `POST /api/applications/{appCode}/docs/sync` but the Java SDK
   has no docs category. Platform/SDK work: add it to the SDK; until then `docs(...)` definitions
   are accepted and skipped with a warning.

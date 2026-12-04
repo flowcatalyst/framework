@@ -217,6 +217,31 @@ func JobFromEvent(jobID, payload string) (Job, error) {
 	}, nil
 }
 
+// MailOutcome is something the platform emits about a mail: a flowcatalyst.MailSent,
+// MailDelivered, MailBounced, MailComplained, MailDropped, MailTypePaused or MailTypeResumed.
+type MailOutcome interface {
+	EventType() string
+}
+
+// MailOutcomeJob is the job the platform delivers to the subscription of flowcatalyst.OnMailOutcomes
+// for an outcome (mail contract section 9): the job id is the platform's (pick one), the code the
+// outcome's event type, the client the one the mail was sent for ("" for a mail of the platform
+// client's context), and the data the outcome as JSON. Deliver it with [DeliverTo] to the endpoint
+// the handler was registered on.
+func MailOutcomeJob(jobID, client string, o MailOutcome) (Job, error) {
+	if o == nil {
+		return Job{}, errors.New("fakeplatform.MailOutcomeJob: no outcome")
+	}
+	data, err := json.Marshal(o)
+	if err != nil {
+		return Job{}, fmt.Errorf("fakeplatform.MailOutcomeJob: %w", err)
+	}
+	return Job{
+		ID: jobID, Code: o.EventType(), Client: client, Source: "platform:mail", Data: string(data),
+		ContentType: "application/json",
+	}, nil
+}
+
 // Firing is a scheduled-job firing as the platform posts it.
 type Firing struct {
 	// JobCode is the job's code and InstanceID this firing's instance; both required.

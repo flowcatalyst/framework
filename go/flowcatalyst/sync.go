@@ -45,6 +45,9 @@ const (
 	// CategoryMeters is the application's meters (metering contract section 2); only after
 	// [Metering].
 	CategoryMeters
+	// CategoryMailTypes is the application's message types (mail contract section 2); only with
+	// [WithMail]. It is synced after the event types.
+	CategoryMailTypes
 )
 
 func (c Category) String() string {
@@ -71,6 +74,8 @@ func (c Category) String() string {
 		return "FLAGS"
 	case CategoryMeters:
 		return "METERS"
+	case CategoryMailTypes:
+		return "MAIL_TYPES"
 	}
 	return "UNKNOWN"
 }
@@ -233,7 +238,7 @@ func (p *Platform) steps() []step {
 }
 
 // Sync pushes the definitions to the platform (flowcatalyst contract section 2): one SDK call per
-// category, in the order roles, event types, connections, dispatch pools, subscriptions,
+// category, in the order roles, event types, (with [WithMail]) mail types, connections, dispatch pools, subscriptions,
 // processes, scheduled jobs, docs, then (push.driver=platform with [WithPushes]) the push
 // gateway's rules and ticket keys, the feature flags ([WithFlags]) and the meters ([Metering]), so
 // one category's failure does not stop the others. A dry run
@@ -271,6 +276,11 @@ func (p *Platform) Sync(ctx context.Context, mode SyncMode) (SyncReport, error) 
 		}
 		p.log.InfoContext(ctx, "sync "+res.Describe())
 		report.Categories = append(report.Categories, res)
+		if st.category == CategoryEventTypes && p.cfg.mail != nil {
+			res := p.syncMailTypes(ctx, mode)
+			p.log.InfoContext(ctx, "sync "+res.Describe())
+			report.Categories = append(report.Categories, res)
+		}
 	}
 	if p.pushes != nil && p.pushes.UsesPlatform() {
 		res := p.syncPush(ctx, mode)

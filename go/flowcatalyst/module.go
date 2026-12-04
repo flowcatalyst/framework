@@ -36,6 +36,7 @@ type buildConfig struct {
 	locks  *locks.Locks
 	pushes *push.Pushes
 	flags  FlagDefinitions
+	mail   MailTypes
 	// mapping is the application's permission mapping (see WithPermissionMapping).
 	mapping auth.PermissionMapper
 }
@@ -173,6 +174,7 @@ func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*
 	if len(problems) == 0 {
 		cat, ps := buildCatalog(d.reg.all(), app, hasTarget)
 		problems = append(problems, ps...)
+		problems = append(problems, mailTypeProblems(cfg.mail, app.String())...)
 		p.catalog = cat
 	}
 	problems = append(problems, guarded...)
