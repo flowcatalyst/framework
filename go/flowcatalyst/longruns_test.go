@@ -88,6 +88,9 @@ type lrRig struct {
 	t       *testing.T
 	runs    *longrun.Runs
 	request *usecase.Defined[lrParams, lrRequested]
+	boot    *fw.Boot
+	runner  *usecase.Runner
+	mainDB  *database.DB
 	api     http.Handler
 	// delivered are the outbox jobs this test has had acknowledged
 	delivered map[string]bool
@@ -101,6 +104,12 @@ type lrOptions struct {
 	runs     []longrun.Option
 	define   func(d *flowcatalyst.Declared)
 	register func(fc *flowcatalyst.Platform) error
+	// declare declares more modules; built runs after the runs' receiver with the rig's boot,
+	// database and runner
+	declare func(app *fw.App)
+	built   func(lr *lrRig, fc *flowcatalyst.Platform) error
+	// platform is the fake the application talks to (a new one when nil)
+	platform *fakePlatform
 }
 
 // startLongRuns starts the application on a database: each start is a new process on the same data.
@@ -121,12 +130,15 @@ func startLongRuns(t *testing.T, dbURL string, env map[string]string, more ...lr
 	all := map[string]string{"FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL": "https://orders.example.com"}
 	maps.Copy(all, env)
 	r, err := tryRig(t, rigOptions{
-		dbURL: dbURL, migrate: true, env: all, define: extra.define,
+		dbURL: dbURL, migrate: true, env: all, define: extra.define, platform: extra.platform,
 		withDatabases: func(d *database.Databases) { dbs = d },
 		declare: func(app *fw.App) {
 			outbox = usecase.Declare(app)
 			parts = partitions.Declare(app)
 			declared = longrun.Declare(app, nil)
+			if extra.declare != nil {
+				extra.declare(app)
+			}
 		},
 		buildOpts: func(b *fw.Boot) []flowcatalyst.BuildOption { boot = b; return nil },
 		register: func(fc *flowcatalyst.Platform) error {
@@ -171,6 +183,12 @@ func startLongRuns(t *testing.T, dbURL string, env map[string]string, more ...lr
 			runner, err := usecase.NewRunner(boot, outbox, db)
 			if err != nil {
 				return err
+			}
+			lr.boot, lr.runner, lr.runs, lr.mainDB = boot, runner, runs, db
+			if extra.built != nil {
+				if err := extra.built(lr, fc); err != nil {
+					return err
+				}
 			}
 			if lr.request, err = usecase.Define(runner, lrRequest{runs: runs, events: event.NewFactory(boot.Clock(), boot.Ids())}); err != nil {
 				return err

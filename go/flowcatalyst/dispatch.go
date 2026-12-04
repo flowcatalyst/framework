@@ -165,6 +165,18 @@ func (d *dispatchReceiver) handle(w http.ResponseWriter, r *http.Request) error 
 		d.log.Error("flowcatalyst: " + err.Error())
 		return unavailable("the handler failed")
 	}
+	// the client lifecycle's gate (tenant-lifecycle contract section 8): a held client's delivery is
+	// deferred and a closed client's acknowledged, before the handler
+	if g := d.recv.clientGate(); g != nil && clientID != PlatformClientID && !g.exempt(d.endpoint, eventType) {
+		res, err := g.admit(d.placed(r.Context(), cx), cx)
+		if err != nil {
+			d.log.Error(fmt.Sprintf("flowcatalyst: dispatch job %s (%s) was not run: the client's state could not be read; answered 503, the platform retries", jobID, eventType), errlog.Args(err)...)
+			return unavailable("the client's state could not be read")
+		}
+		if res != nil {
+			return d.respond(w, meta, handlerOutcome{result: res})
+		}
+	}
 	return d.run(w, r, h, cx, meta, data, hasData)
 }
 

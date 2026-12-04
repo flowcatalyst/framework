@@ -187,6 +187,7 @@ type Receivers struct {
 	dispatch *dispatchTable
 	named    map[string]*dispatchTable
 	jobs     map[string]*jobHandler
+	gate     *deliveryGate // the client lifecycle's gate (ServeClientLifecycle); nil for none
 }
 
 type dispatchTable struct {

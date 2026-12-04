@@ -18,6 +18,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/flowcatalyst/framework/go/flowcatalyst/fakeplatform"
 )
 
 const (
@@ -72,6 +74,8 @@ type fakePlatform struct {
 	canned      map[string]cannedAnswer
 	failing     map[string]*failing
 	expiresIn   int
+	// lifecycle serves the client-lifecycle routes when set
+	lifecycle *fakeplatform.Lifecycle
 }
 
 type cannedAnswer struct {
@@ -203,6 +207,15 @@ func (f *fakePlatform) handle(w http.ResponseWriter, r *http.Request) {
 		f.instance(w, r, rec)
 	case r.URL.Path == "/api/usage/check":
 		f.usageCheck(w, r)
+	case f.lifecycle != nil && strings.Contains(r.URL.Path, "/client-"):
+		reply, ok := f.lifecycle.Serve(r.Method, r.URL.Path, string(b))
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(reply.Status)
+		_, _ = io.WriteString(w, reply.Body)
 	default:
 		http.NotFound(w, r)
 	}
