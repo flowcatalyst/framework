@@ -1,0 +1,559 @@
+{
+	"tools": [
+		{
+			"name": "list_orders",
+			"title": "List the client's orders",
+			"description": "List the client's orders as summaries, in the order they were placed, optionally only those with one status. When the answer has a nextCursor, pass it as after to read the next page.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"status": {
+						"type": "string",
+						"enum": [
+							"OPEN",
+							"CANCELLED"
+						]
+					},
+					"limit": {
+						"type": "integer",
+						"format": "int32",
+						"default": 50
+					},
+					"after": {
+						"type": "string"
+					}
+				},
+				"additionalProperties": false
+			},
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/OrderSummaryView"
+						}
+					},
+					"nextCursor": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"items"
+				],
+				"additionalProperties": false,
+				"$defs": {
+					"OrderSummaryView": {
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string"
+							},
+							"customer": {
+								"type": "string"
+							},
+							"status": {
+								"type": "string",
+								"enum": [
+									"OPEN",
+									"CANCELLED"
+								]
+							},
+							"version": {
+								"type": "integer",
+								"format": "int64"
+							},
+							"lineCount": {
+								"type": "integer",
+								"format": "int32"
+							},
+							"totalCents": {
+								"type": "integer",
+								"format": "int64"
+							},
+							"firstSku": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"id",
+							"customer",
+							"status",
+							"version",
+							"lineCount",
+							"totalCents"
+						],
+						"additionalProperties": false
+					}
+				}
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": false
+			}
+		},
+		{
+			"name": "get_order",
+			"title": "Read an order",
+			"description": "Read one order with its lines and its total, by the order's id.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"orderId": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"orderId"
+				],
+				"additionalProperties": false
+			},
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"customer": {
+						"type": "string"
+					},
+					"status": {
+						"type": "string",
+						"enum": [
+							"OPEN",
+							"CANCELLED"
+						]
+					},
+					"version": {
+						"type": "integer",
+						"format": "int64"
+					},
+					"lines": {
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/OrderLineView"
+						}
+					},
+					"totalCents": {
+						"type": "integer",
+						"format": "int64"
+					}
+				},
+				"required": [
+					"id",
+					"customer",
+					"status",
+					"version",
+					"lines",
+					"totalCents"
+				],
+				"additionalProperties": false,
+				"$defs": {
+					"OrderLineView": {
+						"type": "object",
+						"properties": {
+							"lineId": {
+								"type": "string"
+							},
+							"sku": {
+								"type": "string"
+							},
+							"quantity": {
+								"type": "integer",
+								"format": "int32"
+							},
+							"unitPriceCents": {
+								"type": "integer",
+								"format": "int64"
+							},
+							"totalCents": {
+								"type": "integer",
+								"format": "int64"
+							}
+						},
+						"required": [
+							"lineId",
+							"sku",
+							"quantity",
+							"unitPriceCents",
+							"totalCents"
+						],
+						"additionalProperties": false
+					}
+				}
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": false
+			}
+		},
+		{
+			"name": "place_order",
+			"title": "Place an order",
+			"description": "Place a new, empty order for a customer. Returns the order; add its lines with add_order_line.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"body": {
+						"$ref": "#/$defs/PlaceOrderBody"
+					}
+				},
+				"required": [
+					"body"
+				],
+				"additionalProperties": false,
+				"$defs": {
+					"PlaceOrderBody": {
+						"type": "object",
+						"properties": {
+							"customer": {
+								"type": "string",
+								"pattern": "\\S",
+								"minLength": 1,
+								"maxLength": 200
+							}
+						},
+						"required": [
+							"customer"
+						],
+						"additionalProperties": false
+					}
+				}
+			},
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"customer": {
+						"type": "string"
+					},
+					"status": {
+						"type": "string",
+						"enum": [
+							"OPEN",
+							"CANCELLED"
+						]
+					},
+					"version": {
+						"type": "integer",
+						"format": "int64"
+					},
+					"lines": {
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/OrderLineView"
+						}
+					},
+					"totalCents": {
+						"type": "integer",
+						"format": "int64"
+					}
+				},
+				"required": [
+					"id",
+					"customer",
+					"status",
+					"version",
+					"lines",
+					"totalCents"
+				],
+				"additionalProperties": false,
+				"$defs": {
+					"OrderLineView": {
+						"type": "object",
+						"properties": {
+							"lineId": {
+								"type": "string"
+							},
+							"sku": {
+								"type": "string"
+							},
+							"quantity": {
+								"type": "integer",
+								"format": "int32"
+							},
+							"unitPriceCents": {
+								"type": "integer",
+								"format": "int64"
+							},
+							"totalCents": {
+								"type": "integer",
+								"format": "int64"
+							}
+						},
+						"required": [
+							"lineId",
+							"sku",
+							"quantity",
+							"unitPriceCents",
+							"totalCents"
+						],
+						"additionalProperties": false
+					}
+				}
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": false,
+				"idempotentHint": false,
+				"openWorldHint": false
+			}
+		},
+		{
+			"name": "add_order_line",
+			"title": "Add a line to an open order",
+			"description": "Add a line to an open order: a SKU, a quantity and a unit price in cents. Returns the order with its new total.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"orderId": {
+						"type": "string"
+					},
+					"body": {
+						"$ref": "#/$defs/AddLineBody"
+					}
+				},
+				"required": [
+					"orderId",
+					"body"
+				],
+				"additionalProperties": false,
+				"$defs": {
+					"AddLineBody": {
+						"type": "object",
+						"properties": {
+							"sku": {
+								"type": "string",
+								"pattern": "^(?:[A-Z0-9][A-Z0-9-]*)$",
+								"minLength": 1,
+								"maxLength": 64
+							},
+							"quantity": {
+								"type": "integer",
+								"format": "int32",
+								"minimum": 1,
+								"maximum": 10000
+							},
+							"unitPriceCents": {
+								"type": "integer",
+								"format": "int64",
+								"minimum": 0,
+								"maximum": 100000000
+							}
+						},
+						"required": [
+							"sku",
+							"quantity",
+							"unitPriceCents"
+						],
+						"additionalProperties": false
+					}
+				}
+			},
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"customer": {
+						"type": "string"
+					},
+					"status": {
+						"type": "string",
+						"enum": [
+							"OPEN",
+							"CANCELLED"
+						]
+					},
+					"version": {
+						"type": "integer",
+						"format": "int64"
+					},
+					"lines": {
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/OrderLineView"
+						}
+					},
+					"totalCents": {
+						"type": "integer",
+						"format": "int64"
+					}
+				},
+				"required": [
+					"id",
+					"customer",
+					"status",
+					"version",
+					"lines",
+					"totalCents"
+				],
+				"additionalProperties": false,
+				"$defs": {
+					"OrderLineView": {
+						"type": "object",
+						"properties": {
+							"lineId": {
+								"type": "string"
+							},
+							"sku": {
+								"type": "string"
+							},
+							"quantity": {
+								"type": "integer",
+								"format": "int32"
+							},
+							"unitPriceCents": {
+								"type": "integer",
+								"format": "int64"
+							},
+							"totalCents": {
+								"type": "integer",
+								"format": "int64"
+							}
+						},
+						"required": [
+							"lineId",
+							"sku",
+							"quantity",
+							"unitPriceCents",
+							"totalCents"
+						],
+						"additionalProperties": false
+					}
+				}
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": false,
+				"idempotentHint": false,
+				"openWorldHint": false
+			}
+		},
+		{
+			"name": "cancel_order",
+			"title": "Cancel an open order",
+			"description": "Cancel an open order, with a reason. A cancelled order cannot be opened again.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"orderId": {
+						"type": "string"
+					},
+					"body": {
+						"$ref": "#/$defs/CancelOrderBody"
+					}
+				},
+				"required": [
+					"orderId",
+					"body"
+				],
+				"additionalProperties": false,
+				"$defs": {
+					"CancelOrderBody": {
+						"type": "object",
+						"properties": {
+							"reason": {
+								"type": "string",
+								"pattern": "\\S",
+								"minLength": 1,
+								"maxLength": 500
+							}
+						},
+						"required": [
+							"reason"
+						],
+						"additionalProperties": false
+					}
+				}
+			},
+			"outputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string"
+					},
+					"customer": {
+						"type": "string"
+					},
+					"status": {
+						"type": "string",
+						"enum": [
+							"OPEN",
+							"CANCELLED"
+						]
+					},
+					"version": {
+						"type": "integer",
+						"format": "int64"
+					},
+					"lines": {
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/OrderLineView"
+						}
+					},
+					"totalCents": {
+						"type": "integer",
+						"format": "int64"
+					}
+				},
+				"required": [
+					"id",
+					"customer",
+					"status",
+					"version",
+					"lines",
+					"totalCents"
+				],
+				"additionalProperties": false,
+				"$defs": {
+					"OrderLineView": {
+						"type": "object",
+						"properties": {
+							"lineId": {
+								"type": "string"
+							},
+							"sku": {
+								"type": "string"
+							},
+							"quantity": {
+								"type": "integer",
+								"format": "int32"
+							},
+							"unitPriceCents": {
+								"type": "integer",
+								"format": "int64"
+							},
+							"totalCents": {
+								"type": "integer",
+								"format": "int64"
+							}
+						},
+						"required": [
+							"lineId",
+							"sku",
+							"quantity",
+							"unitPriceCents",
+							"totalCents"
+						],
+						"additionalProperties": false
+					}
+				}
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": false,
+				"openWorldHint": false
+			}
+		}
+	]
+}
