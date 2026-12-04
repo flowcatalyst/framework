@@ -2,7 +2,7 @@
 
 Status: **built in Go 2026-12-03** (`go/protect`; the key is written through `go/secrets` and the
 platform driver in `go/flowcatalyst`; section 16) for plan item N6, on the owner's go-ahead of the
-same day. Java not yet. Seven owner rulings are in (section 13); the other points this contract
+same day; **built in Java 2026-12-04** (`framework-protect`; section 17). Seven owner rulings are in (section 13); the other points this contract
 decides are listed there for the owner to confirm, with the points the build added (16 to 24).
 Security-sensitive: read the threat model (section 2) before changing anything here.
 
@@ -447,5 +447,55 @@ call seals with a chosen nonce.
 stand-alone program on the standard library, not by the package, and run by
 `go/protect/vectors_test.go` through the built module.
 
-Not built: the Java side; the platform's "create only if absent" (the lock stands in); reading the
-age of a key (open question 1); anything of section 12.
+Not built: the platform's "create only if absent" (the lock stands in); reading the age of a key
+(open question 1); anything of section 12.
+
+## 17. Java (built 2026-12-04)
+
+Module `framework-protect` (`io.flowcatalyst.framework.protect`), a port of section 16. The JDK's
+own cryptography only (`javax.crypto.KDF` `HKDF-SHA256`, `Cipher` `AES/GCM/NoPadding`, `Mac`
+`HmacSHA256`, `SecureRandom`, `MessageDigest.isEqual`); no table, no setting. It passes the vectors
+of `conformance/protect` (`ProtectVectorsTest`): a Java replica opens what a Go replica sealed, and
+the reverse.
+
+| What | API |
+|---|---|
+| A field | `ProtectedField.of(label)`, `ProtectedField.of(label, UnaryOperator<String> normalise)`, declared as a `static final` constant; `label()` |
+| The value type | `ProtectedValue.of(plaintext)`; `reveal()`; `equals` by content in constant time, `hashCode` constant; `toString()` gives `Protected[****]`; not `Serializable`; a Jackson mapper fails to write it and to read it (a `DatabindException` whose message holds no value) |
+| The module | `ProtectModule.builder().field(f)` / `.fields(f...)`, `.keyRef(SecretRef)` (default `data-key`, `ProtectModule.DEFAULT_KEY_NAME`), `.locks()` (the default lock store) or `.locks(store)`, `.build()`; it provides `Protector` |
+| Seal and open | `String seal(Context, ProtectedField, ProtectedValue)`; `Opening open(Context, ProtectedField, String)`, `Opening` sealed: `Opening.Opened(value)` or `Opening.Erased()` |
+| Equality search | `String index(Context, field, value)`; `List<String> searchValues(Context, field, value)` |
+| Rotation | `boolean needsReseal(Context, String sealed)` |
+| Keys | `Provisioned provision(Context)` (`keyId`, `created`); `Destroyed destroy(Context)` (`at`, `completeAfter`, `already`); `Protector.ERASURE_WAIT` is the 30 days |
+
+Where Java differs from section 16:
+
+1. **Failures are one unchecked exception**, `ProtectException`, with `kind()` one of `NO_KEY`,
+   `ERASED`, `UNAVAILABLE`, `MALFORMED`, `READ_ONLY`; its message starts with Go's error text
+   (`protect: ...`). The programming errors are `IllegalArgumentException`: a field not given to
+   the builder (Go `ErrUnknownField`) and a value that cannot be encoded as UTF-8, which in Java is
+   a `String` with an unpaired surrogate (Go `ErrNotText`). *Erased* on open is `Opening.Erased`,
+   not an exception.
+2. **No call without a client**: a Java `Context` always has one, so Go's refusal of a context
+   without a client has no Java counterpart. A zero field or a zero reference cannot be made.
+3. **The lock** is a lock store of the locks module, named on the builder (`.locks()` or
+   `.locks(name)`), not a lock handed to `Build`. Start-up reports the same problems as Go's,
+   together: a malformed label, two fields with one label, no `SecretResolver`, a reference whose
+   store is unknown, a named lock store that does not exist, and a writable store without `.locks()`.
+4. **The fixed nonce** and the lock's lease and wait are package-private hooks for the module's own
+   tests (`Protector.random`, `Protector.lockTimes`).
+5. **Log lines** carry their fields as `key=value` in the message text (`client=`, `kid=`,
+   `field=`, `reason=`), as the Java framework's other lines do; the texts and levels are Go's.
+6. **The value type** refuses JSON through a Jackson serializer and deserializer of its own, so
+   `framework-protect` depends on `jackson-databind`: under Jackson 3's defaults a class without
+   properties would be written as `{}`, and Jackson's own refusal to read one repeats the input.
+
+**Writing a key** (secrets contract section 4, "Writing a secret"): `SecretWriter`
+(`put(ClientId, name, Secret)`), the optional capability of a `SecretStore`; `SecretResolver.writable(ref)`
+and `SecretResolver.put(client, ref, value)`, which looks through the cache, refuses an empty value
+(`IllegalArgumentException`), throws `SecretReadOnlyException` for a store without the capability
+and drops this process's cached value afterwards. Implemented by `PlatformSecrets.store()` (the
+platform's set call with `valueType` `SECRET`, at the client's scope) and by `MemorySecretStore`
+with `SecretStores.memory(store)`, refused at start-up unless `APP_ENV` is `local` or `test`.
+
+Not built in Java either: what section 16 lists.

@@ -71,6 +71,12 @@
       <type>test-jar</type>
       <scope>test</scope>
     </dependency>
+    <!-- The data-protection module keeping its clients' keys on the platform (PlatformSecretsWriteTest). -->
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-protect</artifactId>
+      <scope>test</scope>
+    </dependency>
     <!-- Calling a platform API with the HTTP client and the platform token (guide example). -->
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>

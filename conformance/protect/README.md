@@ -1,8 +1,7 @@
 # Data-protection vectors
 
 The conformance vectors of the [data-protection contract](../../docs/contracts/data-protection.md)
-(sections 4, 6 and 8). Plain JSON, for every implementation (Go now; Java when it builds the
-capability). Each file opens with `description` (the setup and how to read a case) and `howToRun`.
+(sections 4, 6 and 8). Plain JSON, for every implementation (Go and Java). Each file opens with `description` (the setup and how to read a case) and `howToRun`.
 
 | File | What |
 |---|---|
@@ -20,4 +19,6 @@ hook that only its own tests can reach. Everywhere else the nonce is random.
 Written on 2026-12-03 by a stand-alone Go program that implements section 4 directly on the
 standard library (HKDF-SHA-256, AES-256-GCM, HMAC-SHA-256), independently of `go/protect`, so that
 the package passing them is a cross-check and not a tautology. The Go runner is
-`go/protect/vectors_test.go`; it runs every case through the built module.
+`go/protect/vectors_test.go` and the Java runner
+`framework-protect/src/test/java/io/flowcatalyst/framework/protect/ProtectVectorsTest.java`; each runs
+every case through the built module.

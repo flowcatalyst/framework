@@ -48,6 +48,7 @@
     <module>framework-partitions-admin</module>
     <module>framework-objectstore</module>
     <module>framework-objectstore-s3</module>
+    <module>framework-protect</module>
     <module>framework-usecase</module>
     <module>framework-client-settings</module>
     <module>framework-flags</module>
