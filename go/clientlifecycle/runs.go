@@ -83,6 +83,7 @@ var frameworkTables = []frameworkTable{
 	{name: "fw_long_runs", delete: "DELETE FROM fw_long_runs WHERE id IN (SELECT id FROM fw_long_runs WHERE client_id = $1 AND id <> $2 LIMIT 1000)"},
 	{name: "fw_client_settings", delete: "DELETE FROM fw_client_settings WHERE client_id = $1 AND $2 <> ''"},
 	{name: "fw_feature_flag_overrides", delete: "DELETE FROM fw_feature_flag_overrides WHERE ctid IN (SELECT ctid FROM fw_feature_flag_overrides WHERE client_id = $1 AND $2 <> '' LIMIT 1000)"},
+	{name: "fw_document_links", delete: "DELETE FROM fw_document_links WHERE id IN (SELECT id FROM fw_document_links WHERE client_id = $1 AND $2 <> '' LIMIT 1000)"},
 	{name: "fw_idempotency_keys", delete: "DELETE FROM fw_idempotency_keys WHERE ctid IN (SELECT ctid FROM fw_idempotency_keys WHERE client_id = $1 AND $2 <> '' LIMIT 1000)"},
 }
 

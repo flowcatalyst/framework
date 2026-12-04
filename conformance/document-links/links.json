@@ -1,0 +1,213 @@
+{
+  "description": "Document links (document-links contract sections 3 and 5.1, step 3), written for the Go build on 2026-12-04 by a short script on the standard library, independent of go/doclinks (Go writes the vector files, Java compares, mail ruling 10). 'secrets': a secret's 32 bytes (bytesHex), its text (43 characters of base64url without padding) and the SHA-256 of the 32 bytes that the table stores (sha256Hex). 'urls': the link built from the public base URL (a trailing '/' dropped), the path, the id and the secret's text: {base}{path}/{id}?k={secret}. 'queries': a request's raw query string and the secret it carries (secretHex), or refused: exactly one parameter named exactly k, whose value is 43 canonical base64url characters (the URL-safe alphabet, no padding, the two spare bits of the last character zero, nothing percent-decoded); other parameters are ignored. 'ids': whether a path segment is a link's id: 'dl_' and a TSID in its canonical text (13 upper-case Crockford characters that encode the value they decode to).",
+  "howToRun": "For each secret, encode bytesHex and compare with text, and hash it and compare with sha256Hex. For each url, build the link with the implementation's builder and compare as exact text. For each query, parse it with the route's parser: a refused case must be refused (the route answers the one answer without reading the table), an accepted one must give secretHex. For each id, the route's check must answer valid.",
+  "secrets": [
+    {
+      "name": "zeros",
+      "bytesHex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "sha256Hex": "66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925"
+    },
+    {
+      "name": "counting",
+      "bytesHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "text": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "sha256Hex": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd"
+    },
+    {
+      "name": "ones",
+      "bytesHex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "text": "__________________________________________8",
+      "sha256Hex": "af9613760f72635fbdb44a5a0a63c39f12af30f950a6ee5c971be188e89c4051"
+    },
+    {
+      "name": "high",
+      "bytesHex": "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+      "text": "4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8",
+      "sha256Hex": "9432c1a7d343fcfacb164bdc44ff71c1281c004886b1c428419088d06cd3561a"
+    }
+  ],
+  "urls": [
+    {
+      "name": "plain",
+      "base": "https://app.example.test",
+      "path": "/document-links",
+      "id": "dl_6H40J16G00MN5",
+      "secretText": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "url": "https://app.example.test/document-links/dl_6H40J16G00MN5?k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    },
+    {
+      "name": "a base ending in a slash",
+      "base": "https://app.example.test/",
+      "path": "/document-links",
+      "id": "dl_6H40J16G00MN5",
+      "secretText": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "url": "https://app.example.test/document-links/dl_6H40J16G00MN5?k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    },
+    {
+      "name": "a base with a path",
+      "base": "https://example.test/billing",
+      "path": "/links",
+      "id": "dl_0000000000001",
+      "secretText": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "url": "https://example.test/billing/links/dl_0000000000001?k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "name": "local http",
+      "base": "http://localhost:8080",
+      "path": "/d",
+      "id": "dl_FZZZZZZZZZZZZ",
+      "secretText": "__________________________________________8",
+      "url": "http://localhost:8080/d/dl_FZZZZZZZZZZZZ?k=__________________________________________8"
+    }
+  ],
+  "queries": [
+    {
+      "name": "one k",
+      "query": "k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "secretHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    },
+    {
+      "name": "other parameters are ignored",
+      "query": "utm_source=mail&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&utm_campaign=x",
+      "secretHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    },
+    {
+      "name": "an unknown parameter named like k",
+      "query": "kk=x&k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&K=y",
+      "secretHex": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "name": "no query",
+      "query": "",
+      "refused": true
+    },
+    {
+      "name": "no k",
+      "query": "x=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "refused": true
+    },
+    {
+      "name": "k twice, the same",
+      "query": "k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "refused": true
+    },
+    {
+      "name": "k empty",
+      "query": "k=",
+      "refused": true
+    },
+    {
+      "name": "k without =",
+      "query": "k",
+      "refused": true
+    },
+    {
+      "name": "42 characters",
+      "query": "k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh",
+      "refused": true
+    },
+    {
+      "name": "44 characters",
+      "query": "k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8A",
+      "refused": true
+    },
+    {
+      "name": "spare bits set",
+      "query": "k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB",
+      "refused": true
+    },
+    {
+      "name": "padding",
+      "query": "k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      "refused": true
+    },
+    {
+      "name": "the standard alphabet",
+      "query": "k=+++++++++++++++++++++++++++++++++++++++++++",
+      "refused": true
+    },
+    {
+      "name": "percent-encoded",
+      "query": "k=%41AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "refused": true
+    },
+    {
+      "name": "a space",
+      "query": "k=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%20",
+      "refused": true
+    },
+    {
+      "name": "upper-case name",
+      "query": "K=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "refused": true
+    }
+  ],
+  "ids": [
+    {
+      "name": "canonical",
+      "id": "dl_6H40J16G00MN5",
+      "valid": true
+    },
+    {
+      "name": "the smallest",
+      "id": "dl_0000000000001",
+      "valid": true
+    },
+    {
+      "name": "the largest",
+      "id": "dl_FZZZZZZZZZZZZ",
+      "valid": true
+    },
+    {
+      "name": "lower case",
+      "id": "dl_6h40j16g00mn5",
+      "valid": false
+    },
+    {
+      "name": "lower-case prefix",
+      "id": "DL_6H40J16G00MN5",
+      "valid": false
+    },
+    {
+      "name": "another prefix",
+      "id": "run_6H40J16G00MN5",
+      "valid": false
+    },
+    {
+      "name": "no prefix",
+      "id": "6H40J16G00MN5",
+      "valid": false
+    },
+    {
+      "name": "12 characters",
+      "id": "dl_6H40J16G00MN",
+      "valid": false
+    },
+    {
+      "name": "14 characters",
+      "id": "dl_6H40J16G00MN50",
+      "valid": false
+    },
+    {
+      "name": "a letter outside the alphabet (I)",
+      "id": "dl_6H40J16G00MNI",
+      "valid": false
+    },
+    {
+      "name": "a letter outside the alphabet (U)",
+      "id": "dl_6H40J16G00MNU",
+      "valid": false
+    },
+    {
+      "name": "a first character that wraps",
+      "id": "dl_ZH40J16G00MN5",
+      "valid": false
+    },
+    {
+      "name": "empty",
+      "id": "",
+      "valid": false
+    }
+  ]
+}

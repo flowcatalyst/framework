@@ -29,6 +29,9 @@
 //
 // No attachments: a mail links to a route of the application, which checks the reader and
 // redirects to a fresh signed read URL (objectstore.ReadURL). A presigned URL in a body is refused.
+// A reader who signs in gets a route behind the application's sign-in; a reader without an account
+// gets a document link (package doclinks), made in the same use case: link.Step() and the mail's
+// step in one plan, the link's URL in the bodies and nowhere else.
 // Nothing is sent until the platform's half of the contract exists.
 package mail
 

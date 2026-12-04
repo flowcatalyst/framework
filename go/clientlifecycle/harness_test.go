@@ -19,6 +19,7 @@ import (
 	"github.com/flowcatalyst/framework/go/clientlifecycle"
 	"github.com/flowcatalyst/framework/go/clientlifecycle/clientlifecycletest"
 	"github.com/flowcatalyst/framework/go/database"
+	"github.com/flowcatalyst/framework/go/doclinks"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/fwtest"
 	"github.com/flowcatalyst/framework/go/httpfw"
@@ -42,6 +43,7 @@ func TestMain(m *testing.M) {
 		if err := database.ApplyMigrations(ctx, db, []fw.MigrationSet{
 			{Module: usecase.OutboxModuleID, Files: usecase.OutboxMigrations()},
 			{Module: partitions.ModuleID, Files: partitions.Migrations()},
+			{Module: doclinks.ModuleID, Files: doclinks.Migrations()},
 			{Module: longrun.ModuleID, Files: longrun.Migrations()},
 			{Module: idempotency.ModuleID, Files: idempotency.Migrations()},
 			{Module: clientlifecycle.ModuleID, Files: clientlifecycle.Migrations()},
@@ -158,7 +160,8 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 		}
 		db, _ := dbs.Default()
 		r.db = db
-		parts, err := partitions.Build(ctx, b, pd, dbs, partitions.WithTable(longrun.Table(partitions.DropAfter(90*day))))
+		parts, err := partitions.Build(ctx, b, pd, dbs, partitions.WithTable(longrun.Table(partitions.DropAfter(90*day))),
+			partitions.WithTable(doclinks.Table()))
 		if err != nil {
 			return nil, err
 		}
@@ -383,3 +386,6 @@ func objectstoreList(ctx context.Context, s objectstore.Store, prefix string) ([
 	}
 	return out, nil
 }
+
+// The registry is the gate of the document-link route (document-links contract section 9).
+var _ doclinks.ClientGate = (*clientlifecycle.Registry)(nil)

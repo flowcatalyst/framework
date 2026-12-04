@@ -133,6 +133,15 @@ func TestOffboardingExportsWaitsClaimsPurgesAndReports(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// a document link of the client's and one of another client (fw_document_links joins the
+	// framework's tables the purge deletes, document-links contract section 9)
+	for i, c := range []string{"acme", "beta"} {
+		if _, err := r.db.Pool().Exec(ctx, `INSERT INTO fw_document_links (id, client_id, token_hash, store, object_key, reference,
+    created_at, expires_at, correlation_id) VALUES ($1, $2::text, $3, 'files', 'clients/' || $2::text || '/a.txt', 'r', $4, $5, 'c')`,
+			"dl_"+fw.EncodeTSID(uint64(t0.UnixMilli())<<22+uint64(i)), c, make([]byte, 32), t0, t0.Add(day)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	date := t0.Add(60 * day)
 	id := r.platform.Offboard(acme, date)
 	r.run()
@@ -166,6 +175,9 @@ func TestOffboardingExportsWaitsClaimsPurgesAndReports(t *testing.T) {
 	if r.count("SELECT count(*) FROM tickets WHERE client_id = 'acme'") != 0 || r.count("SELECT count(*) FROM tickets WHERE client_id = 'beta'") != 1 {
 		t.Fatal("the purge hook did not delete exactly the client's rows")
 	}
+	if r.count("SELECT count(*) FROM fw_document_links WHERE client_id = 'acme'") != 0 || r.count("SELECT count(*) FROM fw_document_links WHERE client_id = 'beta'") != 1 {
+		t.Fatal("the purge did not delete exactly the client's document links")
+	}
 	if _, found, _ := files.Get(ctx, "clients/acme/a.txt"); found {
 		t.Fatal("the purge prefix was not deleted")
 	}
@@ -193,7 +205,7 @@ func TestOffboardingExportsWaitsClaimsPurgesAndReports(t *testing.T) {
 	for _, h := range p.Hooks {
 		names[h.Name] = h.Count
 	}
-	if names["tickets"] != 1 || names["data-key"] != 1 || names["objects:files"] != 2 {
+	if names["tickets"] != 1 || names["data-key"] != 1 || names["objects:files"] != 2 || names["fw_document_links"] != 1 {
 		t.Fatalf("proof's counts: %+v", p.Hooks)
 	}
 	reports := r.platform.Reports()
