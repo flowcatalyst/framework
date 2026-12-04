@@ -492,9 +492,17 @@ class LongRunTest extends Rigs {
     assertThat(r.count("SELECT count(*) FROM fw_long_runs WHERE cancel_requested_at IS NOT NULL")).isZero();
     Context reader = cx("acme", "usr_bob", READ_ALL);
     assertThat(ok(r.runs.view(reader, id)).id()).isEqualTo(id);
+    assertThat(ok(r.runs.view(reader, id)).canCancel()).isFalse();
+    // canCancel is the reader's: the starter and a holder of the cancel-all permission, while the run
+    // is active and carries no mark (section 12.1)
+    assertThat(ok(r.runs.view(ACME_ANN, id)).canCancel()).isTrue();
+    assertThat(ok(r.runs.view(cx("acme", "usr_bob", READ_ALL, CANCEL_ALL), id)).canCancel()).isTrue();
     // reading is not cancelling
     assertThat(status(r.runs.cancel(reader, id))).isEqualTo(403);
-    assertThat(ok(r.runs.cancel(cx("acme", "usr_bob", READ_ALL, CANCEL_ALL), id)).cancelRequested()).isTrue();
+    RunView cancelled = ok(r.runs.cancel(cx("acme", "usr_bob", READ_ALL, CANCEL_ALL), id));
+    assertThat(cancelled.cancelRequested()).isTrue();
+    assertThat(cancelled.canCancel()).isFalse();
+    assertThat(ok(r.runs.view(ACME_ANN, id)).canCancel()).as("a marked run cannot be cancelled again").isFalse();
     // a wildcard permission is a permission
     assertThat(status(r.runs.view(cx("acme", "usr_bob", "orders:admin:*:*"), id))).isEqualTo(200);
     // the delivery of a job that names another client's run finds nothing and is acknowledged

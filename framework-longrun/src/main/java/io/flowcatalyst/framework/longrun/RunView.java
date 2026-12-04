@@ -16,6 +16,9 @@ import tools.jackson.databind.JsonNode;
  * @param updatedAt the last change
  * @param finishedAt the terminal transition; absent until then
  * @param cancelRequested whether a cancel was asked for
+ * @param canCancel whether the reader may ask for the run to be stopped now: it is QUEUED or
+ *     RUNNING, carries no cancel mark, and the reader started it or holds the cancel-all permission.
+ *     A view is answered to one reader, so this is that reader's
  * @param steps how many steps have committed
  * @param stepFailures how many times the current step failed; present while a retry waits
  * @param nextAttemptAt when the failed step is tried again; present while a retry waits
@@ -34,6 +37,7 @@ public record RunView(
     Instant updatedAt,
     @Nullable Instant finishedAt,
     boolean cancelRequested,
+    boolean canCancel,
     int steps,
     @Nullable Integer stepFailures,
     @Nullable Instant nextAttemptAt,

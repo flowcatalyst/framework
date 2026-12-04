@@ -284,6 +284,7 @@ final class Renderers {
     r("bar-chart", Props.BarChart.class, (p, s) -> Kit.barChart(p));
     r("line-chart", Props.LineChart.class, (p, s) -> Kit.lineChart(p));
     r("sparkline", Props.Sparkline.class, (p, s) -> Kit.sparkline(p));
+    r("long-run", Props.LongRun.class, (p, s) -> Kit.longRun(p));
   }
 
   private static Content nn(@Nullable Content c) {

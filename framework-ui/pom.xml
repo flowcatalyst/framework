@@ -31,6 +31,12 @@
       <artifactId>framework-push</artifactId>
       <optional>true</optional>
     </dependency>
+    <!-- Optional: enables LongRunViews (the long-run progress component's routes) without forcing long runs onto apps that don't use them. -->
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-longrun</artifactId>
+      <optional>true</optional>
+    </dependency>
     <!-- Precompiled templates: only the runtime is needed in production (no compiler, no reflection). -->
     <dependency>
       <groupId>gg.jte</groupId>
@@ -73,6 +79,23 @@
     <dependency>
       <groupId>org.jsoup</groupId>
       <artifactId>jsoup</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- LongRunViewsTest: a real export run in PostgreSQL, pushed through the push log -->
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-database</artifactId>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-locks-database</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-postgresql</artifactId>
       <scope>test</scope>
     </dependency>
     <!-- the conformance vector helper (Conformance) -->

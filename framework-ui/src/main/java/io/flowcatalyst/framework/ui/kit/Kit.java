@@ -1442,4 +1442,18 @@ public final class Kit {
   public static Content sparkline(Props.Sparkline p) {
     return component("sparkline", params(p));
   }
+
+  /**
+   * long-run.md: the state, progress, failure, result and cancel button of one long-running
+   * operation, patched by the server while the run is active ({@code LongRunViews} maps a run's view
+   * to the props).
+   *
+   * @param p props
+   * @return the component
+   * @throws IllegalArgumentException (while rendering) for an unknown state, a negative count, an
+   *     invalid id, or a live or cancel path that is not a plain local path
+   */
+  public static Content longRun(Props.LongRun p) {
+    return component("long_run", params(p));
+  }
 }

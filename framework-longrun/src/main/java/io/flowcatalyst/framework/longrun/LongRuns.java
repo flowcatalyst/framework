@@ -1060,6 +1060,12 @@ public final class LongRuns {
     return startedBy(cx, rec) || (readAll != null && cx.hasPermission(readAll));
   }
 
+  /** The cancel rule (contract section 12.2): the starter, or a holder of the cancel-all permission. */
+  private boolean mayCancel(Context cx, RunRow rec) {
+    String cancelAll = settings.cancelAll();
+    return startedBy(cx, rec) || (cancelAll != null && cx.hasPermission(cancelAll));
+  }
+
   /** A run of the context's client that the context may read; null for any other, as for none. */
   @Nullable RunRow readable(Context cx, String id) throws SQLException {
     RunRow rec = readRow(cx, id);
@@ -1082,7 +1088,7 @@ public final class LongRuns {
    */
   public Outcome<RunView> view(Context context, String id) throws SQLException {
     RunRow rec = readable(context, id);
-    return rec == null ? noSuchRun() : Outcome.ok(view(rec));
+    return rec == null ? noSuchRun() : Outcome.ok(view(context, rec));
   }
 
   /**
@@ -1104,7 +1110,7 @@ public final class LongRuns {
    */
   public Outcome<RunView> accepted(Context context, String id) throws SQLException {
     RunRow rec = readRow(context, id);
-    return rec == null ? noSuchRun() : Outcome.ok(view(rec)).header("Location", path(id));
+    return rec == null ? noSuchRun() : Outcome.ok(view(context, rec)).header("Location", path(id));
   }
 
   /**
@@ -1123,8 +1129,7 @@ public final class LongRuns {
     if (rec == null) {
       return noSuchRun();
     }
-    String cancelAll = settings.cancelAll();
-    if (!startedBy(context, rec) && (cancelAll == null || !context.hasPermission(cancelAll))) {
+    if (!mayCancel(context, rec)) {
       return Outcome.failed(403, "FORBIDDEN", "You may not cancel this run.");
     }
     PrincipalId by = context.principal();
@@ -1137,7 +1142,7 @@ public final class LongRuns {
       LOG.atInfo().addKeyValue("run", rec.id()).addKeyValue("kind", rec.kind()).log("long run: cancel requested");
     }
     RunRow after = readRow(context, id);
-    return after == null ? noSuchRun() : Outcome.ok(view(after));
+    return after == null ? noSuchRun() : Outcome.ok(view(context, after));
   }
 
   /**
@@ -1195,15 +1200,15 @@ public final class LongRuns {
             next = items.get(size - 1).id();
             break;
           }
-          items.add(view(RunRow.of(rs)));
+          items.add(view(context, RunRow.of(rs)));
         }
       }
     }
     return Outcome.ok(new RunPage(items, next));
   }
 
-  /** A run as the routes answer it. */
-  RunView view(RunRow rec) {
+  /** A run as the routes answer it to {@code cx}, whose right to cancel it the view carries. */
+  RunView view(Context cx, RunRow rec) {
     String detailText = rec.detail();
     JsonNode detail = detailText == null ? null : LongRunJson.tree(detailText);
     Integer stepFailures = null;
@@ -1241,6 +1246,7 @@ public final class LongRuns {
         rec.updatedAt(),
         rec.finishedAt(),
         rec.cancelAt() != null,
+        !rec.state().terminal() && rec.cancelAt() == null && mayCancel(cx, rec),
         rec.steps(),
         stepFailures,
         nextAttemptAt,

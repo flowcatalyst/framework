@@ -4410,4 +4410,214 @@ public final class Props {
       return ChartGeometry.sparkline(values, width, height);
     }
   }
+
+  // ---- long run (2026-12-04; long-running-operations contract section 18)
+
+  /**
+   * long-run.md: one long-running operation, as its view (contract long-running-operations section
+   * 12.1) shows it. {@code LongRunViews} maps a view to these props.
+   *
+   * @param id the element id a patch replaces (required)
+   * @param title what the run is, for the reader; absent is the catalog's {@code kit.long_run.title}
+   * @param state QUEUED, RUNNING, SUCCEEDED, FAILED or CANCELLED
+   * @param done the view's progress done
+   * @param total the view's progress total; 0 is unknown
+   * @param retrying a failed step waits to be tried again
+   * @param cancelRequested the view's cancelRequested
+   * @param errorMessage the view's error message, shown for FAILED
+   * @param resultHref the result route (never a signed URL), shown for SUCCEEDED
+   * @param resultName the result's file name
+   * @param cancelAction the path the cancel button posts to; absent when the viewer may not cancel
+   * @param live the path of the stream that patches the component while the run is active
+   * @param cls extra classes on the root
+   */
+  public record LongRun(
+      String id,
+      @Nullable String title,
+      String state,
+      long done,
+      long total,
+      boolean retrying,
+      boolean cancelRequested,
+      @Nullable String errorMessage,
+      @Nullable String resultHref,
+      @Nullable String resultName,
+      @Nullable String cancelAction,
+      @Nullable String live,
+      @Nullable String cls) {
+
+    private static final java.util.List<String> STATES = java.util.List.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED");
+
+    /**
+     * The validated state.
+     *
+     * @return the state
+     * @throws IllegalArgumentException for an unknown state or a negative count
+     */
+    public String checkedState() {
+      if (!STATES.contains(state)) {
+        throw new IllegalArgumentException("unknown long-run state (contract section 3 rule 5: an unknown variant or size is refused)");
+      }
+      if (done < 0 || total < 0) {
+        throw new IllegalArgumentException("long-run counts must not be negative");
+      }
+      return state;
+    }
+
+    /**
+     * Whether the run can still leave its state: the bar, the stream and the cancel button are shown.
+     *
+     * @return true for QUEUED and RUNNING
+     */
+    public boolean active() {
+      String s = checkedState();
+      return s.equals("QUEUED") || s.equals("RUNNING");
+    }
+
+    /**
+     * The {@code data-state} value.
+     *
+     * @return the state in lower case
+     */
+    public String stateAttr() {
+      return checkedState().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * The tag's severity for the state.
+     *
+     * @return the severity
+     */
+    public String severity() {
+      return switch (checkedState()) {
+        case "QUEUED" -> "secondary";
+        case "RUNNING" -> "info";
+        case "SUCCEEDED" -> "success";
+        case "FAILED" -> "danger";
+        default -> "warn";
+      };
+    }
+
+    /**
+     * The state's word in the current language.
+     *
+     * @return the text
+     */
+    public String stateText() {
+      return switch (checkedState()) {
+        case "QUEUED" -> Kit.t("kit.long_run.state.queued");
+        case "RUNNING" -> Kit.t("kit.long_run.state.running");
+        case "SUCCEEDED" -> Kit.t("kit.long_run.state.succeeded");
+        case "FAILED" -> Kit.t("kit.long_run.state.failed");
+        default -> Kit.t("kit.long_run.state.cancelled");
+      };
+    }
+
+    /**
+     * The title's id.
+     *
+     * @return the root's id + {@code -title}
+     */
+    public String titleId() {
+      return Markup.id(id) + "-title";
+    }
+
+    /**
+     * The title's text.
+     *
+     * @return the title, or the catalog's
+     */
+    public String titleText() {
+      String t = Markup.nz(title);
+      return t == null ? Kit.t("kit.long_run.title") : t;
+    }
+
+    /**
+     * The path of the stream, while the run is active.
+     *
+     * @return the path, or null
+     * @throws IllegalArgumentException when it is not a plain local path
+     */
+    public @Nullable String livePath() {
+      return Markup.nz(live) == null || !active() ? null : Markup.path(live);
+    }
+
+    /**
+     * The live hook's Datastar expression, given exactly when {@link #livePath()} is; the URL is
+     * read from {@code data-live-url}, never written into the expression.
+     *
+     * @return the expression, or null
+     */
+    public @Nullable String liveInit() {
+      return livePath() == null ? null : "@get(el.dataset.liveUrl, {retry: 'always'})";
+    }
+
+    /**
+     * The path the cancel button posts to, while it is shown.
+     *
+     * @return the path, or null
+     * @throws IllegalArgumentException when it is not a plain local path
+     */
+    public @Nullable String cancelPath() {
+      return Markup.nz(cancelAction) == null || !active() || cancelRequested ? null : Markup.path(cancelAction);
+    }
+
+    /**
+     * The result link, for a run that succeeded.
+     *
+     * @return the href, or null
+     */
+    public @Nullable String resultLink() {
+      return checkedState().equals("SUCCEEDED") ? Markup.nz(resultHref) : null;
+    }
+
+    /**
+     * The bar's props: indeterminate while queued or while the whole is unknown.
+     *
+     * @return the props
+     */
+    public Progress bar() {
+      if (checkedState().equals("RUNNING") && total > 0) {
+        return new Progress(
+            null, java.math.BigDecimal.valueOf(Math.min(done, total)), java.math.BigDecimal.valueOf(total), titleText(), null);
+      }
+      return new Progress(null, null, null, titleText(), null);
+    }
+
+    /**
+     * The count's text.
+     *
+     * @return the text, or null for none
+     */
+    public @Nullable String countText() {
+      if (total > 0) {
+        return Messages.current().t("kit.long_run.count", Map.of("done", Long.toString(done), "total", Long.toString(total)));
+      }
+      if (done > 0) {
+        return Kit.t("kit.long_run.count_unknown", "done", Long.toString(done));
+      }
+      return null;
+    }
+
+    /**
+     * The result link's button.
+     *
+     * @return the props
+     */
+    public Button resultButton() {
+      return new Button("outline", "sm", null, resultLink(), false, "download", null, null);
+    }
+
+    /**
+     * The cancel button.
+     *
+     * @return the props
+     */
+    public Button cancelButton() {
+      Map<String, Object> attrs = new java.util.LinkedHashMap<>();
+      attrs.put("data-action", java.util.Objects.requireNonNull(cancelPath()));
+      attrs.put("data-on:click", "@post(el.dataset.action, {retryMaxCount: 0})");
+      return new Button("outline", "sm", null, null, false, "ban", null, attrs);
+    }
+  }
 }

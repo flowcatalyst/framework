@@ -88,13 +88,44 @@ public final class PushLive {
       List<String> topics,
       Views.Events render,
       Options options) {
+    return streamUntil(
+        request,
+        views,
+        pushes,
+        context,
+        topics,
+        patches -> {
+          render.run(patches);
+          return true;
+        },
+        options);
+  }
+
+  /**
+   * Renders one burst and says whether the stream goes on: false ends it cleanly after this render
+   * (a long run that reached a final state, {@link LongRunViews}).
+   */
+  @FunctionalInterface
+  interface Rendering {
+    boolean render(Patches patches) throws Exception;
+  }
+
+  /** {@link #stream} whose render may end the stream by answering false. */
+  static Response streamUntil(
+      Request request,
+      Views views,
+      @Nullable Pushes pushes,
+      Context context,
+      List<String> topics,
+      Rendering render,
+      Options options) {
     return views.stream(
         request,
         patches -> {
-          if (options.initialRender()) {
-            render.run(patches);
-          }
           if (pushes == null) {
+            if (options.initialRender() && !render.render(patches)) {
+              return;
+            }
             runFallbackPoll(patches, render, options.fallbackPoll());
             return;
           }
@@ -116,6 +147,11 @@ public final class PushLive {
                         }
                       });
           try {
+            // the watch starts before the first render: a change between that render's read and
+            // the watch would otherwise not be shown until the next push
+            if (options.initialRender() && !render.render(patches)) {
+              return;
+            }
             long debounceNanos = Math.max(0L, options.debounce().toNanos());
             while (!Thread.currentThread().isInterrupted()) {
               Boolean signal = dirty.poll(1, TimeUnit.SECONDS);
@@ -143,7 +179,9 @@ public final class PushLive {
                 }
                 dirty.clear();
               }
-              render.run(patches);
+              if (!render.render(patches)) {
+                break;
+              }
             }
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -153,7 +191,7 @@ public final class PushLive {
         });
   }
 
-  private static void runFallbackPoll(Patches patches, Views.Events render, Duration interval)
+  private static void runFallbackPoll(Patches patches, Rendering render, Duration interval)
       throws Exception {
     if (interval.isZero() || interval.isNegative()) {
       return;
@@ -165,7 +203,9 @@ public final class PushLive {
         Thread.currentThread().interrupt();
         return;
       }
-      render.run(patches);
+      if (!render.render(patches)) {
+        return;
+      }
     }
   }
 }

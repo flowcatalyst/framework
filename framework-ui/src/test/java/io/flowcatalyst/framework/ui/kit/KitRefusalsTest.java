@@ -45,6 +45,23 @@ class KitRefusalsTest {
     assertThat(html(Kit.stepper(stepper(null)))).contains("class=\"fc-stepper\"");
   }
 
+  private static Props.LongRun longRun(String id, String state, long done, String cancel, String live) {
+    return new Props.LongRun(id, "Orders export", state, done, 10, false, false, null, null, null, cancel, live, null);
+  }
+
+  @Test
+  void aLongRunRefusesAnUnknownStateANegativeCountAnInvalidIdAndPathsThatAreNotPlain() {
+    refused(Kit.longRun(longRun("long-run-r1", "PAUSED", 0, null, null)), "unknown long-run state");
+    refused(Kit.longRun(longRun("long-run-r1", "RUNNING", -1, null, null)), "must not be negative");
+    refused(Kit.longRun(longRun("1run", "RUNNING", 0, null, null)), "invalid element id");
+    refused(Kit.longRun(longRun("long-run-r1", "RUNNING", 0, "//evil.example/cancel", null)), "invalid path");
+    refused(Kit.longRun(longRun("long-run-r1", "RUNNING", 0, null, "/ui/x');alert(1);('")), "invalid path");
+    // a final run renders neither path, so nothing is checked or shown
+    assertThat(html(Kit.longRun(longRun("long-run-r1", "SUCCEEDED", 10, "/ui/c", "/ui/l"))))
+        .doesNotContain("data-live-url")
+        .doesNotContain("data-action");
+  }
+
   private static Props.Timeline timeline(String tone) {
     return new Props.Timeline(null, List.of(new Props.TimelineItem(null, "Created", null, false, null, null, null, tone)), null);
   }
