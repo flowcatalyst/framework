@@ -180,11 +180,14 @@ func tokensIncreaseOverExpiry(t *testing.T, e Env) {
 	}
 }
 
+// The refresh comes at once and the second lease is ten times the first, so the case does not
+// depend on how fast a real store answers. With a 300ms lease and 200ms passed before the refresh,
+// a loaded CI runner once took longer than the 100ms left, and the refresh found the lease ended.
+// The check after the pass is past the first lease whatever the delays, and well inside the second.
 func refreshExtends(t *testing.T, e Env) {
 	k := key(t, "refresh")
-	l := mustAcquire(t, e.Lock, k, 300*time.Millisecond)
-	e.Pass(t, 200*time.Millisecond)
-	l2, ok, err := e.Lock.Refresh(t.Context(), l, 300*time.Millisecond)
+	l := mustAcquire(t, e.Lock, k, time.Second)
+	l2, ok, err := e.Lock.Refresh(t.Context(), l, 10*time.Second)
 	if err != nil || !ok {
 		t.Fatalf("refresh: %v %v", ok, err)
 	}
@@ -194,7 +197,7 @@ func refreshExtends(t *testing.T, e Env) {
 	if !l2.Deadline().After(l.Deadline()) {
 		t.Errorf("refresh did not move the local deadline")
 	}
-	e.Pass(t, 200*time.Millisecond) // past the first lease, within the refreshed one
+	e.Pass(t, 1200*time.Millisecond) // past the first lease, within the refreshed one
 	mustBeBusy(t, e.Lock, k)
 }
 
