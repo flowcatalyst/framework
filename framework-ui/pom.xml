@@ -37,6 +37,12 @@
       <artifactId>framework-longrun</artifactId>
       <optional>true</optional>
     </dependency>
+    <!-- Optional: enables AdminPages (the server-rendered admin area, contract admin-ui) without forcing the admin module onto apps that don't use it. -->
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-admin</artifactId>
+      <optional>true</optional>
+    </dependency>
     <!-- Precompiled templates: only the runtime is needed in production (no compiler, no reflection). -->
     <dependency>
       <groupId>gg.jte</groupId>

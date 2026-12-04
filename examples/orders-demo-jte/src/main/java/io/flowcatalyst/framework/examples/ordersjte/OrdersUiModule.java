@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.examples.ordersjte;
 
 import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.ui.UiAssets;
@@ -38,7 +39,9 @@ public final class OrdersUiModule implements Module {
         List.of(
             new Props.NavGroup(
                 "Demo",
-                List.of(new Props.NavItem("Orders", "/orders", "list", true, false, null)))),
+                List.of(
+                    new Props.NavItem("Orders", "/orders", "list", true, false, null),
+                    new Props.NavItem("Admin", "/admin", "settings", false, false, null)))),
         new Props.ShellUser("Demo user", "demo@example.com", "D"),
         "demo",
         "/orders",
@@ -64,8 +67,14 @@ public final class OrdersUiModule implements Module {
   }
 
   @Override
+  public void register(AppBuilder app) {
+    // the orders, shared with the demo's admin section
+    app.provide(OrderStore.class, lookup -> OrderStore.seeded(Instant.now()));
+  }
+
+  @Override
   public void boot(App app) {
     InstantSource clock = InstantSource.system();
-    new OrdersUi(views(assets), OrderStore.seeded(Instant.now()), clock).register(app.get(Routes.class).forModule(ID));
+    new OrdersUi(views(assets), app.get(OrderStore.class), clock).register(app.get(Routes.class).forModule(ID));
   }
 }

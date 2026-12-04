@@ -45,7 +45,11 @@ rendered in the same admin shell (section 4).
   UI contract section 1). Its templates are templ files beside the code; the generated files are committed.
 - **Java:** the package `io.flowcatalyst.framework.ui.admin` in `framework-ui`, with `framework-admin` as an
   **optional** dependency (as `framework-push` and `framework-longrun` are): an application that uses the pages
-  declares `framework-admin` itself, which it has anyway. Its templates are JTE files under `src/main/jte/admin`.
+  declares `framework-admin` itself, which it has anyway. Its pages are written in Java as compositions of the
+  kit's components (`Kit`, which returns JTE `Content`), with the few elements between them built through
+  `Markup`, which escapes every text and attribute: not JTE files (found by the build, 2026-12-04). A page here is
+  the kit's components and nothing of its own, and Java code over `Kit` keeps that visible to the compiler and
+  NullAway; a JTE file would add a template compiler pass for markup the kit already holds.
 
 Neither depends on the platform's modules (`go/flowcatalyst`, `framework-flowcatalyst`): the pages know the
 platform sections only by their operation ids and their wire (section 3).
@@ -306,3 +310,9 @@ The build takes these; each can be changed without touching the wire.
 4. **`without(ids)`** as the way to replace a standard page, rather than a page value the application passes in.
 5. **No golden fixtures for whole pages** (section 10).
 6. **`since` read as UTC.**
+7. **Java's pages are Java code over the kit** (section 2), not JTE files.
+8. **Java's `all-clients` permission** is read as `{app}:admin:platform-config:all-clients`, the application's
+   code taken from the section's permission: the pages do not depend on `framework-flowcatalyst`, which names it.
+9. **A platform-config row's Edit** is a link to the page with the form open and filled from the row
+   (`?edit={section}&editProperty={property}&editClient={client}`), never with the value; it works without
+   script and is shown, and honoured, only with `manage`.

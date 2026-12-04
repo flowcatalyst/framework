@@ -26,6 +26,10 @@
     </dependency>
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-admin</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
       <artifactId>framework-http</artifactId>
     </dependency>
     <dependency>

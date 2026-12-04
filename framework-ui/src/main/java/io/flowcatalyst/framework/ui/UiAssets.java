@@ -6,12 +6,17 @@ import io.flowcatalyst.framework.http.Routes;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -59,11 +64,34 @@ public final class UiAssets {
           Map.entry("KIT-THIRD-PARTY-NOTICES.md", TEXT));
 
   private final Map<String, File> files = new LinkedHashMap<>();
+  private final Set<String> icons = new HashSet<>();
+
+  /** A symbol of the sprite: {@code <symbol id="i-{name}"}. */
+  private static final Pattern SYMBOL = Pattern.compile("<symbol id=\"i-([a-z0-9-]+)\"");
 
   private UiAssets() {
     for (Map.Entry<String, String> e : TYPES.entrySet()) {
       files.put(e.getKey(), load(e.getKey(), e.getValue()));
     }
+    File sprite = files.get("lucide-sprite.svg");
+    if (sprite != null) {
+      Matcher m = SYMBOL.matcher(new String(sprite.bytes(), StandardCharsets.UTF_8));
+      while (m.find()) {
+        icons.add(m.group(1));
+      }
+    }
+  }
+
+  /**
+   * Whether the sprite has the Lucide icon (the symbol {@code i-{name}}), as Go's {@code
+   * Assets.HasIcon}: the admin pages use it to show a section's registered icon only when it is
+   * there.
+   *
+   * @param name the icon's name without {@code i-}, for example {@code users}
+   * @return true when the sprite has it
+   */
+  public boolean hasIcon(String name) {
+    return icons.contains(name);
   }
 
   private UiAssets(UiAssets base, String name, File added) {

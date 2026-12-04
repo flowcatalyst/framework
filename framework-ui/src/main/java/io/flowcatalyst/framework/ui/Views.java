@@ -23,8 +23,10 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -333,6 +335,15 @@ public final class Views {
   }
 
   /**
+   * The assets the pages reference (the stylesheet, Datastar, the icon sprite).
+   *
+   * @return the assets
+   */
+  public UiAssets assets() {
+    return assets;
+  }
+
+  /**
    * Whether the request came from a Datastar action.
    *
    * @param request the request
@@ -407,12 +418,42 @@ public final class Views {
       Content content,
       List<Props.FlashMessage> flashes,
       List<String> scripts) {
+    return page(request, status, title, content, flashes, scripts, UnaryOperator.identity());
+  }
+
+  /**
+   * A page whose shell is edited for this page only (server-rendered UI contract section 19): the
+   * edit gets what the application's shell function answered for the request, before the theme is
+   * filled in, and answers the props to draw. Without a shell it is not called; a Datastar answer
+   * patches {@code #fw-page} only, so it is not called either. The admin pages use it to put their
+   * navigation in the application's shell.
+   *
+   * @param request the request
+   * @param status the status of the full document
+   * @param title the page title (without the suffix)
+   * @param content the page content
+   * @param flashes the messages to show, after the one a flash cookie carried
+   * @param scripts asset names of island scripts, as {@link #page(Request, int, String, Content,
+   *     List, List)}
+   * @param shellEdit the edit of the shell's props
+   * @return the response
+   * @throws IllegalArgumentException for a name that is not a JavaScript asset
+   */
+  public Response page(
+      Request request,
+      int status,
+      String title,
+      Content content,
+      List<Props.FlashMessage> flashes,
+      List<String> scripts,
+      UnaryOperator<Props.AppShell> shellEdit) {
+    Objects.requireNonNull(shellEdit);
     List<String> urls = scriptUrls(scripts);
     Content wrapped = wrap(content);
     if (isDatastar(request)) {
       return stream(request, patches -> patches.outer(wrapped));
     }
-    return document(request, status, title, wrapped, flashes, urls);
+    return document(request, status, title, wrapped, flashes, urls, shellEdit);
   }
 
   /** The URLs of the named island scripts; Datastar and repeats are loaded once. */
@@ -535,7 +576,8 @@ public final class Views {
       String title,
       Content wrapped,
       List<Props.FlashMessage> pageFlashes,
-      List<String> scripts) {
+      List<String> scripts,
+      UnaryOperator<Props.AppShell> shellEdit) {
     Map<String, String> cookies = cookies(request.header("Cookie"));
     // the message the flash cookie's key names (none for an unknown or malformed key); the cookie is cleared either way
     String flashKey = cookies.get(FLASH_COOKIE);
@@ -557,7 +599,7 @@ public final class Views {
     Content body;
     if (shell != null) {
       html.putAll(Theme.shellHtmlAttrs("collapsed".equals(cookies.get(Theme.SIDEBAR_COOKIE))));
-      Props.AppShell s = shell.apply(request);
+      Props.AppShell s = shellEdit.apply(shell.apply(request));
       Content inside =
           out -> {
             flashStack(flashes).writeTo(out);
