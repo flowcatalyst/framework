@@ -771,6 +771,12 @@ Decided in the build (2026-12-04), not ruled by the owner:
    result. A `QUEUED` run, and a run whose total is unknown, has an indeterminate bar, never a bar at 0.
 5. **Numbers are plain digits** ("300 of 1000"), so both kits render the same text in every language.
 6. **The live route answers `204` for a final run**, which is what stops Datastar's `retry: 'always'`.
+7. **The bridge starts its push watch before its first render** (`fwui.Live` and `PushLive.stream`
+   both, for every caller): a push written between the first render's read and the watch would
+   otherwise not be shown until the next push, and for a run's last push the stream would stay open
+   until the browser's next retry. The watch is opened on another goroutine or thread, so the window
+   is narrowed to the time it takes to open an in-memory subscription, not closed; closing it needs
+   the watch to say when it is open (not built).
 
 ## 19. Not in scope
 
@@ -945,6 +951,16 @@ Java-shaped points:
 
 The progress component (section 18) is `Kit.longRun(Props.LongRun)` in the kit and `LongRunViews`
 in `framework-ui` (which takes `framework-longrun` as an optional dependency, as it takes
-`framework-push`).
+`framework-push`). Where it differs from Go:
+
+- The stream ends through the package-private `PushLive.streamUntil`, whose render answers whether
+  the stream goes on; Go ends `fwui.Live` with an error of its own that the route maps to a clean end.
+  A re-read that fails (the run gone, or no longer the caller's) ends the stream without a patch.
+- `live(options)` always renders on connect (`initialRender` is forced on); Go passes the options as
+  they are, and its default renders on connect.
+- The routes are bound with `routes.forModule(UiModule.ID)`; a refused cancel outside Datastar is the
+  plain error answer (`HttpErrors.of`), inside Datastar a `200` flash with the headlines of Go's
+  `fwui.Failure.Title`.
+- `show(context, id)` answers an `Outcome`; Go's `Show` answers the component or an error.
 
 Not built in Java either: the clean-up of result objects (section 22, question 2).
