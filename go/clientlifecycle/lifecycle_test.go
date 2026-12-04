@@ -1,0 +1,493 @@
+package clientlifecycle_test
+
+import (
+	"context"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/flowcatalyst/framework/go/clientlifecycle"
+	"github.com/flowcatalyst/framework/go/fw"
+	"github.com/flowcatalyst/framework/go/longrun"
+	"github.com/flowcatalyst/framework/go/protect"
+)
+
+func operator() fw.Context {
+	return fw.ContextFor(fw.PlatformClient).WithPrincipal(fw.MustPrincipalID("usr_operator")).
+		WithTier(fw.TierAnchor).WithPermissions(manage)
+}
+
+func user(c fw.ClientID, perms ...fw.Permission) fw.Context {
+	return fw.ContextFor(c).WithPrincipal(fw.MustPrincipalID("usr_ann")).WithPermissions(perms...)
+}
+
+func TestAServedClientIsOnboardedBeforeTheGateOpens(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	if err := r.registry.Check(ctx, user(acme), false); codeOf(err) != clientlifecycle.CodeNotServed {
+		t.Fatalf("a client the platform never named: %v, want %s", err, clientlifecycle.CodeNotServed)
+	}
+	r.platform.Serve(acme)
+	if _, err := r.platform.Announce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	row := r.wantState(acme, clientlifecycle.Onboarding)
+	if row.RunID == "" {
+		t.Fatal("the onboarding started no run")
+	}
+	err := r.registry.Check(ctx, user(acme), false)
+	if codeOf(err) != clientlifecycle.CodeNotReady {
+		t.Fatalf("while onboarding: %v, want %s", err, clientlifecycle.CodeNotReady)
+	}
+	if ra, ok := err.(interface{ RetryAfter() time.Duration }); !ok || ra.RetryAfter() != 5*time.Second {
+		t.Fatalf("CLIENT_NOT_READY carries no Retry-After of 5s: %#v", err)
+	}
+	if a, err := r.registry.Admit(ctx, user(acme)); err != nil || a != (clientlifecycle.Hold{Delay: 30 * time.Second}) {
+		t.Fatalf("a delivery while onboarding: %#v, %v", a, err)
+	}
+	r.run()
+	row = r.wantState(acme, clientlifecycle.Active)
+	if row.OnboardedAt.IsZero() || row.RunID != "" {
+		t.Fatalf("onboarded row: %+v", row)
+	}
+	if r.onboarded.Load() != 1 || r.count("SELECT count(*) FROM tickets WHERE client_id = 'acme'") != 1 {
+		t.Fatal("the onboarding hook did not run once")
+	}
+	if err := r.registry.Check(ctx, user(acme), false); err != nil {
+		t.Fatalf("an ACTIVE client: %v", err)
+	}
+	if got := r.events(acme); !slices.Equal(got, []string{"onboarding-started", "onboarded"}) {
+		t.Fatalf("events: %v", got)
+	}
+	// the announcement delivered again changes nothing: its revision is not newer
+	if _, err := r.platform.Announce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.events(acme); len(got) != 2 {
+		t.Fatalf("a repeated announcement wrote events: %v", got)
+	}
+}
+
+func TestSuspensionHoldsTheClientAndReturnServesItAgain(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.run()
+	r.platform.Suspend(acme)
+	r.run()
+	r.wantState(acme, clientlifecycle.Suspended)
+	if r.suspended.Load() != 1 {
+		t.Fatal("the suspension hook did not run")
+	}
+	if err := r.registry.Check(ctx, user(acme), false); codeOf(err) != clientlifecycle.CodeSuspended {
+		t.Fatalf("a suspended client: %v", err)
+	}
+	if err := r.registry.Check(ctx, user(acme), true); err != nil {
+		t.Fatalf("a route open to held clients: %v", err)
+	}
+	if err := r.registry.Check(ctx, user(acme).WithTier(fw.TierAnchor), false); err != nil {
+		t.Fatalf("a platform operator: %v", err)
+	}
+	if a, _ := r.registry.Admit(ctx, user(acme)); a != (clientlifecycle.Hold{Delay: 15 * time.Minute}) {
+		t.Fatalf("a delivery for a suspended client: %#v", a)
+	}
+	active, err := r.registry.Active(ctx)
+	if err != nil || len(active) != 0 {
+		t.Fatalf("Active lists a suspended client: %v %v", active, err)
+	}
+	r.platform.Serve(acme)
+	r.run()
+	r.wantState(acme, clientlifecycle.Active)
+	if r.resumed.Load() != 1 {
+		t.Fatal("the return hook did not run")
+	}
+	if got := r.events(acme); !slices.Equal(got, []string{"onboarding-started", "onboarded", "suspended", "resumed"}) {
+		t.Fatalf("events: %v", got)
+	}
+}
+
+func TestDisablingTheApplicationHoldsTheClient(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	r.platform.Serve(acme)
+	r.run()
+	r.platform.Disable(acme)
+	r.run()
+	r.wantState(acme, clientlifecycle.Suspended)
+}
+
+func TestOffboardingExportsWaitsClaimsPurgesAndReports(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.platform.Serve(beta)
+	r.run()
+	// a file of the client's under the purge prefix, and one of another client
+	files, err := r.stores.Get("files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"clients/acme/a.txt", "clients/acme/b/c.txt", "clients/beta/a.txt"} {
+		if err := files.Put(ctx, k, []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	date := t0.Add(60 * day)
+	id := r.platform.Offboard(acme, date)
+	r.run()
+	row := r.wantState(acme, clientlifecycle.Offboarding)
+	if row.OffboardingID != id || !row.PurgeAt.Equal(date.Add(-72*time.Hour)) {
+		t.Fatalf("offboarding row: id %s purge_at %v", row.OffboardingID, row.PurgeAt)
+	}
+	if row.ExportedAt.IsZero() || row.ExportRunID == "" {
+		t.Fatalf("the offboarding export did not succeed: %+v", row)
+	}
+	if err := r.registry.Check(ctx, user(acme), false); codeOf(err) != clientlifecycle.CodeSuspended {
+		t.Fatalf("an offboarding client: %v", err)
+	}
+	view, found, err := r.registry.LatestExport(ctx, user(acme))
+	if err != nil || !found || view.Run.State != longrun.Succeeded || len(view.Files) != 1 || view.Files[0].Name != "tickets.csv" || view.Files[0].SHA256 == "" {
+		t.Fatalf("latest export: %+v %v %v", view, found, err)
+	}
+	// nothing happens before the purge's instant
+	r.advance(50 * day)
+	r.run()
+	r.wantState(acme, clientlifecycle.Offboarding)
+	if len(r.platform.Claims()) != 0 {
+		t.Fatal("claimed before the purge's instant")
+	}
+	r.at(row.PurgeAt)
+	r.run()
+	row = r.wantState(acme, clientlifecycle.Purged)
+	if !slices.Equal(r.platform.Claims(), []string{id}) {
+		t.Fatalf("claims: %v", r.platform.Claims())
+	}
+	if r.count("SELECT count(*) FROM tickets WHERE client_id = 'acme'") != 0 || r.count("SELECT count(*) FROM tickets WHERE client_id = 'beta'") != 1 {
+		t.Fatal("the purge hook did not delete exactly the client's rows")
+	}
+	if _, found, _ := files.Get(ctx, "clients/acme/a.txt"); found {
+		t.Fatal("the purge prefix was not deleted")
+	}
+	if _, found, _ := files.Get(ctx, "clients/beta/a.txt"); !found {
+		t.Fatal("the purge deleted another client's file")
+	}
+	exports, _ := r.stores.Get("exports")
+	page, err := objectstoreList(ctx, exports, "clients/acme/")
+	if err != nil || len(page) != 0 {
+		t.Fatalf("the export survived the purge: %v %v", page, err)
+	}
+	// the key is destroyed: the protected note of another row could not be read
+	if _, err := r.prot.Seal(ctx, user(acme), note, protect.NewValue("x")); err == nil {
+		t.Fatal("sealing for a purged client succeeded")
+	}
+	proofs, err := r.registry.Proofs(ctx, acme)
+	if err != nil || len(proofs) != 1 {
+		t.Fatalf("proofs: %v %v", proofs, err)
+	}
+	p := proofs[0]
+	if p.OffboardingID != id || p.KeyDestroyedAt.IsZero() || !p.NoCopyAfter.Equal(p.KeyDestroyedAt.Add(clientlifecycle.KeyErasureWait)) || p.ReportedAt.IsZero() {
+		t.Fatalf("proof: %+v", p)
+	}
+	names := map[string]int64{}
+	for _, h := range p.Hooks {
+		names[h.Name] = h.Count
+	}
+	if names["tickets"] != 1 || names["data-key"] != 1 || names["objects:files"] != 2 {
+		t.Fatalf("proof's counts: %+v", p.Hooks)
+	}
+	reports := r.platform.Reports()
+	if len(reports) != 1 || reports[0].OffboardingID != id || !reports[0].Proof.NoCopyAfter.Equal(p.NoCopyAfter) {
+		t.Fatalf("reports: %+v", reports)
+	}
+	if err := r.registry.Check(ctx, user(acme), true); codeOf(err) != clientlifecycle.CodeClosed {
+		t.Fatalf("a purged client: %v", err)
+	}
+	if a, _ := r.registry.Admit(ctx, user(acme)); a != (clientlifecycle.Drop{}) {
+		t.Fatalf("a delivery for a purged client: %#v", a)
+	}
+	want := []string{"onboarding-started", "onboarded", "offboarding-started", "exported", "purge-started", "purged"}
+	if got := r.events(acme); !slices.Equal(got, want) {
+		t.Fatalf("events: %v, want %v", got, want)
+	}
+	// the platform's announcement that the entitlement is gone leaves the client PURGED
+	r.wantState(acme, clientlifecycle.Purged)
+	r.wantState(beta, clientlifecycle.Active)
+}
+
+func TestACancelledOffboardingReturnsTheClientAndDeletesItsExport(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.run()
+	r.platform.Offboard(acme, t0.Add(60*day))
+	r.run()
+	r.wantState(acme, clientlifecycle.Offboarding)
+	if !r.platform.CancelOffboarding(acme) {
+		t.Fatal("the stand-in did not cancel")
+	}
+	r.run()
+	row := r.wantState(acme, clientlifecycle.Active)
+	if row.OffboardingID != "" || !row.PurgeAt.IsZero() {
+		t.Fatalf("the cancelled offboarding stayed on the row: %+v", row)
+	}
+	exports, _ := r.stores.Get("exports")
+	if keys, err := objectstoreList(ctx, exports, "clients/acme/"); err != nil || len(keys) != 0 {
+		t.Fatalf("the export of a cancelled offboarding stayed: %v %v", keys, err)
+	}
+	// the timer fires and finds nothing to do
+	r.advance(60 * day)
+	r.run()
+	r.wantState(acme, clientlifecycle.Active)
+	if len(r.platform.Claims()) != 0 {
+		t.Fatal("a cancelled offboarding was claimed")
+	}
+}
+
+func TestADateNearerThanTheMinimumWaitWaitsForAnOperator(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.run()
+	r.platform.Offboard(acme, t0.Add(10*day))
+	r.run()
+	row := r.wantState(acme, clientlifecycle.Offboarding)
+	if row.FailureCode != clientlifecycle.FailureDateTooNear {
+		t.Fatalf("failure: %q", row.FailureCode)
+	}
+	r.advance(9 * day)
+	if _, err := r.registry.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	r.wantState(acme, clientlifecycle.Offboarding)
+	if err := r.registry.ConfirmPurgeDate(ctx, user(acme, manage), acme); codeOf(err) != "OPERATORS_ONLY" {
+		t.Fatalf("a client's user confirmed: %v", err)
+	}
+	if err := r.registry.ConfirmPurgeDate(ctx, operator(), acme); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	row = r.wantState(acme, clientlifecycle.Purged)
+	proofs, _ := r.registry.Proofs(ctx, acme)
+	if len(proofs) != 1 || proofs[0].ForcedBy != "usr_operator" {
+		t.Fatalf("proof of a confirmed date: %+v", proofs)
+	}
+	_ = row
+}
+
+func TestAPurgeWaitsForItsExportUnlessAnOperatorSaysOtherwise(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.run()
+	r.failExport.Store(true)
+	r.platform.Offboard(acme, t0.Add(60*day))
+	r.run()
+	row := r.wantState(acme, clientlifecycle.Offboarding)
+	if !row.ExportedAt.IsZero() {
+		t.Fatal("a failed export was recorded as done")
+	}
+	r.at(row.PurgeAt)
+	r.run()
+	row = r.wantState(acme, clientlifecycle.Offboarding)
+	if row.FailureCode != clientlifecycle.FailureExportNotDone || len(r.platform.Claims()) != 0 {
+		t.Fatalf("the purge started without its export: %+v", row)
+	}
+	if err := r.registry.PurgeWithoutExport(ctx, operator(), acme); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.registry.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	r.wantState(acme, clientlifecycle.Purged)
+}
+
+func TestAClientTheplatformDeletesWithoutOffboardingIsHeld(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	r.platform.Serve(acme)
+	r.run()
+	r.platform.Delete(acme)
+	r.run()
+	row := r.wantState(acme, clientlifecycle.Suspended)
+	if row.FailureCode != clientlifecycle.FailureGoneWithoutOffboarding || row.PlatformStatus != clientlifecycle.PlatformGone {
+		t.Fatalf("row: %+v", row)
+	}
+	if !strings.Contains(r.logs.String(), clientlifecycle.FailureGoneWithoutOffboarding) {
+		t.Fatal("not logged")
+	}
+	// the code given to another client is refused while the old one holds it
+	r.platform.Serve(acme)
+	r.run()
+	row = r.wantState(acme, clientlifecycle.Suspended)
+	if !strings.Contains(r.logs.String(), clientlifecycle.FailureIdentifierReused) {
+		t.Fatal("a reused code was not refused")
+	}
+}
+
+func TestTheReconcileFindsWhatAnAnnouncementWouldHaveSaid(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.platform.Serve(beta)
+	r.platform.DropAnnouncements()
+	out, err := r.registry.Reconcile(ctx)
+	if err != nil || out.Listed != 2 || out.Differences != 2 {
+		t.Fatalf("reconcile: %+v %v", out, err)
+	}
+	r.run()
+	r.wantState(acme, clientlifecycle.Active)
+	r.wantState(beta, clientlifecycle.Active)
+	r.platform.Suspend(beta)
+	r.platform.DropAnnouncements()
+	if out, err = r.registry.Reconcile(ctx); err != nil || out.Differences != 1 {
+		t.Fatalf("reconcile: %+v %v", out, err)
+	}
+	r.wantState(beta, clientlifecycle.Suspended)
+	// a platform that cannot be reached changes nothing
+	r.platform.Unreachable(true)
+	if _, err := r.registry.Reconcile(ctx); err == nil {
+		t.Fatal("a reconcile without the platform succeeded")
+	}
+	r.wantState(beta, clientlifecycle.Suspended)
+}
+
+func TestAnUnknownClientIsAskedAboutOnItsFirstRequest(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.platform.DropAnnouncements()
+	if err := r.registry.Check(ctx, user(acme), false); codeOf(err) != clientlifecycle.CodeNotReady {
+		t.Fatalf("the recheck did not find the client: %v", err)
+	}
+	r.wantState(acme, clientlifecycle.Onboarding)
+	// a client the platform does not know is asked about once a minute, no more
+	if err := r.registry.Check(ctx, user(beta), false); codeOf(err) != clientlifecycle.CodeNotServed {
+		t.Fatal(err)
+	}
+	r.platform.Unreachable(true)
+	if err := r.registry.Check(ctx, user(beta), false); codeOf(err) != clientlifecycle.CodeNotServed {
+		t.Fatalf("a second question within the minute: %v", err)
+	}
+}
+
+func TestAFailedTransitionIsStartedAgainThenWaitsForAnOperator(t *testing.T) {
+	r := newRig(t, rigOptions{env: map[string]string{"CLIENT_LIFECYCLE_TRANSITION_ATTEMPTS": "2"}})
+	ctx := t.Context()
+	r.failOn.Store(true)
+	r.platform.Serve(acme)
+	r.run()
+	r.wantState(acme, clientlifecycle.Onboarding)
+	for i := range 2 {
+		if _, err := r.registry.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		r.run()
+		row := r.wantState(acme, clientlifecycle.Onboarding)
+		if row.Failures != i+1 || row.FailureCode != "WELCOME_FAILED" {
+			t.Fatalf("pass %d: %+v", i, row)
+		}
+	}
+	row := r.state(acme)
+	if row.RunID != "" {
+		t.Fatalf("started again past the attempts: %+v", row)
+	}
+	r.failOn.Store(false)
+	if err := r.registry.RetryTransition(ctx, operator(), acme); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	r.wantState(acme, clientlifecycle.Active)
+}
+
+func TestEachRunsForTheActiveClientsOnly(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.platform.Serve(beta)
+	r.run()
+	r.platform.Suspend(beta)
+	r.run()
+	var seen []string
+	results, err := clientlifecycle.Each(ctx, r.registry, slog.New(slog.DiscardHandler), fw.ContextFor(fw.PlatformClient),
+		func(_ context.Context, cx fw.Context) (int, error) {
+			seen = append(seen, cx.Client().String())
+			return 1, nil
+		})
+	if err != nil || len(results) != 1 || !slices.Equal(seen, []string{"acme"}) {
+		t.Fatalf("Each: %v %v %v", seen, results, err)
+	}
+	only, err := r.registry.OnlyActive(ctx, []fw.ClientID{beta, acme})
+	if err != nil || !slices.Equal(only, []fw.ClientID{acme}) {
+		t.Fatalf("OnlyActive: %v %v", only, err)
+	}
+}
+
+func TestClientsNamedInCodeAreOnboardedAtStartUp(t *testing.T) {
+	r := newRig(t, rigOptions{static: []fw.ClientID{acme, beta}})
+	r.wantState(acme, clientlifecycle.Active)
+	r.wantState(beta, clientlifecycle.Active)
+	if r.onboarded.Load() != 2 {
+		t.Fatalf("onboarding hooks: %d", r.onboarded.Load())
+	}
+	if err := r.registry.Check(t.Context(), user(acme), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.registry.ConnectPlatform(nil, "orders", "https://x.test/fc/dispatch/client-lifecycle"); err == nil {
+		t.Fatal("a static registry was connected to the platform")
+	}
+}
+
+func TestAdoptExistingWritesTheFirstListingActive(t *testing.T) {
+	r := newRig(t, rigOptions{adopt: true})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.platform.DropAnnouncements()
+	if _, err := r.registry.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.registry.Check(ctx, user(acme), false); err != nil {
+		t.Fatalf("an adopted client is not served at once: %v", err)
+	}
+	r.run()
+	row := r.wantState(acme, clientlifecycle.Active)
+	if row.OnboardedAt.IsZero() || r.onboarded.Load() != 1 {
+		t.Fatalf("the adopted client's hooks did not run behind it: %+v", row)
+	}
+	// once filled, a new client is onboarded as usual
+	r.platform.Serve(beta)
+	if _, err := r.platform.Announce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.wantState(beta, clientlifecycle.Onboarding)
+}
+
+func TestAStartedExportIsTheCallersClientsOnly(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.run()
+	if _, err := r.registry.StartExport(ctx, user(acme)); codeOf(err) != "PERMISSION_REQUIRED" {
+		t.Fatalf("an export without the permission: %v", err)
+	}
+	id, err := r.registry.StartExport(ctx, user(acme, exportPerm))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	view, found, err := r.registry.LatestExport(ctx, user(acme))
+	if err != nil || !found || view.Run.ID != id || view.Run.State != longrun.Succeeded {
+		t.Fatalf("export: %+v %v %v", view, found, err)
+	}
+	if _, found, _ := r.registry.LatestExport(ctx, user(beta)); found {
+		t.Fatal("another client sees the export")
+	}
+}
+
+func TestStartUpRefusesAPrefixWithoutTheClientSegment(t *testing.T) {
+	_, err := tryRig(t, rigOptions{hooks: func(r *rig) error { return nil }, prefix: func(c fw.ClientID) string { return "all/" }})
+	if err == nil || !strings.Contains(err.Error(), "whole segment") {
+		t.Fatalf("start-up: %v", err)
+	}
+}

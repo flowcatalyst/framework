@@ -1,0 +1,210 @@
+{
+  "description": "The gate of a client that has a row (tenant-lifecycle contract section 8): for each state, whether the route is open to held clients and whether the caller is a platform operator (tier ANCHOR), the HTTP answer (status 0 and code empty: served) and the answer to a dispatch delivery (run, defer with its delay, ack without running). client-lifecycle.suspended-defer is its default, 15 minutes. A client with no row and the platform client are not in this file (the first asks the platform, the second is never gated). Written by hand from the contract for the Go build (2026-12-04), not by Java.",
+  "howToRun": "Give the gate a row in the state named and compare the HTTP refusal (status, code, Retry-After in seconds) and the dispatch admission.",
+  "cases": [
+    {
+      "name": "ONBOARDING",
+      "state": "ONBOARDING",
+      "openToHeld": false,
+      "operator": false,
+      "expect": {
+        "http": {
+          "status": 503,
+          "code": "CLIENT_NOT_READY",
+          "retryAfterSeconds": 5
+        },
+        "dispatch": {
+          "outcome": "defer",
+          "delaySeconds": 30
+        }
+      }
+    },
+    {
+      "name": "ONBOARDING, a route open to held clients, a platform operator",
+      "state": "ONBOARDING",
+      "openToHeld": true,
+      "operator": true,
+      "expect": {
+        "http": {
+          "status": 503,
+          "code": "CLIENT_NOT_READY",
+          "retryAfterSeconds": 5
+        },
+        "dispatch": {
+          "outcome": "defer",
+          "delaySeconds": 30
+        }
+      }
+    },
+    {
+      "name": "ACTIVE",
+      "state": "ACTIVE",
+      "openToHeld": false,
+      "operator": false,
+      "expect": {
+        "http": {
+          "status": 0,
+          "code": "",
+          "retryAfterSeconds": 0
+        },
+        "dispatch": {
+          "outcome": "run",
+          "delaySeconds": 0
+        }
+      }
+    },
+    {
+      "name": "SUSPENDED",
+      "state": "SUSPENDED",
+      "openToHeld": false,
+      "operator": false,
+      "expect": {
+        "http": {
+          "status": 403,
+          "code": "CLIENT_SUSPENDED",
+          "retryAfterSeconds": 0
+        },
+        "dispatch": {
+          "outcome": "defer",
+          "delaySeconds": 900
+        }
+      }
+    },
+    {
+      "name": "SUSPENDED, a route open to held clients",
+      "state": "SUSPENDED",
+      "openToHeld": true,
+      "operator": false,
+      "expect": {
+        "http": {
+          "status": 0,
+          "code": "",
+          "retryAfterSeconds": 0
+        },
+        "dispatch": {
+          "outcome": "defer",
+          "delaySeconds": 900
+        }
+      }
+    },
+    {
+      "name": "SUSPENDED, a platform operator",
+      "state": "SUSPENDED",
+      "openToHeld": false,
+      "operator": true,
+      "expect": {
+        "http": {
+          "status": 0,
+          "code": "",
+          "retryAfterSeconds": 0
+        },
+        "dispatch": {
+          "outcome": "defer",
+          "delaySeconds": 900
+        }
+      }
+    },
+    {
+      "name": "OFFBOARDING",
+      "state": "OFFBOARDING",
+      "openToHeld": false,
+      "operator": false,
+      "expect": {
+        "http": {
+          "status": 403,
+          "code": "CLIENT_SUSPENDED",
+          "retryAfterSeconds": 0
+        },
+        "dispatch": {
+          "outcome": "defer",
+          "delaySeconds": 900
+        }
+      }
+    },
+    {
+      "name": "OFFBOARDING, a route open to held clients",
+      "state": "OFFBOARDING",
+      "openToHeld": true,
+      "operator": false,
+      "expect": {
+        "http": {
+          "status": 0,
+          "code": "",
+          "retryAfterSeconds": 0
+        },
+        "dispatch": {
+          "outcome": "defer",
+          "delaySeconds": 900
+        }
+      }
+    },
+    {
+      "name": "OFFBOARDING, a platform operator",
+      "state": "OFFBOARDING",
+      "openToHeld": false,
+      "operator": true,
+      "expect": {
+        "http": {
+          "status": 0,
+          "code": "",
+          "retryAfterSeconds": 0
+        },
+        "dispatch": {
+          "outcome": "defer",
+          "delaySeconds": 900
+        }
+      }
+    },
+    {
+      "name": "PURGING, a route open to held clients, a platform operator",
+      "state": "PURGING",
+      "openToHeld": true,
+      "operator": true,
+      "expect": {
+        "http": {
+          "status": 403,
+          "code": "CLIENT_CLOSED",
+          "retryAfterSeconds": 0
+        },
+        "dispatch": {
+          "outcome": "ack",
+          "delaySeconds": 0
+        }
+      }
+    },
+    {
+      "name": "PURGED",
+      "state": "PURGED",
+      "openToHeld": false,
+      "operator": false,
+      "expect": {
+        "http": {
+          "status": 403,
+          "code": "CLIENT_CLOSED",
+          "retryAfterSeconds": 0
+        },
+        "dispatch": {
+          "outcome": "ack",
+          "delaySeconds": 0
+        }
+      }
+    },
+    {
+      "name": "PURGED, a route open to held clients, a platform operator",
+      "state": "PURGED",
+      "openToHeld": true,
+      "operator": true,
+      "expect": {
+        "http": {
+          "status": 403,
+          "code": "CLIENT_CLOSED",
+          "retryAfterSeconds": 0
+        },
+        "dispatch": {
+          "outcome": "ack",
+          "delaySeconds": 0
+        }
+      }
+    }
+  ]
+}

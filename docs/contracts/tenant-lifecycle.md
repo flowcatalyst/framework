@@ -1,10 +1,13 @@
 # Contract: client lifecycle
 
-Status: **approved 2026-12-03 for plan item N5 ("Tenant lifecycle"), not built.** The owner ruled
+Status: **approved 2026-12-03 for plan item N5 ("Tenant lifecycle"); built in Go 2026-12-04
+(`go/clientlifecycle`, the receiving half in `go/flowcatalyst`); Java not yet.** The owner ruled
 on every decision of section 19 the day it was written; one answer differs from what was proposed
-(the application's own floor is 30 days, not 7). It cannot be built until the platform provides
-what section 18 lists. Security-sensitive: it ends in the deletion of a client's data, so read section 14
-before changing anything here. Go first, then Java.
+(the application's own floor is 30 days, not 7). The platform provides what section 18 lists
+(flowcatalyst-go, `internal/platform/clientlifecycle`, read 2026-12-04); the wire is section 18a.
+The decisions the build took where this text left a choice open are section 21, and the text
+above it is amended to match. Security-sensitive: it ends in the deletion of a client's data, so
+read section 14 before changing anything here. Go first, then Java.
 
 The platform calls a tenant a **client**, and so does this contract from here on.
 
@@ -219,6 +222,9 @@ partitioned. Everything a query filters on is a relational column.
 | `run_id` | `text`, null | the long run of the transition under way |
 | `failure_code`, `failure_at`, `failures` | `varchar(100)`, `timestamptz`, `integer` | the last failure of the transition under way; a code, never a message |
 | `created_at`, `updated_at` | `timestamptz`, not null | from the injected clock |
+| `date_confirmed_by`, `purge_forced_by` | `text`, null | the operator who confirmed a near date; who started the purge without an export (section 21, item 2) |
+| `latest_export_run_id` | `text`, null | the latest export of any kind, the one `GET {base}/client-export` shows |
+| `run_transition`, `pending_transition` | `varchar(16)`, null | the transition of `run_id`; one that waits for it to end (section 21, item 4) |
 
 Index: `(state)`. The row holds no name, no reason and no note: those stay on the platform.
 
@@ -490,7 +496,7 @@ the export.
   |---|---|
   | `POST {base}/client-export` | `202` and the run's view: starts an export (also for a client that is `ACTIVE` or `SUSPENDED`) |
   | `GET {base}/client-export` | `200` the latest export of the caller's client: its state and its files |
-  | `GET {base}/client-export/files/{name}` | `302` to a signed URL of that file (`objectstore.ReadURL`), valid for `client-lifecycle.export-link-expiry` (default 5 minutes) |
+  | `GET {base}/client-export/files/{hook}/{name}` | `302` to a signed URL of that file (`objectstore.ReadURL`), valid for `client-lifecycle.export-link-expiry` (default 5 minutes) |
 
   The caller holds the export permission the application names in code, for the client of its own
   `Context`, or is a platform operator acting for that client. The key is built from the
@@ -511,7 +517,8 @@ the export.
   must not be able to erase a client within the hour.
 - **The timer** is a dispatch job to the module's own endpoint, with
   `usecase.ScheduledFor(purge_at)` and the idempotency key
-  `client-lifecycle:purge:{client}:{offboarding_id}`, added to the plan of the use case that wrote
+  `client-lifecycle:purge:{offboarding_id}` (the platform's offboarding id is unique on its own;
+  an operator's confirmation of a near date sets a second timer, `…:confirmed`), added to the plan of the use case that wrote
   `OFFBOARDING`. It cannot be taken back, so its handler decides from what
   it finds: a row that is not `OFFBOARDING`, or that carries another `offboarding_id`, or whose
   `purge_at` is later than now, is `NoChange` and `Ack`.
@@ -543,9 +550,10 @@ no route outside the admin section starts one. Whoever starts it, the order is f
 5. **`OnPurge` hooks**, in reverse order: the application's rows, in bounded batches by the
    `Context`'s client.
 6. **The framework's own rows for the client**: each framework module that keeps rows per client
-   registers its purge hook itself. Known today: the client's long runs and their result objects
-   (found through the records, since the result keys carry no client segment), and
-   `fw_client_settings`. The full list is made when this is built and written here.
+   registers its purge hook itself. As built (Go), the module deletes the client's rows from
+   `fw_long_runs` (except the purge's own run), `fw_client_settings`, `fw_feature_flag_overrides`
+   and `fw_idempotency_keys`, each only when the table exists (`clientlifecycle.FrameworkTables()`
+   lists them). Result objects of long runs are not deleted (section 21, item 12).
 7. **Object-store values** under each prefix the application registered for purging
    (`clients/{client}/`, which always ends with `/`: `clients/c1` is also a prefix of
    `clients/c10/…`), a page of the listing per step. The exports are among them.
@@ -602,9 +610,10 @@ partition's retention, so it is **not partitioned** (section 19, decision 18).
   may not exceed 30 days (a start-up problem otherwise). The framework cannot check it; it uses it
   to compute `no_copy_after`: the later of `key_destroyed_at` plus 30 days and `purged_at` plus the
   backup retention.
-- **Framework tables kept by a retention of their own** (the outbox, the idempotency keys, the
-  delivery records) are not searched for one client's rows: they age out. Which of them hold a
-  client's rows is listed when this is built. Section 20, question 11.
+- **Framework tables kept by a retention of their own** are not searched for one client's rows:
+  they age out. As built: `outbox_messages` (a queue, emptied on delivery), `fw_dispatch_once`
+  (pruned by its own sweep), `fw_push_log` (dropped by day) and `fw_push_outbox`. The idempotency
+  keys are deleted by the purge after all (section 9.4, step 6). Section 20, question 11.
 - **Not purged, and stated as such:** rows a hook kept for a legal reason; copies the application
   sent elsewhere (mail that was sent, another system's copy); and what the platform itself holds
   about the client: its events, dispatch jobs and audit rows, which the platform keeps for its own
@@ -636,6 +645,9 @@ the module and synced with the application's own:
 | `{application}:lifecycle:client:exported` | an offboarding export succeeded |
 | `{application}:lifecycle:client:purge-started`, `…:purged` | section 9.4 |
 | `{application}:lifecycle:client:transition-failed` | the reconcile recorded a failed run |
+| `{application}:lifecycle:client:transition-started` | an operator or the reconcile started a failed transition again |
+| `{application}:lifecycle:client:export-started` | an export run was started (by the client's user, an operator or the announcement) |
+| `{application}:lifecycle:client:purge-date-confirmed`, `…:purge-forced` | an operator confirmed a near date; started the purge without an export |
 
 The data is the client's code, its platform id, the state, and the instants and ids of the row. No
 name, no reason, no counts of the client's rows.
@@ -681,7 +693,8 @@ As for long runs, the core module does not import the FlowCatalyst module:
 - **`go/auth`** gains the seam the gate fills; it does not import the module.
 - **`go/clientlifecycle/clientlifecycletest`**: section 15.
 
-**Sketch, not built.** Signatures only, in the shape of `go/longrun`:
+**As built** (2026-12-04; the sketch amended where the build decided, section 21). Signatures
+only, in the shape of `go/longrun`:
 
 ```go
 package clientlifecycle
@@ -692,8 +705,8 @@ func Declare(app *fw.App, web *httpfw.Declared, opts ...DeclareOption) *Declared
 func BasePath(path string) DeclareOption             // default "/api"
 func ExportPermission(p fw.Permission) DeclareOption // who may fetch an export; none: operators
 
-func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, runs *longrun.Runs,
-    opts ...Option) (*Registry, error)
+func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, runner *usecase.Runner,
+    runs *longrun.Runs, opts ...Option) (*Registry, error)
 func ExportStore(stores *objectstore.Stores, name string) Option
 func PurgePrefix(store string, prefix func(fw.ClientID) string) Option
 func AdoptExisting() Option
@@ -720,8 +733,8 @@ type Step[C any] struct {
 func (s *Step[C]) Continue(next C) Outcome[C]
 func (s *Step[C]) Done(count int64) Outcome[C]
 func (s *Step[C]) Fail(code usecase.ErrorCode, message string) Outcome[C]
-// A purge step also has Kept(count, basis, until) and Remaining(count);
-// an export step has Writer(fileName, contentType).
+// A purge outcome also has Kept(count, basis, until) and Remaining(count); an export step
+// (ExportStep[C]) has Write(ctx, name, contentType string, content io.Reader) error.
 
 // Reading.
 type Client struct { /* the row of section 4.1 */ }
@@ -732,19 +745,20 @@ func Each[R any](ctx context.Context, r *Registry, log *slog.Logger, base fw.Con
     task func(ctx context.Context, cx fw.Context) (R, error)) ([]fw.ClientResult[R], error)
 
 // The gate, the routes, the admin section.
-func (r *Registry) Check(ctx context.Context, cx fw.Context) error
-func OpenToHeldClients() httpfw.RouteOption // a held client may still call the route; httpfw
-                                            // would have to carry the mark (its options are sealed)
+func (r *Registry) Check(ctx context.Context, cx fw.Context, openToHeld bool) error
+func (r *Registry) Admit(ctx context.Context, cx fw.Context) (Admission, error) // dispatch
+// httpfw.OpenToHeldClients() marks a route; auth.Module.GateClients(registry.Check) places the gate
 func (r *Registry) Routes() *httpfw.Routes
-func (r *Registry) AdminSection() admin.Section // operators only
+func WithAdmin(adm *admin.Declared) DeclareOption // the section, operators only
 
 // What the module asks of the platform; go/flowcatalyst implements it.
 type Source interface {
     List(ctx context.Context) ([]PlatformState, error)
     One(ctx context.Context, platformID string) (PlatformState, bool, error)
     Claim(ctx context.Context, offboardingID string) (ClaimAnswer, error)
-    Report(ctx context.Context, offboardingID string, proof Proof) error
+    Report(ctx context.Context, offboardingID string, proof Proof) (time.Time, error) // reportedAt
 }
+func (r *Registry) ConnectPlatform(source Source, application, target string) error
 ```
 
 and in the FlowCatalyst module `flowcatalyst.ServeClientLifecycle(platform, registry) error`, called
@@ -768,11 +782,14 @@ in the build function after both are built, beside `ServeLongRuns`.
   `fw_client_lifecycle_reconcile_differences_total`;
   `fw_client_lifecycle_stuck{state}` (clients whose transition waits for an operator);
   `fw_client_lifecycle_purge_overdue` (clients whose `purge_at` has passed and that are not
-  `PURGED`); `fw_client_lifecycle_platform_age_seconds` (since the last successful listing).
-- **Health:** `client-lifecycle`, critical for readiness only while the registry has never been
-  filled; otherwise informational, and degraded when the last listing is older than three
-  intervals or a purge is overdue.
-- **The admin section** `clients`, **operators only** (it shows every client; admin contract
+  `PURGED`); `fw_client_lifecycle_platform_age` (seconds since the last successful listing; the
+metrics module refuses a gauge name ending in `_seconds`, so the unit is in the help text).
+- **Health:** two checks. `client-lifecycle`, critical: down only while the registry has never
+  been filled. `client-lifecycle-freshness`, informational: degraded when the last listing is
+  older than three intervals or a purge is overdue. A check is critical or not for its life, so
+  one check could not be both.
+- **The admin section** `clients` (`clientlifecycle.WithAdmin`), operations under
+  `/api/admin/clients` with no page of its own yet, **operators only** (it shows every client; admin contract
   section 3a), with the permissions `{application}:admin:clients:view` and `…:manage`:
   - the list: code, platform id, state, since when, what the platform last said and when, the
     offboarding date and `purge_at`, the hook under way with the run's progress, the last failure
@@ -823,15 +840,17 @@ process, and a purge hook written wrongly in a way its counts do not show.
 
 ## 15. Testing
 
-`clientlifecycletest` gives an application's tests a platform to drive in process:
+`clientlifecycletest` gives an application's tests a platform to drive in process (as built):
 
-- a `Source` whose state a test sets: `Serve(client)`, `Hold(client)`, `Announce(client, date)`,
-  `Cancel(client)`, `Remove(client)`; each also delivers the announcement, or not, when the test
-  wants to prove the reconcile;
-- `Run(ctx)`, which delivers the module's jobs and its long runs' jobs from the outbox rows until
-  none is left, as `longruntest` does, and `AdvanceTo(t)`, which moves the test clock and delivers
-  the timers that are due;
-- `State(client)`, `Proof(client)` and `Exported(client)` to assert on.
+- `clientlifecycletest.New(registry, runs, db, clock, application)` connects a `Source` whose
+  state the test sets: `Serve(client)`, `Suspend`, `Deactivate`, `Disable`, `Delete`,
+  `Offboard(client, date)` (answers the offboarding's id), `CancelOffboarding`; each queues the
+  announcement, which `Announce(ctx)` delivers. `DropAnnouncements()` loses them (to prove the
+  reconcile, `registry.Reconcile(ctx)`), and `Unreachable(true)` makes every call fail;
+- `Run(ctx)` delivers the module's jobs and its long runs' jobs from the outbox rows until none is
+  due, as `longruntest` does. The test moves its own clock (`fwtest.Clock`) and calls `Run` again
+  to deliver the timers that came due;
+- `Claims()` and `Reports()`; the registry's own `State`, `Proofs` and `LatestExport` to assert on.
 
 A test takes a client from arrival to `PURGED` in one function: the hooks ran, a request while
 suspended got `403` `CLIENT_SUSPENDED`, the export's files exist, the purge left no rows and no
@@ -839,7 +858,8 @@ objects, the proof says so. It is test support and not a way to run a lifecycle 
 
 The transition table of section 5 is fixed by vectors in `conformance/client-lifecycle/` (a state,
 the platform's answer, the next state and what is started), so that Go and Java agree. The fake
-platform of `go/flowcatalyst` gains the calls of section 18.
+platform of `go/flowcatalyst` gains the calls of section 18 (`fakeplatform.Platform.ClientLifecycle`,
+`fakeplatform.AnnouncementJob`).
 
 ## 16. Java
 
@@ -910,6 +930,28 @@ Wanted, and not blocking:
 
 Also reported, as a finding: an application can today subscribe to `platform:admin:client:*` and
 receive the names, suspension reasons and note texts of clients it does not serve (section 3.1).
+
+## 18a. The platform's wire (as read 2026-12-04)
+
+The platform built section 18 (flowcatalyst-go, `internal/platform/clientlifecycle/api`). The Go
+SDK does not have the calls yet, so `go/flowcatalyst` makes them over HTTP with the service
+account's token, like the other calls the SDK lacks.
+
+| Call | Answer |
+|---|---|
+| `GET /api/applications/{application}/client-states` | `{"items":[ClientState]}`: every client with an entitlement row for the application |
+| `GET /api/applications/{application}/client-states/{clientId}` | one `ClientState`; `404` `CLIENT_STATE_NOT_FOUND` when the platform no longer knows the client or its entitlement, which the module reads as gone |
+| `POST /api/applications/{application}/client-offboardings/{id}/claim` | `{"result":"ACCEPTED","claimedAt"}`, `{"result":"CANCELLED"}` or `{"result":"UNKNOWN"}` |
+| `POST /api/applications/{application}/client-offboardings/{id}/report` | body `{purgeStartedAt, keyDestroyedAt?, purgedAt, noCopyAfter}`; answers `{"reportedAt"}`; `409` `OFFBOARDING_NOT_CLAIMED` before a claim |
+
+`ClientState` is `{clientId, identifier, status (ACTIVE, SUSPENDED or INACTIVE), enabled,
+entitledAt, offboarding?{id, announcedAt, offboardDate, claimedAt?}, revision}`. A status the
+module does not know is refused, not guessed at.
+
+The announcement is the event `platform:lifecycle:client:changed`, data `{"clientId"}`, message
+group `platform:client-lifecycle:{clientId}`, delivered only to the applications the change
+concerns. `flowcatalyst.ServeClientLifecycle` subscribes the named endpoint `client-lifecycle` to it
+(`LifecycleSubscription`), and to the module's own jobs (`{application}:client-lifecycle:*`).
 
 ## 19. Owner rulings (2026-12-03)
 
@@ -1031,3 +1073,65 @@ Carried, not for decision: the platform announces offboarding with a date (data 
 12. **Offboarding for an application without the platform.**
 13. **The order of the Java build**: registry and gate first, offboarding when Java has timers,
     long runs and the object-store capabilities?
+
+## 21. Decisions taken in the build (Go, 2026-12-04)
+
+Where the text left a choice open, the build decided as below; the sections above are amended to
+match. Each is for the owner to confirm or overturn.
+
+1. **Construction.** `Build` takes the `*usecase.Runner` (the transitions are use cases). The
+   platform is connected after `Build` with `Registry.ConnectPlatform(source, application,
+   target)`, which `flowcatalyst.ServeClientLifecycle` calls, because the core module cannot import
+   the FlowCatalyst module and the platform is built after it. `Source.Report` answers the
+   platform's `reportedAt`, which is stored on the proof.
+2. **Extra columns** on `fw_clients`: `date_confirmed_by`, `purge_forced_by` (the operator's
+   principal, copied into the proof's `forced_by`), `latest_export_run_id`, `run_transition` and
+   `pending_transition` (section 4.1).
+3. **Extra events** (section 10): `transition-started`, `export-started`, `purge-date-confirmed` and
+   `purge-forced`, so that every operator's act has its audit row and event.
+4. **One transition at a time, and a pending one.** The registry row's `run_id` keeps one
+   transition per client. A change that arrives while a run is under way (a suspension during
+   onboarding) is written to `pending_transition` and started by the last step of the run. The
+   kind `client-lifecycle` therefore allows two active runs per client (the ending one and the
+   next); `client-export` allows three.
+5. **Bookkeeping is not a use case.** Writing a run's id, a recorded failure or a confirmed
+   `platform_checked_at` changes columns only and emits nothing; every change of state is a use
+   case with its event and audit row.
+6. **`purge_at`** is the later of `offboard_date - purge-lead` and `offboarding_announced_at +
+   min-wait`. When that is later than `offboard_date - purge-lead` the row gets `DATE_TOO_NEAR` and
+   the purge waits for an operator's `ConfirmPurgeDate`, which sets `purge_at` to the earlier
+   instant (never before now) and a second timer.
+7. **No export hooks, no export.** An application that registers no `OnExport` hook has nothing to
+   hand over: the export counts as done at the announcement (`exported_at` is the announcement's
+   instant, `export_run_id` stays null) and the purge does not wait for one.
+8. **The gate's seams.** HTTP: `Registry.Check(ctx, cx, openToHeld bool) error`, placed by
+   `auth.Module.GateClients(registry.Check)` and called after the `Context` is resolved (never
+   for the platform client); a route is marked with `httpfw.OpenToHeldClients()` and the mark is
+   read by `httpfw.RouteOpenToHeldClients(r)`. The export routes carry the mark. Dispatch:
+   `Registry.Admit(ctx, cx) (Admission, error)`, a sealed type (`Admit`, `Hold{Delay}`, `Drop`,
+   `Refuse{Reason}`), placed in the receiver by `ServeClientLifecycle`. The module's own endpoint
+   and its long runs on the `long-runs` endpoint are exempt. A delivery for a `PURGED` client is
+   acknowledged and dropped; one for a client with no row is refused (`422`) after the platform is
+   asked, so the platform retries it.
+9. **Health is two checks** (section 13).
+10. **The export files route** is `GET {base}/client-export/files/{hook}/{name}`: a file's key is
+    `clients/{client}/exports/{run}/{hook}/{name}`, so two hooks may write the same name.
+    `ExportStep.Write` takes an `io.Reader` and keeps the SHA-256 for the manifest. A store that
+    cannot sign answers the bytes in place of the redirect.
+11. **Static clients** are onboarded in process at start-up, each hook step in a transaction of
+    its own, before the application serves.
+12. **The framework's rows** (section 9.4, step 6) are deleted by the module itself, not by a hook
+    per framework module, because those modules cannot import this one. Long-run result objects
+    are not deleted: their keys carry no client segment (section 20, question 10), and the
+    application's purge prefixes do not reach them.
+13. **The admin section** is operations under `/api/admin/clients` (list, one client, retry,
+    confirm the date, reconcile, start and read an export, its files, purge without an export),
+    operators only, with no page yet. The two irreversible acts take the client's code typed in
+    the body.
+14. **The metric** `fw_client_lifecycle_platform_age` (section 13).
+15. **The subscription's maximum age** is the platform's default; a delivery deferred for longer
+    expires (section 20, question 4). It is not a setting.
+16. **The unknown-client recheck** reads the platform's listing, because the platform reads one
+    client by its platform id only and the gate knows the code.
+17. **A first insert that races another** (an announcement and the fill at once) meets the
+    primary key and is applied again once, as an update.

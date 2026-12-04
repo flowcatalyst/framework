@@ -1,0 +1,1076 @@
+{
+  "description": "The transition table of the client lifecycle (tenant-lifecycle contract section 5): what one answer of the platform does to the registry's row for a client. 'row' is null when the registry has no row, else the facts the decision reads (state, the platform id and revision last applied, the platform status, whether the onboarding hooks finished, purged_at, the offboarding id). 'answer' is the platform's ClientState for the client (spec section 3.1), its platformId the clientId; 'found' is false when the platform answered 404 CLIENT_STATE_NOT_FOUND or no longer lists the client (then only platformId is given). 'adopt' is AdoptExisting while the registry was never filled. Written by hand from the contract for the Go build (2026-12-04), not by Java.",
+  "howToRun": "For each case run the pure decision of the use case apply-client-state and compare every member of 'expect': change and to (the state written; false/empty when the state does not change), event (the last segment of {application}:lifecycle:client:{event}), start (the transition whose run starts: onboard, suspend, resume, or empty), export (the offboarding export starts), timer (the purge timer is set), cleanup (the export of an offboarding that ended is deleted), fresh (the row becomes a new client), failure (the failure code recorded), refused (the answer is refused and the row left as it is), stale (the answer is not newer than the row: nothing at all).",
+  "cases": [
+    {
+      "name": "no row, the platform says serve",
+      "row": null,
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "ONBOARDING",
+        "event": "onboarding-started",
+        "start": "onboard",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "no row, serve, adopting the first listing",
+      "row": null,
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": true,
+      "expect": {
+        "change": true,
+        "to": "ACTIVE",
+        "event": "onboarding-started",
+        "start": "onboard",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "no row, the platform says offboard",
+      "row": null,
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2,
+        "offboarding": {
+          "id": "cof_1",
+          "announcedAt": "2026-12-04T09:00:00Z",
+          "offboardDate": "2027-02-02T00:00:00Z"
+        }
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "OFFBOARDING",
+        "event": "offboarding-started",
+        "start": "",
+        "export": true,
+        "timer": true,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "no row, the platform says hold (suspended)",
+      "row": null,
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "SUSPENDED",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": true
+      }
+    },
+    {
+      "name": "no row, the platform says hold (disabled)",
+      "row": null,
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": false,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": true
+      }
+    },
+    {
+      "name": "no row, the platform does not know the client",
+      "row": null,
+      "answer": {
+        "platformId": "clt_0000000000001"
+      },
+      "found": false,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": true
+      }
+    },
+    {
+      "name": "ONBOARDING, offboard",
+      "row": {
+        "state": "ONBOARDING",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": false
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2,
+        "offboarding": {
+          "id": "cof_1",
+          "announcedAt": "2026-12-04T09:00:00Z",
+          "offboardDate": "2027-02-02T00:00:00Z"
+        }
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "OFFBOARDING",
+        "event": "offboarding-started",
+        "start": "",
+        "export": true,
+        "timer": true,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "ONBOARDING, hold: nothing until the hooks finish",
+      "row": {
+        "state": "ONBOARDING",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": false
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "SUSPENDED",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "ACTIVE, serve again with a newer revision",
+      "row": {
+        "state": "ACTIVE",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "ACTIVE, an answer that is not newer",
+      "row": {
+        "state": "ACTIVE",
+        "platformId": "clt_0000000000001",
+        "revision": 2,
+        "platformStatus": "ACTIVE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "SUSPENDED",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": true
+      }
+    },
+    {
+      "name": "ACTIVE, suspended",
+      "row": {
+        "state": "ACTIVE",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "SUSPENDED",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "SUSPENDED",
+        "event": "suspended",
+        "start": "suspend",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "ACTIVE, deactivated",
+      "row": {
+        "state": "ACTIVE",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "INACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "SUSPENDED",
+        "event": "suspended",
+        "start": "suspend",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "ACTIVE, the application disabled",
+      "row": {
+        "state": "ACTIVE",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": false,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "SUSPENDED",
+        "event": "suspended",
+        "start": "suspend",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "ACTIVE, gone without an offboarding",
+      "row": {
+        "state": "ACTIVE",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000001"
+      },
+      "found": false,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "SUSPENDED",
+        "event": "suspended",
+        "start": "suspend",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "GONE_WITHOUT_OFFBOARDING",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "ACTIVE, offboard",
+      "row": {
+        "state": "ACTIVE",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2,
+        "offboarding": {
+          "id": "cof_1",
+          "announcedAt": "2026-12-04T09:00:00Z",
+          "offboardDate": "2027-02-02T00:00:00Z"
+        }
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "OFFBOARDING",
+        "event": "offboarding-started",
+        "start": "",
+        "export": true,
+        "timer": true,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "SUSPENDED, serve",
+      "row": {
+        "state": "SUSPENDED",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "ACTIVE",
+        "event": "resumed",
+        "start": "resume",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "SUSPENDED, hold again",
+      "row": {
+        "state": "SUSPENDED",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "INACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "SUSPENDED, offboard",
+      "row": {
+        "state": "SUSPENDED",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2,
+        "offboarding": {
+          "id": "cof_1",
+          "announcedAt": "2026-12-04T09:00:00Z",
+          "offboardDate": "2027-02-02T00:00:00Z"
+        }
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "OFFBOARDING",
+        "event": "offboarding-started",
+        "start": "",
+        "export": true,
+        "timer": true,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "SUSPENDED, gone without an offboarding: recorded, still held",
+      "row": {
+        "state": "SUSPENDED",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000001"
+      },
+      "found": false,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "GONE_WITHOUT_OFFBOARDING",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "SUSPENDED and already gone: nothing",
+      "row": {
+        "state": "SUSPENDED",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "GONE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000001"
+      },
+      "found": false,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": true
+      }
+    },
+    {
+      "name": "OFFBOARDING, the same offboarding again",
+      "row": {
+        "state": "OFFBOARDING",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true,
+        "offboardingId": "cof_1"
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2,
+        "offboarding": {
+          "id": "cof_1",
+          "announcedAt": "2026-12-04T09:00:00Z",
+          "offboardDate": "2027-02-02T00:00:00Z"
+        }
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "OFFBOARDING, cancelled, serve",
+      "row": {
+        "state": "OFFBOARDING",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true,
+        "offboardingId": "cof_1"
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "ACTIVE",
+        "event": "offboarding-cancelled",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": true,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "OFFBOARDING, cancelled, hold",
+      "row": {
+        "state": "OFFBOARDING",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true,
+        "offboardingId": "cof_1"
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "SUSPENDED",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "SUSPENDED",
+        "event": "offboarding-cancelled",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": true,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "OFFBOARDING, cancelled before the onboarding finished",
+      "row": {
+        "state": "OFFBOARDING",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": false,
+        "offboardingId": "cof_1"
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "ONBOARDING",
+        "event": "offboarding-cancelled",
+        "start": "onboard",
+        "export": false,
+        "timer": false,
+        "cleanup": true,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "OFFBOARDING, cancelled and announced again",
+      "row": {
+        "state": "OFFBOARDING",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true,
+        "offboardingId": "cof_1"
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2,
+        "offboarding": {
+          "id": "cof_2",
+          "announcedAt": "2026-12-04T09:00:00Z",
+          "offboardDate": "2027-02-02T00:00:00Z"
+        }
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "OFFBOARDING",
+        "event": "offboarding-started",
+        "start": "",
+        "export": true,
+        "timer": true,
+        "cleanup": true,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "OFFBOARDING, gone: the claim decides",
+      "row": {
+        "state": "OFFBOARDING",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true,
+        "offboardingId": "cof_1"
+      },
+      "answer": {
+        "platformId": "clt_0000000000001"
+      },
+      "found": false,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "PURGING has one exit",
+      "row": {
+        "state": "PURGING",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true,
+        "offboardingId": "cof_1"
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "PURGING, gone",
+      "row": {
+        "state": "PURGING",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true,
+        "offboardingId": "cof_1"
+      },
+      "answer": {
+        "platformId": "clt_0000000000001"
+      },
+      "found": false,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "PURGED, gone (the entitlement removed by the report)",
+      "row": {
+        "state": "PURGED",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true,
+        "purgedAt": "2026-12-04T09:00:00Z",
+        "offboardingId": "cof_1"
+      },
+      "answer": {
+        "platformId": "clt_0000000000001"
+      },
+      "found": false,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "PURGED, entitled again later under the same platform id",
+      "row": {
+        "state": "PURGED",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true,
+        "purgedAt": "2026-12-04T09:00:00Z",
+        "offboardingId": "cof_1"
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2027-03-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "ONBOARDING",
+        "event": "onboarding-started",
+        "start": "onboard",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": true,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "PURGED, an answer from before the purge",
+      "row": {
+        "state": "PURGED",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true,
+        "purgedAt": "2026-12-04T09:00:00Z",
+        "offboardingId": "cof_1"
+      },
+      "answer": {
+        "platformId": "clt_0000000000001",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 2
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "PURGED, a new client with the code, entitled after the purge",
+      "row": {
+        "state": "PURGED",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true,
+        "purgedAt": "2026-12-04T09:00:00Z",
+        "offboardingId": "cof_1"
+      },
+      "answer": {
+        "platformId": "clt_0000000000009",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2027-03-01T09:00:00Z",
+        "revision": 1
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": true,
+        "to": "ONBOARDING",
+        "event": "onboarding-started",
+        "start": "onboard",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": true,
+        "failure": "",
+        "refused": false,
+        "stale": false
+      }
+    },
+    {
+      "name": "ACTIVE, the code given to another client",
+      "row": {
+        "state": "ACTIVE",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "ACTIVE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000009",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 9
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "IDENTIFIER_REUSED",
+        "refused": true,
+        "stale": false
+      }
+    },
+    {
+      "name": "SUSPENDED, the code given to another client",
+      "row": {
+        "state": "SUSPENDED",
+        "platformId": "clt_0000000000001",
+        "revision": 1,
+        "platformStatus": "GONE",
+        "onboarded": true
+      },
+      "answer": {
+        "platformId": "clt_0000000000009",
+        "status": "ACTIVE",
+        "enabled": true,
+        "entitledAt": "2026-01-01T09:00:00Z",
+        "revision": 9
+      },
+      "found": true,
+      "adopt": false,
+      "expect": {
+        "change": false,
+        "to": "",
+        "event": "",
+        "start": "",
+        "export": false,
+        "timer": false,
+        "cleanup": false,
+        "fresh": false,
+        "failure": "IDENTIFIER_REUSED",
+        "refused": true,
+        "stale": false
+      }
+    }
+  ]
+}
