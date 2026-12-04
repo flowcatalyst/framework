@@ -1,6 +1,6 @@
-// Package jobrows reads the dispatch jobs of long runs from the rows of the outbox, for the two
-// things that deliver them without the platform: the stand-in of package longruntest (tests) and
-// the module's local driver (APP_ENV local or test). In production the platform's outbox processor
+// Package jobrows reads dispatch jobs from the rows of the outbox, for what delivers them without
+// the platform: the stand-ins of packages longruntest and clientlifecycletest (tests) and the
+// long-run module's local driver (APP_ENV local or test). In production the platform's outbox processor
 // reads these rows and nothing in a service does.
 package jobrows
 

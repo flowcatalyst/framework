@@ -8,7 +8,7 @@ import (
 
 	"github.com/flowcatalyst/framework/go/background"
 	"github.com/flowcatalyst/framework/go/fw"
-	"github.com/flowcatalyst/framework/go/longrun/internal/jobrows"
+	"github.com/flowcatalyst/framework/go/internal/jobrows"
 	"github.com/flowcatalyst/framework/go/trace"
 )
 

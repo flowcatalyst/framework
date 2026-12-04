@@ -18,8 +18,8 @@ import (
 
 	"github.com/flowcatalyst/framework/go/database"
 	"github.com/flowcatalyst/framework/go/fw"
+	"github.com/flowcatalyst/framework/go/internal/jobrows"
 	"github.com/flowcatalyst/framework/go/longrun"
-	"github.com/flowcatalyst/framework/go/longrun/internal/jobrows"
 )
 
 // ServicePrincipal is the principal the deliveries run as: the stand-in for the application's
