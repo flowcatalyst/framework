@@ -19,7 +19,8 @@ the Java side of amendment 16 and of `push.driver=platform`. `push.driver=platfo
 for applications that use the gateway, is built in Go (2026-11-09, amendment 17 of section 17).
 The A1 log is a table partitioned by day, with its ids from a counter row (2026-12-03, owner ruling,
 amendment 18 of section 17): built in Go and in Java (`framework-push`, the same day), so a Java
-host and a Go host of this version share a database again.**
+host and a Go host of this version share a database again. The in-process watch says when it is open
+(2026-12-04, amendment 19 of section 17), in Go and in Java.**
 Drivers: `postgres` (A1) and
 `redis` (A2), behind one contract. A platform push gateway (A4) is sketched in section 12 so that
 nothing here rules it out.
@@ -1018,3 +1019,36 @@ Smallest calls made where the text was silent or could not be built as written:
       - **Statements.** JDBC writes `?` for `$n`, so `Prune`'s cut-off is bound twice.
         `PostgresLogTest` holds the tests listed above and compares the statements and the
         migration files with Go's in this repository.
+19. **The in-process watch says when it is open (2026-12-04, owner request; Go and Java).** Go
+    `Pushes.Watch(ctx, cx, topics, onEntry, opts ...WatchOption)` and Java
+    `Pushes.watch(context, topics, onEntry)` subscribe a server-side reader (the live bridges of the
+    server-rendered UI) to concrete topics, under the rules of a stream (client isolation, the
+    stream limits, revocation, the drain) but without a ticket or a `Last-Event-ID`: the watch starts
+    at the hub's position when it opens. A caller that reads state and then keeps it current must
+    know when that position is fixed, or a change between its read and the opening is lost until the
+    next push. So the watch says it:
+    - **Go** `push.OnOpen(fn func()) WatchOption`; **Java** the overload
+      `watch(Context, List<String>, EntryConsumer, Runnable onOpen)` (the three-argument form passes a
+      no-op).
+    - The function is called once, on the watching goroutine or thread, as soon as the stream is in
+      the hub, before the first entry. From then on every push the watch may receive whose
+      transaction commits after the call is passed to `onEntry`: it is logged with an id above every
+      id logged before it, so above the hub's last dispatched id, and the hub dispatches every id
+      above that to the streams it holds.
+    - It is not called when the watch returns or throws before opening: no topics or too many, a
+      malformed topic, the stream limit, the server's drain, and in Go `ErrPlatformDriver`.
+    - **Every driver honours it** because the hub, not the log driver, hands entries to streams: the
+      signal is given once the stream is registered with the hub, the same for A1 (`postgres`) and A2
+      (`redis`), and for any driver behind the `Log` interface. There is no memory driver in Go or Java
+      (Java's `MemLog` is a test double of the hub's tests).
+    - **The bridges wait for it** (server-rendered UI contract section 17 rule 4; long-running
+      operations section 18 decision 7): Go `fwui.Live` and Java `PushLive.stream` start the watch,
+      wait for the signal, the watch's end, the request's end or two seconds, whichever comes first,
+      and only then render the first patch. Past two seconds they render anyway, as before the signal
+      existed. The wait is not configurable.
+    - Tests (each fails without the signal): on both drivers, a push committed right after the signal
+      is the watch's first entry, a push dispatched before it is not delivered, and the signal is
+      called once, before any entry (Go `watch_test.go`, Java `DeliveryTest` and
+      `RedisDeliveryTest`); a watch that cannot open never signals; and in each bridge a stream is
+      open when the first render runs and a push committed inside that render is rendered again
+      (Go `live_test.go`, Java `PushLiveTest`).

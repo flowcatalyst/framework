@@ -87,6 +87,7 @@ and read only when `APP_ENV` is `local` or `test`.
   - Promote fields used in `WHERE`, `ORDER BY`, joins, tenant/site scoping, or pagination to real indexed relational columns on the aggregate table. Reserve `JSONB` for cohesive value objects, variable schemas, or archived snapshots — not hot query predicates.
 - **Server-rendered live updates (`go/ui/fwui`, `framework-ui`):**
   - Prefer `fwui.Live` (Go) / `PushLive.stream` (Java) bridging `push.Pushes.Watch` → debounced Datastar SSE morphs instead of fixed-interval browser polling loops.
+  - A server-side reader of pushes that reads state and then keeps it current (as the bridges do) reads only after the watch says it is open: Go `push.OnOpen(fn)` on `Pushes.Watch`, Java `Pushes.watch(context, topics, onEntry, onOpen)` (push contract amendment 19). The bridges already wait for it; do not add a sleep or a second read in its place.
 
 ## Platform or framework, and the capabilities being added (owner rulings 2026-12-03)
 

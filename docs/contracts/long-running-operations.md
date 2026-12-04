@@ -774,9 +774,11 @@ Decided in the build (2026-12-04), not ruled by the owner:
 7. **The bridge starts its push watch before its first render** (`fwui.Live` and `PushLive.stream`
    both, for every caller): a push written between the first render's read and the watch would
    otherwise not be shown until the next push, and for a run's last push the stream would stay open
-   until the browser's next retry. The watch is opened on another goroutine or thread, so the window
-   is narrowed to the time it takes to open an in-memory subscription, not closed; closing it needs
-   the watch to say when it is open (not built).
+   until the browser's next retry. The watch is opened on another goroutine or thread, and the
+   bridge waits until it says it is open (Go `push.OnOpen`, Java `Pushes.watch(..., onOpen)`; push
+   contract amendment 19, 2026-12-04) before the first render, for at most two seconds; past that it
+   renders anyway, as before. The window is closed: a change committed after the watch opened is
+   delivered, and the render reads after it.
 
 ## 19. Not in scope
 
