@@ -8,8 +8,10 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/flowcatalyst/framework/go/clientsettings"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/ui/fwui"
+	"github.com/flowcatalyst/framework/go/ui/kit"
 	"github.com/flowcatalyst/framework/go/ui/theme"
 	"github.com/flowcatalyst/framework/go/ui/views"
 )
@@ -70,5 +72,31 @@ func TestABadThemeFileFailsTheBuild(t *testing.T) {
 	if _, err := start(t, setup{opts: []fwui.Option{fwui.WithTheme(files, "app-theme.css")}}); err == nil ||
 		!strings.Contains(err.Error(), "app-theme.css") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A client's theme is a client setting whose rule is views.ClientTheme.Problem (contract section 18 rule 9):
+// a refused theme is never stored, and a stored one reads back as written.
+func TestAClientThemeIsAClientSettingWithItsRule(t *testing.T) {
+	setting, err := clientsettings.MustSetting("ui.theme", views.ClientTheme{}).WithRule(views.ClientTheme.Problem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fw.MustClientID("c1")
+	bad := views.ClientTheme{Tokens: theme.Values{Root: map[string]string{"--primary": "url(x)"}}}
+	if _, err := clientsettings.With(clientsettings.Empty(client), setting, bad); err == nil {
+		t.Fatal("a refused theme was stored")
+	}
+	good := views.ClientTheme{
+		Tokens: theme.Values{Root: map[string]string{"--primary": "#1d4ed8"}, Dark: map[string]string{"--primary": "#60a5fa"}},
+		Brand:  kit.Brand{Name: "Client One", LogoURL: "/brand/c1.png"},
+	}
+	stored, err := clientsettings.With(clientsettings.Empty(client), setting, good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := clientsettings.Get(stored, setting)
+	if err != nil || read.Tokens.CSS() != good.Tokens.CSS() || read.Brand != good.Brand {
+		t.Fatalf("read %+v, %v", read, err)
 	}
 }

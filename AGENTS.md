@@ -88,6 +88,10 @@ and read only when `APP_ENV` is `local` or `test`.
 - **Server-rendered live updates (`go/ui/fwui`, `framework-ui`):**
   - Prefer `fwui.Live` (Go) / `PushLive.stream` (Java) bridging `push.Pushes.Watch` → debounced Datastar SSE morphs instead of fixed-interval browser polling loops.
   - A server-side reader of pushes that reads state and then keeps it current (as the bridges do) reads only after the watch says it is open: Go `push.OnOpen(fn)` on `Pushes.Watch`, Java `Pushes.watch(context, topics, onEntry, onOpen)` (push contract amendment 19). The bridges already wait for it; do not add a sleep or a second read in its place.
+- **The UI kit's look: design tokens (built 2026-12-04 in Go and Java; `docs/contracts/server-rendered-ui.md` section 18, the skill `flowcatalyst-ui-theme`):**
+  - The stable list is `ui-kit/theme/tokens.json` (copied to `go/ui/theme/tokens.json` by `make -C go go-sync-shared`; Java reads it as a resource); the defaults are `ui-kit/theme/tokens.css`. A colour, shadow or radius added to `fc-components.css` is a token in both files (on `:root`, and on `.dark` for a colour, background or shadow), never a raw value; the tests in `go/ui/theme` and `ThemeValuesTest` fail when the files disagree. Rebuild `kit.css` after a change and compare the computed styles, light and dark (`ui-kit/gallery/CHECKS.md`).
+  - An application's theme is one file of token values (`:root` and `.dark` only), checked at start-up: Go `fwui.WithTheme` (`views.WithTheme`), Java `UiAssets.withFile` and `Views.Builder.theme`. A client's override is a `ClientTheme` in a client setting with its own check as the rule, served as `/fw-ui/client/theme.css` found by the request's context: Go `fwui.WithClientTheme`, Java `Views.Builder.clientTheme` and `views.register(routes)`. Never write a client's value into a `<style>` or a `style` attribute, and never put a client id in that URL.
+  - Not built (option 1, planned before 1.0): every template utility moved into semantic `fc-*` classes; until then the items of section 18 rule 5 are not tokens.
 
 ## Platform or framework, and the capabilities being added (owner rulings 2026-12-03)
 

@@ -372,7 +372,8 @@ Rules it adds:
 
 Owner decision 2026-12-04: **option 3 now, option 1 before 1.0.** Option 3 (this section): the templates stay as
 they are, and the kit's CSS custom properties become a stable, documented contract, wide enough that a business
-theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
+theme is one CSS file of token values. Option 1 (rule 13) is planned, not built. **Rules 1 to 12 are built**
+(2026-12-04), Go then Java.
 
 ### The tokens
 
@@ -445,8 +446,8 @@ theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
 8. **Served as an asset, linked after the kit.** The file is an asset of the UI module, hashed and cached like
    the kit's (section 4: `?v=`, the `ETag`, a year's `Cache-Control`). The document links, in order: the look's
    stylesheet (`kit.css`), the application's theme, the further stylesheets of section 5 rule 7, then the
-   client's stylesheet (rule 10). Go: the file is added with `assets.WithFiles` (through `fwui.WithAssets`) and
-   named with `views.WithTheme(name)` (through `fwui.WithViews`). Java: `UiAssets.load().withFile(name, bytes)`
+   client's stylesheet (rule 10). Go: the file is added with `assets.WithFiles` and named with
+   `views.WithTheme(name)`; in `fwui`, `fwui.WithTheme(fsys, name)` does both. Java: `UiAssets.load().withFile(name, bytes)`
    and `Views.Builder.theme(name)`. **A theme that fails the check, or a name that is not a CSS asset, fails the
    build** (Go `views.New`, Java `Views.Builder.build()`), naming the line and the rule. Without a theme the
    document is unchanged, byte for byte. Go: `theme.CheckFile(css)`; Java: `ThemeFile.check(css)`.
