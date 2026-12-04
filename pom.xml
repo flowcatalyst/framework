@@ -57,6 +57,7 @@
     <module>framework-flags-admin</module>
     <module>framework-http</module>
     <module>framework-http-jetty</module>
+    <module>framework-objectstore-routes</module>
     <module>framework-ratelimit-redis</module>
     <module>framework-idempotency-database</module>
     <module>framework-httpclient</module>
