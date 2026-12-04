@@ -395,7 +395,8 @@ one.
 ### 9.1 What the service gains with it
 
 - Field authentication on (`auth`'s field options): the app's requests carry a field access token
-  bound to the device key, checked by the service; the template's roles gain one for field workers.
+  bound to the device key, checked by the service; the template's roles gain one for field workers, declared
+  client-managed (a client's administrators assign it; section 16, question 2).
 - `httpfw/idempotency` on the JSON write operation, because the app's offline queue repeats a
   request with the same `Idempotency-Key` until it is answered.
 - Nothing else: the phone app uses the JSON API of section 4.5.
