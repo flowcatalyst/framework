@@ -137,7 +137,15 @@ fi
 echo "» checks: build, vet and tests as a consumer sees the module ($core $core_version, $ui $ui_version, no replace)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-grep -Ev '^[[:space:]]*replace[[:space:]]' "$gomod" > "$tmp/consumer.mod"
+cp "$gomod" "$tmp/consumer.mod"
+# Drop every replace, single-line or in a block, as a consumer's build ignores them.
+for old in $(cd "$dir" && go mod edit -json | awk '/"Old": \{/ {o=1; next} o && /"Path":/ {gsub(/[",]/, "", $2); print $2; o=0}'); do
+	go mod edit -dropreplace="$old" "$tmp/consumer.mod"
+done
+if grep -Eq '^[[:space:]]*replace([[:space:]]|\()' "$tmp/consumer.mod"; then
+	echo "✗ could not strip the replace directives of $gomod." >&2
+	exit 1
+fi
 cp "$dir/go.sum" "$tmp/consumer.sum"
 (cd "$dir" && GOWORK=off GOFLAGS=-mod=mod go build -modfile="$tmp/consumer.mod" ./... \
 	&& GOWORK=off GOFLAGS=-mod=mod go vet -modfile="$tmp/consumer.mod" ./... \
