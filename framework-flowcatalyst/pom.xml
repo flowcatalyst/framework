@@ -104,6 +104,13 @@
       <artifactId>framework-metering</artifactId>
       <optional>true</optional>
     </dependency>
+    <!-- PlatformMail (the MAIL_TYPES sync); optional: an application that does not send mail does
+         not get the mail module. MailOutcomes needs nothing of it. -->
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-mail</artifactId>
+      <optional>true</optional>
+    </dependency>
     <!-- The outbox table for the outbox health check's tests (framework-http no longer brings it). -->
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>

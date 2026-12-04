@@ -366,7 +366,13 @@ public final class FlowCatalystModule implements Module {
           // end event), unless the application declared the code itself.
           contributions.addAll(applicationEventTypes(lookup, client.application().value(), contributions));
           Config config = lookup.get(Config.class);
+          // the subscriptions of the mail outcome endpoints (MailOutcomes), to this service's own path
+          contributions.addAll(MailOutcomes.subscriptions(lookup, config.get(RECEIVERS_PATH)));
           List<Problem> problems = new ArrayList<>();
+          List<PlatformMail.MailTypeDefinition> mailTypes = lookup.contributions(PlatformMail.MailTypeDefinition.class);
+          if (!mailTypes.isEmpty()) {
+            problems.addAll(PlatformMail.problems(mailTypes, client.application().value()));
+          }
           DefinitionCatalog catalog = null;
           try {
             catalog =
@@ -399,7 +405,8 @@ public final class FlowCatalystModule implements Module {
                 },
                 lookup.get(OperatorsOnlyGuard.class),
                 lookup.contributions(FlagDefinition.class),
-                lookup.contributions(PlatformMetering.MeterDefinition.class)));
+                lookup.contributions(PlatformMetering.MeterDefinition.class),
+                lookup.contributions(PlatformMail.MailTypeDefinition.class)));
     app.command(new SyncCommand());
   }
 

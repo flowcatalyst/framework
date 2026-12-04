@@ -134,6 +134,60 @@ public final class ReceiverTesting {
     }
 
     /**
+     * A mail outcome event as the platform delivers it to the subscription {@link MailOutcomes}
+     * declares (the job Go's {@code fakeplatform.MailOutcomeJob} makes): the outcome's event type,
+     * its data with the members the framework decodes, for the client with this code.
+     *
+     * @param jobId the dispatch job's id
+     * @param clientCode the mail's client, or null for a platform-scoped one
+     * @param outcome the outcome
+     * @return the delivery, as the first attempt
+     */
+    public static Delivery ofMailOutcome(String jobId, @Nullable String clientCode, MailOutcome outcome) {
+      Map<String, Object> data = new LinkedHashMap<>();
+      switch (outcome) {
+        case MailOutcome.Sent o -> putDelivery(data, o.delivery());
+        case MailOutcome.Delivered o -> putDelivery(data, o.delivery());
+        case MailOutcome.Bounced o -> {
+          putDelivery(data, o.delivery());
+          data.put("permanent", o.permanent());
+        }
+        case MailOutcome.Complained o -> putDelivery(data, o.delivery());
+        case MailOutcome.Dropped o -> {
+          putDelivery(data, o.delivery());
+          data.put("reason", o.reason());
+        }
+        case MailOutcome.TypePaused o -> {
+          data.put("type", o.type());
+          putText(data, "clientCode", o.clientCode());
+        }
+        case MailOutcome.TypeResumed o -> {
+          data.put("type", o.type());
+          putText(data, "clientCode", o.clientCode());
+        }
+      }
+      String clientId = clientCode == null ? null : "clt_" + clientCode;
+      Map<String, Object> envelope = new TreeMap<>();
+      envelope.put("id", jobId);
+      envelope.put("type", outcome.eventType());
+      envelope.put("attemptNumber", 1);
+      envelope.put("dataContentType", "application/json");
+      envelope.put("source", "platform");
+      putText(envelope, "clientId", clientId);
+      putText(envelope, "clientCode", clientCode);
+      envelope.put("data", data);
+      return new Delivery(jobId, outcome.eventType(), header(clientId, clientCode), JSON.writeValueAsString(envelope));
+    }
+
+    private static void putDelivery(Map<String, Object> data, MailOutcome.Delivery d) {
+      data.put("messageId", d.messageId());
+      data.put("type", d.type());
+      putText(data, "reference", d.reference());
+      putText(data, "clientCode", d.clientCode());
+      data.put("recipient", d.recipient());
+    }
+
+    /**
      * The headers the platform sends with this delivery, signed.
      *
      * @param secret the signing secret the receiver is configured with

@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-testing
-description: Use when writing or fixing tests in an application built on the FlowCatalyst framework (Go `fwtest`, `usecase/usecasetest`, `flowcatalyst/fakeplatform`, `auth/authtest`, `longrun/longruntest`, `clientlifecycle/clientlifecycletest`; Java `TestClient` in `framework-http` and the test-jars of `framework-database`, `framework-redis`, `framework-flowcatalyst` and `framework-auth`, `LongRunTestPlatform` in `framework-longrun`, `MeteringTestPlatform` in `framework-metering`), to decide which test kit to use, what a test of a use case, an HTTP operation or a dispatch handler must assert, fixing the clock and the ids, and what a test must never do.
+description: Use when writing or fixing tests in an application built on the FlowCatalyst framework (Go `fwtest`, `usecase/usecasetest`, `flowcatalyst/fakeplatform`, `auth/authtest`, `longrun/longruntest`, `clientlifecycle/clientlifecycletest`; Java `TestClient` in `framework-http` and the test-jars of `framework-database`, `framework-redis`, `framework-flowcatalyst` and `framework-auth`, `LongRunTestPlatform` in `framework-longrun`, `MeteringTestPlatform` in `framework-metering`, `WrittenMail` in `framework-mail`), to decide which test kit to use, what a test of a use case, an HTTP operation or a dispatch handler must assert, fixing the clock and the ids, and what a test must never do.
 ---
 
 # Testing an application
@@ -91,7 +91,7 @@ void aRejectedCommandWritesNothing() {
 | A signed-in caller | `authtest.Start(clock)`; the auth module's `Testing()`, then `Cookie(ctx, auth.User(...))` | `AuthTesting.of(app).cookie(principal)`; `TestOidcProvider` (test-jar of `framework-auth`) |
 | The platform | `fakeplatform.Start()`; `JobFromOutbox`, `JobFromEvent`, `Deliver`, `DeliverTo`, `Fire` | `FakePlatform`, `ReceiverTesting` (test-jar of `framework-flowcatalyst`) |
 | Usage and quota checks (skill `flowcatalyst-metering`) | `meteringtest.New(app)` for the check, `meteringtest.Recorded(ctx, db)` for the rows | `MeteringTestPlatform` (main jar of `framework-metering`): `factory()` for the check, `recorded(dataSource)` for the rows |
-| Mail (skill `flowcatalyst-mail`) | `mailtest.Written(ctx, db)`, with `mail.driver=platform` | not built |
+| Mail (skill `flowcatalyst-mail`) | `mailtest.Written(ctx, db)`, with `mail.driver=platform` | `WrittenMail.read(dataSource)` (main jar of `framework-mail`), with `mail.driver=platform` |
 | The OpenAPI document | `fwtest.OpenAPI(t, web)` | `OpenApiTesting.assertCommitted`, `assertBuilds` |
 
 The contract suites (Go `locks/lockstest`, `objectstore/objectstoretest`, `auth/storetest`; Java

@@ -2,7 +2,7 @@
 
 Status: **approved 2026-12-03; the framework half built in Go 2026-12-04** (`go/mail`, the plan step
 in `go/usecase`, the sync and the outcome events in `go/flowcatalyst`; what the build settled is
-section 15). Java not built. **Nothing is sent yet:** the platform's half (section 12) does not exist,
+section 15), and in Java 2026-12-04 (`framework-mail`, `PlatformMail` and `MailOutcomes` in `framework-flowcatalyst`; section 16). **Nothing is sent yet:** the platform's half (section 12) does not exist,
 so a `MAIL` row waits in the outbox and the mail-type sync fails. Proposed 2026-12-03; the owner's
 rulings, which settle every question the proposal left open, are in section 13. The platform has no mail capability for
 applications today: it sends its own security mail through one SMTP relay
@@ -93,7 +93,8 @@ A mail is part of a plan, like a dispatch job or a push:
 ```
 Go    step, err := mails.Mail(cx, message)     message, err := mail.New(mail.Type, opts...)
       usecase.NewPlan(event, ..., step)        (amended 2026-12-04: a plan step, section 15)
-Java  plan.andMail(message)                    Mail.builder(type)...build()
+Java  plan.andStep(mails.mail(cx, message))     Mail.builder(type)...build()
+      (amended 2026-12-04: a module step, section 16; it was plan.andMail(message))
 ```
 
 - The row is written to `outbox_messages` in the use case's transaction (Go, amended 2026-12-04:
@@ -320,7 +321,7 @@ the object-store build raised the same day is ruling 12.
 
 ## 15. What the Go build settled (2026-12-04)
 
-The framework half, Go first (ruling 10). Java is not built. Everything here is the framework's side;
+The framework half, Go first (ruling 10); Java is section 16. Everything here is the framework's side;
 the paths and payloads the platform must match are marked **platform**. The coordinator's rulings of
 2026-12-04 settled the mechanism: no write path of mail's own in the runner; the row is a
 `usecase.ItemStep` and the report a `usecase.AfterCommit` step (write-path contract section 7,
@@ -395,7 +396,7 @@ its own commit.
 `client_id` the Context's client, the item as the payload, the trace context in `headers` as for
 every row. The item is escaped as Jackson writes it (upper-case hex for a control character). Unlike a
 `PUSH` row it does not `pg_notify` the processor. Vector: `conformance/mail/messages.json` (Go
-`go/mail/vectors_test.go`; Java compares when it is built).
+`go/mail/vectors_test.go`; Java compares in `framework-mail` `MailVectorTest`).
 
 **The driver (section 6).** `mail.driver` has no default value of its own: unset, it is `log` when
 `APP_ENV` is `local` or `test`, otherwise `platform`. `log` elsewhere is a start-up problem, and so is
@@ -423,8 +424,71 @@ outcomes of its own mails only, for the mail's client. Data that does not decode
 outcome event type the framework does not know is acknowledged and logged at WARN (not rejected, so a
 new platform event does not fill the dead-letter queue).
 
-**Not built.** The admin section `mail` (a later slice, section 10), the Java side (and with it the
-Java document links), a span of its own for a send (the database statement's span covers the
+**Not built.** The admin section `mail` (a later slice, section 10), the Java document links (left out of
+the Java mail port, section 16), a span of its own for a send (the database statement's span covers the
 write). The document-link route of ruling 12 is no longer waiting: its contract,
 [document links](document-links.md), was approved 2026-12-04 and is built in Go in `go/doclinks`;
 a mail that gives a document without a sign-in carries a `doclinks` link, made in the same use case.
+
+## 16. What the Java build settled (2026-12-04)
+
+The port of section 15 (ruling 10: Go wrote the vector files, Java compares): the module
+`framework-mail` (package `io.flowcatalyst.framework.mail`), and in `framework-flowcatalyst` the sync
+(`PlatformMail`) and the outcome events (`MailOutcome`, `MailOutcomes`). The rules, the item, the
+reasons, the driver and its default, the metric and the log lines are Go's; every case of
+`conformance/mail/messages.json` passes (`MailVectorTest`).
+
+**API.**
+
+```
+static final MailType INVOICE_ISSUED = MailType.of("orders:billing:invoice:issued", "Invoice issued", "...")
+        .withRepeatWindow(Duration.ofHours(1));              // a constant; default window 10m
+MailModule.builder().type(INVOICE_ISSUED).sync(PlatformMail.sync()).build()  // module "mail", mail.driver
+Mail m = Mail.builder(INVOICE_ISSUED).to(Address.named(addr, name)).subject(s).text(t).html(h)
+        .reference("invoice:" + id).build();                 // InvalidMessageException with reason()
+return plan.andStep(mails.mail(cx, m));                      // in execute
+mails.send(tx, cx, m) / mails.sendAlone(cx, m)               // outside a use case
+MailOutcomes.module(MailOutcomes.ENDPOINT, (cx, delivery, outcome) -> ...)   // after FlowCatalystModule
+```
+
+Test kit: `WrittenMail.read(dataSource)` (main jar of `framework-mail`) reads the committed `MAIL`
+rows with their items; `Mail.item(cx, id)` is the item for a message; `ReceiverTesting.Delivery
+.ofMailOutcome(jobId, client, outcome)` (test-jar of `framework-flowcatalyst`) is the job the platform
+delivers for an outcome.
+
+**Where Java differs from Go, and what it decided where the text left a choice** (for the owner):
+
+1. *The plan step.* Section 4's `plan.andMail(message)` became `plan.andStep(mails.mail(cx, m))`: the
+   write path's one generic module step (write-path contract section 7, Java note), as Go's
+   `usecase.ItemStep` and `AfterCommit`. No method of mail's own was added to `Plan`.
+2. *A type is a value with identity.* `MailType` is a final class, not a record: like Go's pointer, the
+   module's builder marks the value declared (`type(t)`), and `Mail.builder(t).build()` refuses one that
+   was not (`TYPE_NOT_DECLARED`). `withRepeatWindow` returns a new type, so it is called where the
+   constant is made. The first segment is checked against the application's name
+   (`App.builder().name(...)`) at boot when it is set, and against `flowcatalyst.application` by the
+   catalog when the platform module is enabled.
+3. *A refused message throws* `InvalidMessageException` (an `IllegalArgumentException`) with `reason()`,
+   where Go returns `*InvalidMessageError`. Thrown in `execute`, it is `INTERNAL` / `EXECUTE`: validate
+   an address taken from a request in the operation first.
+4. *expiresAt.* Java has no zero instant: `expiresAt(null)` is refused (`INVALID_EXPIRES_AT`), as the
+   vector's note says; the vector case of Go's zero time is given as `null`.
+5. *"Valid UTF-8"* in Java is a string without an unpaired surrogate; the byte limits are of its UTF-8
+   encoding, as in Go.
+6. *The database.* The platform driver writes through `OutboxWriter` on the default database instance
+   (`OutboxModule` and `DatabaseModule`, a start-up problem without them); `sendAlone` uses a `READ
+   COMMITTED` transaction of its own there.
+7. *The sync and the outcomes are separate.* `PlatformMail.sync()` (given to the mail module's builder)
+   contributes the types to the category `MAIL_TYPES`, after `EVENT_TYPES`; `MailOutcomes.module(endpoint,
+   handler)` is a module of its own that needs nothing of `framework-mail`, so a service can receive
+   outcomes without sending. `framework-mail` is an optional dependency of `framework-flowcatalyst`.
+   The subscription is added to the catalog with the target `{flowcatalyst.receivers.path}/dispatch/{endpoint}`;
+   two modules for one endpoint are refused at start-up (Go's "receive mail outcomes once per endpoint").
+8. *Outcome data.* `MailOutcome.Dropped` keeps the reason as text, with `knownReason()` for the six of
+   section 7, so a reason a later platform adds is not rejected into the dead-letter queue (Go's
+   `MailDropReason` is a string type too). An absent `permanent` is `false`; a member of the wrong JSON
+   type rejects the delivery.
+9. *Document links are not part of this port.* Ruling 12's route was out of scope for the Java mail
+   work (the build's brief, 2026-12-04, written before the document-links contract was approved);
+   Java's document links are still to build (document-links contract section 15). Java's
+   `ModuleStep` carries an outbox item and an after-commit function, not a statement of a module's
+   own table (Go's `usecase.Statement`), so that port adds the statement step first.

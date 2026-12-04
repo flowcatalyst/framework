@@ -51,6 +51,8 @@ public final class DefinitionSync {
     ROLES,
     /** Event types. */
     EVENT_TYPES,
+    /** Mail message types declared on {@code MailModule} with {@link PlatformMail#sync()}. */
+    MAIL_TYPES,
     /** Connections. */
     CONNECTIONS,
     /** Dispatch pools. */
@@ -81,6 +83,7 @@ public final class DefinitionSync {
   private final OperatorsOnlyGuard guard;
   private final List<FlagDefinition> flagDefinitions;
   private final List<PlatformMetering.MeterDefinition> meters;
+  private final List<PlatformMail.MailTypeDefinition> mailTypes;
 
   DefinitionSync(PlatformClient client, DefinitionCatalog catalog, Supplier<JobTargets> jobTargets) {
     this(client, catalog, jobTargets, OperatorsOnlyGuard.NONE, List.of());
@@ -96,7 +99,7 @@ public final class DefinitionSync {
       Supplier<JobTargets> jobTargets,
       OperatorsOnlyGuard guard,
       List<FlagDefinition> flagDefinitions) {
-    this(client, catalog, jobTargets, guard, flagDefinitions, List.of());
+    this(client, catalog, jobTargets, guard, flagDefinitions, List.of(), List.of());
   }
 
   DefinitionSync(
@@ -105,13 +108,15 @@ public final class DefinitionSync {
       Supplier<JobTargets> jobTargets,
       OperatorsOnlyGuard guard,
       List<FlagDefinition> flagDefinitions,
-      List<PlatformMetering.MeterDefinition> meters) {
+      List<PlatformMetering.MeterDefinition> meters,
+      List<PlatformMail.MailTypeDefinition> mailTypes) {
     this.client = client;
     this.catalog = catalog;
     this.jobTargets = jobTargets;
     this.guard = guard;
     this.flagDefinitions = List.copyOf(flagDefinitions);
     this.meters = List.copyOf(meters);
+    this.mailTypes = List.copyOf(mailTypes);
   }
 
   /**
@@ -141,6 +146,12 @@ public final class DefinitionSync {
       CategoryResult result = mode == Mode.DRY_RUN ? dryRun(step) : apply(step, set);
       LOG.info("sync {}", result.describe());
       results.add(result);
+      if (step.category() == Category.EVENT_TYPES && !mailTypes.isEmpty()) {
+        // after the event types, as in Go; nothing is sent when no mail type is declared
+        CategoryResult mailResult = PlatformMail.syncCategory(client, mailTypes, mode);
+        LOG.info("sync {}", mailResult.describe());
+        results.add(mailResult);
+      }
     }
     if (!flagDefinitions.isEmpty()) {
       CategoryResult flagResult = PlatformFlags.syncCategory(client, flagDefinitions, mode);
