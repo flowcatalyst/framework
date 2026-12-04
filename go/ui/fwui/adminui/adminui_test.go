@@ -783,7 +783,7 @@ func TestEveryClassIsInTheKitsStylesheet(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range classAttr.FindAllStringSubmatch(string(src), -1) {
-			for _, c := range strings.Fields(m[1]) {
+			for c := range strings.FieldsSeq(m[1]) {
 				seen++
 				if !regexp.MustCompile(`\.` + regexp.QuoteMeta(c) + `[^\w-]`).Match(css) {
 					t.Errorf("%s: the class %q is not in the kit's stylesheet", f, c)
