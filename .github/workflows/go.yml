@@ -72,6 +72,15 @@ jobs:
             go/go.sum
             go/ui/go.sum
             go/ui/fwui/go.sum
+      # The embedded PostgreSQL binaries: the downloaded archive and the copy pgembed unpacks once per
+      # machine. Without the cache every run fetches them from Maven Central, several test processes at
+      # once, and a refused download fails the run ("no version found matching 18.3.0").
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.embedded-postgres-go
+            ~/.cache/flowcatalyst-framework/pgembed
+          key: pgembed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.sum', 'go/internal/pgembed/pgembed.go') }}
       - run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 # the sqlfw tests run sqlc
       - run: make test # core, flowcatalyst, ui and ui/fwui (the ui tests read ui-kit/fixtures in place)
 
@@ -86,6 +95,15 @@ jobs:
         with:
           go-version: "1.27.4"
           cache-dependency-path: go/go.sum
+      # The embedded PostgreSQL binaries: the downloaded archive and the copy pgembed unpacks once per
+      # machine. Without the cache every run fetches them from Maven Central, several test processes at
+      # once, and a refused download fails the run ("no version found matching 18.3.0").
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.embedded-postgres-go
+            ~/.cache/flowcatalyst-framework/pgembed
+          key: pgembed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.sum', 'go/internal/pgembed/pgembed.go') }}
       - run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
       - run: make sql-check
 
@@ -103,6 +121,15 @@ jobs:
             go/go.sum
             go/fwcli/_template/go-service/go.sum.tmpl
             go/tools/go.sum
+      # The embedded PostgreSQL binaries: the downloaded archive and the copy pgembed unpacks once per
+      # machine. Without the cache every run fetches them from Maven Central, several test processes at
+      # once, and a refused download fails the run ("no version found matching 18.3.0").
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.embedded-postgres-go
+            ~/.cache/flowcatalyst-framework/pgembed
+          key: pgembed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.sum', 'go/internal/pgembed/pgembed.go') }}
       - run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
       - run: make template-check
 
