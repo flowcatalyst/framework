@@ -127,7 +127,15 @@ final class Rig implements AutoCloseable {
 
   record RequestExport(int pages) {}
 
-  record ReportParams(String title, boolean reject, boolean huge) {
+  /**
+   * The report's parameters; {@code oldKey} writes the result under the key the module proposed
+   * before 2026-12-04, {@code long-runs/{run}/{file}}, which has no client segment.
+   */
+  record ReportParams(String title, boolean reject, boolean huge, boolean oldKey) {
+    ReportParams(String title, boolean reject, boolean huge) {
+      this(title, reject, huge, false);
+    }
+
     static ReportParams titled(String title) {
       return new ReportParams(title, false, false);
     }
@@ -155,7 +163,10 @@ final class Rig implements AutoCloseable {
       if (s.params().huge()) {
         return s.continueWith(new ReportCheckpoint("x".repeat(4096)), Progress.NONE);
       }
-      String key = ResultObject.key(s.run(), "orders.csv");
+      String key =
+          s.params().oldKey()
+              ? "long-runs/" + s.run() + "/orders.csv"
+              : ResultObject.key(cx.client(), s.run(), "orders.csv");
       stores.get("reports").put(key, REPORT, "text/csv");
       return s.doneWithObject(new ReportResult(2), new ResultObject("reports", key, "text/csv", "orders.csv", REPORT.length));
     };

@@ -292,6 +292,17 @@ public final class LongRuns {
     return stores;
   }
 
+  /**
+   * The object stores the module was given ({@code LongRunModule.Builder.objectStores()}), the stores
+   * a run's result object is read from; empty without them. The client lifecycle's purge deletes a
+   * client's result objects in them.
+   *
+   * @return the stores, or empty
+   */
+  public Optional<ObjectStores> objectStores() {
+    return Optional.ofNullable(stores);
+  }
+
   Repository<RunId, LongRun> starter() {
     return starter;
   }

@@ -189,8 +189,8 @@ deferred for days, or scheduled further ahead than the retention above.
   gives the SDK client that has `ListClients`.
 - **What holds data per client:** the application's tables; `fw_client_settings`
   ([client settings](client-settings.md)); `fw_long_runs` and the result objects of its runs,
-  whose proposed key `long-runs/{run}/{file}` has no client segment (`longrun.ObjectKey`,
-  `go/longrun/kind.go`); object-store values under the keys the application chose
+  whose proposed key had no client segment when this was written (`long-runs/{run}/{file}`; it is
+  `long-runs/{client}/{run}/{file}` since 2026-12-04, section 21, item 12); object-store values under the keys the application chose
   ([object stores](object-stores.md): the client is a segment of every key); and, on the platform,
   the application's per-client secrets, config values and flag overrides.
 
@@ -554,7 +554,10 @@ no route outside the admin section starts one. Whoever starts it, the order is f
    `fw_long_runs` (except the purge's own run), `fw_client_settings`, `fw_feature_flag_overrides`,
    `fw_document_links` (added 2026-12-04, [document links](document-links.md) section 9) and
    `fw_idempotency_keys`, each only when the table exists (`clientlifecycle.FrameworkTables()`
-   lists them). Result objects of long runs are not deleted (section 21, item 12).
+   lists them). Before those rows go, the result objects of the client's long runs are deleted:
+   first through the records that still exist (whatever the key), then by the prefix
+   `long-runs/{client}/` in each object store of the long-run module, a page of the listing per
+   step, which finds the objects whose records a dropped partition took (section 21, item 12).
 7. **Object-store values** under each prefix the application registered for purging
    (`clients/{client}/`, which always ends with `/`: `clients/c1` is also a prefix of
    `clients/c10/…`), a page of the listing per step. The exports are among them.
@@ -1067,8 +1070,8 @@ Carried, not for decision: the platform announces offboarding with a date (data 
    platform forbade it, `IDENTIFIER_REUSED` could never be a mistake.
 9. **An event when a long run ends** (long-running operations, open question 3). With it the module
    would learn of a failed transition at once and not at the next reconcile.
-10. **A client segment in the long-run result key.** `long-runs/{run}/{file}` has none, against the
-    rule for keys in a service with several clients. Should the long-run module change its key?
+10. **A client segment in the long-run result key.** *Answered 2026-12-04 (owner ruling): yes.* The
+    key is `long-runs/{client}/{run}/{file}`, and the purge deletes by its prefix (section 21, item 12).
 11. **One client's rows in framework tables kept by retention** (the outbox, the idempotency keys,
     the delivery records): deleted by the purge, or left to their retention as section 9.6 says?
 12. **Offboarding for an application without the platform.**
@@ -1082,7 +1085,7 @@ match. Each is for the owner to confirm or overturn.
 
 **Owner ruling (2026-12-04).** Confirmed as built, with one exception: long-run result objects of a
 purged client must be deleted (item 12 and open question 10). The long-run result key gains a client
-segment, in Go and Java, so that the purge removes them; until that lands, item 12 stands as a known gap.
+segment, in Go and Java, so that the purge removes them. *Built 2026-12-04*: item 12 as amended.
 Confirmed in particular: idempotency keys are deleted at the purge; no export hooks means no export is
 required; a held delivery expires at the platform's default maximum age; the admin section has operations
 only; a purge run fails when the remainder exceeds what is kept with a stated basis.
@@ -1129,9 +1132,24 @@ only; a purge run fails when the remainder exceeds what is kept with a stated ba
 11. **Static clients** are onboarded in process at start-up, each hook step in a transaction of
     its own, before the application serves.
 12. **The framework's rows** (section 9.4, step 6) are deleted by the module itself, not by a hook
-    per framework module, because those modules cannot import this one. Long-run result objects
-    are not deleted: their keys carry no client segment (section 20, question 10), and the
-    application's purge prefixes do not reach them.
+    per framework module, because those modules cannot import this one. **Long-run result objects
+    (amended 2026-12-04 by the owner's ruling).** The key the long-run module proposes is
+    `long-runs/{client}/{run}/{file}` (`longrun.ObjectKey(client, run, file)`, Java
+    `ResultObject.key(client, run, file)`; the prefix `longrun.ObjectPrefix(client)`, Java
+    `ResultObject.prefix(client)`, ends with `/`). The client segment comes second, after
+    `long-runs/`, so that a lifecycle rule of the store on the prefix `long-runs/` (long-running
+    operations, section 22, question 2) still reaches every result. The purge deletes a client's
+    result objects in two units before the framework's rows: through the records of
+    `fw_long_runs` that still exist, by the stored key, whatever it is (an object written under
+    `long-runs/{run}/{file}` by `go/v0.5.0`, or under a key of the application's own; the record
+    goes with it), counted as `fw_long_runs:objects`; then, in each store of the long-run module
+    (`longrun.WithObjectStores`; the module's own stores when the long-run module has none), every
+    key under `long-runs/{client}/`, a page of the listing per step, counted as
+    `long-runs:{store}`, which finds what a dropped partition left. A store that cannot list is
+    skipped by the second unit. The module does not refuse a result key without the client
+    segment (the key stays a proposal, as the long-run contract says); such an object is deleted
+    only while its record exists, so an application that chooses its own key puts it under one of
+    its purge prefixes.
 13. **The admin section** is operations under `/api/admin/clients` (list, one client, retry,
     confirm the date, reconcile, start and read an export, its files, purge without an export),
     operators only, with no page yet. The two irreversible acts take the client's code typed in

@@ -510,8 +510,20 @@ notice a failed run at once ([client lifecycle](tenant-lifecycle.md)).
   or `PutObject` (the object-stores contract as it stands: whole values) and returns, with the
   result, a reference: the store's name, the key, and optionally a content type and a file name
   (`[A-Za-z0-9._-]{1,100}`, starting with a letter or digit). The key the module proposes is
-  `long-runs/{run id}/{file name}`; the reference is stored in the `result_*` columns, and the view
-  shows the content type, the file name, the size and a link, never the store or the key.
+  `long-runs/{client}/{run id}/{file name}` (`longrun.ObjectKey(client, run, file)`, Java
+  `ResultObject.key(client, run, file)`), where the client is the run's; the reference is stored
+  in the `result_*` columns, and the view shows the content type, the file name, the size and a
+  link, never the store or the key.
+- **The client segment (owner ruling 2026-12-04).** Until 2026-12-04 the proposed key was
+  `long-runs/{run id}/{file name}`, with no client segment, against the rule for keys in a service
+  with several clients ([object stores](object-stores.md)); `go/v0.5.0` was released with it. The
+  key gained the client so that the client lifecycle's purge deletes a client's results by the
+  prefix `long-runs/{client}/` (`longrun.ObjectPrefix`, Java `ResultObject.prefix`, ending with
+  `/`) even after a dropped partition took their records ([client lifecycle](tenant-lifecycle.md)
+  section 21, item 12). The client comes after `long-runs/` so that a lifecycle rule on the prefix
+  `long-runs/` (section 22, question 2) still reaches every result. The route reads the key stored
+  on the record and never computes it, so an object written under the old key stays readable. The
+  key stays a proposal: the module does not refuse another key.
 - **The result route**, `GET {base}/long-runs/{id}/result`, exists when the module is given the
   object stores. Under the read rule of section 12 it answers the object's bytes with its content
   type and `Content-Disposition: attachment`. A run without an object, or one not `SUCCEEDED`, is

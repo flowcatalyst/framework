@@ -723,6 +723,39 @@ func TestAStoreThatCannotSignStillServesTheResultThroughTheApplication(t *testin
 	}
 }
 
+func TestTheResultKeyHasTheClientAsASegment(t *testing.T) {
+	acme, c10 := fw.MustClientID("acme"), fw.MustClientID("c10")
+	if got := longrun.ObjectKey(acme, "run_1", "orders.csv"); got != "long-runs/acme/run_1/orders.csv" {
+		t.Fatalf("ObjectKey: %q", got)
+	}
+	if got := longrun.ObjectPrefix(acme); got != "long-runs/acme/" {
+		t.Fatalf("ObjectPrefix: %q", got)
+	}
+	// the prefix ends with "/": client c1's prefix is not a prefix of client c10's keys
+	if strings.HasPrefix(longrun.ObjectKey(c10, "run_1", "a.csv"), longrun.ObjectPrefix(fw.MustClientID("c1"))) {
+		t.Fatal("c1's prefix reaches c10's keys")
+	}
+}
+
+func TestAResultWrittenUnderTheOldKeyIsStillServed(t *testing.T) {
+	// go/v0.5.0 proposed long-runs/{run}/{file}; the key is stored on the record, so such an object
+	// stays readable after the key gained its client segment
+	r := newRig(t, rigOptions{})
+	committed, err := r.report.Run(t.Context(), acmeAnn, ReportParams{Title: "November", OldKey: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := committed.Event().Run
+	r.deliverAll()
+	if run := r.read(acmeAnn, id); run.Object == nil || run.Object.Key != "long-runs/"+id+"/orders.csv" {
+		t.Fatalf("run: %+v", run)
+	}
+	a := r.call("GET", "/api/long-runs/"+id+"/result", "acme usr_ann")
+	if a.status != 200 || a.body != "order,total\n1,10.00\n2,12.50\n" {
+		t.Fatalf("the result under the old key: %d %q", a.status, a.body)
+	}
+}
+
 func TestALargeResultIsAnObjectServedUnderTheReadRule(t *testing.T) {
 	r := newRig(t, rigOptions{})
 	committed, err := r.report.Run(t.Context(), acmeAnn, ReportParams{Title: "November"})
@@ -735,7 +768,7 @@ func TestALargeResultIsAnObjectServedUnderTheReadRule(t *testing.T) {
 	}
 	r.deliverAll()
 	run := r.read(acmeAnn, id)
-	if run.State != longrun.Succeeded || run.Object == nil || run.Object.Store != "reports" || run.Object.Key != "long-runs/"+id+"/orders.csv" || run.Object.Bytes != 28 {
+	if run.State != longrun.Succeeded || run.Object == nil || run.Object.Store != "reports" || run.Object.Key != "long-runs/acme/"+id+"/orders.csv" || run.Object.Bytes != 28 {
 		t.Fatalf("run: %+v %+v", run, run.Object)
 	}
 	a := r.call("GET", "/api/long-runs/"+id, "acme usr_ann")
@@ -744,7 +777,7 @@ func TestALargeResultIsAnObjectServedUnderTheReadRule(t *testing.T) {
 		t.Fatalf("the view's object: %s", a.body)
 	}
 	// the view never shows where the object is kept
-	if strings.Contains(a.body, "reports") || strings.Contains(a.body, "long-runs/"+id+"/orders.csv") {
+	if strings.Contains(a.body, "reports") || strings.Contains(a.body, "/"+id+"/orders.csv") {
 		t.Fatalf("the view shows the store or the key: %s", a.body)
 	}
 	a = r.call("GET", "/api/long-runs/"+id+"/result", "acme usr_ann")

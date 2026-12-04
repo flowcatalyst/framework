@@ -3,6 +3,7 @@ package io.flowcatalyst.framework.longrun;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.conformance.Conformance;
+import io.flowcatalyst.framework.context.ClientId;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,7 +53,10 @@ class UnitTest {
 
   @Test
   void aResultObjectsKeyAndFileNameFollowTheRules() {
-    assertThat(ResultObject.key("run_1", "orders.csv")).isEqualTo("long-runs/run_1/orders.csv");
+    assertThat(ResultObject.key(new ClientId("acme"), "run_1", "orders.csv")).isEqualTo("long-runs/acme/run_1/orders.csv");
+    assertThat(ResultObject.prefix(new ClientId("acme"))).isEqualTo("long-runs/acme/");
+    // the prefix ends with "/": client c1's prefix is not a prefix of client c10's keys
+    assertThat(ResultObject.key(new ClientId("c10"), "run_1", "a.csv")).doesNotStartWith(ResultObject.prefix(new ClientId("c1")));
     assertThat(new ResultObject("reports", "long-runs/run_1/orders.csv", "text/csv", "orders.csv", 28).problem()).isNull();
     assertThat(new ResultObject("reports", "k", null, "a\"b.csv", 1).problem()).isNotNull();
     assertThat(new ResultObject("reports", "k", null, null, -1).problem()).isNotNull();

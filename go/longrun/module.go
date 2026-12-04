@@ -337,6 +337,11 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, db *database.DB, parts
 // operations, and the result route when the module was given the object stores.
 func (r *Runs) Routes() *httpfw.Routes { return r.routes }
 
+// ObjectStores returns the object stores the module was given ([WithObjectStores]), nil without
+// them: the stores a run's result object is read from. The client lifecycle's purge deletes a
+// client's result objects in them.
+func (r *Runs) ObjectStores() *objectstore.Stores { return r.stores }
+
 // Path returns the path of a run's read route: {base}/long-runs/{id}.
 func (r *Runs) Path(id string) string { return r.base + "/long-runs/" + id }
 

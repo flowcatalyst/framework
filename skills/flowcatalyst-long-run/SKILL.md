@@ -96,8 +96,9 @@ func exportPage(ctx context.Context, cx fw.Context, s *longrun.Step[ExportParams
   `runs.List` and `runs.Cancel`.
 - **Progress is a push, not a poll.** Build with `longrun.WithPushes` (Java `pushes()`) and allow the topics
   with `longrun.OwnTopicPattern` and `longrun.AnyTopicPattern`. Show it with the component below.
-- **A large result is an object.** The step writes it with `objectstore.Write` under `longrun.ObjectKey(s.Run,
-  fileName)` and ends with `s.DoneWithObject`; the module is built with `longrun.WithObjectStores` and
+- **A large result is an object.** The step writes it with `objectstore.Write` under
+  `longrun.ObjectKey(cx.Client(), s.Run, fileName)` (Java `ResultObject.key(cx.client(), s.run(), fileName)`; the
+  client segment lets a client's purge find it) and ends with `s.DoneWithObject`; the module is built with `longrun.WithObjectStores` and
   `longrun.WithSignedResults()` (Java `objectStores()`, `signedResults()`). A signed URL is a credential: never
   put one in a view, a push, an event or the result. Link to the result route, which redirects.
 - **React to a run's end by subscribing to `{application}:long-run:run:ended`** (`longrun.Ended`,

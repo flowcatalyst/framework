@@ -603,6 +603,21 @@ class LongRunTest extends Rigs {
   }
 
   @Test
+  void aResultWrittenUnderTheOldKeyIsStillServed() throws Exception {
+    // the module proposed long-runs/{run}/{file} before 2026-12-04; the key is stored on the record,
+    // so such an object stays readable after the key gained its client segment
+    Rig r = rig();
+    String id = r.startReport(ACME_ANN, new Rig.ReportParams("November", false, false, true));
+    r.deliverAll();
+    ResultObject object = r.read(ACME_ANN, id).object();
+    assertThat(object).isNotNull();
+    assertThat(object.key()).isEqualTo("long-runs/" + id + "/orders.csv");
+    TestResponse a = r.call("GET", "/api/long-runs/" + id + "/result", "acme usr_ann");
+    assertThat(a.status()).isEqualTo(200);
+    assertThat(a.body()).isEqualTo("order,total\n1,10.00\n2,12.50\n");
+  }
+
+  @Test
   void aLargeResultIsAnObjectServedUnderTheReadRule() throws Exception {
     Rig r = rig();
     String id = r.startReport(ACME_ANN, Rig.ReportParams.titled("November"));
@@ -613,7 +628,7 @@ class LongRunTest extends Rigs {
     ResultObject object = run.object();
     assertThat(object).isNotNull();
     assertThat(object.store()).isEqualTo("reports");
-    assertThat(object.key()).isEqualTo("long-runs/" + id + "/orders.csv");
+    assertThat(object.key()).isEqualTo("long-runs/acme/" + id + "/orders.csv");
     assertThat(object.bytes()).isEqualTo(28);
     TestResponse a = r.call("GET", "/api/long-runs/" + id, "acme usr_ann");
     JsonNode obj = a.tree().path("resultObject");
@@ -622,7 +637,7 @@ class LongRunTest extends Rigs {
     assertThat(obj.path("contentType").asString()).isEqualTo("text/csv");
     assertThat(obj.path("bytes").asLong()).isEqualTo(28);
     // the view never shows where the object is kept
-    assertThat(a.body()).doesNotContain("reports").doesNotContain("long-runs/" + id + "/orders.csv");
+    assertThat(a.body()).doesNotContain("reports").doesNotContain("/" + id + "/orders.csv");
     a = r.call("GET", "/api/long-runs/" + id + "/result", "acme usr_ann");
     assertThat(a.status()).isEqualTo(200);
     assertThat(a.body()).isEqualTo("order,total\n1,10.00\n2,12.50\n");

@@ -183,7 +183,8 @@ func PurgePrefix(store string, prefix func(fw.ClientID) string) Option {
 }
 
 // ObjectStores gives the module the object stores without naming an export store: the stores of
-// [PurgePrefix] and of the long runs' result objects that the purge deletes.
+// [PurgePrefix]. The purge deletes the client's long-run result objects in the long-run module's
+// stores (longrun.WithObjectStores), and in these when the long-run module was given none.
 func ObjectStores(stores *objectstore.Stores) Option { return func(r *Registry) { r.stores = stores } }
 
 // WithProtector makes the purge destroy the client's data key (contract section 9.4, step 4) with

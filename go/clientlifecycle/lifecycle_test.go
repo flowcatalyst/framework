@@ -227,6 +227,57 @@ func TestOffboardingExportsWaitsClaimsPurgesAndReports(t *testing.T) {
 	r.wantState(beta, clientlifecycle.Active)
 }
 
+func TestThePurgeDeletesTheClientsLongRunResults(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.platform.Serve(beta)
+	r.run()
+	files, err := r.stores.Get("files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// results whose records a dropped partition took: found by the key's client segment; another
+	// client's, and one of a client whose code starts with acme's, stay
+	for _, k := range []string{
+		longrun.ObjectKey(acme, "run_gone", "report.csv"), longrun.ObjectKey(acme, "run_gone", "b/report.csv"),
+		longrun.ObjectKey(beta, "run_other", "report.csv"), longrun.ObjectKey(fw.MustClientID("acmeco"), "run_x", "report.csv"),
+		"long-runs/run_old/report.csv",
+	} {
+		if err := files.Put(ctx, k, []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := r.platform.Offboard(acme, t0.Add(60*day))
+	r.run()
+	row := r.wantState(acme, clientlifecycle.Offboarding)
+	// a result written under the key of go/v0.5.0 (no client segment) is found through its record
+	if _, err := r.db.Pool().Exec(ctx, "UPDATE fw_long_runs SET result_store = 'files', result_key = 'long-runs/run_old/report.csv' WHERE id = $1 AND client_id = 'acme'", row.ExportRunID); err != nil {
+		t.Fatal(err)
+	}
+	r.at(row.PurgeAt)
+	r.run()
+	r.wantState(acme, clientlifecycle.Purged)
+	keys, err := objectstoreList(ctx, files, "long-runs/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"long-runs/acmeco/run_x/report.csv", "long-runs/beta/run_other/report.csv"}; !slices.Equal(keys, want) {
+		t.Fatalf("result objects after the purge: %v, want %v", keys, want)
+	}
+	proofs, err := r.registry.Proofs(ctx, acme)
+	if err != nil || len(proofs) != 1 || proofs[0].OffboardingID != id {
+		t.Fatalf("proofs: %v %v", proofs, err)
+	}
+	names := map[string]int64{}
+	for _, h := range proofs[0].Hooks {
+		names[h.Name] = h.Count
+	}
+	if names["fw_long_runs:objects"] != 1 || names["long-runs:files"] != 2 || names["long-runs:exports"] != 0 {
+		t.Fatalf("proof's counts: %+v", proofs[0].Hooks)
+	}
+}
+
 func TestACancelledOffboardingReturnsTheClientAndDeletesItsExport(t *testing.T) {
 	r := newRig(t, rigOptions{})
 	ctx := t.Context()

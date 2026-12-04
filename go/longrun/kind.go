@@ -117,9 +117,19 @@ type Object struct {
 	Bytes                             int64
 }
 
-// ObjectKey is the key the module proposes for a run's result object: long-runs/{run}/{fileName}.
-// A step that is repeated writes the same key, so the write is safe to repeat.
-func ObjectKey(run, fileName string) string { return "long-runs/" + run + "/" + fileName }
+// ObjectKey is the key the module proposes for a run's result object:
+// long-runs/{client}/{run}/{fileName}, where client is the run's client (the step's Context). A
+// step that is repeated writes the same key, so the write is safe to repeat. The client segment is
+// what lets the client lifecycle's purge find a client's result objects by [ObjectPrefix] after
+// their records are gone (contract section 11). The key is stored on the record, so an object
+// written under another key (long-runs/{run}/{fileName} before 2026-12-04) is still read.
+func ObjectKey(client fw.ClientID, run, fileName string) string {
+	return ObjectPrefix(client) + run + "/" + fileName
+}
+
+// ObjectPrefix is the prefix of every key [ObjectKey] gives for client: long-runs/{client}/. It
+// ends with "/", so the prefix of client c1 is not a prefix of client c10's keys.
+func ObjectPrefix(client fw.ClientID) string { return "long-runs/" + client.String() + "/" }
 
 func (o Object) check() error {
 	if o.Store == "" {

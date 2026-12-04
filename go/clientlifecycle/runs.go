@@ -59,6 +59,7 @@ const (
 	unitHook unitKind = iota + 1
 	unitKey
 	unitRunObjects
+	unitRunPrefix
 	unitTable
 	unitPrefix
 )
@@ -69,6 +70,8 @@ type unit struct {
 	hook   *hook
 	table  frameworkTable
 	prefix purgePrefix
+	// store is the store of a unitRunPrefix
+	store string
 }
 
 // frameworkTable is a framework table that holds rows per client, deleted by the purge (contract
@@ -122,6 +125,11 @@ func (r *Registry) unitsOf(transition string, client fw.ClientID) []unit {
 		}
 		hooks(pointPurge)
 		out = append(out, unit{kind: unitRunObjects})
+		if stores := r.resultStores(); stores != nil {
+			for _, name := range stores.Names() {
+				out = append(out, unit{kind: unitRunPrefix, store: name})
+			}
+		}
 		for _, t := range frameworkTables {
 			out = append(out, unit{kind: unitTable, table: t})
 		}
@@ -198,6 +206,17 @@ func (r *Registry) transitionStep(ctx context.Context, cx fw.Context, s *longrun
 			return next(HookCount{Name: "fw_long_runs:objects", Point: "framework", Count: cp.Counted}), nil
 		}
 		return s.Continue(cp, progress()), nil
+	case unitRunPrefix:
+		n, after, err := r.deleteRunPrefixPage(ctx, u.store, cx.Client(), cp.After)
+		if err != nil {
+			return none, err
+		}
+		cp.Counted += n
+		if after == "" {
+			return next(HookCount{Name: "long-runs:" + u.store, Point: "objects", Count: cp.Counted}), nil
+		}
+		cp.After = after
+		return s.Continue(cp, progress()), nil
 	case unitTable:
 		var exists bool
 		if err := s.Tx.Conn().QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", u.table.name).Scan(&exists); err != nil {
@@ -271,8 +290,21 @@ func (r *Registry) finishRun(ctx context.Context, cx fw.Context, s *longrun.Step
 	return s.Done(transitionResult{Hooks: cp.Hooks}), nil
 }
 
-// deleteRunObjects deletes one batch of the result objects of the client's long runs (their keys
-// carry no client segment, so they are found through the records), and those records.
+// resultStores are the stores the long runs' result objects are in: the long-run module's
+// (longrun.WithObjectStores), or the module's own when the long-run module was given none.
+func (r *Registry) resultStores() *objectstore.Stores {
+	if r.runs != nil {
+		if s := r.runs.ObjectStores(); s != nil {
+			return s
+		}
+	}
+	return r.stores
+}
+
+// deleteRunObjects deletes one batch of the result objects of the client's long runs found through
+// their records, whatever their keys (an object written before the key had a client segment, or
+// under a key of the application's own), and those records. What a dropped partition took the
+// record of is found by its key's prefix (deleteRunPrefixPage).
 func (r *Registry) deleteRunObjects(ctx context.Context, cx fw.Context, tx *database.Tx, current string) (int64, bool, error) {
 	rows, err := tx.Conn().Query(ctx, `SELECT id, result_store, result_key FROM fw_long_runs
 		WHERE client_id = $1 AND id <> $2 AND result_key IS NOT NULL ORDER BY id LIMIT 100`, cx.Client().String(), current)
@@ -294,11 +326,12 @@ func (r *Registry) deleteRunObjects(ctx context.Context, cx fw.Context, tx *data
 		return 0, false, err
 	}
 	ids := make([]string, 0, len(objs))
+	stores := r.resultStores()
 	for _, o := range objs {
-		if r.stores == nil {
-			return 0, false, errors.New("clientlifecycle: a long run of the client has a result object, and the module was given no object stores (clientlifecycle.ObjectStores)")
+		if stores == nil {
+			return 0, false, errors.New("clientlifecycle: a long run of the client has a result object, and neither module was given the object stores (longrun.WithObjectStores, clientlifecycle.ObjectStores)")
 		}
-		store, err := r.stores.Get(o.store)
+		store, err := stores.Get(o.store)
 		if err != nil {
 			return 0, false, err
 		}
@@ -315,6 +348,27 @@ func (r *Registry) deleteRunObjects(ctx context.Context, cx fw.Context, tx *data
 	return int64(len(ids)), len(objs) < 100, nil
 }
 
+// deleteRunPrefixPage deletes one page of the client's result objects under
+// long-runs/{client}/ (longrun.ObjectPrefix) in one store, the objects whose records a dropped
+// partition took, and answers the cursor of the next page, "" when the listing is complete. A store
+// that cannot list has nothing found this way: its result objects are deleted through their records
+// only.
+func (r *Registry) deleteRunPrefixPage(ctx context.Context, name string, client fw.ClientID, after string) (int64, string, error) {
+	store, err := r.resultStores().Get(name)
+	if err != nil {
+		return 0, "", err
+	}
+	prefix := longrun.ObjectPrefix(client)
+	if msg := checkPrefix(prefix, client); msg != "" {
+		return 0, "", fatal("PURGE_PREFIX_INVALID", errors.New(msg))
+	}
+	n, next, err := deletePage(ctx, store, prefix, after)
+	if errors.Is(err, objectstore.ErrUnsupported) {
+		return 0, "", nil
+	}
+	return n, next, err
+}
+
 // deletePrefixPage deletes one page of the keys under a client's purge prefix and answers the
 // cursor of the next page, "" when the listing is complete.
 func (r *Registry) deletePrefixPage(ctx context.Context, p purgePrefix, client fw.ClientID, after string) (int64, string, error) {
@@ -329,6 +383,12 @@ func (r *Registry) deletePrefixPage(ctx context.Context, p purgePrefix, client f
 	if msg := checkPrefix(prefix, client); msg != "" {
 		return 0, "", fatal("PURGE_PREFIX_INVALID", errors.New(msg))
 	}
+	return deletePage(ctx, store, prefix, after)
+}
+
+// deletePage deletes one page of the keys under prefix in store, a prefix that ends with "/" after
+// the client's segment, and answers the cursor of the next page, "" when the listing is complete.
+func deletePage(ctx context.Context, store objectstore.Store, prefix, after string) (int64, string, error) {
 	page, err := objectstore.List(ctx, store, objectstore.ListOptions{Prefix: prefix, After: after, Limit: batch})
 	if err != nil {
 		return 0, "", err

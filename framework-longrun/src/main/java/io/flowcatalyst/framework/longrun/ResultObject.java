@@ -1,5 +1,6 @@
 package io.flowcatalyst.framework.longrun;
 
+import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.objectstore.ObjectKeys;
 import io.flowcatalyst.framework.objectstore.StoredObject;
 import java.util.regex.Pattern;
@@ -23,15 +24,32 @@ public record ResultObject(
   static final Pattern FILE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,99}");
 
   /**
-   * The key the module proposes for a run's result object: {@code long-runs/{run}/{fileName}}. A step
-   * that is repeated writes the same key, so the write is safe to repeat.
+   * The key the module proposes for a run's result object: {@code
+   * long-runs/{client}/{run}/{fileName}}, where client is the run's client (the step's {@code
+   * Context}). A step that is repeated writes the same key, so the write is safe to repeat. The
+   * client segment is what lets the client lifecycle's purge find a client's result objects by
+   * {@link #prefix} after their records are gone (contract section 11). The key is stored on the
+   * record, so an object written under another key ({@code long-runs/{run}/{fileName}} before
+   * 2026-12-04) is still read.
    *
+   * @param client the run's client
    * @param run the run's id
    * @param fileName the file's name
    * @return the key
    */
-  public static String key(String run, String fileName) {
-    return "long-runs/" + run + "/" + fileName;
+  public static String key(ClientId client, String run, String fileName) {
+    return prefix(client) + run + "/" + fileName;
+  }
+
+  /**
+   * The prefix of every key {@link #key} gives for a client: {@code long-runs/{client}/}. It ends
+   * with {@code /}, so the prefix of client {@code c1} is not a prefix of client {@code c10}'s keys.
+   *
+   * @param client the client
+   * @return the prefix
+   */
+  public static String prefix(ClientId client) {
+    return "long-runs/" + client.value() + "/";
   }
 
   /** What is wrong with the object, or null when nothing is. */

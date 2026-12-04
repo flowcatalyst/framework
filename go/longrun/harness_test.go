@@ -158,6 +158,9 @@ type ReportParams struct {
 	Title  string `json:"title"`
 	Reject bool   `json:"reject,omitzero"`
 	Huge   bool   `json:"huge,omitzero"`
+	// OldKey writes the result under the key of go/v0.5.0, long-runs/{run}/{file}, which has no
+	// client segment.
+	OldKey bool `json:"oldKey,omitzero"`
 }
 
 type ReportCheckpoint struct {
@@ -174,7 +177,7 @@ type reportWork struct{ stores *objectstore.Stores }
 
 // step writes the report to the object store and ends the run with a reference to it. The key
 // comes from the run's id, so writing it again when the step is repeated changes nothing.
-func (w reportWork) step(ctx context.Context, _ fw.Context, s *longrun.Step[ReportParams, ReportCheckpoint, ReportResult]) (longrun.Outcome[ReportCheckpoint, ReportResult], error) {
+func (w reportWork) step(ctx context.Context, cx fw.Context, s *longrun.Step[ReportParams, ReportCheckpoint, ReportResult]) (longrun.Outcome[ReportCheckpoint, ReportResult], error) {
 	if s.Params.Reject {
 		return s.Fail(usecase.MustErrorCode("REPORT_EMPTY"), "There are no orders to report on."), nil
 	}
@@ -186,7 +189,10 @@ func (w reportWork) step(ctx context.Context, _ fw.Context, s *longrun.Step[Repo
 		return longrun.Outcome[ReportCheckpoint, ReportResult]{}, err
 	}
 	content := []byte("order,total\n1,10.00\n2,12.50\n")
-	key := longrun.ObjectKey(s.Run, "orders.csv")
+	key := longrun.ObjectKey(cx.Client(), s.Run, "orders.csv")
+	if s.Params.OldKey {
+		key = "long-runs/" + s.Run + "/orders.csv"
+	}
 	if err := store.PutObject(ctx, key, objectstore.Object{Content: content, ContentType: "text/csv"}); err != nil {
 		return longrun.Outcome[ReportCheckpoint, ReportResult]{}, err
 	}
