@@ -131,6 +131,9 @@ final class TransitionRuns {
               "fw_feature_flag_overrides",
               "DELETE FROM fw_feature_flag_overrides WHERE ctid IN (SELECT ctid FROM fw_feature_flag_overrides WHERE client_id = ? AND ? <> '' LIMIT 1000)"),
           new FrameworkTable(
+              "fw_document_links",
+              "DELETE FROM fw_document_links WHERE id IN (SELECT id FROM fw_document_links WHERE client_id = ? AND ? <> '' LIMIT 1000)"),
+          new FrameworkTable(
               "fw_idempotency_keys",
               "DELETE FROM fw_idempotency_keys WHERE ctid IN (SELECT ctid FROM fw_idempotency_keys WHERE client_id = ? AND ? <> '' LIMIT 1000)"));
 

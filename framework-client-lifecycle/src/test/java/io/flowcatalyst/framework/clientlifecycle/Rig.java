@@ -13,6 +13,11 @@ import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.locks.LockStores;
 import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.doclinks.DocumentLinksModule;
+import io.flowcatalyst.framework.http.ratelimit.KeyResolvers;
+import io.flowcatalyst.framework.http.ratelimit.MemoryRateLimiter;
+import io.flowcatalyst.framework.http.ratelimit.RateLimit;
+import io.flowcatalyst.framework.http.ratelimit.RateLimitPolicy;
 import io.flowcatalyst.framework.longrun.LongRunModule;
 import io.flowcatalyst.framework.longrun.LongRuns;
 import io.flowcatalyst.framework.objectstore.ListOptions;
@@ -143,6 +148,7 @@ final class Rig implements AutoCloseable {
     Map<String, String> env = new LinkedHashMap<>();
     env.put("APP_ENV", "test");
     env.put("LONGRUN_REPAIR_INTERVAL", "0s");
+    env.put("DOCUMENT_LINKS_PUBLIC_BASE_URL", "https://app.example.test");
     env.putAll(o.env());
     ClientLifecycleModule.Builder cl =
         ClientLifecycleModule.builder().exportPermission(EXPORT_PERM).protector().objectStores();
@@ -169,7 +175,11 @@ final class Rig implements AutoCloseable {
             .module(new DatabaseModule())
             .module(new OutboxModule())
             .module(new UseCaseModule())
-            .module(PartitionsModule.builder().table(LongRunModule.table(Retention.dropAfter(Duration.ofDays(90)))).build())
+            .module(
+                PartitionsModule.builder()
+                    .table(LongRunModule.table(Retention.dropAfter(Duration.ofDays(90))))
+                    .table(DocumentLinksModule.table())
+                    .build())
             .module(
                 ObjectStoresModule.builder()
                     .store("exports", ObjectStoreFactories.memory())
@@ -180,7 +190,17 @@ final class Rig implements AutoCloseable {
             .module(LocksModule.builder().store("main", LockStores.memory()).build())
             .module(ProtectModule.builder().field(NOTE).locks().build())
             .module(LongRunModule.builder().objectStores().build())
-            .module(cl.build());
+            .module(cl.build())
+            // document links, gated by the registry as the module's documentation shows
+            .module(
+                DocumentLinksModule.builder()
+                    .limit(
+                        RateLimit.by(
+                                MemoryRateLimiter.create("document-links", new RateLimitPolicy(100, Duration.ofMinutes(1), 100)),
+                                KeyResolvers.clientAddress())
+                            .build())
+                    .clientGate(lookup -> lookup.get(ClientRegistry.class)::onlyActive)
+                    .build());
     if (!o.noHooks()) {
       b.module(hooksModule(!o.noExport()));
     }

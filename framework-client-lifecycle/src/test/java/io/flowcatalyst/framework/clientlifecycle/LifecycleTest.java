@@ -17,6 +17,7 @@ import io.flowcatalyst.framework.auth.ClientGate;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PerClient;
+import io.flowcatalyst.framework.core.Ids;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.longrun.ResultObject;
 import io.flowcatalyst.framework.longrun.State;
@@ -153,6 +154,20 @@ class LifecycleTest {
       for (String k : List.of("clients/acme/a.txt", "clients/acme/b/c.txt", "clients/beta/a.txt")) {
         files.put(k, "x".getBytes(StandardCharsets.UTF_8));
       }
+      // a document link of the client's and one of another client (fw_document_links joins the
+      // framework's tables the purge deletes, document-links contract section 9)
+      Ids ids = r.app.get(Ids.class);
+      for (String c : List.of("acme", "beta")) {
+        r.execute(
+            "INSERT INTO fw_document_links (id, client_id, token_hash, store, object_key, reference, created_at, expires_at, correlation_id)"
+                + " VALUES (?, ?, ?, 'files', ?, 'r', ?, ?, 'c')",
+            ids.generate("dl"),
+            c,
+            new byte[32],
+            "clients/" + c + "/a.txt",
+            java.sql.Timestamp.from(T0),
+            java.sql.Timestamp.from(T0.plus(DAY)));
+      }
       Instant date = T0.plus(DAY.multipliedBy(60));
       String id = r.platform().offboard(ACME, date);
       r.run();
@@ -179,6 +194,8 @@ class LifecycleTest {
       assertThat(r.platform().claims()).containsExactly(id);
       assertThat(r.count("SELECT count(*) FROM tickets WHERE client_id = 'acme'")).isZero();
       assertThat(r.count("SELECT count(*) FROM tickets WHERE client_id = 'beta'")).isEqualTo(1);
+      assertThat(r.count("SELECT count(*) FROM fw_document_links WHERE client_id = 'acme'")).as("the client's document links").isZero();
+      assertThat(r.count("SELECT count(*) FROM fw_document_links WHERE client_id = 'beta'")).as("another client's").isEqualTo(1);
       assertThat(files.get("clients/acme/a.txt")).as("the purge prefix").isEmpty();
       assertThat(files.get("clients/beta/a.txt")).as("another client's file").isPresent();
       assertThat(list(r.stores.get("exports"), "clients/acme/")).as("the export").isEmpty();
@@ -193,7 +210,7 @@ class LifecycleTest {
       assertThat(p.reportedAt()).isNotNull();
       Map<String, Long> names = new HashMap<>();
       p.hooks().forEach(h -> names.put(h.name(), h.count()));
-      assertThat(names).containsEntry("tickets", 1L).containsEntry("data-key", 1L).containsEntry("objects:files", 2L);
+      assertThat(names).containsEntry("tickets", 1L).containsEntry("data-key", 1L).containsEntry("objects:files", 2L).containsEntry("fw_document_links", 1L);
       List<ClientLifecycleTestPlatform.Report> reports = r.platform().reports();
       assertThat(reports).hasSize(1);
       assertThat(reports.get(0).offboardingId()).isEqualTo(id);

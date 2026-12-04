@@ -556,7 +556,8 @@ no route outside the admin section starts one. Whoever starts it, the order is f
    `fw_long_runs` (except the purge's own run), `fw_client_settings`, `fw_feature_flag_overrides`,
    `fw_document_links` (added 2026-12-04, [document links](document-links.md) section 9) and
    `fw_idempotency_keys`, each only when the table exists (`clientlifecycle.FrameworkTables()`
-   lists them). Before those rows go, the result objects of the client's long runs are deleted:
+   lists them; Java `ClientRegistry.frameworkTables()`, the same tables in the same order since the
+   Java document links, 2026-12-04). Before those rows go, the result objects of the client's long runs are deleted:
    first through the records that still exist (whatever the key), then by the prefix
    `long-runs/{client}/` in each object store of the long-run module, a page of the listing per
    step, which finds the objects whose records a dropped partition took (section 21, item 12).

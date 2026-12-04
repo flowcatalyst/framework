@@ -82,6 +82,12 @@
       <artifactId>framework-auth</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- fw_document_links is one of the framework's tables the purge deletes; its gate is the registry -->
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-document-links</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>org.testcontainers</groupId>
       <artifactId>testcontainers-postgresql</artifactId>
