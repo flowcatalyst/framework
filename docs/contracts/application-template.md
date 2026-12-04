@@ -614,7 +614,11 @@ Each is a proposal; "recommended" is the one this text is written to.
 
 1. The template's default HTTP port (8091 is what `tickets-trial` uses locally; any free port that
    is not 8080 or 15432 will do).
-2. Whether the field-worker role of section 9.1 should be declared as client-managed (a client's own
-   administrators assign it) or kept for the platform's operators.
+2. ~~Whether the field-worker role of section 9.1 should be client-managed.~~ **Ruled (owner,
+   2026-12-04): client-managed.** A client's own administrators assign it to their own people, because
+   field workers are the client's staff and nothing about them is shared or needs central control. The
+   generated role grants only the service's field operations: it never grants an operator permission
+   (start-up already refuses a client-managed role that does, wildcards included). Ending a worker's
+   access stays the platform's field act (suspension, device revocation), which the service receives.
 3. Whether the generated README should carry a short deployment checklist (the health and metrics
    paths, the settings that must be set outside `local`), or only link the docs site.
