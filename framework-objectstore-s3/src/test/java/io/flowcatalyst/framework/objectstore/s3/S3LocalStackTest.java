@@ -2,7 +2,7 @@ package io.flowcatalyst.framework.objectstore.s3;
 
 import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
-import io.flowcatalyst.framework.objectstore.ObjectStoreContract;
+import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilityContract;
 import io.flowcatalyst.framework.objectstore.ObjectStores;
 import io.flowcatalyst.framework.objectstore.ObjectStoresModule;
 import java.net.URI;
@@ -21,11 +21,14 @@ import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
 /**
- * The same contract against a real S3-compatible service. Runs only when {@code FW_S3_ENDPOINT} is set
- * (for example {@code http://localhost:4566} for LocalStack); it makes a bucket of its own and removes it.
+ * The same contract, the capabilities included, against a real S3-compatible service. Runs only when
+ * {@code FW_S3_ENDPOINT} is set (for example {@code http://localhost:4566} for LocalStack); it makes
+ * a bucket of its own and removes it. LocalStack must run with {@code
+ * S3_SKIP_SIGNATURE_VALIDATION=0}: by default it does not check a presigned URL's signature, and the
+ * cases that expect a changed URL, length or content type to be refused then fail.
  */
 @EnabledIfEnvironmentVariable(named = "FW_S3_ENDPOINT", matches = ".+")
-class S3LocalStackTest extends ObjectStoreContract {
+class S3LocalStackTest extends ObjectStoreCapabilityContract {
 
   private static final String BUCKET = "fw-objectstore-test-" + Long.toHexString(System.nanoTime());
   private static S3Client admin;
@@ -45,13 +48,14 @@ class S3LocalStackTest extends ObjectStoreContract {
         App.builder()
             .configDirectory(dir)
             .environment(Map.of())
-            .module(ObjectStoresModule.builder().store("s3", S3ObjectStores.s3(BUCKET).withEndpoint(endpoint).withRegion("us-east-1").withPrefix("contract").withMaxBytes(4096)).build())
+            .module(ObjectStoresModule.builder().store("s3", S3ObjectStores.s3(BUCKET).withEndpoint(endpoint).withRegion("us-east-1").withPrefix("contract").withMaxBytes(4096).withMaxStreamBytes(REQUIRED_STREAM_LIMIT)).build())
             .start();
     store = app.get(ObjectStores.class).get("s3");
   }
 
   @AfterAll
   static void stop() {
+    io.flowcatalyst.framework.objectstore.ObjectStoreCapabilities.abortUploadsBefore(store, java.time.Instant.now().plusSeconds(3600));
     app.close();
     for (S3Object o : admin.listObjectsV2(ListObjectsV2Request.builder().bucket(BUCKET).build()).contents()) {
       admin.deleteObject(DeleteObjectRequest.builder().bucket(BUCKET).key(o.key()).build());

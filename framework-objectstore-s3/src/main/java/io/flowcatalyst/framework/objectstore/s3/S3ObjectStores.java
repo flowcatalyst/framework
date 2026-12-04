@@ -3,9 +3,11 @@ package io.flowcatalyst.framework.objectstore.s3;
 import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.objectstore.ObjectKeys;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
+import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilities;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactory;
 import java.net.URI;
+import java.time.InstantSource;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
@@ -30,12 +32,14 @@ public final class S3ObjectStores {
    * The S3 driver for one bucket.
    *
    * @param bucket the bucket's name; it must already exist
-   * @return the store: no key prefix, the region from the SDK's chain, a 64 MiB limit, and a check
-   *     at start-up that the bucket can be reached
+   * @return the store: no key prefix, the region from the SDK's chain, a 64 MiB limit, a 5 GiB
+   *     stream limit, a check at start-up that the bucket can be reached, and abandoned multipart
+   *     uploads aborted by the module's loop
    * @throws IllegalArgumentException for a name S3 does not allow
    */
   public static S3Store s3(String bucket) {
-    return new S3Store(bucket, null, null, null, ObjectStoreFactories.DEFAULT_MAX_BYTES, true);
+    return new S3Store(
+        bucket, null, null, null, ObjectStoreFactories.DEFAULT_MAX_BYTES, true, ObjectStoreCapabilities.DEFAULT_MAX_STREAM_BYTES, true);
   }
 
   /**
@@ -46,12 +50,24 @@ public final class S3ObjectStores {
    * @param region the AWS region, or null for the SDK's default chain ({@code AWS_REGION} and so on)
    * @param endpoint an S3-compatible endpoint (LocalStack, MinIO), or null for AWS; path-style
    *     addressing is used with it
-   * @param maxBytes the largest value accepted
+   * @param maxBytes the largest whole value accepted
    * @param verifyAtStartup whether start-up checks the bucket with a {@code HeadBucket} call (needs
    *     the {@code s3:ListBucket} permission; turn it off if the role lacks it)
+   * @param maxStreamBytes the largest value a streamed write, a write URL or a multipart upload may
+   *     store
+   * @param uploadCleanup whether the module's loop aborts this store's abandoned multipart uploads
+   *     (needs {@code s3:ListBucketMultipartUploads} and {@code s3:AbortMultipartUpload}; the
+   *     bucket's lifecycle rule in contract section 16.3 is wanted either way)
    */
   public record S3Store(
-      String bucket, @Nullable String prefix, @Nullable String region, @Nullable URI endpoint, int maxBytes, boolean verifyAtStartup)
+      String bucket,
+      @Nullable String prefix,
+      @Nullable String region,
+      @Nullable URI endpoint,
+      int maxBytes,
+      boolean verifyAtStartup,
+      long maxStreamBytes,
+      boolean uploadCleanup)
       implements ObjectStoreFactory {
 
     /** Checks the values. */
@@ -68,6 +84,24 @@ public final class S3ObjectStores {
       if (maxBytes < 1) {
         throw new IllegalArgumentException("maxBytes must be at least 1, was " + maxBytes);
       }
+      if (maxStreamBytes < 1) {
+        throw new IllegalArgumentException("maxStreamBytes must be at least 1, was " + maxStreamBytes);
+      }
+    }
+
+    /**
+     * The driver with the default stream limit and upload clean-up.
+     *
+     * @param bucket the bucket
+     * @param prefix a key prefix inside the bucket, or null for none
+     * @param region the AWS region, or null for the SDK's default chain
+     * @param endpoint an S3-compatible endpoint, or null for AWS
+     * @param maxBytes the largest whole value accepted
+     * @param verifyAtStartup whether start-up checks the bucket
+     */
+    public S3Store(
+        String bucket, @Nullable String prefix, @Nullable String region, @Nullable URI endpoint, int maxBytes, boolean verifyAtStartup) {
+      this(bucket, prefix, region, endpoint, maxBytes, verifyAtStartup, ObjectStoreCapabilities.DEFAULT_MAX_STREAM_BYTES, true);
     }
 
     /**
@@ -77,7 +111,7 @@ public final class S3ObjectStores {
      * @return the copy
      */
     public S3Store withPrefix(String value) {
-      return new S3Store(bucket, value, region, endpoint, maxBytes, verifyAtStartup);
+      return new S3Store(bucket, value, region, endpoint, maxBytes, verifyAtStartup, maxStreamBytes, uploadCleanup);
     }
 
     /**
@@ -87,7 +121,7 @@ public final class S3ObjectStores {
      * @return the copy
      */
     public S3Store withRegion(String value) {
-      return new S3Store(bucket, prefix, value, endpoint, maxBytes, verifyAtStartup);
+      return new S3Store(bucket, prefix, value, endpoint, maxBytes, verifyAtStartup, maxStreamBytes, uploadCleanup);
     }
 
     /**
@@ -97,7 +131,7 @@ public final class S3ObjectStores {
      * @return the copy
      */
     public S3Store withEndpoint(URI value) {
-      return new S3Store(bucket, prefix, region, value, maxBytes, verifyAtStartup);
+      return new S3Store(bucket, prefix, region, value, maxBytes, verifyAtStartup, maxStreamBytes, uploadCleanup);
     }
 
     /**
@@ -107,7 +141,7 @@ public final class S3ObjectStores {
      * @return the copy
      */
     public S3Store withMaxBytes(int value) {
-      return new S3Store(bucket, prefix, region, endpoint, value, verifyAtStartup);
+      return new S3Store(bucket, prefix, region, endpoint, value, verifyAtStartup, maxStreamBytes, uploadCleanup);
     }
 
     /**
@@ -117,12 +151,33 @@ public final class S3ObjectStores {
      * @return the copy
      */
     public S3Store withVerifyAtStartup(boolean value) {
-      return new S3Store(bucket, prefix, region, endpoint, maxBytes, value);
+      return new S3Store(bucket, prefix, region, endpoint, maxBytes, value, maxStreamBytes, uploadCleanup);
+    }
+
+    /**
+     * A copy with another stream limit (contract section 11).
+     *
+     * @param value at least 1
+     * @return the copy
+     */
+    public S3Store withMaxStreamBytes(long value) {
+      return new S3Store(bucket, prefix, region, endpoint, maxBytes, verifyAtStartup, value, uploadCleanup);
+    }
+
+    /**
+     * A copy whose abandoned multipart uploads the module's loop does or does not abort. Turn it off
+     * when the role cannot list multipart uploads, and rely on the bucket's lifecycle rule.
+     *
+     * @param value true to clean
+     * @return the copy
+     */
+    public S3Store withUploadCleanup(boolean value) {
+      return new S3Store(bucket, prefix, region, endpoint, maxBytes, verifyAtStartup, maxStreamBytes, value);
     }
 
     @Override
     public ObjectStore create(String name, Lookup lookup) {
-      return S3ObjectStore.open(name, this);
+      return S3ObjectStore.open(name, this, lookup.get(InstantSource.class));
     }
   }
 }

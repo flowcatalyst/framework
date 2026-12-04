@@ -6,7 +6,25 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
-import io.flowcatalyst.framework.objectstore.ObjectStoreContract;
+import io.flowcatalyst.framework.objectstore.ListOptions;
+import io.flowcatalyst.framework.objectstore.Multiparter;
+import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilities;
+import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilityContract;
+import io.flowcatalyst.framework.objectstore.Page;
+import io.flowcatalyst.framework.objectstore.PartUrlOptions;
+import io.flowcatalyst.framework.objectstore.SignedUrl;
+import io.flowcatalyst.framework.objectstore.Upload;
+import io.flowcatalyst.framework.objectstore.UploadResult;
+import io.flowcatalyst.framework.objectstore.WriteOptions;
+import io.flowcatalyst.framework.objectstore.WriteUrlOptions;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import io.flowcatalyst.framework.objectstore.ObjectStoreException;
 import io.flowcatalyst.framework.objectstore.ObjectStores;
 import io.flowcatalyst.framework.objectstore.ObjectStoresModule;
@@ -18,8 +36,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The S3 driver against an in-process S3: the real SDK, real HTTP, plain S3 semantics. */
-class S3ObjectStoreTest extends ObjectStoreContract {
+/**
+ * The S3 driver against an in-process S3: the real SDK, real HTTP, plain S3 semantics, presigned
+ * URLs verified with the SDK's own signer.
+ */
+class S3ObjectStoreTest extends ObjectStoreCapabilityContract {
 
   private static FakeS3 s3;
   private static App app;
@@ -38,7 +59,7 @@ class S3ObjectStoreTest extends ObjectStoreContract {
             .environment(Map.of())
             .module(
                 ObjectStoresModule.builder()
-                    .store("s3", S3ObjectStores.s3("test-bucket").withEndpoint(s3.endpoint()).withRegion("us-east-1").withPrefix("p/q").withMaxBytes(4096))
+                    .store("s3", S3ObjectStores.s3("test-bucket").withEndpoint(s3.endpoint()).withRegion("us-east-1").withPrefix("p/q").withMaxBytes(4096).withMaxStreamBytes(REQUIRED_STREAM_LIMIT))
                     .build())
             .start();
     store = app.get(ObjectStores.class).get("s3");
@@ -124,5 +145,92 @@ class S3ObjectStoreTest extends ObjectStoreContract {
       assertThatThrownBy(() -> S3ObjectStores.s3(bad)).as(bad).isInstanceOf(IllegalArgumentException.class);
     }
     assertThatThrownBy(() -> S3ObjectStores.s3("good-name").withPrefix("../x")).isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void aWriteUrlHasTheLengthAndTheTypeAmongItsSignedHeaders() {
+    SignedUrl u = ObjectStoreCapabilities.writeUrl(store, "a/b.jpg", WriteUrlOptions.of("image/jpeg", 10).withExpiry(Duration.ofHours(1)));
+    assertThat(u.url())
+        .startsWith(s3.endpoint() + "/test-bucket/p/q/a/b.jpg?")
+        .contains("X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost")
+        .contains("X-Amz-Expires=3600")
+        .contains("X-Amz-Algorithm=AWS4-HMAC-SHA256");
+    assertThat(u.method()).isEqualTo("PUT");
+    assertThat(u.headers()).containsExactlyEntriesOf(java.util.Map.of("Content-Type", "image/jpeg"));
+    Upload up = ObjectStoreCapabilities.startUpload(store, "a/big.bin", null);
+    SignedUrl p = ((UploadResult.Done<SignedUrl>) ObjectStoreCapabilities.partUrl(store, up, 3, PartUrlOptions.of(77))).value();
+    assertThat(p.url()).contains("X-Amz-SignedHeaders=content-length%3Bhost").contains("partNumber=3");
+    ObjectStoreCapabilities.abortUpload(store, up);
+  }
+
+  @Test
+  void anObjectUnderThePrefixWhoseNameIsNotAKeyIsLeftOutOfAListing() {
+    store.put("l/a", new byte[] {1});
+    store.put("l/c", new byte[] {1});
+    s3.objects.put("p/q/l/b with a space", new byte[] {1});
+    s3.objects.put("p/q/l/b/", new byte[] {1});
+    List<String> keys = new ArrayList<>();
+    String after = "";
+    for (int i = 0; i < 10; i++) {
+      Page page = ObjectStoreCapabilities.list(store, ListOptions.under("l/").withAfter(after).withLimit(1));
+      page.entries().forEach(e -> keys.add(e.key()));
+      after = page.next();
+      if (after.isEmpty()) {
+        break;
+      }
+    }
+    assertThat(keys).containsExactly("l/a", "l/c");
+  }
+
+  @Test
+  void aStreamThatFailsAfterTheFirstPartLeavesNoUploadBehind() {
+    InputStream broken =
+        new SequenceInputStream(
+            new ByteArrayInputStream(new byte[9 << 20]),
+            new InputStream() {
+              @Override
+              public int read() throws IOException {
+                throw new IOException("the source broke");
+              }
+            });
+    assertThatThrownBy(() -> ObjectStoreCapabilities.write(store, "s/broken.bin", broken, WriteOptions.of(null)))
+        .isInstanceOf(ObjectStoreException.class)
+        .hasMessageContaining("cannot write 's/broken.bin'");
+    assertThat(s3.uploads.values()).noneMatch(u -> u.key().equals("p/q/s/broken.bin"));
+    assertThat(s3.objects).doesNotContainKey("p/q/s/broken.bin");
+  }
+
+  @Test
+  void aServerErrorOnTheCapabilitiesIsAnObjectStoreException() {
+    s3.failNext.set(1000);
+    try {
+      assertThatThrownBy(() -> ObjectStoreCapabilities.list(store, ListOptions.all())).isInstanceOf(ObjectStoreException.class).hasMessageContaining("cannot list");
+      assertThatThrownBy(() -> ObjectStoreCapabilities.open(store, "x")).isInstanceOf(ObjectStoreException.class).hasMessageContaining("cannot read 'x'");
+      assertThatThrownBy(() -> ObjectStoreCapabilities.startUpload(store, "x", null))
+          .isInstanceOf(ObjectStoreException.class)
+          .hasMessageContaining("cannot start an upload to 'x'");
+      assertThatThrownBy(() -> ObjectStoreCapabilities.abortUploadsBefore(store, Instant.EPOCH))
+          .isInstanceOf(ObjectStoreException.class)
+          .hasMessageContaining("cannot list the unfinished uploads");
+    } finally {
+      s3.failNext.set(0);
+    }
+  }
+
+  @Test
+  void theCleanupLoopCanBeToldToLeaveAStoreToItsLifecycleRule() {
+    assertThat(((Multiparter) store).cleansUploads()).isTrue();
+    try (App a =
+        App.builder()
+            .configDirectory(dir)
+            .environment(Map.of())
+            .module(
+                ObjectStoresModule.builder()
+                    .store("quiet", S3ObjectStores.s3("test-bucket").withEndpoint(s3.endpoint()).withRegion("us-east-1").withUploadCleanup(false))
+                    .build())
+            .start()) {
+      assertThat(((Multiparter) a.get(ObjectStores.class).get("quiet")).cleansUploads()).isFalse();
+    }
+    assertThatThrownBy(() -> S3ObjectStores.s3("good-name").withMaxStreamBytes(0)).isInstanceOf(IllegalArgumentException.class);
   }
 }
