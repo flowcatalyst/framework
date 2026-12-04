@@ -20,7 +20,9 @@ A language-neutral port of the FlowCatalyst server-rendered UI components (the T
 | Path | What |
 |---|---|
 | `components/` | One spec per component (+ `_conventions.md`, read it first) |
-| `theme/tokens.css` | CSS custom properties (light + dark), Tailwind `@theme`, radius/type scale |
+| `theme/tokens.css` | The design tokens' defaults: CSS custom properties (light + dark), Tailwind `@theme`, radius/type scale |
+| `theme/tokens.json` | The design tokens' stable list (name, kind, group): the contract, `docs/contracts/server-rendered-ui.md` section 18; both implementations read it |
+| `theme/example-theme.css` | An example application theme (token values only); the gallery's "Example theme" switch links it |
 | `theme/fc-components.css` | The hand-built `.fc-*` classes (carried over from fc-web) |
 | `theme/kit.css` | Tailwind entry file (imports the two above, scans `gallery/` and `components/`) |
 | `build.sh` | Builds `dist/kit.css` with the Tailwind standalone CLI |

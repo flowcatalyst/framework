@@ -1,0 +1,267 @@
+{
+  "description": "A client's override (docs/contracts/server-rendered-ui.md section 18 rules 9 to 11): the ClientTheme as JSON, whether it is accepted, and for an accepted one the exact stylesheet it renders (empty: no stylesheet, so no link). Every value in these cases is checked as values.json says.",
+  "howToRun": "Go: go/ui/views (TestClientThemeVectors). Java: framework-ui ClientThemeTest. Both compare; neither writes.",
+  "cases": [
+    {
+      "name": "empty",
+      "theme": {},
+      "ok": true,
+      "css": ""
+    },
+    {
+      "name": "brand only",
+      "theme": {
+        "brand": {
+          "name": "Example",
+          "logoUrl": "/static/logo.svg",
+          "logoHeight": 28
+        }
+      },
+      "ok": true,
+      "css": ""
+    },
+    {
+      "name": "light and dark colour, a radius",
+      "theme": {
+        "tokens": {
+          "root": {
+            "--primary": "#1d4ed8",
+            "--radius-md": "6px"
+          },
+          "dark": {
+            "--primary": "#60a5fa"
+          }
+        }
+      },
+      "ok": true,
+      "css": ":root{--primary:#1d4ed8;--radius-md:6px}\n.dark{--primary:#60a5fa}\n"
+    },
+    {
+      "name": "sorted by name",
+      "theme": {
+        "tokens": {
+          "root": {
+            "--ring": "#000",
+            "--background": "#fff",
+            "--font-sans": "\"Acme Sans\", sans-serif"
+          },
+          "dark": {
+            "--ring": "#fff",
+            "--background": "#000"
+          }
+        }
+      },
+      "ok": true,
+      "css": ":root{--background:#fff;--font-sans:\"Acme Sans\", sans-serif;--ring:#000}\n.dark{--background:#000;--ring:#fff}\n"
+    },
+    {
+      "name": "dark only",
+      "theme": {
+        "tokens": {
+          "dark": {
+            "--card": "#111827"
+          }
+        }
+      },
+      "ok": true,
+      "css": ".dark{--card:#111827}\n"
+    },
+    {
+      "name": "non-mode token only",
+      "theme": {
+        "tokens": {
+          "root": {
+            "--fc-radius-card": "12px"
+          }
+        }
+      },
+      "ok": true,
+      "css": ":root{--fc-radius-card:12px}\n"
+    },
+    {
+      "name": "mode token without its dark value",
+      "theme": {
+        "tokens": {
+          "root": {
+            "--primary": "#1d4ed8"
+          }
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "non-mode token in dark",
+      "theme": {
+        "tokens": {
+          "dark": {
+            "--radius-md": "6px"
+          }
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "unknown token",
+      "theme": {
+        "tokens": {
+          "root": {
+            "--primray": "#1d4ed8"
+          },
+          "dark": {
+            "--primray": "#1d4ed8"
+          }
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "name without dashes",
+      "theme": {
+        "tokens": {
+          "root": {
+            "primary": "#1d4ed8"
+          },
+          "dark": {
+            "primary": "#1d4ed8"
+          }
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "a Tailwind variable that is not a token",
+      "theme": {
+        "tokens": {
+          "root": {
+            "--color-primary": "#000"
+          },
+          "dark": {
+            "--color-primary": "#000"
+          }
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "injection in a value",
+      "theme": {
+        "tokens": {
+          "root": {
+            "--primary": "#fff}body{display:none"
+          },
+          "dark": {
+            "--primary": "#000"
+          }
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "one bad value refuses the whole override",
+      "theme": {
+        "tokens": {
+          "root": {
+            "--primary": "#1d4ed8",
+            "--radius-md": "6vh"
+          },
+          "dark": {
+            "--primary": "#60a5fa"
+          }
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "brand logo URL javascript",
+      "theme": {
+        "brand": {
+          "logoUrl": "javascript:alert(1)"
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "brand logo URL data",
+      "theme": {
+        "brand": {
+          "logoUrl": "data:image/png;base64,AAAA"
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "brand logo URL protocol-relative",
+      "theme": {
+        "brand": {
+          "logoUrl": "//evil.example/x.png"
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "brand logo URL https",
+      "theme": {
+        "brand": {
+          "logoUrl": "https://cdn.example.org/logo.png"
+        }
+      },
+      "ok": true,
+      "css": ""
+    },
+    {
+      "name": "brand logo URL with a space",
+      "theme": {
+        "brand": {
+          "logoUrl": "https://cdn.example.org/a logo.png"
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "brand SVG",
+      "theme": {
+        "brand": {
+          "logoSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"></svg>"
+        }
+      },
+      "ok": true,
+      "css": ""
+    },
+    {
+      "name": "brand SVG that is not SVG",
+      "theme": {
+        "brand": {
+          "logoSvg": "<img src=x>"
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "brand logo too high",
+      "theme": {
+        "brand": {
+          "logoHeight": 129
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "brand logo height negative",
+      "theme": {
+        "brand": {
+          "logoHeight": -1
+        }
+      },
+      "ok": false
+    },
+    {
+      "name": "brand name too long",
+      "theme": {
+        "brand": {
+          "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "ok": false
+    }
+  ]
+}

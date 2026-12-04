@@ -396,8 +396,9 @@ theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
    to `var(--radius-md)` and `var(--radius-xl)`). `type`: `--font-sans`, `--font-mono`, `--fc-font-size-root`
    (the size of `html`, which every `rem` follows; 12.6px), and `--text-xs`, `--text-sm`, `--text-base`,
    `--text-lg` with their `--line-height` companions. `spacing`: `--spacing`, the step of the Tailwind spacing
-   utilities. `focus`: `--ring` (the utilities' focus ring), `--fc-focus-ring` (the hand-built buttons', inputs'
-   and menu items' focus outline, default `var(--primary)`) and `--fc-focus-width` (2px).
+   utilities. `focus`: `--fc-focus-ring` (the hand-built buttons', inputs' and menu items' focus outline, default
+   `var(--primary)`) and `--fc-focus-width` (2px, every hand-built focus outline); the utilities' focus ring and
+   the other hand-built outlines take `--ring`, a semantic token.
 3. **Kinds.** `color`, `background` (a colour or a linear gradient), `shadow`, `length`, `number` (a line
    height), `font` (a font-family list). The colour, background and shadow tokens are **mode tokens**: they have
    a light value (on `:root`) and a dark value (on `.dark`), and `tokens.css` declares every one of them in both
@@ -406,10 +407,14 @@ theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
 4. **The look did not change.** Every raw colour, shadow and radius of `fc-components.css` that the tokens
    replace kept its value in both modes: a token's light value is what the light rule had, its dark value what
    the `.dark` override had (or the light value where there was none), and the dark override block is gone.
-   No template and no golden fixture changed. Checked by comparing every element's computed style in the gallery
-   pages, light and dark, plain, hovered and focused, before and after (the result is in
-   `ui-kit/gallery/CHECKS.md`). The fonts moved from Tailwind's `@theme inline` to `@theme`, so the utilities and
-   the body read `var(--font-sans)` and an override reaches them.
+   No template and no golden fixture changed. Checked by comparing the computed style of every element of every
+   golden fixture (and of one element per `fc-*` class), light and dark, plain, hovered and focused, wide and
+   narrow, before and after (the result is in `ui-kit/gallery/CHECKS.md`): equal everywhere except four
+   dark-mode rules, where a dark override had outweighed a rule by specificity, against the light look, and now
+   does not: the danger zone's section title is red in dark mode as in light; a disabled menu item, a disabled
+   danger row action and the pressed theme choice no longer take the hover colours in dark mode. The fonts moved
+   from Tailwind's `@theme inline` to `@theme`, so the utilities and the body read `var(--font-sans)` and an
+   override reaches them.
 5. **Not tokens before option 1** (they keep their look and do not follow a theme): the utilities written into
    templates with a fixed colour (`text-red-600` and `text-amber-600` on the confirm dialog's and the error
    summary's icons, `bg-yellow-500/15 text-yellow-600` and `bg-red-500/15 text-red-600` in the permission-denied

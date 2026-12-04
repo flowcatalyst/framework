@@ -143,15 +143,17 @@ Top bar (below 768px): with an image, `<a href="{logoHref}" class="fc-topbar-log
 
 ## Theming
 
-The sidebar and top bar colours are CSS custom properties with the navy look as their fallbacks, so a host page can re-colour the shell with a `<style>` (or its own stylesheet) setting them on `:root`; nothing changes when they are unset.
+The sidebar and top bar colours are design tokens (the contract's list, `theme/tokens.json`; defaults in `theme/tokens.css`, the navy look), so an application's theme re-colours the shell by setting them on `:root` and `.dark` (contract `server-rendered-ui.md` section 18). `--fc-sidebar-ink` (white) is the colour of the sidebar's text, rules and hover washes, which mix it with transparency; a light sidebar sets it dark.
 
-| Property | Default (fallback) | Used by |
+| Token | Default | Used by |
 |---|---|---|
 | `--fc-sidebar-background` | `linear-gradient(180deg, #102a43 0%, #0a1929 100%)` | `.fc-sidebar` background |
 | `--fc-topbar-background` | `linear-gradient(90deg, #102a43 0%, #0a1929 100%)` | `.fc-topbar` background (below 768px) |
 | `--fc-sidebar-accent` | `#47a3f3` | the bolt, the current item (text, 3px rule, and its background at 15% / a current child's at 10%, by `color-mix`), the top bar buttons' focus outline |
+| `--fc-sidebar-ink` | `#ffffff` | the sidebar's and top bar's text, rules and hover washes (`color-mix` with transparency) |
+| `--fc-avatar-background` | `linear-gradient(135deg, #0967d2 0%, #47a3f3 100%)` | the user's avatar |
 
-The values are CSS, so a host that takes them from configuration validates them first (a colour or a gradient, never free text inside the `<style>`).
+A value per client comes through the client override (contract section 18 rules 9 to 11), which validates every value against the token's kind; never write a client's value into a `<style>`.
 
 ## Accessibility
 

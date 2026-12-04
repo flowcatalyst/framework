@@ -1,0 +1,34 @@
+/* An example business theme: one file of token values (contract
+   server-rendered-ui.md section 18). Indigo in place of emerald, rounder
+   corners, a slate shell. Every colour set on :root is also set on .dark.
+   Both implementations' tests check this file, and the gallery's "Example
+   theme" switch links it after the kit's stylesheet. */
+
+:root {
+  --fc-radius-control: 6px;
+  --fc-radius-card: 12px;
+  --fc-radius-popover: 10px;
+  --radius-md: 6px;
+  --radius-lg: 6px;
+  --radius-xl: 12px;
+
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-foreground: #ffffff;
+  --ring: #6366f1;
+  --fc-primary-tint: #eef2ff;
+  --fc-sidebar-background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  --fc-topbar-background: linear-gradient(90deg, #1e293b 0%, #0f172a 100%);
+  --fc-sidebar-accent: #a5b4fc;
+}
+
+.dark {
+  --primary: #818cf8;
+  --primary-hover: #a5b4fc;
+  --primary-foreground: #1e1b4b;
+  --ring: #a5b4fc;
+  --fc-primary-tint: rgb(129 140 248 / 0.15);
+  --fc-sidebar-background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  --fc-topbar-background: linear-gradient(90deg, #1e293b 0%, #0f172a 100%);
+  --fc-sidebar-accent: #a5b4fc;
+}

@@ -32,3 +32,4 @@ framework-partitions/src/main/resources/db/migration/partitions/V0001__create_pa
 framework-partitions/src/main/resources/db/migration/partitions/V0002__create_partition_passes_table.sql partitions/migrations/V0002__create_partition_passes_table.sql
 framework-partitions/src/main/resources/db/migration/partitions/V0003__add_partition_pass_trigger.sql partitions/migrations/V0003__add_partition_pass_trigger.sql
 framework-flags-database/src/main/resources/db/migration/flags/V0001__create_feature_flags.sql flags/flagsdb/migrations/V0001__create_feature_flags.sql
+ui-kit/theme/tokens.json ui/theme/tokens.json

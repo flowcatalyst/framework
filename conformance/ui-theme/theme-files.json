@@ -1,0 +1,121 @@
+{
+  "description": "The application's theme file (docs/contracts/server-rendered-ui.md section 18 rule 7): the file's text and whether the check accepts it. A refused file fails the build. ui-kit/theme/example-theme.css is accepted as well.",
+  "howToRun": "Go: go/ui/theme (TestThemeFileVectors). Java: framework-ui ThemeFileTest. Both compare; neither writes.",
+  "cases": [
+    {
+      "name": "empty file",
+      "css": "",
+      "ok": true
+    },
+    {
+      "name": "comments only",
+      "css": "/* nothing yet */\n",
+      "ok": true
+    },
+    {
+      "name": "root and dark",
+      "css": ":root {\n  --primary: #4f46e5;\n  --radius-md: 6px;\n}\n.dark {\n  --primary: #818cf8;\n}\n",
+      "ok": true
+    },
+    {
+      "name": "free values are the application's",
+      "css": ":root{--fc-primary-tint:color-mix(in srgb, var(--primary) 10%, white);--font-sans:\"Acme Sans\", sans-serif}\n.dark{--fc-primary-tint:color-mix(in srgb, var(--primary) 15%, transparent)}",
+      "ok": true
+    },
+    {
+      "name": "last declaration without a semicolon",
+      "css": ":root { --radius-md: 6px }",
+      "ok": true
+    },
+    {
+      "name": "a semicolon inside parentheses",
+      "css": ":root{--fc-sidebar-background:url(\"a;b.png\")}\n.dark{--fc-sidebar-background:#000}",
+      "ok": true
+    },
+    {
+      "name": "mode token without its dark value",
+      "css": ":root { --primary: #4f46e5; }",
+      "ok": false
+    },
+    {
+      "name": "non-mode token in dark",
+      "css": ":root{} .dark { --radius-md: 6px; }",
+      "ok": false
+    },
+    {
+      "name": "unknown token",
+      "css": ":root { --primray: #4f46e5; }\n.dark { --primray: #4f46e5; }",
+      "ok": false
+    },
+    {
+      "name": "ordinary property",
+      "css": ":root { color: red; }",
+      "ok": false
+    },
+    {
+      "name": "other selector",
+      "css": "body { --primary: #4f46e5; }",
+      "ok": false
+    },
+    {
+      "name": "selector list",
+      "css": ":root, .dark { --radius-md: 6px; }",
+      "ok": false
+    },
+    {
+      "name": "root twice",
+      "css": ":root { --radius-md: 6px; }\n:root { --radius-lg: 6px; }",
+      "ok": false
+    },
+    {
+      "name": "token twice in one rule",
+      "css": ":root { --radius-md: 6px; --radius-md: 4px; }",
+      "ok": false
+    },
+    {
+      "name": "at-rule",
+      "css": "@import url(x.css);\n:root { --radius-md: 6px; }",
+      "ok": false
+    },
+    {
+      "name": "media query",
+      "css": "@media (min-width: 1px) { :root { --radius-md: 6px; } }",
+      "ok": false
+    },
+    {
+      "name": "important",
+      "css": ":root { --radius-md: 6px !important; }",
+      "ok": false
+    },
+    {
+      "name": "empty value",
+      "css": ":root { --radius-md: ; }",
+      "ok": false
+    },
+    {
+      "name": "unbalanced parenthesis",
+      "css": ":root { --fc-radius-card: calc(1px + 2px; }",
+      "ok": false
+    },
+    {
+      "name": "unclosed comment",
+      "css": ":root { --radius-md: 6px; } /* open",
+      "ok": false
+    },
+    {
+      "name": "unclosed rule",
+      "css": ":root { --radius-md: 6px;",
+      "ok": false
+    },
+    {
+      "name": "a less-than sign",
+      "css": ":root { --fc-radius-card: 1px</style>; }",
+      "ok": false
+    },
+    {
+      "name": "a backslash",
+      "css": ":root { --fc-radius-card: \\31 px; }",
+      "ok": false
+    }
+  ]
+}

@@ -110,6 +110,7 @@ Every spec has a **Props** table: the component's parameters with language-neutr
 ## Classes and theme
 
 - Classes are Tailwind v4 utilities reading CSS custom properties from `theme/tokens.css` (`bg-primary`, `text-muted-foreground`, `border-border`, `bg-subtle`, ...). Dark mode = `class="dark"` on `<html>` (`@custom-variant dark`).
+- A new colour, shadow or radius in `theme/fc-components.css` is a token: add it to `tokens.css` (on `:root` and, for a colour, background or shadow, on `.dark`) and to `tokens.json`, never a raw value in a rule (contract `server-rendered-ui.md` section 18). A test in each implementation fails when the two files disagree.
 - Tailwind only emits classes it finds in scanned files. `theme/kit.css` scans `gallery/` and `components/`; a project adds its own template directories with `@source "../path/to/templates"`.
 - Classes in a spec are concatenated by the template, **not merged**. To override a base class, use `[&]:...` (e.g. `[&]:max-w-[450px]`), which has higher specificity.
 - Hand-built components use the `.fc-*` classes from `theme/fc-components.css` (plain CSS, no scanning needed).

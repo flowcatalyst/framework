@@ -1,9 +1,19 @@
 /* FlowCatalyst UI kit: design tokens.
 
+   THE TOKENS ARE A CONTRACT (docs/contracts/server-rendered-ui.md section 18).
+   Their names, kinds and groups are listed in tokens.json, which both
+   implementations read; a name in that list is stable, nothing else here is.
+   A business theme is one CSS file that sets listed tokens on `:root` and
+   `.dark` (example-theme.css). The values below are the kit's defaults.
+
    Carried over from fc-web's styles.css (the SPA's look: PrimeVue Nora's
    emerald primary, slate text and borders, red destructive, navy chrome).
-   Light values are fc-web's, unchanged. Dark values are NEW (fc-web has no
-   dark theme; Topcoat's neutral theme does, so the structure follows it).
+   Light values are fc-web's, unchanged. Dark values are the kit's (fc-web has
+   no dark theme; Topcoat's neutral theme does, so the structure follows it).
+
+   Colour, background and shadow tokens are mode tokens: declared on `:root`
+   (light) and on `.dark` (dark), every one in both blocks, even where the
+   two values are the same. The other tokens do not change with the mode.
 
    Dark mode is opted into by putting the `dark` class on an ancestor
    (normally <html>), as Topcoat does. */
@@ -12,12 +22,10 @@
 
 /* Colours as Tailwind utilities (`bg-primary`, `text-muted-foreground`, ...).
    `inline` keeps the utilities pointing at the variables below, which is
-   what lets the values swap under `.dark`. */
+   what lets the values swap under `.dark`. These `--color-*` aliases are
+   Tailwind's, not tokens. */
 @theme inline {
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "SF Mono", "JetBrains Mono", Consolas, monospace;
-
-  /* FlowCatalyst brand palette (frontend/src/styles/main.css). */
+  /* FlowCatalyst brand palette (frontend/src/styles/main.css). Not tokens. */
   --color-navy-50: #f0f4f8;
   --color-navy-100: #d9e2ec;
   --color-navy-200: #bcccdc;
@@ -60,13 +68,11 @@
   --color-warning-foreground: var(--warning-foreground);
 
   /* Added by this kit: the neutral greys fc-web wrote as raw hex
-     (#f8fafc, #475569) in table headers and the pick list. Tokens so that
-     dark mode can swap them. Light values are the original hex. */
+     (#f8fafc, #475569) in table headers and the pick list. */
   --color-subtle: var(--subtle);
   --color-subtle-foreground: var(--subtle-foreground);
 
-  /* Topcoat's sidebar tokens. fc-web did not install the sidebar, so the
-     values here are new: the navy chrome of the hand-built shell. */
+  /* Topcoat's sidebar tokens (the navy chrome of the hand-built shell). */
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -77,10 +83,13 @@
   --color-sidebar-ring: var(--sidebar-ring);
 }
 
-/* Geometry. fc-web scoped these to `.tc-theme` only because its older
-   hand-built sections had to keep their look; its own doc says they move to
-   `@theme` when everything migrates. The kit has no older sections. */
+/* Tokens that do not change with the mode: type, shape, spacing. In
+   `@theme` (not `inline`), so the utilities read the variables and a theme
+   that sets one on `:root` reaches them. */
 @theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", Consolas, monospace;
+  --spacing: 0.25rem;
   --radius-sm: 2px;
   --radius-md: 2px;
   --radius-lg: 2px;
@@ -96,6 +105,15 @@
 }
 
 :root {
+  /* ---- type, shape, focus width (not mode tokens) */
+  --fc-font-size-root: 12.6px;    /* the size of html: every rem follows it */
+  --fc-radius-control: var(--radius-md);
+  --fc-radius-card: var(--radius-xl);
+  --fc-radius-popover: 6px;
+  --fc-radius-chip: 4px;
+  --fc-focus-width: 2px;
+
+  /* ---- semantic */
   --background: #f8fafc;          /* slate-50: page */
   --foreground: #1e293b;          /* slate-800: body text */
   --card: #ffffff;
@@ -112,8 +130,6 @@
   --field-border: #64748b;        /* Nora form field border: surface-500 */
   --input: #94a3b8;               /* border of form controls (input, select, checkbox) */
   --ring: #059669;
-  --shadow-xs: 0 1px 2px rgb(15 23 42 / 0.08);
-  --shadow-sm: 0 4px 16px rgb(15 23 42 / 0.12);
   --success: #16a34a;             /* green-600 */
   --success-foreground: #ffffff;
   --info: #0284c7;                /* sky-600 */
@@ -123,7 +139,10 @@
   --subtle: #f8fafc;
   --subtle-foreground: #475569;
 
-  /* Hand-built (`.fc-*`) component colours, as the raw values they had. */
+  /* ---- focus */
+  --fc-focus-ring: var(--primary);
+
+  /* ---- components: the hand-built `.fc-*` classes */
   --fc-title: #102a43;
   --fc-subtitle: #627d98;
   --fc-surface: #ffffff;
@@ -135,9 +154,72 @@
   --fc-secondary-bg-hover: #cbd5e1;
   --fc-secondary-fg: #334155;
   --fc-outline-border: #cbd5e1;
+  --fc-outline-border-hover: #94a3b8;
   --fc-primary-tint: #ecfdf5;
   --fc-mask: rgb(15 23 42 / 0.4);
+  --fc-backdrop: rgb(15 23 42 / 0.4);
+  --fc-on-solid: #ffffff;
+  --fc-success: #16a34a;
+  --fc-info: #0284c7;
+  --fc-warn: #ea580c;
+  --fc-warn-hover: #c2410c;
+  --fc-warn-tint: #fff7ed;
+  --fc-danger: #dc2626;
+  --fc-danger-hover: #b91c1c;
+  --fc-danger-tint: #fef2f2;
+  --fc-caution: #ca8a04;
+  --fc-field-invalid: #ef4444;
+  --fc-disabled-fg: var(--fc-text);
+  --fc-placeholder: var(--fc-text);
+  --fc-popover-bg: var(--fc-surface);
+  --fc-popover-fg: var(--fc-text-strong);
+  --fc-empty-icon: #cbd5e1;
+  --fc-chip-bg: var(--fc-hover);
+  --fc-menu-danger: var(--fc-danger);
+  --fc-menu-danger-hover: var(--fc-danger-hover);
+  --fc-icon-danger-hover: var(--destructive);
+  --fc-icon-danger-tint: rgb(220 38 38 / 0.08);
+  --fc-theme-option-hover: rgb(15 23 42 / 0.06);
+  --fc-flash-rule: rgb(15 23 42 / 0.08);
+  --fc-flash-dismiss-hover: rgb(15 23 42 / 0.06);
+  --fc-flash-success-bg: #ecfdf5;
+  --fc-flash-success-fg: #065f46;
+  --fc-flash-success-edge: #10b981;
+  --fc-flash-info-bg: #eff6ff;
+  --fc-flash-info-fg: #1e3a8a;
+  --fc-flash-info-edge: #3b82f6;
+  --fc-flash-warn-bg: #fffbeb;
+  --fc-flash-warn-fg: #78350f;
+  --fc-flash-warn-edge: #f59e0b;
+  --fc-flash-error-bg: #fef2f2;
+  --fc-flash-error-fg: #991b1b;
+  --fc-flash-error-edge: #ef4444;
+  --fc-banner-success-bg: #f0fdf4;
+  --fc-banner-success-border: #bbf7d0;
+  --fc-banner-success-fg: #166534;
+  --fc-banner-error-bg: #fef2f2;
+  --fc-banner-error-border: #fecaca;
+  --fc-banner-error-fg: #dc2626;
+  --fc-code-app-bg: #dbeafe;
+  --fc-code-app-fg: #1d4ed8;
+  --fc-code-subdomain-bg: #dcfce7;
+  --fc-code-subdomain-fg: #15803d;
+  --fc-code-aggregate-bg: #fef3c7;
+  --fc-code-aggregate-fg: #b45309;
+  --fc-code-event-bg: #f3e8ff;
+  --fc-code-event-fg: #7c3aed;
+  --fc-code-sep: #94a3b8;
+  --fc-code-block-bg: #1e293b;
+  --fc-code-block-fg: #e2e8f0;
+  --fc-code-key: #7dd3fc;
+  --fc-code-string: #86efac;
+  --fc-code-number: #fde68a;
+  --fc-code-keyword: #c4b5fd;
+  --fc-code-type: #67e8f9;
+  --fc-code-variable: #fca5a5;
+  --fc-code-comment: #94a3b8;
 
+  /* ---- shell: the Topcoat sidebar's tokens, and the hand-built shell's */
   --sidebar: #102a43;
   --sidebar-foreground: #d9e2ec;
   --sidebar-primary: #47a3f3;
@@ -146,11 +228,14 @@
   --sidebar-accent-foreground: #ffffff;
   --sidebar-border: rgb(255 255 255 / 0.1);
   --sidebar-ring: #47a3f3;
+  --fc-sidebar-background: linear-gradient(180deg, #102a43 0%, #0a1929 100%);
+  --fc-topbar-background: linear-gradient(90deg, #102a43 0%, #0a1929 100%);
+  --fc-sidebar-accent: #47a3f3;
+  --fc-sidebar-ink: #ffffff;      /* the shell's text, rules and washes, mixed with transparency */
+  --fc-avatar-background: linear-gradient(135deg, #0967d2 0%, #47a3f3 100%);
 
-  /* Chart series colours (chart.md): eight categorical hues in a fixed order,
-     validated for colour-vision separation on --card in both themes. A chart
-     with more than eight series is refused; an application re-themes charts
-     by overriding these. */
+  /* ---- charts (chart.md): eight categorical hues in a fixed order,
+     validated for colour-vision separation on --card in both themes. */
   --fc-chart-1: #257de0;
   --fc-chart-2: #f47230;
   --fc-chart-3: #00b894;
@@ -159,10 +244,25 @@
   --fc-chart-6: #008a17;
   --fc-chart-7: #6a4ce2;
   --fc-chart-8: #ec4647;
+
+  /* ---- shadows */
+  --shadow-xs: 0 1px 2px rgb(15 23 42 / 0.08);
+  --shadow-sm: 0 4px 16px rgb(15 23 42 / 0.12);
+  --fc-shadow-popover: 0 10px 30px rgb(15 23 42 / 0.15);
+  --fc-shadow-menu: 0 10px 40px rgb(15 23 42 / 0.2);
+  --fc-shadow-dialog: 0 20px 60px rgb(15 23 42 / 0.3);
+  --fc-shadow-command: 0 20px 50px rgb(15 23 42 / 0.25);
+  --fc-shadow-drawer: -8px 0 32px rgb(15 23 42 / 0.18);
+  --fc-shadow-sidebar: 8px 0 32px rgb(15 23 42 / 0.3);
+  --fc-shadow-raised: 0 1px 2px rgb(15 23 42 / 0.15);
+  --fc-shadow-flash: 0 1px 2px rgb(15 23 42 / 0.04);
+  --fc-code-block-shadow: none;
 }
 
 .dark {
   color-scheme: dark;
+
+  /* ---- semantic */
   --background: #0f172a;
   --foreground: #e2e8f0;
   --card: #1e293b;
@@ -179,8 +279,6 @@
   --field-border: #64748b;
   --input: #475569;
   --ring: #34d399;
-  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-sm: 0 4px 16px rgb(0 0 0 / 0.45);
   --success: #22c55e;
   --success-foreground: #052e16;
   --info: #0ea5e9;
@@ -190,6 +288,10 @@
   --subtle: #172033;
   --subtle-foreground: #cbd5e1;
 
+  /* ---- focus */
+  --fc-focus-ring: var(--primary);
+
+  /* ---- components */
   --fc-title: #f1f5f9;
   --fc-subtitle: #94a3b8;
   --fc-surface: #1e293b;
@@ -201,12 +303,87 @@
   --fc-secondary-bg-hover: #475569;
   --fc-secondary-fg: #e2e8f0;
   --fc-outline-border: #475569;
+  --fc-outline-border-hover: var(--input);
   --fc-primary-tint: rgb(16 185 129 / 0.15);
   --fc-mask: rgb(2 6 23 / 0.6);
+  --fc-backdrop: rgb(15 23 42 / 0.4);
+  --fc-on-solid: #ffffff;
+  --fc-success: #16a34a;
+  --fc-info: #0284c7;
+  --fc-warn: #ea580c;
+  --fc-warn-hover: #c2410c;
+  --fc-warn-tint: rgb(234 88 12 / 0.15);
+  --fc-danger: #dc2626;
+  --fc-danger-hover: #b91c1c;
+  --fc-danger-tint: rgb(220 38 38 / 0.18);
+  --fc-caution: #ca8a04;
+  --fc-field-invalid: #ef4444;
+  --fc-disabled-fg: #94a3b8;
+  --fc-placeholder: var(--muted-foreground);
+  --fc-popover-bg: var(--popover);
+  --fc-popover-fg: var(--popover-foreground);
+  --fc-empty-icon: #475569;
+  --fc-chip-bg: var(--fc-secondary-bg);
+  --fc-menu-danger: #f87171;
+  --fc-menu-danger-hover: #fca5a5;
+  --fc-icon-danger-hover: #fca5a5;
+  --fc-icon-danger-tint: rgb(220 38 38 / 0.18);
+  --fc-theme-option-hover: rgb(255 255 255 / 0.06);
+  --fc-flash-rule: rgb(255 255 255 / 0.06);
+  --fc-flash-dismiss-hover: rgb(255 255 255 / 0.08);
+  --fc-flash-success-bg: rgb(16 185 129 / 0.16);
+  --fc-flash-success-fg: #6ee7b7;
+  --fc-flash-success-edge: #10b981;
+  --fc-flash-info-bg: rgb(59 130 246 / 0.16);
+  --fc-flash-info-fg: #93c5fd;
+  --fc-flash-info-edge: #3b82f6;
+  --fc-flash-warn-bg: rgb(245 158 11 / 0.16);
+  --fc-flash-warn-fg: #fcd34d;
+  --fc-flash-warn-edge: #f59e0b;
+  --fc-flash-error-bg: rgb(239 68 68 / 0.16);
+  --fc-flash-error-fg: #fca5a5;
+  --fc-flash-error-edge: #ef4444;
+  --fc-banner-success-bg: rgb(22 101 52 / 0.25);
+  --fc-banner-success-border: rgb(34 197 94 / 0.4);
+  --fc-banner-success-fg: #86efac;
+  --fc-banner-error-bg: rgb(127 29 29 / 0.3);
+  --fc-banner-error-border: rgb(239 68 68 / 0.4);
+  --fc-banner-error-fg: #fca5a5;
+  --fc-code-app-bg: rgb(29 78 216 / 0.3);
+  --fc-code-app-fg: #93c5fd;
+  --fc-code-subdomain-bg: rgb(21 128 61 / 0.3);
+  --fc-code-subdomain-fg: #86efac;
+  --fc-code-aggregate-bg: rgb(180 83 9 / 0.3);
+  --fc-code-aggregate-fg: #fcd34d;
+  --fc-code-event-bg: rgb(124 58 237 / 0.3);
+  --fc-code-event-fg: #d8b4fe;
+  --fc-code-sep: #94a3b8;
+  --fc-code-block-bg: #0b1220;
+  --fc-code-block-fg: #e2e8f0;
+  --fc-code-key: #7dd3fc;
+  --fc-code-string: #86efac;
+  --fc-code-number: #fde68a;
+  --fc-code-keyword: #c4b5fd;
+  --fc-code-type: #67e8f9;
+  --fc-code-variable: #fca5a5;
+  --fc-code-comment: #94a3b8;
 
+  /* ---- shell */
   --sidebar: #0a1929;
+  --sidebar-foreground: #d9e2ec;
+  --sidebar-primary: #47a3f3;
+  --sidebar-primary-foreground: #0a1929;
+  --sidebar-accent: color-mix(in oklab, var(--sidebar-foreground) 10%, var(--sidebar));
+  --sidebar-accent-foreground: #ffffff;
   --sidebar-border: rgb(255 255 255 / 0.12);
+  --sidebar-ring: #47a3f3;
+  --fc-sidebar-background: linear-gradient(180deg, #102a43 0%, #0a1929 100%);
+  --fc-topbar-background: linear-gradient(90deg, #102a43 0%, #0a1929 100%);
+  --fc-sidebar-accent: #47a3f3;
+  --fc-sidebar-ink: #ffffff;
+  --fc-avatar-background: linear-gradient(135deg, #0967d2 0%, #47a3f3 100%);
 
+  /* ---- charts */
   --fc-chart-1: #338ced;
   --fc-chart-2: #e76624;
   --fc-chart-3: #00a888;
@@ -215,4 +392,17 @@
   --fc-chart-6: #0aac23;
   --fc-chart-7: #9887ef;
   --fc-chart-8: #eb6263;
+
+  /* ---- shadows */
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-sm: 0 4px 16px rgb(0 0 0 / 0.45);
+  --fc-shadow-popover: 0 10px 30px rgb(15 23 42 / 0.15);
+  --fc-shadow-menu: 0 10px 40px rgb(15 23 42 / 0.2);
+  --fc-shadow-dialog: 0 20px 60px rgb(15 23 42 / 0.3);
+  --fc-shadow-command: 0 20px 50px rgb(15 23 42 / 0.25);
+  --fc-shadow-drawer: -8px 0 32px rgb(15 23 42 / 0.18);
+  --fc-shadow-sidebar: 8px 0 32px rgb(15 23 42 / 0.3);
+  --fc-shadow-raised: 0 1px 2px rgb(15 23 42 / 0.15);
+  --fc-shadow-flash: 0 1px 2px rgb(15 23 42 / 0.04);
+  --fc-code-block-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
 }

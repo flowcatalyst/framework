@@ -1,7 +1,8 @@
 /* The hand-built `.fc-*` component classes, carried over from fc-web's
-   styles.css. Selectors and geometry are unchanged. Raw colours were
-   replaced by the --fc-* / token variables from tokens.css (same light
-   values) so that dark mode works; the login-page block was not carried over.
+   styles.css. Selectors and geometry are unchanged. Every colour, shadow and
+   the radii are tokens from tokens.css (the contract's list: tokens.json),
+   with the light and dark values the rules had, so a theme reaches them; the
+   login-page block was not carried over.
    The `.fc-btn*` classes are the older hand-built button; the Topcoat-based
    `button` component is the preferred one (see components/button.md). */
 
@@ -23,13 +24,13 @@
   .fc-card {
     background: var(--fc-surface);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--fc-radius-card);
     padding: 16px;
   }
   .fc-card-flush {
     background: var(--fc-surface);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--fc-radius-card);
     padding: 0;
     overflow: hidden;
   }
@@ -47,7 +48,7 @@
     gap: 0.5rem;
     padding: 0.4rem 0.625rem;
     border: 1px solid transparent;
-    border-radius: 2px;
+    border-radius: var(--fc-radius-control);
     font-size: 1rem;
     font-weight: 500;
     line-height: 1.25;
@@ -56,7 +57,7 @@
     transition: background-color 0.15s, border-color 0.15s, color 0.15s;
   }
   .fc-btn:focus-visible {
-    outline: 2px solid var(--primary);
+    outline: var(--fc-focus-width) solid var(--fc-focus-ring);
     outline-offset: 2px;
   }
   .fc-btn:disabled,
@@ -75,7 +76,7 @@
   .fc-btn-primary {
     background: var(--primary);
     border-color: var(--primary);
-    color: #fff;
+    color: var(--fc-on-solid);
   }
   .fc-btn-primary:hover {
     background: var(--primary-hover);
@@ -113,42 +114,42 @@
   }
   .fc-btn-outline:hover {
     background: var(--fc-hover);
-    border-color: #94a3b8;
+    border-color: var(--fc-outline-border-hover);
     color: var(--fc-text-strong);
   }
   .fc-btn-warn-outline {
     background: transparent;
-    border-color: #ea580c;
-    color: #ea580c;
+    border-color: var(--fc-warn);
+    color: var(--fc-warn);
   }
   .fc-btn-warn-outline:hover {
-    background: #fff7ed;
+    background: var(--fc-warn-tint);
   }
   .fc-btn-danger-outline {
     background: transparent;
-    border-color: #dc2626;
-    color: #dc2626;
+    border-color: var(--fc-danger);
+    color: var(--fc-danger);
   }
   .fc-btn-danger-outline:hover {
-    background: #fef2f2;
+    background: var(--fc-danger-tint);
   }
   .fc-btn-danger {
-    background: #dc2626;
-    border-color: #dc2626;
-    color: #fff;
+    background: var(--fc-danger);
+    border-color: var(--fc-danger);
+    color: var(--fc-on-solid);
   }
   .fc-btn-danger:hover {
-    background: #b91c1c;
-    border-color: #b91c1c;
+    background: var(--fc-danger-hover);
+    border-color: var(--fc-danger-hover);
   }
   .fc-btn-warn {
-    background: #ea580c;
-    border-color: #ea580c;
-    color: #fff;
+    background: var(--fc-warn);
+    border-color: var(--fc-warn);
+    color: var(--fc-on-solid);
   }
   .fc-btn-warn:hover {
-    background: #c2410c;
-    border-color: #c2410c;
+    background: var(--fc-warn-hover);
+    border-color: var(--fc-warn-hover);
   }
   .fc-btn-text {
     background: transparent;
@@ -186,8 +187,8 @@
   /* NEW (row-actions.md): a destructive icon action, and a disabled one
      that stays focusable (aria-disabled) so its reason can be read. */
   .fc-icon-btn-danger:hover {
-    background: rgb(220 38 38 / 0.08);
-    color: var(--destructive);
+    background: var(--fc-icon-danger-tint);
+    color: var(--fc-icon-danger-hover);
   }
   .fc-icon-btn[aria-disabled="true"] {
     opacity: 0.45;
@@ -203,18 +204,18 @@
     display: inline-flex;
     align-items: center;
     padding: 0.2rem 0.45rem;
-    border-radius: 2px;
+    border-radius: var(--fc-radius-control);
     font-size: 12px;
     font-weight: 700;
     line-height: 1.2;
     white-space: nowrap;
   }
-  .fc-tag-success { background: #16a34a; color: #fff; }
-  .fc-tag-info { background: #0284c7; color: #fff; }
-  .fc-tag-warn { background: #ea580c; color: #fff; }
-  .fc-tag-danger { background: #dc2626; color: #fff; }
-  .fc-tag-secondary { background: #e2e8f0; color: var(--fc-secondary-fg); }
-  .fc-tag-primary { background: var(--primary); color: #fff; }
+  .fc-tag-success { background: var(--fc-success); color: var(--fc-on-solid); }
+  .fc-tag-info { background: var(--fc-info); color: var(--fc-on-solid); }
+  .fc-tag-warn { background: var(--fc-warn); color: var(--fc-on-solid); }
+  .fc-tag-danger { background: var(--fc-danger); color: var(--fc-on-solid); }
+  .fc-tag-secondary { background: var(--fc-secondary-bg); color: var(--fc-secondary-fg); }
+  .fc-tag-primary { background: var(--primary); color: var(--fc-on-solid); }
 
   /* --------------------------------------------------------- form fields */
   .fc-label {
@@ -229,29 +230,29 @@
     padding: 0.4rem 0.625rem;
     background: var(--fc-surface);
     border: 1px solid var(--field-border);
-    border-radius: 2px;
+    border-radius: var(--fc-radius-control);
     font-size: 1rem;
     color: var(--foreground);
     outline: none;
     transition: border-color 0.15s, box-shadow 0.15s;
   }
   .fc-input::placeholder {
-    color: var(--fc-text);
+    color: var(--fc-placeholder);
     opacity: 0.8;
   }
   .fc-input:focus,
   .fc-select:focus {
-    outline: 2px solid var(--primary);
+    outline: var(--fc-focus-width) solid var(--fc-focus-ring);
     outline-offset: -1px;
   }
   .fc-input:disabled,
   .fc-select:disabled {
-    background: #e2e8f0;
-    color: var(--fc-text);
+    background: var(--fc-secondary-bg);
+    color: var(--fc-disabled-fg);
     cursor: default;
   }
   .fc-input[aria-invalid="true"] {
-    border-color: #ef4444;
+    border-color: var(--fc-field-invalid);
   }
   .fc-select {
     appearance: none;
@@ -381,7 +382,7 @@
     padding: 0 0.35rem;
     border-radius: 9999px;
     background: var(--primary);
-    color: #fff;
+    color: var(--fc-on-solid);
     font-size: 0.75rem;
     font-weight: 700;
   }
@@ -401,10 +402,10 @@
     width: min(360px, calc(100vw - 32px));
     padding: 16px;
     border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--fc-surface);
-    box-shadow: 0 10px 30px rgb(15 23 42 / 0.15);
-    color: var(--fc-text-strong);
+    border-radius: var(--fc-radius-popover);
+    background: var(--fc-popover-bg);
+    box-shadow: var(--fc-shadow-popover);
+    color: var(--fc-popover-fg);
   }
   .fc-filter-popover-body {
     display: flex;
@@ -419,7 +420,7 @@
   .fc-empty > svg {
     display: block;
     margin: 0 auto 16px;
-    color: #cbd5e1;
+    color: var(--fc-empty-icon);
   }
   .fc-empty > span {
     display: block;
@@ -445,7 +446,7 @@
     min-width: 2.5rem;
     height: 2.5rem;
     padding: 0 0.5rem;
-    border-radius: 2px;
+    border-radius: var(--fc-radius-control);
     color: var(--muted-foreground);
     text-decoration: none;
   }
@@ -491,18 +492,18 @@
     padding: 2px 4px;
     border-radius: 3px;
   }
-  .fc-code-seg.app { background: #dbeafe; color: #1d4ed8; }
-  .fc-code-seg.subdomain { background: #dcfce7; color: #15803d; }
-  .fc-code-seg.aggregate { background: #fef3c7; color: #b45309; }
-  .fc-code-seg.event { background: #f3e8ff; color: #7c3aed; }
-  .fc-code-sep { color: #94a3b8; margin: 0 1px; }
+  .fc-code-seg.app { background: var(--fc-code-app-bg); color: var(--fc-code-app-fg); }
+  .fc-code-seg.subdomain { background: var(--fc-code-subdomain-bg); color: var(--fc-code-subdomain-fg); }
+  .fc-code-seg.aggregate { background: var(--fc-code-aggregate-bg); color: var(--fc-code-aggregate-fg); }
+  .fc-code-seg.event { background: var(--fc-code-event-bg); color: var(--fc-code-event-fg); }
+  .fc-code-sep { color: var(--fc-code-sep); margin: 0 1px; }
   .fc-mono-chip {
     font-family: var(--font-mono);
     font-size: 12px;
-    background: var(--fc-hover);
+    background: var(--fc-chip-bg);
     color: var(--fc-text);
     padding: 2px 6px;
-    border-radius: 4px;
+    border-radius: var(--fc-radius-chip);
   }
 
   /* ------------------------------------------------------ detail rows */
@@ -523,7 +524,7 @@
     line-height: 1.55;
     background: var(--subtle);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: var(--fc-radius-popover);
     padding: 12px;
     max-height: 28rem;
     overflow: auto;
@@ -537,9 +538,10 @@
     min-height: 12rem;
     max-height: 60vh;
     overflow: auto;
-    border-radius: 6px;
-    background: #1e293b;
-    color: #e2e8f0;
+    border-radius: var(--fc-radius-popover);
+    background: var(--fc-code-block-bg);
+    color: var(--fc-code-block-fg);
+    box-shadow: var(--fc-code-block-shadow);
     font-family: var(--font-mono);
     font-size: 13px;
     line-height: 1.6;
@@ -547,7 +549,7 @@
     tab-size: 2;
   }
   .fc-code-block:focus-visible {
-    outline: 2px solid var(--ring);
+    outline: var(--fc-focus-width) solid var(--ring);
     outline-offset: 2px;
   }
   .fc-code-block code {
@@ -556,13 +558,13 @@
     color: inherit;
     font: inherit;
   }
-  .fc-code-block .hl-key { color: #7dd3fc; }
-  .fc-code-block .hl-str { color: #86efac; }
-  .fc-code-block .hl-num { color: #fde68a; }
-  .fc-code-block .hl-kw { color: #c4b5fd; }
-  .fc-code-block .hl-type { color: #67e8f9; }
-  .fc-code-block .hl-var { color: #fca5a5; }
-  .fc-code-block .hl-comment { color: #94a3b8; font-style: italic; }
+  .fc-code-block .hl-key { color: var(--fc-code-key); }
+  .fc-code-block .hl-str { color: var(--fc-code-string); }
+  .fc-code-block .hl-num { color: var(--fc-code-number); }
+  .fc-code-block .hl-kw { color: var(--fc-code-keyword); }
+  .fc-code-block .hl-type { color: var(--fc-code-type); }
+  .fc-code-block .hl-var { color: var(--fc-code-variable); }
+  .fc-code-block .hl-comment { color: var(--fc-code-comment); font-style: italic; }
 
   /* ------------------------------------------ multi-select (multi-select.md) */
   .fc-multiselect {
@@ -590,8 +592,8 @@
     margin-top: 4px;
     padding: 6px;
     border: 1px solid var(--border);
-    border-radius: 4px;
-    background: var(--fc-surface);
+    border-radius: var(--fc-radius-chip);
+    background: var(--fc-popover-bg);
   }
   .fc-multiselect-search {
     font-size: 14px;
@@ -607,7 +609,7 @@
     align-items: center;
     gap: 8px;
     padding: 6px 8px;
-    border-radius: 4px;
+    border-radius: var(--fc-radius-chip);
     font-size: 14px;
     color: var(--fc-text-strong);
     cursor: pointer;
@@ -649,7 +651,7 @@
     font-weight: 500;
   }
   .fc-multiselect-option:has(.fc-multiselect-radio:focus-visible) {
-    outline: 2px solid var(--ring);
+    outline: var(--fc-focus-width) solid var(--ring);
     outline-offset: -2px;
   }
   .fc-multiselect-option:has(.fc-multiselect-radio:disabled) {
@@ -693,7 +695,7 @@
     line-height: 1;
   }
   .fc-multiselect-chip-remove:hover { background: var(--fc-hover); }
-  .fc-multiselect-chip-remove:focus-visible { outline: 2px solid var(--ring); }
+  .fc-multiselect-chip-remove:focus-visible { outline: var(--fc-focus-width) solid var(--ring); }
 
   /* ------------------------------------- password input (password-input.md) */
   .fc-password { display: flex; flex-direction: column; gap: 6px; }
@@ -707,12 +709,12 @@
     width: 2rem;
     height: 2rem;
     transform: translateY(-50%);
-    border-radius: 6px;
+    border-radius: var(--fc-radius-popover);
     color: var(--muted-foreground);
     cursor: pointer;
   }
   .fc-password-toggle:hover { color: var(--foreground); }
-  .fc-password-toggle:focus-visible { outline: 2px solid var(--ring); }
+  .fc-password-toggle:focus-visible { outline: var(--fc-focus-width) solid var(--ring); }
   .fc-password-meter { display: flex; gap: 4px; }
   .fc-password-meter > span {
     flex: 1;
@@ -720,10 +722,10 @@
     border-radius: 999px;
     background: color-mix(in srgb, var(--foreground) 15%, transparent);
   }
-  .fc-password-meter[data-score="1"] > span:nth-child(-n+1) { background: #dc2626; }
-  .fc-password-meter[data-score="2"] > span:nth-child(-n+2) { background: #ea580c; }
-  .fc-password-meter[data-score="3"] > span:nth-child(-n+3) { background: #ca8a04; }
-  .fc-password-meter[data-score="4"] > span:nth-child(-n+4) { background: #16a34a; }
+  .fc-password-meter[data-score="1"] > span:nth-child(-n+1) { background: var(--fc-danger); }
+  .fc-password-meter[data-score="2"] > span:nth-child(-n+2) { background: var(--fc-warn); }
+  .fc-password-meter[data-score="3"] > span:nth-child(-n+3) { background: var(--fc-caution); }
+  .fc-password-meter[data-score="4"] > span:nth-child(-n+4) { background: var(--fc-success); }
   .fc-password-strength { min-height: 1.25em; margin: 0; font-size: 12px; color: var(--muted-foreground); }
   .fc-password-help { margin: 0; font-size: 12px; color: var(--muted-foreground); }
 
@@ -746,8 +748,8 @@
   .fc-markdown li > ul, .fc-markdown li > ol { margin: 0.25em 0 0; }
   .fc-markdown a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
   .fc-markdown blockquote { padding-left: 1em; border-left: 3px solid var(--border); color: var(--muted-foreground); }
-  .fc-markdown code { padding: 0.1em 0.35em; border-radius: 4px; background: color-mix(in srgb, var(--foreground) 8%, transparent); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
-  .fc-markdown pre { padding: 12px 14px; overflow-x: auto; border-radius: 8px; background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+  .fc-markdown code { padding: 0.1em 0.35em; border-radius: var(--fc-radius-chip); background: color-mix(in srgb, var(--foreground) 8%, transparent); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
+  .fc-markdown pre { padding: 12px 14px; overflow-x: auto; border-radius: var(--fc-radius-card); background: color-mix(in srgb, var(--foreground) 6%, transparent); }
   .fc-markdown pre code { padding: 0; background: none; font-size: 13px; }
   .fc-markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
   .fc-markdown th, .fc-markdown td { padding: 6px 10px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
@@ -759,7 +761,7 @@
   .fc-danger-title {
     font-size: 18px;
     font-weight: 600;
-    color: #dc2626;
+    color: var(--fc-danger);
   }
   .fc-danger-actions {
     display: flex;
@@ -774,7 +776,7 @@
     padding: 16px;
     background: var(--subtle);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--fc-radius-card);
   }
   .fc-danger-item strong {
     display: block;
@@ -792,11 +794,11 @@
     align-items: flex-start;
     gap: 0.5rem;
     padding: 12px 16px;
-    border-radius: 8px;
+    border-radius: var(--fc-radius-card);
     font-size: 14px;
   }
-  .fc-banner-success { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
-  .fc-banner-error { background: #fef2f2; border: 1px solid #fecaca; color: #dc2626; }
+  .fc-banner-success { background: var(--fc-banner-success-bg); border: 1px solid var(--fc-banner-success-border); color: var(--fc-banner-success-fg); }
+  .fc-banner-error { background: var(--fc-banner-error-bg); border: 1px solid var(--fc-banner-error-border); color: var(--fc-banner-error-fg); }
 
   /* NEW (flash-stack.md): the notification banner stack, ported from the
      SPA's NotificationBannerStack.vue (geometry and light colours as there).
@@ -819,14 +821,14 @@
     padding: 10px 16px 10px 14px;
     font-size: 13px;
     line-height: 1.45;
-    border-bottom: 1px solid rgb(15 23 42 / 0.08);
+    border-bottom: 1px solid var(--fc-flash-rule);
     border-left: 4px solid transparent;
-    box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
+    box-shadow: var(--fc-shadow-flash);
   }
-  .fc-flash-success { background: #ecfdf5; color: #065f46; border-left-color: #10b981; }
-  .fc-flash-info { background: #eff6ff; color: #1e3a8a; border-left-color: #3b82f6; }
-  .fc-flash-warn { background: #fffbeb; color: #78350f; border-left-color: #f59e0b; }
-  .fc-flash-error { background: #fef2f2; color: #991b1b; border-left-color: #ef4444; }
+  .fc-flash-success { background: var(--fc-flash-success-bg); color: var(--fc-flash-success-fg); border-left-color: var(--fc-flash-success-edge); }
+  .fc-flash-info { background: var(--fc-flash-info-bg); color: var(--fc-flash-info-fg); border-left-color: var(--fc-flash-info-edge); }
+  .fc-flash-warn { background: var(--fc-flash-warn-bg); color: var(--fc-flash-warn-fg); border-left-color: var(--fc-flash-warn-edge); }
+  .fc-flash-error { background: var(--fc-flash-error-bg); color: var(--fc-flash-error-fg); border-left-color: var(--fc-flash-error-edge); }
   .fc-flash-icon {
     width: 16px;
     height: 16px;
@@ -851,7 +853,7 @@
     display: inline-flex;
     padding: 4px 6px;
     margin: -2px -4px 0 0;
-    border-radius: 4px;
+    border-radius: var(--fc-radius-chip);
     color: currentColor;
     opacity: 0.55;
     line-height: 1;
@@ -861,7 +863,7 @@
   .fc-flash-dismiss:hover,
   .fc-flash-dismiss:focus-visible {
     opacity: 1;
-    background: rgb(15 23 42 / 0.06);
+    background: var(--fc-flash-dismiss-hover);
   }
 
   /* ------------------------------------------------------------ sidebar */
@@ -872,8 +874,8 @@
     display: flex;
     flex-direction: column;
     width: 260px;
-    /* Themeable (app-shell.md, Theming): a host page may set these on :root. */
-    background: var(--fc-sidebar-background, linear-gradient(180deg, #102a43 0%, #0a1929 100%));
+    /* Tokens (app-shell.md, Theming; contract section 18). */
+    background: var(--fc-sidebar-background);
     overflow: hidden;
     transition: width 0.3s ease;
   }
@@ -883,13 +885,13 @@
     justify-content: space-between;
     min-height: 64px;
     padding: 16px;
-    border-bottom: 1px solid rgb(255 255 255 / 0.1);
+    border-bottom: 1px solid color-mix(in srgb, var(--fc-sidebar-ink) 10%, transparent);
   }
   .fc-sidebar-logo {
     display: flex;
     align-items: center;
     min-width: 0;
-    color: var(--fc-sidebar-accent, #47a3f3);
+    color: var(--fc-sidebar-accent);
   }
   .fc-sidebar-logo img,
   .fc-sidebar-logo svg {
@@ -905,15 +907,15 @@
     justify-content: center;
     width: 28px;
     height: 28px;
-    border-radius: 6px;
-    background: rgb(255 255 255 / 0.1);
-    color: rgb(255 255 255 / 0.7);
+    border-radius: var(--fc-radius-popover);
+    background: color-mix(in srgb, var(--fc-sidebar-ink) 10%, transparent);
+    color: color-mix(in srgb, var(--fc-sidebar-ink) 70%, transparent);
     cursor: pointer;
     transition: all 0.2s ease;
   }
   .fc-collapse-btn:hover {
-    background: rgb(255 255 255 / 0.15);
-    color: #fff;
+    background: color-mix(in srgb, var(--fc-sidebar-ink) 15%, transparent);
+    color: var(--fc-sidebar-ink);
   }
   .fc-sidebar-nav {
     flex: 1;
@@ -921,7 +923,7 @@
     overflow-y: auto;
     padding: 16px 0;
     scrollbar-width: thin;
-    scrollbar-color: rgb(255 255 255 / 0.2) transparent;
+    scrollbar-color: color-mix(in srgb, var(--fc-sidebar-ink) 20%, transparent) transparent;
   }
   .fc-nav-group {
     margin-bottom: 24px;
@@ -934,7 +936,7 @@
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: rgb(255 255 255 / 0.4);
+    color: color-mix(in srgb, var(--fc-sidebar-ink) 40%, transparent);
   }
   .fc-nav-item {
     display: flex;
@@ -943,7 +945,7 @@
     width: 100%;
     padding: 10px 20px;
     font-size: 14px;
-    color: rgb(255 255 255 / 0.7);
+    color: color-mix(in srgb, var(--fc-sidebar-ink) 70%, transparent);
     text-decoration: none;
     cursor: pointer;
     list-style: none;
@@ -958,13 +960,13 @@
     height: 18px;
   }
   .fc-nav-item:hover {
-    background: rgb(255 255 255 / 0.08);
-    color: #fff;
+    background: color-mix(in srgb, var(--fc-sidebar-ink) 8%, transparent);
+    color: var(--fc-sidebar-ink);
   }
   .fc-nav-item[aria-current="page"] {
-    background: color-mix(in srgb, var(--fc-sidebar-accent, #47a3f3) 15%, transparent);
-    color: var(--fc-sidebar-accent, #47a3f3);
-    box-shadow: inset -3px 0 0 var(--fc-sidebar-accent, #47a3f3);
+    background: color-mix(in srgb, var(--fc-sidebar-accent) 15%, transparent);
+    color: var(--fc-sidebar-accent);
+    box-shadow: inset -3px 0 0 var(--fc-sidebar-accent);
   }
   .fc-nav-label {
     overflow: hidden;
@@ -986,7 +988,7 @@
     gap: 12px;
     padding: 8px 20px 8px 44px;
     font-size: 13px;
-    color: rgb(255 255 255 / 0.6);
+    color: color-mix(in srgb, var(--fc-sidebar-ink) 60%, transparent);
     text-decoration: none;
     transition: all 0.2s ease;
   }
@@ -995,16 +997,16 @@
     height: 15px;
   }
   .fc-nav-child:hover {
-    background: rgb(255 255 255 / 0.05);
-    color: rgb(255 255 255 / 0.9);
+    background: color-mix(in srgb, var(--fc-sidebar-ink) 5%, transparent);
+    color: color-mix(in srgb, var(--fc-sidebar-ink) 90%, transparent);
   }
   .fc-nav-child[aria-current="page"] {
-    background: color-mix(in srgb, var(--fc-sidebar-accent, #47a3f3) 10%, transparent);
-    color: var(--fc-sidebar-accent, #47a3f3);
+    background: color-mix(in srgb, var(--fc-sidebar-accent) 10%, transparent);
+    color: var(--fc-sidebar-accent);
   }
   .fc-sidebar-footer {
     padding: 8px;
-    border-top: 1px solid rgb(255 255 255 / 0.1);
+    border-top: 1px solid color-mix(in srgb, var(--fc-sidebar-ink) 10%, transparent);
   }
   .fc-user-trigger {
     display: flex;
@@ -1012,20 +1014,20 @@
     gap: 10px;
     width: 100%;
     padding: 8px;
-    border-radius: 8px;
-    color: #fff;
+    border-radius: var(--fc-radius-card);
+    color: var(--fc-sidebar-ink);
     text-align: left;
     cursor: pointer;
   }
   .fc-user-trigger:hover {
-    background: rgb(255 255 255 / 0.08);
+    background: color-mix(in srgb, var(--fc-sidebar-ink) 8%, transparent);
   }
   .fc-user-name {
     display: block;
     font-size: 13px;
     font-weight: 500;
     line-height: 1.3;
-    color: rgb(255 255 255 / 0.85);
+    color: color-mix(in srgb, var(--fc-sidebar-ink) 85%, transparent);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1034,7 +1036,7 @@
     display: block;
     font-size: 11px;
     line-height: 1.3;
-    color: rgb(255 255 255 / 0.5);
+    color: color-mix(in srgb, var(--fc-sidebar-ink) 50%, transparent);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1047,8 +1049,8 @@
     width: 32px;
     height: 32px;
     border-radius: 9999px;
-    background: linear-gradient(135deg, #0967d2 0%, #47a3f3 100%);
-    color: #fff;
+    background: var(--fc-avatar-background);
+    color: var(--fc-on-solid);
     font-size: 13px;
     font-weight: 600;
   }
@@ -1095,7 +1097,7 @@
       transform: translateX(-100%);
       visibility: hidden;
       transition: transform 0.2s ease, visibility 0s linear 0.2s;
-      box-shadow: 8px 0 32px rgb(15 23 42 / 0.3);
+      box-shadow: var(--fc-shadow-sidebar);
     }
     .fc-mobile-open .fc-sidebar {
       transform: none;
@@ -1109,7 +1111,7 @@
       position: fixed;
       inset: 0;
       z-index: 39;
-      background: rgb(15 23 42 / 0.4);
+      background: var(--fc-backdrop);
     }
     .fc-main { margin-left: 0; }
     .fc-main > main { padding: 16px; }
@@ -1122,8 +1124,8 @@
       gap: 12px;
       height: 56px;
       padding: 0 12px;
-      background: var(--fc-topbar-background, linear-gradient(90deg, #102a43 0%, #0a1929 100%));
-      color: #fff;
+      background: var(--fc-topbar-background);
+      color: var(--fc-sidebar-ink);
     }
     .fc-page-header { flex-wrap: wrap; }
     .fc-user-menu { min-width: 0; width: min(280px, calc(100vw - 24px)); }
@@ -1134,16 +1136,16 @@
     justify-content: center;
     width: 36px;
     height: 36px;
-    border-radius: 6px;
-    color: rgb(255 255 255 / 0.85);
+    border-radius: var(--fc-radius-popover);
+    color: color-mix(in srgb, var(--fc-sidebar-ink) 85%, transparent);
     cursor: pointer;
   }
   .fc-topbar-menu { display: flex; }
   .fc-topbar-menu:hover,
-  .fc-sidebar-close:hover { background: rgb(255 255 255 / 0.1); }
+  .fc-sidebar-close:hover { background: color-mix(in srgb, var(--fc-sidebar-ink) 10%, transparent); }
   .fc-topbar-menu:focus-visible,
-  .fc-sidebar-close:focus-visible { outline: 2px solid var(--fc-sidebar-accent, #47a3f3); outline-offset: 2px; }
-  .fc-topbar-logo { display: flex; width: 28px; height: 28px; color: var(--fc-sidebar-accent, #47a3f3); }
+  .fc-sidebar-close:focus-visible { outline: var(--fc-focus-width) solid var(--fc-sidebar-accent); outline-offset: 2px; }
+  .fc-topbar-logo { display: flex; width: 28px; height: 28px; color: var(--fc-sidebar-accent); }
   /* A brand image in the top bar (app-shell.md, Brand): 28px high, its own width. */
   .fc-topbar-logo-image { width: auto; max-width: 160px; }
   .fc-topbar-logo img { height: 100%; width: auto; max-width: 160px; object-fit: contain; }
@@ -1153,7 +1155,7 @@
     display: flex;
     gap: 4px;
     padding: 4px;
-    border-radius: 6px;
+    border-radius: var(--fc-radius-popover);
     background: var(--subtle);
   }
   .fc-theme-option {
@@ -1163,19 +1165,19 @@
     justify-content: center;
     gap: 6px;
     padding: 6px 8px;
-    border-radius: 4px;
+    border-radius: var(--fc-radius-chip);
     font-size: 13px;
     color: var(--fc-text);
     cursor: pointer;
   }
-  .fc-theme-option:hover { background: rgb(15 23 42 / 0.06); }
+  .fc-theme-option:hover { background: var(--fc-theme-option-hover); }
   .fc-theme-option[aria-pressed="true"] {
     background: var(--card);
     color: var(--fc-text-strong);
     font-weight: 600;
-    box-shadow: 0 1px 2px rgb(15 23 42 / 0.15);
+    box-shadow: var(--fc-shadow-raised);
   }
-  .fc-theme-option:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  .fc-theme-option:focus-visible { outline: var(--fc-focus-width) solid var(--ring); outline-offset: 1px; }
 
   /* User menu popover (native `popover`: light dismiss, Escape). */
   .fc-user-menu {
@@ -1185,10 +1187,10 @@
     margin: 0;
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 6px;
-    background: #fff;
-    box-shadow: 0 10px 40px rgb(15 23 42 / 0.2);
-    color: #1e293b;
+    border-radius: var(--fc-radius-popover);
+    background: var(--fc-popover-bg);
+    box-shadow: var(--fc-shadow-menu);
+    color: var(--fc-popover-fg);
   }
   .fc-menu-item {
     display: flex;
@@ -1196,7 +1198,7 @@
     gap: 12px;
     width: 100%;
     padding: 10px 12px;
-    border-radius: 6px;
+    border-radius: var(--fc-radius-popover);
     font-size: 14px;
     color: var(--fc-text);
     text-align: left;
@@ -1204,15 +1206,15 @@
     cursor: pointer;
   }
   .fc-menu-item:hover {
-    background: #f1f5f9;
-    color: #1e293b;
+    background: var(--fc-hover);
+    color: var(--fc-text-strong);
   }
   .fc-menu-item.danger {
-    color: #dc2626;
+    color: var(--fc-menu-danger);
   }
   .fc-menu-item.danger:hover {
-    background: #fef2f2;
-    color: #b91c1c;
+    background: var(--fc-danger-tint);
+    color: var(--fc-menu-danger-hover);
   }
 
   /* NEW (row-actions.md): a row's overflow menu, a native popover placed
@@ -1227,15 +1229,15 @@
     max-width: min(320px, calc(100vw - 32px));
     padding: 4px;
     border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--fc-surface);
-    box-shadow: 0 10px 30px rgb(15 23 42 / 0.15);
-    color: var(--fc-text-strong);
+    border-radius: var(--fc-radius-popover);
+    background: var(--fc-popover-bg);
+    box-shadow: var(--fc-shadow-popover);
+    color: var(--fc-popover-fg);
     text-align: left;
     white-space: normal;
   }
   .fc-menu-item:focus-visible {
-    outline: 2px solid var(--primary);
+    outline: var(--fc-focus-width) solid var(--fc-focus-ring);
     outline-offset: -2px;
   }
   /* Disabled: muted text (not faded, so the reason stays readable), a
@@ -1276,7 +1278,7 @@
     flex-direction: column;
     width: min(560px, calc(100vw - 24px));
     background: var(--fc-surface);
-    box-shadow: -8px 0 32px rgb(15 23 42 / 0.18);
+    box-shadow: var(--fc-shadow-drawer);
   }
   .fc-drawer-wide { width: min(800px, calc(100vw - 24px)); }
   .fc-drawer-two-thirds { width: min(66.667vw, calc(100vw - 24px)); }
@@ -1361,7 +1363,7 @@
     container-type: inline-size;
   }
   .fc-danger-zone .fc-section-title {
-    color: #dc2626;
+    color: var(--fc-danger);
   }
   .fc-form-grid {
     display: grid;
@@ -1393,7 +1395,7 @@
     color: var(--fc-text);
     margin-bottom: 4px;
   }
-  .fc-required { color: #dc2626; }
+  .fc-required { color: var(--fc-danger); }
   .fc-field-help {
     display: block;
     margin-top: 4px;
@@ -1404,7 +1406,7 @@
     display: block;
     margin-top: 4px;
     font-size: 12px;
-    color: #dc2626;
+    color: var(--fc-danger);
   }
   .fc-detail-value {
     font-size: 14px;
@@ -1429,13 +1431,13 @@
     margin: auto;
     padding: 0;
     border: 0;
-    border-radius: 8px;
+    border-radius: var(--fc-radius-card);
     background: var(--fc-surface);
-    box-shadow: 0 20px 60px rgb(15 23 42 / 0.3);
+    box-shadow: var(--fc-shadow-dialog);
     color: var(--fc-text-strong);
   }
   .fc-dialog::backdrop {
-    background: rgb(15 23 42 / 0.4);
+    background: var(--fc-backdrop);
   }
   .fc-dialog-header {
     display: flex;
@@ -1456,51 +1458,11 @@
   }
 }
 
-/* Dark-mode overrides for the few `.fc-*` rules that used raw colours the
-   light theme could not express as a token. NEW in the kit (fc-web has no
-   dark theme). Light values above are unchanged. */
+/* The dark overrides that were here are now the tokens' dark values
+   (tokens.css). One rule is kept for a class the kit does not define but an
+   application's login page may use. */
 @layer components {
-  .dark .fc-btn-outline:hover { background: var(--fc-hover); border-color: var(--input); }
-  .dark .fc-btn-warn-outline:hover { background: rgb(234 88 12 / 0.15); }
-  .dark .fc-btn-danger-outline:hover { background: rgb(220 38 38 / 0.18); }
-  .dark .fc-tag-secondary { background: #334155; color: #e2e8f0; }
-  .dark .fc-input:disabled,
-  .dark .fc-select:disabled { background: #334155; color: #94a3b8; }
-  .dark .fc-input,
-  .dark .fc-select { color: var(--foreground); }
-  .dark .fc-input::placeholder { color: var(--muted-foreground); }
-  .dark .fc-empty > svg { color: #475569; }
-  .dark .fc-code-seg.app { background: rgb(29 78 216 / 0.3); color: #93c5fd; }
-  .dark .fc-code-seg.subdomain { background: rgb(21 128 61 / 0.3); color: #86efac; }
-  .dark .fc-code-seg.aggregate { background: rgb(180 83 9 / 0.3); color: #fcd34d; }
-  .dark .fc-code-seg.event { background: rgb(124 58 237 / 0.3); color: #d8b4fe; }
-  .dark .fc-mono-chip { background: #334155; color: #cbd5e1; }
-  .dark .fc-banner-success { background: rgb(22 101 52 / 0.25); border-color: rgb(34 197 94 / 0.4); color: #86efac; }
-  .dark .fc-banner-error { background: rgb(127 29 29 / 0.3); border-color: rgb(239 68 68 / 0.4); color: #fca5a5; }
-  .dark .fc-user-menu { background: var(--popover); color: var(--popover-foreground); }
-  .dark .fc-theme-option:hover { background: rgb(255 255 255 / 0.06); }
-  .dark .fc-menu-item:hover { background: var(--fc-hover); color: var(--fc-text-strong); }
-  .dark .fc-menu-item.danger:hover { background: rgb(220 38 38 / 0.18); color: #fca5a5; }
-  .dark .fc-filter-popover { background: var(--popover); color: var(--popover-foreground); }
-  .dark .fc-row-menu { background: var(--popover); color: var(--popover-foreground); }
-  .dark .fc-menu-item.danger { color: #f87171; }
-  .dark .fc-menu-item.danger[aria-disabled="true"] { color: var(--muted-foreground); }
-  .dark .fc-icon-btn-danger:hover { background: rgb(220 38 38 / 0.18); color: #fca5a5; }
-  .dark .fc-flash { border-bottom-color: rgb(255 255 255 / 0.06); }
-  .dark .fc-flash-success { background: rgb(16 185 129 / 0.16); color: #6ee7b7; }
-  .dark .fc-flash-info { background: rgb(59 130 246 / 0.16); color: #93c5fd; }
-  .dark .fc-flash-warn { background: rgb(245 158 11 / 0.16); color: #fcd34d; }
-  .dark .fc-flash-error { background: rgb(239 68 68 / 0.16); color: #fca5a5; }
-  .dark .fc-flash-dismiss:hover,
-  .dark .fc-flash-dismiss:focus-visible { background: rgb(255 255 255 / 0.08); }
-  .dark .fc-drawer { background: var(--card); }
-  .dark .fc-dialog { background: var(--card); color: var(--card-foreground); }
-  .dark .fc-drawer-title,
-  .dark .fc-form-section .fc-section-title { color: var(--fc-text-strong); }
-  .dark .fc-danger-item { background: var(--subtle); }
   .dark .fc-login-divider { color: var(--muted-foreground); }
-  .dark .fc-multiselect-panel { background: var(--popover); }
-  .dark .fc-code-block { background: #0b1220; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06); }
 }
 
 /* The controls added 2026-12-03 (number input, tag input, file upload, stepper,
@@ -1538,8 +1500,8 @@
     color: var(--fc-text);
     cursor: pointer;
   }
-  .fc-number-step:first-child { border-right: 0; border-radius: 2px 0 0 2px; }
-  .fc-number-step:last-child { border-left: 0; border-radius: 0 2px 2px 0; }
+  .fc-number-step:first-child { border-right: 0; border-radius: var(--fc-radius-control) 0 0 var(--fc-radius-control); }
+  .fc-number-step:last-child { border-left: 0; border-radius: 0 var(--fc-radius-control) var(--fc-radius-control) 0; }
   .fc-number-step:hover { background: var(--fc-hover); color: var(--fc-text-strong); }
   .fc-number-step:disabled { opacity: 0.5; pointer-events: none; }
 
@@ -1552,11 +1514,11 @@
     min-height: 2.25rem;
     padding: 4px 6px;
     border: 1px solid var(--input);
-    border-radius: 2px;
+    border-radius: var(--fc-radius-control);
     background: var(--card);
     cursor: text;
   }
-  .fc-tags:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .fc-tags:focus-within { outline: var(--fc-focus-width) solid var(--ring); outline-offset: 2px; }
   .fc-tags:has(.fc-tags-entry[aria-invalid="true"]) { border-color: var(--destructive); }
   .fc-tags:has(.fc-tags-entry:disabled) { opacity: 0.5; pointer-events: none; }
   /* The list's items are laid out as the control's own flex items (an empty
@@ -1568,7 +1530,7 @@
     gap: 4px;
     max-width: 100%;
     padding: 2px 2px 2px 8px;
-    border-radius: 2px;
+    border-radius: var(--fc-radius-control);
     background: var(--fc-secondary-bg);
     color: var(--fc-secondary-fg);
     font-size: 12px;
@@ -1587,12 +1549,12 @@
     justify-content: center;
     width: 1.375rem;
     height: 1.375rem;
-    border-radius: 2px;
+    border-radius: var(--fc-radius-control);
     color: inherit;
     cursor: pointer;
   }
   .fc-tags-remove:hover { background: var(--fc-secondary-bg-hover); }
-  .fc-tags-remove:focus-visible { outline: 2px solid var(--ring); }
+  .fc-tags-remove:focus-visible { outline: var(--fc-focus-width) solid var(--ring); }
   .fc-tags-entry {
     flex: 1;
     min-width: 8rem;
@@ -1613,7 +1575,7 @@
     gap: 6px;
     padding: 20px 16px;
     border: 1px dashed var(--input);
-    border-radius: 8px;
+    border-radius: var(--fc-radius-card);
     background: var(--card);
     text-align: center;
     transition: border-color 0.15s, background 0.15s;
@@ -1634,7 +1596,7 @@
     margin-right: 10px;
     padding: 4px 10px;
     border: 1px solid var(--fc-outline-border);
-    border-radius: 2px;
+    border-radius: var(--fc-radius-control);
     background: var(--fc-surface);
     color: var(--fc-text-strong);
     font: inherit;
@@ -1642,7 +1604,7 @@
     cursor: pointer;
   }
   .fc-upload-input::file-selector-button:hover { background: var(--fc-hover); }
-  .fc-upload-input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .fc-upload-input:focus-visible { outline: var(--fc-focus-width) solid var(--ring); outline-offset: 2px; }
 
   /* ------------------------------------------------ stepper (stepper.md) */
   .fc-stepper {
@@ -1690,7 +1652,7 @@
   .fc-step[data-state="current"] .fc-step-title { color: var(--fc-text-strong); }
   .fc-step-description { font-size: 12px; color: var(--muted-foreground); }
   a.fc-step-body:hover .fc-step-title { text-decoration: underline; }
-  a.fc-step-body:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  a.fc-step-body:focus-visible { outline: var(--fc-focus-width) solid var(--ring); outline-offset: 2px; }
   .fc-stepper-vertical { flex-direction: column; gap: 0; }
   .fc-stepper-vertical .fc-step-body { padding: 0 0 16px; border-top: 0; }
   .fc-stepper-vertical .fc-step:last-child .fc-step-body { padding-bottom: 0; }
@@ -1722,7 +1684,7 @@
     align-items: center;
     gap: 6px;
     padding: 4px 8px;
-    border-radius: 4px;
+    border-radius: var(--fc-radius-chip);
     font-size: 1rem;
     color: var(--fc-text);
     text-decoration: none;
@@ -1732,7 +1694,7 @@
   .fc-tree-leaf { padding-left: calc(8px + 1rem + 6px); }
   summary.fc-tree-row:hover,
   a.fc-tree-row:hover { background: var(--fc-hover); color: var(--fc-text-strong); }
-  .fc-tree-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+  .fc-tree-row:focus-visible { outline: var(--fc-focus-width) solid var(--ring); outline-offset: -2px; }
   .fc-tree-row[aria-current="page"],
   .fc-tree-row:has(> .fc-tree-label[aria-current="page"]) {
     background: var(--fc-primary-tint);
@@ -1757,7 +1719,7 @@
     text-decoration: none;
   }
   a.fc-tree-label:hover { text-decoration: underline; }
-  a.fc-tree-label:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  a.fc-tree-label:focus-visible { outline: var(--fc-focus-width) solid var(--ring); outline-offset: 2px; }
 
   /* ------------------------------------ command palette (command-palette.md) */
   .fc-command {
@@ -1766,10 +1728,10 @@
     margin: 12vh auto auto;
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--fc-radius-card);
     background: var(--popover);
     color: var(--popover-foreground);
-    box-shadow: 0 20px 50px rgb(15 23 42 / 0.25);
+    box-shadow: var(--fc-shadow-command);
     overflow: hidden;
   }
   .fc-command::backdrop { background: var(--fc-mask); }
@@ -1810,7 +1772,7 @@
     gap: 10px;
     width: 100%;
     padding: 8px;
-    border-radius: 6px;
+    border-radius: var(--fc-radius-popover);
     font-size: 14px;
     color: var(--fc-text);
     text-align: left;
@@ -1823,7 +1785,7 @@
     color: var(--fc-text-strong);
     outline: none;
   }
-  .fc-command-item:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+  .fc-command-item:focus-visible { box-shadow: inset 0 0 0 var(--fc-focus-width) var(--ring); }
   .fc-command-label { flex: 1; min-width: 0; }
   .fc-command-hint { flex: none; font-size: 12px; color: var(--muted-foreground); }
   .fc-command-empty {
@@ -1882,7 +1844,7 @@
     display: inline-block;
     padding: 8px;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--fc-radius-card);
     background: var(--card);
   }
   .fc-calendar-header {
@@ -1910,7 +1872,7 @@
     justify-content: center;
     width: 2.5rem;
     height: 2.5rem;
-    border-radius: 6px;
+    border-radius: var(--fc-radius-popover);
     font-size: 1rem;
     color: var(--fc-text-strong);
     text-decoration: none;
@@ -1918,7 +1880,7 @@
   }
   .fc-calendar-day:hover { background: var(--fc-hover); }
   a.fc-calendar-day:focus-visible,
-  .fc-calendar-day:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .fc-calendar-day:has(:focus-visible) { outline: var(--fc-focus-width) solid var(--ring); outline-offset: 2px; }
   .fc-calendar-today { box-shadow: inset 0 0 0 1px var(--input); font-weight: 700; }
   .fc-calendar-day[aria-current="date"],
   .fc-calendar-day:has(:checked) { background: var(--primary); color: var(--primary-foreground); }
@@ -1982,7 +1944,7 @@
   .fc-chart-swatch {
     width: 10px;
     height: 10px;
-    border-radius: 2px;
+    border-radius: var(--fc-radius-control);
     background: var(--fc-chart-color);
   }
   .fc-chart-plot {
@@ -2037,7 +1999,7 @@
     gap: 8px;
     padding: 12px 16px;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--fc-radius-card);
     background: var(--card);
   }
   .fc-long-run-head {

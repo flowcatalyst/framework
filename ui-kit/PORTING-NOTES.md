@@ -74,7 +74,7 @@ Status key: **P** ported (markup and behaviour as the source), **PD** ported wit
 
 Global differences (apply to every component):
 
-- **Dark theme is new.** fc-web has light values only; `tokens.css` adds a `.dark` set (slate/emerald) following Topcoat's neutral theme structure. Colours that fc-web wrote as raw hex (`#f8fafc`, `#475569`, `#fff`, ...) in the `.fc-*` CSS were replaced by `--fc-*`/token variables with the same light values (list in `tokens.css`), plus a small `.dark` override block.
+- **Dark theme is new.** fc-web has light values only; `tokens.css` adds a `.dark` set (slate/emerald) following Topcoat's neutral theme structure. Colours that fc-web wrote as raw hex (`#f8fafc`, `#475569`, `#fff`, ...) in the `.fc-*` CSS were replaced by `--fc-*`/token variables with the same light values (list in `tokens.css`), plus a small `.dark` override block. *2026-12-04:* the override block is gone; every colour, shadow and radius of the `.fc-*` CSS is a token with a light and a dark value (`theme/tokens.json`, contract section 18).
 - `.tc-theme` (a scope in fc-web) is folded into `@theme`, as fc-web's own doc says it should be once the older sections are gone.
 - Topcoat's `icon()` (Iconify at build time) -> inline Lucide SVG via an SVG sprite.
 - Class strings are the Rust source's, concatenated (`\` continuations joined). The gallery and specs are generated from one set of constants.

@@ -1,11 +1,13 @@
 <!doctype html>
-<html lang="en" data-signals="{dark: window.matchMedia('(prefers-color-scheme: dark)').matches || new URLSearchParams(location.search).get('theme') === 'dark'}" data-class:dark="$dark">
+<html lang="en" data-signals="{dark: window.matchMedia('(prefers-color-scheme: dark)').matches || new URLSearchParams(location.search).get('theme') === 'dark', exampleTheme: new URLSearchParams(location.search).has('example-theme')}" data-class:dark="$dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>UI kit gallery</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="../dist/kit.css">
+<!-- An application's theme (contract server-rendered-ui.md section 18): token values only, after the kit. -->
+<link id="example-theme" rel="stylesheet" href="../theme/example-theme.css" disabled>
 <script type="module" src="https://cdn.jsdelivr.net/gh/starfederation/datastar@1.0.5/bundles/datastar.js"></script>
 </head>
 <body class="">
@@ -14,6 +16,7 @@
     <h1 class="text-base font-semibold">FlowCatalyst UI kit</h1>
     <span class="text-xs text-muted-foreground">Datastar 1.0.5 · Tailwind 4.3.5</span>
     <label class="ml-auto flex items-center gap-2 text-sm">Dark <span class="peer relative inline-flex shrink-0 has-[:disabled]:opacity-50"><input type="checkbox" role="switch" class="peer h-4.5 w-8 shrink-0 appearance-none rounded-full bg-foreground/20 shadow-xs transition-colors outline-none checked:bg-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none" data-bind:dark aria-label="Dark theme"><span class="pointer-events-none absolute top-1/2 left-0.5 size-3.5 -translate-y-1/2 rounded-full bg-background shadow-xs transition-transform peer-checked:translate-x-3.5"></span></span></label>
+    <label class="flex items-center gap-2 text-sm" title="ui-kit/theme/example-theme.css, linked after the kit">Example theme <span class="peer relative inline-flex shrink-0 has-[:disabled]:opacity-50"><input type="checkbox" role="switch" class="peer h-4.5 w-8 shrink-0 appearance-none rounded-full bg-foreground/20 shadow-xs transition-colors outline-none checked:bg-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none" data-bind:example-theme aria-label="Example theme"><span class="pointer-events-none absolute top-1/2 left-0.5 size-3.5 -translate-y-1/2 rounded-full bg-background shadow-xs transition-transform peer-checked:translate-x-3.5"></span></span></label>
   </div>
 </header>
 <nav aria-label="Sections" class="mx-auto flex max-w-6xl flex-wrap gap-1 px-4 pt-3"><a href="#foundations" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Foundations</a><a href="#button" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Button</a><a href="#display" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Display</a><a href="#alert" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Alert</a><a href="#forms" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Forms</a><a href="#dirty-form" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Dirty form</a><a href="#table" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Table</a><a href="#list-page" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">List page</a><a href="#dialogs" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Dialogs</a><a href="#sheet" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Sheet</a><a href="#menus" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Menus</a><a href="#navigation" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Tabs</a><a href="#shells" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Shells</a><a href="#misc" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Helpers</a><a href="#server" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Server</a><a href="#wave0" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Wave 0 parts</a><a href="#added-2026-12" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Added 2026-12-03</a><a href="#long-run" class="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground">Long run</a></nav>
@@ -1126,6 +1129,6 @@ Rendered in UTC, shown in your locale: <time datetime="2026-10-06T08:30:00Z" dat
 </div>
 </div>
 </section>
-</div><div hidden data-effect="const d = !!$dark; document.querySelectorAll('iframe').forEach(f => f.contentWindow && f.contentWindow.postMessage({dark: d}, location.origin))"></div>
+</div><div hidden data-effect="document.getElementById('example-theme').disabled = !$exampleTheme"></div><div hidden data-effect="const d = !!$dark; document.querySelectorAll('iframe').forEach(f => f.contentWindow && f.contentWindow.postMessage({dark: d}, location.origin))"></div>
 </body>
 </html>

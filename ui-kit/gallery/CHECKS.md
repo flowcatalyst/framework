@@ -121,3 +121,25 @@ The section "Added 2026-12-03", checked on 2026-12-03 in Chrome with scripted ev
 Looked at, not scripted: the layout of every example in both themes (screenshots).
 
 Not covered: Firefox, Safari, screen readers, touch, a real backend (the Datastar action patterns were separately verified against a throwaway mock SSE server).
+
+## Design tokens: the look did not change (2026-12-04)
+
+Contract `server-rendered-ui.md` section 18 rule 4. The `fc-*` raw colours, shadows and radii became tokens. Checked
+with Playwright in Chromium: the computed style (colours, backgrounds, borders, radii, shadows, outlines, fonts,
+sizes, spacing, fill, stroke; colours compared as the RGBA a canvas paints) of every element of every golden fixture
+(98 directories) plus one element per `fc-*` class, with `::before`, `::after`, `::placeholder`, `::backdrop` and
+`::file-selector-button`, light and dark, plain, every element hovered and every element focused (forced through the
+DevTools protocol), transitions off, at 1280px and (shell and classes) at 600px, under `framework-ui`'s `kit.css`
+before and after: 5,242,188 and 1,290,300 values. Equal everywhere except four dark-mode rules where an old dark
+override had outweighed a rule by specificity, against the light look, and now does not:
+
+| Where | Before (dark) | After (dark, as light) |
+|---|---|---|
+| the danger zone's section title (`form-section/danger`) | ordinary title colour | red (`--fc-danger`) |
+| a disabled menu item, hovered (`context-menu/default`) | hover colours | no hover |
+| a disabled danger row action, hovered (`row-actions/disabled`) | red wash | no hover |
+| the pressed theme choice, hovered (`user-menu/theme`) | hover wash | the card colour |
+
+The gallery's "Example theme" switch (or `?example-theme`) links `theme/example-theme.css` after the kit: checked
+in Chromium, `--primary` is the theme's in light and dark, the radii follow, no console error.
+

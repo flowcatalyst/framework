@@ -1,0 +1,446 @@
+{
+  "description": "The strict value grammar of a client's override (docs/contracts/server-rendered-ui.md section 18 rule 11), by the token's kind. Each case: the token, the value, and whether the value is accepted for that token.",
+  "howToRun": "Go: go/ui/theme (TestValueVectors). Java: framework-ui ThemeValuesTest. Both compare; neither writes.",
+  "cases": [
+    {
+      "token": "--primary",
+      "value": "#1d4ed8",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "#FFF",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "#1d4ed880",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "#abcd",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "transparent",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "rgb(29 78 216)",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "rgb(29 78 216 / 0.5)",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "rgba(29, 78, 216, 0.5)",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "rgb(10% 20% 30%)",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "hsl(220deg 80% 50%)",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "hsla(220, 80%, 50%, 0.4)",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "oklch(62% 0.19 260)",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "oklch(0.62 0.19 260 / 50%)",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "lab(50% 40 59.5)",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "oklch(62% none 260)",
+      "ok": true
+    },
+    {
+      "token": "--fc-mask",
+      "value": "rgb(15 23 42 / 0.4)",
+      "ok": true
+    },
+    {
+      "token": "--fc-sidebar-background",
+      "value": "#102a43",
+      "ok": true
+    },
+    {
+      "token": "--fc-sidebar-background",
+      "value": "linear-gradient(180deg, #102a43 0%, #0a1929 100%)",
+      "ok": true
+    },
+    {
+      "token": "--fc-sidebar-background",
+      "value": "linear-gradient(to right, #fff, rgb(0 0 0 / 0.5) 40%, #000)",
+      "ok": true
+    },
+    {
+      "token": "--fc-sidebar-background",
+      "value": "linear-gradient(to top left, #fff, #000)",
+      "ok": true
+    },
+    {
+      "token": "--shadow-sm",
+      "value": "none",
+      "ok": true
+    },
+    {
+      "token": "--shadow-sm",
+      "value": "0 4px 16px rgb(15 23 42 / 0.12)",
+      "ok": true
+    },
+    {
+      "token": "--shadow-sm",
+      "value": "inset 0 0 0 1px #fff",
+      "ok": true
+    },
+    {
+      "token": "--fc-shadow-drawer",
+      "value": "-8px 0 32px rgb(15 23 42 / 0.18)",
+      "ok": true
+    },
+    {
+      "token": "--shadow-sm",
+      "value": "0 1px 2px #000, 0 4px 8px rgb(0 0 0 / 0.2)",
+      "ok": true
+    },
+    {
+      "token": "--shadow-sm",
+      "value": "0 1px #000",
+      "ok": true
+    },
+    {
+      "token": "--radius-md",
+      "value": "0",
+      "ok": true
+    },
+    {
+      "token": "--radius-md",
+      "value": "6px",
+      "ok": true
+    },
+    {
+      "token": "--radius-md",
+      "value": "0.5rem",
+      "ok": true
+    },
+    {
+      "token": "--fc-radius-card",
+      "value": "1.25em",
+      "ok": true
+    },
+    {
+      "token": "--fc-font-size-root",
+      "value": "14px",
+      "ok": true
+    },
+    {
+      "token": "--spacing",
+      "value": "0.3rem",
+      "ok": true
+    },
+    {
+      "token": "--radius-md",
+      "value": "9999px",
+      "ok": true
+    },
+    {
+      "token": "--text-sm--line-height",
+      "value": "1.45",
+      "ok": true
+    },
+    {
+      "token": "--text-sm--line-height",
+      "value": "2",
+      "ok": true
+    },
+    {
+      "token": "--font-sans",
+      "value": "\"Acme Sans\", system-ui, sans-serif",
+      "ok": true
+    },
+    {
+      "token": "--font-sans",
+      "value": "Inter",
+      "ok": true
+    },
+    {
+      "token": "--font-mono",
+      "value": "\"JetBrains Mono\", Segoe UI Mono, monospace",
+      "ok": true
+    },
+    {
+      "token": "--font-sans",
+      "value": "\"IBM Plex Sans\"",
+      "ok": true
+    },
+    {
+      "token": "--primary",
+      "value": "",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "red",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "#12",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "#12345",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "#ggg",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "var(--secondary)",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "rgb(1 2)",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "rgb(1 2 3 4 5)",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "rgb(1px 2 3)",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "rgb(1 2 3);color:red",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "#fff;}body{display:none",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "url(https://example.org/x.png)",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "color-mix(in srgb, red, blue)",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "expression(alert(1))",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "#fff /* x */",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "#fff !important",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "rgb(1 2 3)</style>",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "\\66 ff",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "calc(1px)",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "#fff\n",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "réd",
+      "ok": false
+    },
+    {
+      "token": "--fc-sidebar-background",
+      "value": "linear-gradient(180deg, #fff)",
+      "ok": false
+    },
+    {
+      "token": "--fc-sidebar-background",
+      "value": "radial-gradient(#fff, #000)",
+      "ok": false
+    },
+    {
+      "token": "--fc-sidebar-background",
+      "value": "url(x.png)",
+      "ok": false
+    },
+    {
+      "token": "--fc-sidebar-background",
+      "value": "linear-gradient(180deg, #1 0%, #2 100%)",
+      "ok": false
+    },
+    {
+      "token": "--shadow-sm",
+      "value": "0 #000",
+      "ok": false
+    },
+    {
+      "token": "--shadow-sm",
+      "value": "0 1px 2px",
+      "ok": false
+    },
+    {
+      "token": "--shadow-sm",
+      "value": "1px 1px 1px 1px 1px #000",
+      "ok": false
+    },
+    {
+      "token": "--shadow-sm",
+      "value": "0 1px 2px #000, , 0 1px #000",
+      "ok": false
+    },
+    {
+      "token": "--shadow-sm",
+      "value": "0 1px 2px var(--x)",
+      "ok": false
+    },
+    {
+      "token": "--radius-md",
+      "value": "6",
+      "ok": false
+    },
+    {
+      "token": "--radius-md",
+      "value": "-2px",
+      "ok": false
+    },
+    {
+      "token": "--radius-md",
+      "value": "6vh",
+      "ok": false
+    },
+    {
+      "token": "--radius-md",
+      "value": "10000px",
+      "ok": false
+    },
+    {
+      "token": "--radius-md",
+      "value": "calc(2px + 1px)",
+      "ok": false
+    },
+    {
+      "token": "--radius-md",
+      "value": "#fff",
+      "ok": false
+    },
+    {
+      "token": "--radius-md",
+      "value": "6 px",
+      "ok": false
+    },
+    {
+      "token": "--text-sm--line-height",
+      "value": "1.45px",
+      "ok": false
+    },
+    {
+      "token": "--text-sm--line-height",
+      "value": "-1",
+      "ok": false
+    },
+    {
+      "token": "--text-sm--line-height",
+      "value": "100",
+      "ok": false
+    },
+    {
+      "token": "--font-sans",
+      "value": "'Acme'",
+      "ok": false
+    },
+    {
+      "token": "--font-sans",
+      "value": "\"Acme;}\"",
+      "ok": false
+    },
+    {
+      "token": "--font-sans",
+      "value": "\"\"",
+      "ok": false
+    },
+    {
+      "token": "--font-sans",
+      "value": "a, b, c, d, e, f, g, h, i",
+      "ok": false
+    },
+    {
+      "token": "--font-sans",
+      "value": "Two  Spaces",
+      "ok": false
+    },
+    {
+      "token": "--font-sans",
+      "value": "1font",
+      "ok": false
+    },
+    {
+      "token": "--font-sans",
+      "value": "Inter,",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "#aaaaaa #bbbbbb",
+      "ok": false
+    },
+    {
+      "token": "--primary",
+      "value": "rgb(1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 )",
+      "ok": false
+    }
+  ]
+}
