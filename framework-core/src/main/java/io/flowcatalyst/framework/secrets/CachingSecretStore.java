@@ -199,6 +199,11 @@ final class CachingSecretStore implements SecretStore {
     }
   }
 
+  /** The store behind the cache, for {@link SecretResolver#writable} and {@link SecretResolver#put}. */
+  SecretStore inner() {
+    return inner;
+  }
+
   @Override
   public ClientId canonical(ClientId client) {
     return inner.canonical(client);

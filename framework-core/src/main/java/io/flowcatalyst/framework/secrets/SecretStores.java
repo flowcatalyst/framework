@@ -1,5 +1,6 @@
 package io.flowcatalyst.framework.secrets;
 
+import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.config.EnvironmentVariables;
 import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.core.MonotonicClock;
@@ -44,6 +45,20 @@ public final class SecretStores {
    */
   public static FileStore file(Path directory) {
     return new FileStore(directory, 65_536, CachePolicy.defaults());
+  }
+
+  /**
+   * The {@code memory} driver: a {@link MemorySecretStore} the caller holds, which can be written
+   * to. It is for tests and local development: start-up fails unless {@code APP_ENV} is {@code
+   * local} or {@code test}, because a secret written to it (a client's data key, for one) does not
+   * survive the process.
+   *
+   * @param store the store, shared with the test that seeds and reads it
+   * @return the factory, without a cache ({@link CachePolicy#none()}) unless {@code withCache}
+   *     gives one
+   */
+  public static MemoryStore memory(MemorySecretStore store) {
+    return new MemoryStore(store, CachePolicy.none());
   }
 
   /**
@@ -137,6 +152,38 @@ public final class SecretStores {
         throw new IllegalArgumentException("directory cannot be resolved", e);
       }
       return cached(new FileSecretStore(name, root, maxBytes), cache, lookup);
+    }
+  }
+
+  /**
+   * The {@code memory} driver.
+   *
+   * @param store the store
+   * @param cache how found values are cached
+   */
+  public record MemoryStore(MemorySecretStore store, CachePolicy cache) implements SecretStoreFactory {
+
+    /**
+     * A copy with a cache policy, as the other stores have by default: a test of what another
+     * replica still sees after a change needs one.
+     *
+     * @param value the policy
+     * @return the copy
+     */
+    public MemoryStore withCache(CachePolicy value) {
+      return new MemoryStore(store, value);
+    }
+
+    @Override
+    public SecretStore create(String name, Lookup lookup) {
+      String environment = lookup.get(Config.class).environment();
+      if (!environment.equals("local") && !environment.equals("test")) {
+        throw new IllegalStateException(
+            "the memory secret store is for tests and local development: APP_ENV is '"
+                + environment
+                + "', not local or test");
+      }
+      return cached(store, cache, lookup);
     }
   }
 

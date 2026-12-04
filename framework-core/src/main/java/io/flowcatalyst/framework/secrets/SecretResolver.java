@@ -88,6 +88,65 @@ public final class SecretResolver {
   }
 
   /**
+   * Whether the store a reference names can be written to (it is a {@link SecretWriter}, looking
+   * through the cache).
+   *
+   * @param ref the reference
+   * @return true when {@link #put} can write to it
+   * @throws IllegalArgumentException for an unknown store
+   * @throws IllegalStateException when the reference names no store and there is no default
+   */
+  public boolean writable(SecretRef ref) {
+    return writer(store(storeName(ref))) != null;
+  }
+
+  /**
+   * Stores a value as the secret a reference names for the client, replacing whatever is there,
+   * and drops this process's cached value of that secret whether or not the write succeeded (other
+   * replicas keep theirs until their cache lets go of it). The client comes from the caller, never
+   * from the reference. There is no "create only if absent": a caller that must not overwrite takes
+   * a lock and reads first (data-protection contract section 7).
+   *
+   * <p>It exists for the data-protection module (the key ring and the marker of a destroyed key);
+   * an application's own credentials are set by an operator.
+   *
+   * @param client the client the caller acts for
+   * @param ref the reference
+   * @param value the value; an empty one is refused, because the stores read one as "no such
+   *     secret"
+   * @throws IllegalArgumentException for an empty value or an unknown store
+   * @throws IllegalStateException when the reference names no store and there is no default
+   * @throws SecretReadOnlyException when the store cannot be written to
+   * @throws SecretStoreException when the store could not be written; the message carries no value
+   */
+  public void put(ClientId client, SecretRef ref, Secret value) {
+    if (value.reveal().isEmpty()) {
+      throw new IllegalArgumentException("a secret cannot be set to an empty value");
+    }
+    String name = storeName(ref);
+    SecretStore store = store(name);
+    SecretWriter writer = writer(store);
+    if (writer == null) {
+      throw new SecretReadOnlyException("the secret store '" + name + "' cannot be written to");
+    }
+    try {
+      writer.put(client, ref.name(), value);
+    } finally {
+      // whatever happened, the cached value may no longer be what the store holds
+      store.evict(client, ref.name());
+    }
+    if (LOG.isDebugEnabled()) {
+      LOG.debug("secret {} of client {} stored in store {}", ref.name(), client.value(), name);
+    }
+  }
+
+  /** The writing half of a store, looking through the cache; null for a store that cannot write. */
+  private static @Nullable SecretWriter writer(SecretStore store) {
+    SecretStore s = store instanceof CachingSecretStore c ? c.inner() : store;
+    return s instanceof SecretWriter w ? w : null;
+  }
+
+  /**
    * Drops a cached value, so the next lookup reads the store (for example after rotation).
    *
    * @param client the client

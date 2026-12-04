@@ -9,6 +9,7 @@ import io.flowcatalyst.framework.secrets.SecretStore;
 import io.flowcatalyst.framework.secrets.SecretStoreException;
 import io.flowcatalyst.framework.secrets.SecretStoreFactory;
 import io.flowcatalyst.framework.secrets.SecretStores;
+import io.flowcatalyst.framework.secrets.SecretWriter;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +31,11 @@ import org.slf4j.LoggerFactory;
  * ({@code acme}): the platform resolves either to the same scope, so an application that names its
  * clients by code needs no translation. A client the platform does not know is not found. There is no
  * fall-back to the global value of the property.
+ *
+ * <p>The store can also be written to ({@link SecretWriter}, secrets contract section 4): a secret is
+ * set as a {@code SECRET} property of the section at the client's scope, replacing whatever is there,
+ * as the application's service account. It is used by the data-protection module for a client's key
+ * ring and the marker of a destroyed key, and for nothing else.
  */
 public final class PlatformSecrets {
   private PlatformSecrets() {}
@@ -99,7 +105,7 @@ public final class PlatformSecrets {
     }
   }
 
-  private static final class PlatformSecretStore implements SecretStore {
+  private static final class PlatformSecretStore implements SecretStore, SecretWriter {
     private static final Logger LOG = LoggerFactory.getLogger(PlatformSecretStore.class);
 
     private final String instance;
@@ -136,6 +142,25 @@ public final class PlatformSecrets {
       }
       LOG.debug("secret store '{}': found {} for client {}", instance, name, client);
       return new SecretResult.Found(Secret.of(revealed.value()));
+    }
+
+    @Override
+    public void put(ClientId client, String name, Secret value) {
+      if (!PLATFORM_CLIENT.matcher(client.value()).matches()) {
+        throw failure("was not stored: the client must be the platform's client id (clt_...) or its identifier", client, name);
+      }
+      try {
+        platform.setConfigProperty(section, name, client.value(), new PlatformConfigData.SetRequest(value.reveal(), "SECRET", null));
+      } catch (PlatformException e) {
+        if (e.kind() == PlatformException.Kind.FORBIDDEN) {
+          throw failure("was not stored: application '" + platform.application().value() + "' is not authorised to set it", client, name);
+        }
+        // the cause is dropped, as for a read: only the platform's status and code are kept
+        throw failure("could not be stored: " + e.getMessage(), client, name);
+      } catch (RuntimeException e) {
+        throw failure("could not be stored", client, name);
+      }
+      LOG.debug("secret store '{}': stored {} for client {}", instance, name, client);
     }
 
     private SecretResult outcome(PlatformException e, ClientId client, String name) {

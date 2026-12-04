@@ -112,7 +112,7 @@ start-up failure names it. The Go cache now has the amended behaviours of platfo
 `CachePolicy.StaleIfError`); `secrets.Cached` and `secrets.NewStoreError` are the Go counterparts of
 `SecretStores.cached` and `SecretStoreException`.
 
-### Writing a secret (amended 2026-12-03, Go; Java not yet)
+### Writing a secret (amended 2026-12-03, Go; Java 2026-12-04)
 
 A store could only be read. [Data protection](data-protection.md) (sections 7 and 8) needs two
 writes: a client's key ring on its first protected write, and the marker that takes a destroyed
@@ -137,6 +137,12 @@ key's place. A driver that can write has an **optional capability** for it: in G
   `APP_ENV` is `local` or `test`.
 - It is not a way for an application to manage its clients' credentials: those are set by an
   operator (the admin page of platform-config section 4, or the store itself).
+- **Java** (2026-12-04): the capability is the interface `SecretWriter` (`put(ClientId, name,
+  Secret)`), reached through `SecretResolver.writable(ref)` and `SecretResolver.put(client, ref,
+  value)`. An empty value is an `IllegalArgumentException`; a store without the capability throws
+  `SecretReadOnlyException`; a failed write is a `SecretStoreException` without the value.
+  `PlatformSecrets.store()` writes (the same set call); the memory store is `MemorySecretStore`
+  with `SecretStores.memory(store)`, refused the same way.
 
 History: until 2026-10-23 this driver was blocked, because the platform had no endpoint that returned a per-client
 secret to an application, confined to its own application, audited and encrypted at rest. The reveal endpoint
