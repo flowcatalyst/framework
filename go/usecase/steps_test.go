@@ -20,7 +20,9 @@ func TestAGroupOfStepsIsWrittenInItsPlace(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	var order []string
-	note := func(s string) usecase.Step { return usecase.AfterCommit(func() { order = append(order, s) }) }
+	note := func(s string) usecase.Step {
+		return usecase.AfterCommit(func(context.Context) { order = append(order, s) })
+	}
 	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_group", name: "group"}
 		return usecase.NewPlan(e.created(cx, t1),

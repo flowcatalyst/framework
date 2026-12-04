@@ -222,10 +222,9 @@ func (m *Mails) Mail(cx fw.Context, msg Message) (usecase.Step, error) {
 		return nil, ErrZeroMessage
 	}
 	id := m.ids.Generate()
-	report := usecase.AfterCommit(func() {
-		// the after-commit function has no context: the line carries no trace ids
+	report := usecase.AfterCommit(func(ctx context.Context) {
 		line, attrs := m.counted(cx, id, msg)
-		m.log.Info(line, attrs...)
+		m.log.InfoContext(ctx, line, attrs...)
 	})
 	if m.driver == DriverLog {
 		return report, nil

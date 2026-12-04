@@ -18,29 +18,34 @@ import (
 // usecase.AfterCommit (write-path contract section 7, amendment 2026-12-04): a step that writes
 // nothing and runs a function once the run's writes are committed.
 
+// runKey marks the context a run was given.
+type runKey struct{}
+
 func TestAnAfterCommitFunctionRunsOnceAfterTheCommitInPlanOrder(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	var order []string
 	seenCommitted := -1
+	var seenValue any
 	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_after", name: "after"}
 		return usecase.NewPlan(e.created(cx, t1),
-			usecase.AfterCommit(func() {
+			usecase.AfterCommit(func(ctx context.Context) {
+				seenValue = ctx.Value(runKey{}) // the run's own context
 				order = append(order, "first")
 				// another connection already sees the row: the function runs after the commit
 				seenCommitted = e.count(t, "SELECT count(*) FROM things WHERE id = 'thg_after'")
 			}),
 			usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}),
 			usecase.AfterCommit(nil), // does nothing
-			usecase.AfterCommit(func() { order = append(order, "second") }),
+			usecase.AfterCommit(func(context.Context) { order = append(order, "second") }),
 		), nil
 	}})
-	if _, err := d.Run(t.Context(), e.cx, cmd{}); err != nil {
+	if _, err := d.Run(context.WithValue(t.Context(), runKey{}, "the run's"), e.cx, cmd{}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(order, []string{"first", "second"}) || seenCommitted != 1 {
-		t.Fatalf("ran %v, saw %d committed rows", order, seenCommitted)
+	if !slices.Equal(order, []string{"first", "second"}) || seenCommitted != 1 || seenValue != "the run's" {
+		t.Fatalf("ran %v, saw %d committed rows, context value %v", order, seenCommitted, seenValue)
 	}
 }
 
@@ -53,7 +58,7 @@ func TestAnAfterCommitFunctionDoesNotRunWhenTheRunFails(t *testing.T) {
 	var ran atomic.Int32
 	insertAgain := func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: e.boot.Ids().Prefixed(fw.MustIDPrefix("thg")), name: c.Name}
-		return usecase.NewPlan(e.created(cx, t1), usecase.AfterCommit(func() { ran.Add(1) }),
+		return usecase.NewPlan(e.created(cx, t1), usecase.AfterCommit(func(context.Context) { ran.Add(1) }),
 			usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{})), nil
 	}
 	// the insert is written, then the transaction rolls back on the unique violation
@@ -90,7 +95,7 @@ func TestAnAfterCommitFunctionRunsOnceAcrossAConflictRetry(t *testing.T) {
 		changed := loaded.Get()
 		changed.name = c.Name
 		return usecase.NewPlan(e.created(cx, changed),
-			usecase.AfterCommit(func() { ran.Add(1); ranOnAttempt = attempt }),
+			usecase.AfterCommit(func(context.Context) { ran.Add(1); ranOnAttempt = attempt }),
 			usecase.Update(loaded.With(changed), thingRepo{})), nil
 	}}
 	retry, err := usecase.Retry(3, time.Millisecond)
@@ -110,7 +115,7 @@ func TestAPlanOfAnEventAndAnAfterCommitStepIsNotAppendsOnly(t *testing.T) {
 	e := newEnv(t)
 	ran := false
 	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
-		return usecase.NewPlan(e.created(cx, thing{id: "thg_note"}), usecase.AfterCommit(func() { ran = true })), nil
+		return usecase.NewPlan(e.created(cx, thing{id: "thg_note"}), usecase.AfterCommit(func(context.Context) { ran = true })), nil
 	}})
 	if _, err := d.Run(t.Context(), e.cx, cmd{}); err != nil || !ran {
 		t.Fatalf("err %v, ran %v", err, ran)
@@ -127,8 +132,8 @@ func TestAPanicInAnAfterCommitFunctionIsLoggedAndTheRunStaysCommitted(t *testing
 	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, _ cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_panic", name: "panic"}
 		return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}),
-			usecase.AfterCommit(func() { panic("boom") }),
-			usecase.AfterCommit(func() { later = true })), nil
+			usecase.AfterCommit(func(context.Context) { panic("boom") }),
+			usecase.AfterCommit(func(context.Context) { later = true })), nil
 	}})
 	if _, err := d.Run(t.Context(), e.cx, cmd{}); err != nil {
 		t.Fatalf("a committed run failed: %v", err)
@@ -148,7 +153,7 @@ func TestInAJoinedRunAnAfterCommitFunctionRunsWhenTheSavepointIsReleased(t *test
 	d := e.define(t, testCase{execute: func(_ context.Context, cx fw.Context, c cmd, _ *database.DB) (*usecase.Plan[thingEvent], error) {
 		t1 := thing{id: "thg_" + c.Name, name: c.Name}
 		return usecase.NewPlan(e.created(cx, t1), usecase.Insert(usecase.NewFresh(cx, t1), thingRepo{}),
-			usecase.AfterCommit(func() { ran.Add(1) })), nil
+			usecase.AfterCommit(func(context.Context) { ran.Add(1) })), nil
 	}})
 	tx, err := usecasetest.Begin(t.Context(), e.db)
 	if err != nil {

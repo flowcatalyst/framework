@@ -381,8 +381,8 @@ The zero `Context` and the zero `Message` are errors of `Mail` (`fw.ErrZeroConte
 (`fw_mail_messages_total{type}`) and logged (id, type, client, recipient count, at INFO) once, after
 the run's transaction commits: never for an attempt a conflict discarded, never for a run that failed.
 In a joined run (`RunJoined`) that is when the run's savepoint is released, and the caller can still
-roll back afterwards (the `AfterCommit` limit). The log line of a run has no trace ids (the after-commit
-function has no context). `Mails.Send` writes the row with `OutboxWriter.WriteItem` in the caller's
+roll back afterwards (the `AfterCommit` limit). The line is logged with the run's context, so it carries
+`trace_id` and `span_id`. `Mails.Send` writes the row with `OutboxWriter.WriteItem` in the caller's
 transaction and reports when it is written, since it cannot see the commit; `SendAlone` reports after
 its own commit.
 

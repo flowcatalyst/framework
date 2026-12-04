@@ -11,10 +11,11 @@ import (
 )
 
 // afterCommitStep is a function run once the run's writes are committed.
-type afterCommitStep struct{ fn func() }
+type afterCommitStep struct{ fn func(ctx context.Context) }
 
-// AfterCommit returns the plan step that writes nothing and runs fn once, after the run's
-// transaction commits (write-path contract section 7, amendment 2026-12-04). fn runs for the
+// AfterCommit returns the plan step that writes nothing and runs fn once, with the run's context
+// (the one Run was given, carrying the run's span, so a line logged with it carries trace_id and
+// span_id), after the run's transaction commits (write-path contract section 7, amendment 2026-12-04). fn runs for the
 // attempt that committed only: never for an attempt discarded by a conflict and never when the run
 // fails or rolls back. In a joined run ([Defined.RunJoined]) the runner cannot see the caller's
 // commit: fn runs once the run's savepoint is released, and the caller's transaction can still roll
@@ -27,7 +28,7 @@ type afterCommitStep struct{ fn func() }
 //
 // It is neither an aggregate step nor an append: a plan of events and after-commit steps with no
 // aggregate step is allowed, and a NoChange plan cannot carry one.
-func AfterCommit(fn func()) Step { return afterCommitStep{fn: fn} }
+func AfterCommit(fn func(ctx context.Context)) Step { return afterCommitStep{fn: fn} }
 
 func (afterCommitStep) step()                                  {}
 func (afterCommitStep) aggregate() (fw.ClientID, Entity, bool) { return fw.ClientID{}, Entity{}, false }
@@ -51,7 +52,7 @@ func runAfterCommit(ctx context.Context, steps []Step, log *slog.Logger) {
 					log.ErrorContext(ctx, "an after-commit function panicked; the run stays committed", slog.String("panic", fmt.Sprint(p)))
 				}
 			}()
-			ac.fn()
+			ac.fn(ctx)
 		}()
 	}
 }
