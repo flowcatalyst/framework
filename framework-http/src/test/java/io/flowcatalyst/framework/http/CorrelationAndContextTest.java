@@ -92,6 +92,31 @@ class CorrelationAndContextTest {
     assertThatIllegalStateException().isThrownBy(() -> Request.of(rawGet()).context());
   }
 
+  @Test
+  void contextIfAnyIsTheResolvedContextOrEmpty() {
+    Routes routes = new Routes();
+    AtomicReference<String> seen = new AtomicReference<>();
+    routes.get(
+        "/with",
+        r -> {
+          seen.set(r.contextIfAny().map(c -> c.client().value()).orElse("none"));
+          return Response.noContent();
+        },
+        RouteOptions.requiresContext());
+    routes.get(
+        "/without",
+        r -> {
+          seen.set(r.contextIfAny().map(c -> c.client().value()).orElse("none"));
+          return Response.noContent();
+        });
+    TestClient client = TestClient.of(routes, r -> Context.of(new ClientId("acme")));
+    client.get("/with").send();
+    assertThat(seen.get()).isEqualTo("acme");
+    client.get("/without").send();
+    assertThat(seen.get()).isEqualTo("none");
+    assertThat(Request.of(rawGet()).contextIfAny()).isEmpty();
+  }
+
   private static RawRequest rawGet() {
     return new RawRequest(
         Method.GET, "/", null, Map.of(), new java.io.ByteArrayInputStream(new byte[0]), 0, 100, "HTTP/1.1");

@@ -18,9 +18,9 @@ import org.jspecify.annotations.Nullable;
  * The module's static files, served from the jar: the kit stylesheet ({@code kit.css}, the Tailwind
  * build of {@code ui-kit/theme}), Datastar ({@code datastar.js}, 1.0.5, vendored), the icon sprite,
  * the islands ({@code fc-code-editor.js}, {@code fc-diagram.js} and {@code mermaid.min.js}) and the
- * licence notices the third-party files travel with. They are read once; each URL carries a content
- * hash ({@code ?v=}) so it can be cached for a year, and the files answer {@code If-None-Match}
- * with 304.
+ * licence notices the third-party files travel with, plus the application's own files ({@link
+ * #withFile}, for example its theme). They are read once; each URL carries a content hash ({@code
+ * ?v=}) so it can be cached for a year, and the files answer {@code If-None-Match} with 304.
  */
 public final class UiAssets {
 
@@ -66,6 +66,49 @@ public final class UiAssets {
     }
   }
 
+  private UiAssets(UiAssets base, String name, File added) {
+    files.putAll(base.files);
+    files.put(name, added);
+  }
+
+  /**
+   * These assets and one file of the application's, served and hashed like the module's own: for
+   * example the application's theme ({@code withFile("app-theme.css", bytes)}, then {@link
+   * Views.Builder#theme}). The content type follows the extension ({@code .css}, {@code .js},
+   * {@code .svg}, {@code .md} and {@code .txt}; anything else is {@code application/octet-stream}).
+   *
+   * @param name a plain file name: no {@code /} or {@code \}, not {@code .} or {@code ..}
+   * @param bytes the file's content
+   * @return new assets with the file added; this instance is unchanged
+   * @throws IllegalArgumentException for a name that is not plain or that a file already has
+   */
+  public UiAssets withFile(String name, byte[] bytes) {
+    if (name.isEmpty() || name.contains("/") || name.contains("\\") || name.equals(".") || name.equals("..")) {
+      throw new IllegalArgumentException("an added file name must be a plain file name: " + name);
+    }
+    if (files.containsKey(name)) {
+      throw new IllegalArgumentException("added file " + name + " has the name of a file that is already served");
+    }
+    return new UiAssets(this, name, file(bytes.clone(), typeOf(name)));
+  }
+
+  private static String typeOf(String name) {
+    int dot = name.lastIndexOf('.');
+    return switch (dot < 0 ? "" : name.substring(dot)) {
+      case ".css" -> "text/css; charset=utf-8";
+      case ".js" -> JS;
+      case ".svg" -> "image/svg+xml";
+      case ".md", ".txt" -> TEXT;
+      default -> "application/octet-stream";
+    };
+  }
+
+  /** A copy of a served file's bytes, or null for an unknown name; the views read the theme with it. */
+  byte @Nullable [] content(String name) {
+    File f = files.get(name);
+    return f == null ? null : f.bytes().clone();
+  }
+
   /**
    * Reads the module's files from the classpath.
    *
@@ -81,11 +124,16 @@ public final class UiAssets {
       if (in == null) {
         throw new IllegalStateException("framework-ui asset missing from the jar: fw-ui/" + name);
       }
-      byte[] bytes = in.readAllBytes();
-      String hex = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-      return new File(bytes, type, "\"" + hex.substring(0, 32) + "\"", hex.substring(0, 12));
+      return file(in.readAllBytes(), type);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
+    }
+  }
+
+  private static File file(byte[] bytes, String type) {
+    try {
+      String hex = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+      return new File(bytes, type, "\"" + hex.substring(0, 32) + "\"", hex.substring(0, 12));
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException(e);
     }

@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
@@ -590,6 +591,17 @@ public final class Request {
 
   void setContext(Context value) {
     this.context = value;
+  }
+
+  /**
+   * The context when the route resolved one ({@link RouteOptions#requiresContext()}), else empty. For
+   * a helper that renders on routes with and without a context, such as the views' client theme
+   * (server-rendered-ui.md section 18): a handler of its own route asks for {@link #context()}.
+   *
+   * @return the context, or empty on a route without one
+   */
+  public Optional<Context> contextIfAny() {
+    return Optional.ofNullable(context);
   }
 
   /** The context when the route resolved one, else null: for the in-process call of an operation. */

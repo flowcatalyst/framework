@@ -10,6 +10,8 @@
 <title>${p.title()}</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="${p.cssUrl()}">
+@for(var s : p.stylesheets())<link rel="stylesheet" href="${s}">
+@endfor
 <script type="module" src="${p.jsUrl()}"></script>
 @for(var s : p.scripts())<script type="module" src="${s}"></script>
 @endfor

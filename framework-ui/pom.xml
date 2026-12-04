@@ -117,6 +117,14 @@
         <directory>${project.basedir}/../ui-kit/messages</directory>
         <targetPath>fw-ui/messages</targetPath>
       </resource>
+      <!-- The design tokens' list (server-rendered-ui.md section 18) is shared with the Go kit: ui-kit/theme is its one source. -->
+      <resource>
+        <directory>${project.basedir}/../ui-kit/theme</directory>
+        <targetPath>fw-ui/theme</targetPath>
+        <includes>
+          <include>tokens.json</include>
+        </includes>
+      </resource>
     </resources>
     <plugins>
       <!-- Templates are compiled to Java at build time (generate-sources); nothing is compiled at run time. -->

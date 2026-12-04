@@ -1,8 +1,11 @@
 package io.flowcatalyst.framework.ui;
 
 import gg.jte.Content;
+import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.http.Request;
 import io.flowcatalyst.framework.http.Response;
+import io.flowcatalyst.framework.http.RouteOptions;
+import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.datastar.Datastar;
 import io.flowcatalyst.framework.ui.i18n.Bundle;
 import io.flowcatalyst.framework.ui.i18n.LocaleResolver;
@@ -11,13 +14,21 @@ import io.flowcatalyst.framework.ui.kit.Kit;
 import io.flowcatalyst.framework.ui.kit.Markup;
 import io.flowcatalyst.framework.ui.kit.Props;
 import io.flowcatalyst.framework.ui.kit.Theme;
+import io.flowcatalyst.framework.ui.theme.ThemeFile;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The view response helper: one page template answers a browser navigation with a full HTML
@@ -50,6 +61,14 @@ public final class Views {
    */
   public static final String FLASH_COOKIE = "fw_flash";
 
+  /**
+   * The path of a client's stylesheet (contract section 18 rule 10), under the assets' prefix. Its
+   * route ({@link #register}) finds the client from the request's own context.
+   */
+  public static final String CLIENT_THEME_PATH = UiAssets.PREFIX + "client/theme.css";
+
+  private static final Logger LOG = LoggerFactory.getLogger(Views.class);
+
   private static final int FLASH_MAX_AGE_SECONDS = 60;
   private static final Pattern FLASH_KEY = Pattern.compile("[a-z0-9-]{1,64}");
 
@@ -63,6 +82,8 @@ public final class Views {
   private final String csp;
   private final LocaleResolver locales;
   private final Bundle bundle;
+  private final List<String> themeUrls;
+  private final @Nullable ClientThemeSource clientTheme;
 
   private Views(Builder b) {
     this.locales = b.locales;
@@ -75,6 +96,23 @@ public final class Views {
     this.flashes = Map.copyOf(b.flashes);
     this.plainCookies = b.plainCookies;
     this.csp = ViewCsp.policy(b.scriptHashes, b.imageSources);
+    String theme = b.theme;
+    if (theme != null) {
+      byte[] css = b.assets.content(theme);
+      if (css == null || !theme.endsWith(".css")) {
+        throw new IllegalArgumentException(
+            "theme " + Markup.escape(theme) + " is not a CSS asset (assets: " + b.assets.names() + ")");
+      }
+      try {
+        ThemeFile.check(new String(css, StandardCharsets.UTF_8));
+      } catch (IllegalArgumentException e) {
+        throw new IllegalArgumentException("theme " + theme + ": " + e.getMessage(), e);
+      }
+      this.themeUrls = List.of(b.assets.url(theme));
+    } else {
+      this.themeUrls = List.of();
+    }
+    this.clientTheme = b.clientTheme;
   }
 
   /**
@@ -100,6 +138,8 @@ public final class Views {
     private final List<String> imageSources = new ArrayList<>();
     private LocaleResolver locales = LocaleResolver.englishOnly();
     private Bundle bundle = Bundle.kit();
+    private @Nullable String theme;
+    private @Nullable ClientThemeSource clientTheme;
 
     private Builder(UiAssets assets) {
       this.assets = assets;
@@ -239,10 +279,42 @@ public final class Views {
     }
 
     /**
+     * Links the application's theme, one CSS file of design token values added to the assets with
+     * {@link UiAssets#withFile}, after the kit's stylesheet (contract server-rendered-ui.md section
+     * 18 rules 7 and 8). {@link #build()} checks it with {@link ThemeFile#check}.
+     *
+     * @param assetName the file's asset name, for example {@code app-theme.css}
+     * @return this
+     */
+    public Builder theme(String assetName) {
+      this.theme = assetName;
+      return this;
+    }
+
+    /**
+     * Lets each client override token values and the shell's logo (contract section 18 rules 9 to
+     * 12). A document of a route that resolved a context, whose client's theme has tokens, links
+     * the client's stylesheet ({@link #CLIENT_THEME_PATH} with {@code ?v=} its version) after every
+     * other stylesheet; the application registers its route with {@link Views#register}. A
+     * client's brand fills the kit's shell when the shell's props have none. A failing source and a
+     * theme that fails {@link ClientTheme#problem()} drop the override (the page renders with the
+     * application's theme) and are logged without the values. Without this nothing is called and
+     * documents are unchanged.
+     *
+     * @param source the theme of the context's client
+     * @return this
+     */
+    public Builder clientTheme(ClientThemeSource source) {
+      this.clientTheme = source;
+      return this;
+    }
+
+    /**
      * Builds the helper.
      *
      * @return the views
-     * @throws IllegalArgumentException for a malformed script hash or image source
+     * @throws IllegalArgumentException for a malformed script hash or image source, and for a theme
+     *     that is not a CSS asset or fails {@link ThemeFile#check} (naming the line and the rule)
      */
     public Views build() {
       return new Views(this);
@@ -477,6 +549,11 @@ public final class Views {
     boolean dark =
         theme.equals("dark") || (theme.equals("system") && "dark".equals(cookies.get(Theme.SCHEME_COOKIE)));
     Map<String, Object> html = new LinkedHashMap<>();
+    ClientTheme client = clientThemeFor(request);
+    List<String> stylesheets = new ArrayList<>(themeUrls);
+    if (!client.tokens().isEmpty()) {
+      stylesheets.add(CLIENT_THEME_PATH + "?v=" + version(client.tokens().css())[0]);
+    }
     Content body;
     if (shell != null) {
       html.putAll(Theme.shellHtmlAttrs("collapsed".equals(cookies.get(Theme.SIDEBAR_COOKIE))));
@@ -496,7 +573,8 @@ public final class Views {
               s.resetPasswordHref(),
               s.signOutAction(),
               s.signOutAttrs(),
-              s.theme() != null ? s.theme() : theme);
+              s.theme() != null ? s.theme() : theme,
+              s.brand() != null ? s.brand() : client.brand());
       body = Kit.appShell(withTheme, inside);
     } else {
       body =
@@ -517,7 +595,8 @@ public final class Views {
             loginPath,
             loginParam,
             scripts,
-            messages.locale());
+            messages.locale(),
+            stylesheets);
     String markup = render(messages, Kit.document(doc, body));
     Response answer = Response.html(status, markup)
         .header("Content-Security-Policy", csp)
@@ -526,6 +605,111 @@ public final class Views {
         .header("X-Content-Type-Options", "nosniff")
         .header("Cache-Control", "private, no-cache");
     return flashKey == null ? answer : answer.addHeader("Set-Cookie", flashCookie("", 0));
+  }
+
+  // ---- a client's theme (contract section 18 rules 9 to 12) ----------------------------------------
+
+  /**
+   * Registers the client stylesheet's route, {@code GET} {@link #CLIENT_THEME_PATH} with the context
+   * resolved, when a source is configured ({@link Builder#clientTheme}); otherwise nothing. Call it
+   * from the module that builds the views, on its routes.
+   *
+   * @param routes the routes
+   */
+  public void register(Routes routes) {
+    if (clientTheme != null) {
+      routes.get(CLIENT_THEME_PATH, this::clientStylesheet, RouteOptions.requiresContext());
+    }
+  }
+
+  /**
+   * The request's client's stylesheet (rule 10): {@code text/css} with an {@code ETag}; {@code
+   * private, max-age=31536000, immutable} when {@code v} is the current version and {@code private,
+   * no-cache} otherwise; 404 when the client has no tokens or its theme is refused; 503 with {@code
+   * no-store} when the source fails.
+   */
+  Response clientStylesheet(Request request) {
+    ClientThemeSource source = clientTheme;
+    if (source == null) {
+      return Response.text(404, "not found");
+    }
+    Context context = request.context();
+    ClientTheme theme;
+    try {
+      theme = source.theme(context);
+    } catch (Exception e) {
+      LOG.warn("ui: the client theme's source failed; the client stylesheet is unavailable", e);
+      return Response.text(503, "the theme is unavailable").header("Cache-Control", "no-store");
+    }
+    Optional<String> problem = theme.problem();
+    if (problem.isPresent()) {
+      LOG.warn("ui: the client theme is refused: {}", problem.get());
+    }
+    if (problem.isPresent() || theme.tokens().isEmpty()) {
+      return Response.text(404, "not found").header("Cache-Control", "private, no-cache");
+    }
+    String css = theme.tokens().css();
+    String[] v = version(css);
+    String cache =
+        v[0].equals(request.query("v")) ? "private, max-age=31536000, immutable" : "private, no-cache";
+    if (matchesEtag(request.header("If-None-Match"), v[1])) {
+      return Response.bytes(304, "text/css; charset=utf-8", new byte[0])
+          .header("ETag", v[1])
+          .header("Cache-Control", cache);
+    }
+    return Response.bytes(200, "text/css; charset=utf-8", css.getBytes(StandardCharsets.UTF_8))
+        .header("ETag", v[1])
+        .header("Cache-Control", cache)
+        .header("X-Content-Type-Options", "nosniff");
+  }
+
+  /** The request's client theme, or none: without a source or a context, or when it fails or is refused (logged). */
+  private ClientTheme clientThemeFor(Request request) {
+    ClientThemeSource source = clientTheme;
+    if (source == null) {
+      return ClientTheme.NONE;
+    }
+    Optional<Context> context = request.contextIfAny();
+    if (context.isEmpty()) {
+      return ClientTheme.NONE;
+    }
+    ClientTheme theme;
+    try {
+      theme = source.theme(context.get());
+    } catch (Exception e) {
+      LOG.warn("ui: the client theme's source failed; the page renders with the application's theme", e);
+      return ClientTheme.NONE;
+    }
+    Optional<String> problem = theme.problem();
+    if (problem.isPresent()) {
+      LOG.warn("ui: the client theme is refused: {}", problem.get());
+      return ClientTheme.NONE;
+    }
+    return theme;
+  }
+
+  /** The stylesheet's version (the first 12 hex of its sha256, its {@code ?v=}) and its ETag. */
+  private static String[] version(String css) {
+    try {
+      String hex =
+          HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(css.getBytes(StandardCharsets.UTF_8)));
+      return new String[] {hex.substring(0, 12), "\"" + hex.substring(0, 32) + "\""};
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static boolean matchesEtag(@Nullable String header, String etag) {
+    if (header == null) {
+      return false;
+    }
+    for (String part : header.split(",")) {
+      String t = part.strip();
+      if (t.equals("*") || t.equals(etag) || t.equals("W/" + etag)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** The registered message with its summary from {@code flash.<key>} and its detail from {@code flash.<key>.detail} when the catalogs have them. */

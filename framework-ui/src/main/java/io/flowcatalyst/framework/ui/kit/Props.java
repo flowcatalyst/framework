@@ -3120,6 +3120,8 @@ public final class Props {
    * @param scripts the page's island scripts (URLs), each loaded as a module after Datastar
    * @param lang the {@code lang} of the html element: the request's resolved locale; null is the
    *     language of the messages being rendered ({@link Messages#current()}, English by default)
+   * @param stylesheets further stylesheets (URLs), linked after {@code cssUrl} in this order: the
+   *     application's theme, then a client's (contract server-rendered-ui.md section 18 rule 8)
    */
   public record Document(
       String title,
@@ -3129,7 +3131,32 @@ public final class Props {
       @Nullable String loginPath,
       @Nullable String loginParam,
       List<String> scripts,
-      @Nullable String lang) {
+      @Nullable String lang,
+      List<String> stylesheets) {
+
+    /**
+     * A document without further stylesheets.
+     *
+     * @param title the page title
+     * @param htmlAttrs attributes of the html element
+     * @param cssUrl the stylesheet
+     * @param jsUrl the Datastar script
+     * @param loginPath when set, where a 401 sends the user
+     * @param loginParam the query parameter that carries the return path
+     * @param scripts the page's island scripts
+     * @param lang the {@code lang} of the html element
+     */
+    public Document(
+        String title,
+        @Nullable Map<String, Object> htmlAttrs,
+        String cssUrl,
+        String jsUrl,
+        @Nullable String loginPath,
+        @Nullable String loginParam,
+        List<String> scripts,
+        @Nullable String lang) {
+      this(title, htmlAttrs, cssUrl, jsUrl, loginPath, loginParam, scripts, lang, List.of());
+    }
 
     /**
      * A document in the language of the current messages.
@@ -3150,7 +3177,7 @@ public final class Props {
         @Nullable String loginPath,
         @Nullable String loginParam,
         List<String> scripts) {
-      this(title, htmlAttrs, cssUrl, jsUrl, loginPath, loginParam, scripts, null);
+      this(title, htmlAttrs, cssUrl, jsUrl, loginPath, loginParam, scripts, null, List.of());
     }
 
     /** The default name of the return-path parameter (sessions contract 4.1). */
@@ -3173,7 +3200,7 @@ public final class Props {
         String cssUrl,
         String jsUrl,
         @Nullable String loginPath) {
-      this(title, htmlAttrs, cssUrl, jsUrl, loginPath, null, List.of(), null);
+      this(title, htmlAttrs, cssUrl, jsUrl, loginPath, null, List.of(), null, List.of());
     }
 
     /**
