@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,14 @@ import (
 // The A1 log as a partitioned table (push contract amendment 18): the ids come from the row of
 // fw_push_log_head, retention moves an edge and the partition manager drops the partitions.
 
+// pgLogConns is the size of a pgLog's pool. database.Open keeps pgxpool's default, max(4, number
+// of CPUs), so a test that holds more connections at once than that passes on a large machine and
+// hangs on a 4-CPU CI runner: there the relay and three of the six prunes of
+// TestPrunesAtOnceCountEachRemovedPushOnce held every connection, and waitingOnALock waited for one
+// that never came free. A test holds at most pgLogConns - 1 connections at once, one being left
+// for waitingOnALock.
+const pgLogConns = 10
+
 // pgLog is a PostgresLog on a database of its own, with the partition manager on clock.
 type pgLog struct {
 	t     *testing.T
@@ -36,10 +45,17 @@ type pgLog struct {
 
 func newPGLog(t *testing.T) *pgLog {
 	t.Helper()
-	url := fwtest.NewDatabase(t).URL
+	dbURL := fwtest.NewDatabase(t).URL
 	clock := fwtest.NewClock(begin)
-	parts := logParts(t, url, clock)
-	db, err := database.Open(t.Context(), "main", url)
+	parts := logParts(t, dbURL, clock)
+	u, err := url.Parse(dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("pool_max_conns", fmt.Sprint(pgLogConns))
+	u.RawQuery = q.Encode()
+	db, err := database.Open(t.Context(), "main", u.String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,9 +184,19 @@ func TestLogTableIsPartitionedByDayAndTheManagerCreatesItsPartitions(t *testing.
 	}
 }
 
-// waitingOnALock reports how many sessions of the database wait for a lock.
+// waitingOnALock reports how many sessions of the database wait for a lock. It is the condition
+// of a waitFor, which cannot stop a condition that blocks: it gives up after a few seconds, so a
+// pool with no free connection fails the test instead of hanging it.
 func (l *pgLog) waitingOnALock() int64 {
-	return l.int(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)
+	l.t.Helper()
+	ctx, cancel := context.WithTimeout(l.t.Context(), 5*time.Second)
+	defer cancel()
+	var n int64
+	if err := l.db.Pool().QueryRow(ctx,
+		`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+		l.t.Fatalf("count the sessions waiting on a lock (is a connection free in the pool of %d?): %v", pgLogConns, err)
+	}
+	return n
 }
 
 // Two relays that append at once: the second waits on the head row until the first commits, then
@@ -360,6 +386,9 @@ func TestPrunesAtOnceCountEachRemovedPushOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	const prunes = 6
+	if prunes+2 > pgLogConns { // the relay, the prunes and waitingOnALock hold a connection each
+		t.Fatalf("%d prunes need a pool of %d connections, have %d", prunes, prunes+2, pgLogConns)
+	}
 	edge := begin.Add(time.Minute) // the 40 rows of 12:00 are older, the relay's row is not
 	var wg sync.WaitGroup
 	var mu sync.Mutex
