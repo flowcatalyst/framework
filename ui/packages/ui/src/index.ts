@@ -15,6 +15,7 @@ export { default as FwDetailList } from "./components/FwDetailList.vue";
 export { default as FwFormSection } from "./components/FwFormSection.vue";
 export { default as FwJsonBlock } from "./components/FwJsonBlock.vue";
 export { default as FwLocalTime } from "./components/FwLocalTime.vue";
+export { default as FwLongRun } from "./components/FwLongRun.vue";
 export { default as FwPaginator } from "./components/FwPaginator.vue";
 export { default as FwPickList } from "./components/FwPickList.vue";
 export { default as FwRowActions } from "./components/FwRowActions.vue";
@@ -22,7 +23,7 @@ export { default as FwStatusBadge } from "./components/FwStatusBadge.vue";
 export { default as FwTableToolbar } from "./components/FwTableToolbar.vue";
 export { default as FwToggleGroup } from "./components/FwToggleGroup.vue";
 
-export type { AlertColor, DrawerSize, FwListColumn, FwNavItem, PickItem, RowAction, StatusColor, ToggleOption } from "./types.ts";
+export type { AlertColor, DrawerSize, FwListColumn, FwNavItem, LongRunLabels, PickItem, RowAction, StatusColor, ToggleOption } from "./types.ts";
 
 // Partials and the layout (U2).
 export { default as FwFormDialog } from "./partials/FwFormDialog.vue";

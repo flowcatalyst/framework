@@ -49,6 +49,7 @@ export const fcIcons = [
   "i-lucide-circle-user",
   "i-lucide-circle-x",
   "i-lucide-copy",
+  "i-lucide-download",
   "i-lucide-ellipsis",
   "i-lucide-eye",
   "i-lucide-inbox",

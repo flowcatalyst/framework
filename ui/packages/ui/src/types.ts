@@ -2,6 +2,7 @@
 // lint (which sees .vue imports only through the `*.vue` shim) can read them.
 import type { NavigationMenuItem, TableColumn } from "@nuxt/ui";
 import type { RouteLocationRaw } from "vue-router";
+import type { LongRunState } from "./push/useLongRun.ts";
 
 /** Nuxt UI's colour aliases, as UBadge and UButton take them (the theme's palette). */
 export type StatusColor = "primary" | "secondary" | "success" | "info" | "warning" | "error" | "neutral";
@@ -60,4 +61,18 @@ export interface PickItem {
 export interface FwNavItem extends NavigationMenuItem {
   readonly permission?: string;
   children?: FwNavItem[];
+}
+
+/** The words of FwLongRun (ui-kit long-run.md); the defaults are the kit catalog's English (kit.long_run.*). */
+export interface LongRunLabels {
+  /** The title when none is given. */
+  readonly title: string;
+  readonly states: Readonly<Record<LongRunState, string>>;
+  readonly count: (done: number, total: number) => string;
+  readonly countUnknown: (done: number) => string;
+  readonly retrying: string;
+  readonly stopping: string;
+  readonly failed: string;
+  readonly download: string;
+  readonly cancel: string;
 }
