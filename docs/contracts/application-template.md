@@ -539,10 +539,28 @@ The template must fail the framework's own build the moment it stops being right
 
 Each is a proposal; "recommended" is the one this text is written to.
 
-**Owner rulings so far (2026-12-04):** decisions 1 to 4 are confirmed as recommended: `fw` in its own
-module `go/fwcli` with a manifest of the other modules' versions; literal tokens and whole-file
-overlays; the aggregate's name asked with `--aggregate` and `--plural`; server-rendered pages only in
-the first version. Decisions 5 to 24 and open question 1 are still open.
+**Owner rulings so far (2026-12-04):**
+- Decisions 1 to 4 confirmed as recommended: `fw` in its own module `go/fwcli` with a manifest of the
+  other modules' versions; literal tokens and whole-file overlays; the aggregate's name asked with
+  `--aggregate` and `--plural`; server-rendered pages only in the first version.
+- Decision 5: **(c), now.** The server-rendered admin pages (the shell and the platform sections) are
+  built in `go/ui` and Java's `framework-ui` as their own plan item before the template, and the
+  template uses them from its first version. The template is generated once and never updated by
+  `fw`, so deferring would leave every service generated in the meantime to wire them by hand; and a
+  server-rendered service has no admin pages today, template or not.
+- Decisions 6 to 10 confirmed as recommended: the two JSON operations and the committed OpenAPI
+  document, no MCP tool in the default; the durable timer as the receiver's example; no optional
+  capabilities in the default; the `fcdev init` option for the framework's keys and a login client;
+  `fw new` calls no platform API.
+- Decision 11: **the database on `fcdev`'s embedded PostgreSQL by default** (owner's proposal), in
+  place of the developer's own server. `fcdev` already runs an embedded PostgreSQL 18 for the local
+  platform, and a developer runs `fcdev` anyway for sign-in and dispatch. Conditions: the application
+  gets a database and role of its own on that server, never the platform's `flowcatalyst` database;
+  `fcdev` creates it (with decision 9's `fcdev init` work) and writes its URL into the application's
+  `config/secrets.local.yaml`; `fcdev db upgrade` keeps the application databases across a major
+  version. A team with its own PostgreSQL sets the URL instead. No compose file. The service's tests
+  are unchanged (the framework's own embedded PostgreSQL in `fwtest`).
+- Decisions 12 to 24 and open question 1 are still open.
 
 1. **Where `fw` lives.** (a) Its own module `go/fwcli`, tagged after the other four with a manifest
    of their versions; (b) a command in the core module (`go/cmd/fw`), which cannot know the versions
