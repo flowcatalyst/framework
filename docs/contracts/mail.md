@@ -306,7 +306,8 @@ SDKs' drainers upgraded first because an old drainer posts an unknown type to th
     `objectstore.ReadURL`. Every application that mails a document needs the same thing and the
     mistakes are security mistakes (a guessable token, a token that never expires, a different
     answer for "unknown" and "expired"). It is specified and built with mail, not before. Until
-    then an application links only to routes behind its sign-in.
+    then an application links only to routes behind its sign-in. *Specified 2026-12-04 as a
+    contract of its own, [document links](document-links.md), for the owner's approval.*
 
 ## 14. Open questions
 
@@ -421,7 +422,8 @@ new platform event does not fill the dead-letter queue).
 **Not built.** The document-link route of ruling 12 (the token table, the one route, the redirect to
 `objectstore.ReadURL`): the ruling says it is specified and built with mail, but this contract has no
 specification of it yet, and a token design is a security decision, so it waits for a section of its
-own, approved before it is built (coordinator ruling 2026-12-04). Until then a mail links only to
-routes behind the application's sign-in. Also not built: the admin section `mail` (a later slice,
+own, approved before it is built (coordinator ruling 2026-12-04). That specification is the
+contract [document links](document-links.md), proposed 2026-12-04 and not yet approved. Until it is
+approved and built a mail links only to routes behind the application's sign-in. Also not built: the admin section `mail` (a later slice,
 section 10), the Java side, a span of its own for a send (the database statement's span covers the
 write).
