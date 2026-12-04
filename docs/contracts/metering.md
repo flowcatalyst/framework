@@ -1,8 +1,8 @@
 # Contract: metering and usage statements
 
 Status: **written 2026-12-03 for plan item N4; approved 2026-12-04; the framework's half built in
-Go 2026-12-04 (`go/metering`, section 15); Java not built.** The owner ruled one point on 2026-12-03
-and confirmed the other seven on 2026-12-04 (section 13). It works end to end only against a
+Go 2026-12-04 (`go/metering`, section 15); Java not built.** The owner ruled one point on 2026-12-03,
+confirmed seven on 2026-12-04 and ruled one more that day, on refused rows (section 13). It works end to end only against a
 platform with its half deployed (section 12; built on the platform's branch `platform/metering`,
 not released when this was written). Section 15 lists what the build settled and where it differs
 from this text, for the owner.
@@ -113,6 +113,36 @@ retried by the processor without spending attempts, as for `PUSH`.
 A refused item is a bug in the application, not a business outcome: it is logged at ERROR with the
 meter and the code, counted (`fw_usage_refused_total{meter,code}`), and not retried.
 
+**Who sees a refusal (owner ruling 2026-12-04): the framework reads its own outbox.** The answer goes
+to the platform's outbox processor, not to the service, and the processor keeps a refused row in the
+outbox: status `2` (`BAD_REQUEST`) or `5` (`FORBIDDEN`), both terminal, with the code at the start
+of `error_message` behind the processor's marker (`[blocking] METER_NOT_FOUND: ...`). With the
+`platform` driver a loop of the module (`metering.refusals.interval`, section 8) finds those rows,
+counts each once and logs one `ERROR` line for it: the row's id, the meter, the code, the status and
+the client; never the reference, the quantity or the rest of the platform's message.
+
+- *Once per row, across passes and replicas.* The loop marks a row it counts by adding the key
+  `fw-usage-refusal-counted` (the instant) to the row's `headers` column, and reads only rows without
+  it; the mark and the read are one statement (`UPDATE ... RETURNING` over a `FOR UPDATE SKIP LOCKED`
+  selection), so a row is handed to one pass of one replica. It counts after the statement commits: a
+  process that stops in between has marked a row it did not count, never the reverse.
+- *Nothing the platform wrote changes.* Not the status, the message, the retry count or `updated_at`;
+  the row is never deleted. The `headers` column is the framework's (the trace context, [tracing](tracing.md)
+  section 5); the platform reads only `traceparent` and `tracestate` from it. No table is added: the
+  mark lives on the row it is about and goes with it.
+- *An operator's acts.* A skip (the processor's `[skipped by operator] ` marker) changes the message,
+  not the mark: a counted row stays counted, and one skipped before any pass saw it is counted with
+  the code behind the marker. A row an operator requeues keeps its mark: if the platform refuses it
+  again, it is not counted again (once per row).
+- *The labels are bounded.* `meter` is the payload's meter when the build declares it, else
+  `undeclared`; `code` is the upper-case word before the first colon of the stored message (at most
+  64 characters), else `UNKNOWN` (a processor failure such as `marshal: ...`). The processor's own
+  terminal codes (`PAYLOAD_TOO_LARGE`, `SKIPPED`) are counted like the platform's.
+- *Bounded per pass.* At most 200 rows, oldest first; a backlog is worked off over several passes.
+  With [the locks module](locks.md) given, one replica runs each pass (service lock
+  `fw-metering-refusals`); without it every replica looks, which is safe.
+- The `log` driver has no such loop: it marks its rows handled itself and nothing is refused.
+
 ## 5. Quotas and the check
 
 An operator sets quotas on the platform, per client: for a meter, a quantity per hour, per day or
@@ -193,19 +223,22 @@ Service settings, component `metering`:
 | `metering.driver` | `platform`, `log` | `platform` | `log` is allowed only when `APP_ENV` is `local` or `test`: a `USAGE` row is written as usual and, in place of delivery, one INFO line names the meter, the quantity and the client; every check is *allowed* |
 | `metering.check.cache-ttl` | duration | `10s` | `0` to `5m` |
 | `metering.check.timeout` | duration | `500ms` | `50ms` to `5s`. A check that takes longer is *unavailable* |
+| `metering.refusals.interval` | duration | `1m` | `0s` (off) or `10s` to `1h`: how often the `platform` driver looks for refused `USAGE` rows (section 4) |
 
 Code: the meters, each check's choice for *unavailable*.
 
 Start-up problems, reported together: a meter code of another application, two meters with one
 code, a malformed unit, the `log` driver outside `local` and `test`, the `platform` driver without
-the FlowCatalyst module.
+the FlowCatalyst module, the `platform` driver with a refusals interval but without the database
+whose outbox it reads, the locks module given without a default lock instance.
 
 ## 9. Tracing, logs and metrics
 
 - A record is a row of the use case's transaction and makes no span of its own. A check is one
   outgoing HTTP call and is traced as any other ([tracing](tracing.md)); a cached answer makes no
   span.
-- Metrics: `fw_usage_recorded_total{meter}` (rows written), `fw_usage_refused_total{meter,code}`,
+- Metrics: `fw_usage_recorded_total{meter}` (rows written), `fw_usage_refused_total{meter,code}` (rows
+  the platform refused, each once: section 4),
   `fw_usage_checks_total{meter,outcome}` (`allowed`, `exceeded`, `unavailable`, and `cached` beside
   each).
 - A refusal for quota is logged at INFO with the meter, the window and the client; never the
@@ -267,6 +300,11 @@ Confirmed by the owner on 2026-12-04, as written:
 8. Applications cannot record negative quantities; corrections are operators' adjustments
    (sections 6 and 11).
 
+Owner ruling, 2026-12-04, on the point section 15 left open:
+
+9. **The framework reads its own outbox for refused `USAGE` rows** (section 4): it counts and logs
+   each once, without changing what the platform wrote.
+
 ## 14. Open questions
 
 1. Should a client's quota be visible to the application as a number (to show "740 of 1,000 used"),
@@ -288,11 +326,12 @@ against the platform's specification (`docs/metering-spec.md` on the platform's 
 **API.**
 
 - `metering.NewMeter(code, unit, name, description) Meter`, a package-level value; `metering.Declare(app,
-  meters...) *Declared` (module and component `metering`, the three settings of section 8);
+  meters...) *Declared` (module and component `metering`, the four settings of section 8);
   `Declared.Definitions() []Definition`.
-- `metering.Build(ctx, b, declared, metering.WithPlatform(p), metering.WithDatabase(db)) (*Meters,
-  error)`; `flowcatalyst.Metering(platform, declared) metering.Platform` gives the platform and adds the
-  meters to the sync.
+- `metering.Build(ctx, b, declared, metering.WithPlatform(p), metering.WithDatabase(db),
+  metering.WithLocks(locks)) (*Meters, error)` (`WithLocks` optional, for the refusals loop);
+  `flowcatalyst.Metering(platform, declared) metering.Platform` gives the platform and adds the meters
+  to the sync.
 - `Meters.Record(cx, meter, quantity, metering.Reference(ref)) (usecase.Step, error)`: the step goes
   in the plan.
 - `Meters.Check(ctx, cx, meter, quantity, metering.AllowWhenUnavailable | metering.RefuseWhenUnavailable)
@@ -347,12 +386,17 @@ against the platform's specification (`docs/metering-spec.md` on the platform's 
 11. *Sync.* `METERS` is sent after `FLAGS`. With no meter declared nothing is sent: the platform's sync
     takes the payload as the set and would retire every meter.
 
-**Not built: `fw_usage_refused_total` and the `ERROR` line for a refused item (section 4).** The
-framework never sees the answer to a `USAGE` row: the platform's outbox processor drains the
-application's outbox and, for a terminal refusal, keeps the row with the code at the start of its
-`error_message`. Counting refusals in the service would need a sweep over the outbox's failed `USAGE`
-rows, which the contract does not describe. For the owner: amend section 4 to say a refusal is seen on
-the platform (and in the row), or rule that the framework reads the failed rows.
+12. *Refused rows* (section 4, ruling 9). A loop `metering-refusals` (health check
+    `background:metering-refusals`), with the `platform` driver and `metering.refusals.interval` above
+    zero only; its first pass waits one interval and each wait is spread by a tenth. The `platform`
+    driver therefore needs `metering.WithDatabase(db)` unless the interval is `0s`, and
+    `metering.WithLocks(locks)` puts it behind the service lock `fw-metering-refusals` (lease one
+    minute). Read against the platform's processor at `origin/main` `8aa05055` (statuses
+    `internal/common/outbox.go`; `MarkFailed` and the markers in `internal/outbox`) and its `USAGE`
+    test on `platform/metering` (`processor_usage_test.go`). The mark's key is exported as
+    `metering.RefusalCountedKey`, the bound as `metering.RefusalsPerPass`. The coordinator's brief
+    named the metric `fw_usage_refused_total{code}`; the build keeps this contract's `{meter,code}`,
+    with the meter bounded to the declared meters.
 
 **Where the platform's half differs from this text** (its specification section 11, for the owner;
 none changes the framework's code):

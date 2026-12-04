@@ -13,12 +13,19 @@
 //
 //	declared := metering.Declare(app, ShipmentsDispatched)
 //	// in the build function, after flowcatalyst.Build:
-//	meters, err := metering.Build(ctx, b, declared, metering.WithPlatform(flowcatalyst.Metering(platform, declared)))
+//	meters, err := metering.Build(ctx, b, declared, metering.WithPlatform(flowcatalyst.Metering(platform, declared)),
+//		metering.WithDatabase(db), metering.WithLocks(locks))
 //
 //	// in a use case's Execute:
 //	rec, err := meters.Record(cx, ShipmentsDispatched, 1, metering.Reference(shipmentID))
 //	...
 //	return usecase.NewPlan(dispatched, usecase.Update(loaded, repo), rec), nil
+//
+// A USAGE row the platform refuses is a bug in the application. The platform's outbox processor
+// keeps it in the outbox, refused; with the platform driver a loop of this package
+// (metering.refusals.interval) counts each such row once in fw_usage_refused_total{meter,code} and
+// logs one ERROR line for it, marking the row in its headers column and changing nothing the
+// platform wrote.
 //
 // It works end to end only against a platform with its half deployed (the USAGE outbox item, the
 // usage batch and check endpoints, meters as a synced category): an older platform's outbox

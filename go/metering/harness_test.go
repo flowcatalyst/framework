@@ -15,6 +15,7 @@ import (
 	"github.com/flowcatalyst/framework/go/event"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/fwtest"
+	"github.com/flowcatalyst/framework/go/locks"
 	"github.com/flowcatalyst/framework/go/metering"
 	"github.com/flowcatalyst/framework/go/metering/meteringtest"
 	"github.com/flowcatalyst/framework/go/usecase"
@@ -134,18 +135,23 @@ func (s *syncBuffer) String() string {
 type envOptions struct {
 	env      map[string]string
 	meters   []metering.Meter
-	platform metering.Platform // nil: a meteringtest stand-in for "orders"
-	noDB     bool              // build without metering.WithDatabase
+	platform metering.Platform   // nil: a meteringtest stand-in for "orders"
+	noDB     bool                // build without metering.WithDatabase
+	locks    []locks.BuildOption // build the locks module with these stores and give it to metering.WithLocks
+	db       *database.DB        // the database to use (nil: a new one)
 }
 
 // startEnv starts an application "orders" with the outbox, a runner and the metering module.
 func startEnv(t *testing.T, o envOptions) (*env, error) {
 	t.Helper()
-	db, err := database.Open(t.Context(), "main", fwtest.NewDatabase(t).URL)
-	if err != nil {
-		t.Fatal(err)
+	db := o.db
+	if db == nil {
+		var err error
+		if db, err = database.Open(t.Context(), "main", fwtest.NewDatabase(t).URL); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(db.Close)
 	}
-	t.Cleanup(db.Close)
 	e := &env{db: db, clock: fwtest.NewClock(testNow), logs: &syncBuffer{}, platform: meteringtest.New("orders")}
 	vars := map[string]string{"APP_ENV": "test"}
 	maps.Copy(vars, o.env)
@@ -157,6 +163,10 @@ func startEnv(t *testing.T, o envOptions) (*env, error) {
 		meters = []metering.Meter{dispatched, rendered}
 	}
 	declared := metering.Declare(app, meters...)
+	var lockDecl *locks.Declared
+	if o.locks != nil {
+		lockDecl = locks.Declare(app)
+	}
 	var platform metering.Platform = e.platform
 	if o.platform != nil {
 		platform = o.platform
@@ -171,6 +181,13 @@ func startEnv(t *testing.T, o envOptions) (*env, error) {
 		opts := []metering.BuildOption{metering.WithPlatform(platform)}
 		if !o.noDB {
 			opts = append(opts, metering.WithDatabase(db))
+		}
+		if lockDecl != nil {
+			all, err := locks.Build(ctx, b, lockDecl, o.locks...)
+			if err != nil {
+				return nil, err
+			}
+			opts = append(opts, metering.WithLocks(all))
 		}
 		e.meters, err = metering.Build(ctx, b, declared, opts...)
 		return nil, err

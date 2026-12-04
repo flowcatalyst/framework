@@ -22,9 +22,17 @@ var (
 	meterPages      = metering.NewMeter("orders:documents:document:pages-rendered", "pages", "Pages rendered", "")
 )
 
+// noRefusals turns off the module's refusals loop, which reads the outbox: these tests build the
+// module without a database.
+const noRefusals = "METERING_REFUSALS_INTERVAL"
+
 // meteringRig starts the rig with the metering module (the meters given) built on the platform.
 func meteringRig(t *testing.T, o rigOptions, meters ...metering.Meter) (*rig, *metering.Meters) {
 	t.Helper()
+	if o.env == nil {
+		o.env = map[string]string{}
+	}
+	o.env[noRefusals] = "0s"
 	var declared *metering.Declared
 	var boot *fw.Boot
 	var built *metering.Meters
@@ -107,6 +115,7 @@ func TestACheckIsAClientSpanCarryingItsTraceparent(t *testing.T) {
 	var boot *fw.Boot
 	var meters *metering.Meters
 	r, sink := tracedRig(t, "1", rigOptions{
+		env:       map[string]string{noRefusals: "0s"},
 		declare:   func(app *fw.App) { declared = metering.Declare(app, meterDispatched) },
 		buildOpts: func(b *fw.Boot) []flowcatalyst.BuildOption { boot = b; return nil },
 		register: func(fc *flowcatalyst.Platform) error {
@@ -211,7 +220,7 @@ func TestThePlatformDriverIsRefusedWhileTheModuleIsDisabled(t *testing.T) {
 	var declared *metering.Declared
 	var boot *fw.Boot
 	_, err := tryRig(t, rigOptions{
-		env:       map[string]string{"FLOWCATALYST_ENABLED": "false"},
+		env:       map[string]string{"FLOWCATALYST_ENABLED": "false", noRefusals: "0s"},
 		declare:   func(app *fw.App) { declared = metering.Declare(app, meterDispatched) },
 		buildOpts: func(b *fw.Boot) []flowcatalyst.BuildOption { boot = b; return nil },
 		noRoutes:  true,

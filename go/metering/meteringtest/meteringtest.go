@@ -1,13 +1,13 @@
 // Package meteringtest is test support for an application's metering: a stand-in for the
 // platform's quota check, with the answers a test sets, and a reader of the USAGE rows a use case
 // wrote to the outbox. In production the platform answers checks and its outbox processor
-// delivers the rows; nothing in a service reads them back.
+// delivers the rows; the service reads back only the rows the platform refused (to count them).
 //
 //	platform := meteringtest.New("orders")
 //	platform.Answer("acme", "orders:fulfilment:shipment:dispatched", metering.Reply{
 //		Exceeded: true, Quota: 100, Used: 100, Window: metering.WindowMonth, WindowEndsAt: monthEnd,
 //	})
-//	meters, err := metering.Build(ctx, b, declared, metering.WithPlatform(platform))
+//	meters, err := metering.Build(ctx, b, declared, metering.WithPlatform(platform), metering.WithDatabase(db))
 //	// ... run the use case ...
 //	usage, err := meteringtest.Recorded(ctx, db)
 package meteringtest

@@ -100,7 +100,10 @@ platform's event batch refuses an item with a key it does not know (`BatchEventI
 request body is relaxed), which would refuse the whole batch for good. The `headers` column exists
 on every outbox table and the platform's processor reads around it today, so writing it changes
 nothing until the platform reads it. A row written outside a trace leaves the column `NULL`. The
-`fw` entry is the framework's own: an outgoing HTTP call does not pass it on.
+`fw` entry is the framework's own: an outgoing HTTP call does not pass it on. The column holds one
+other key, written after delivery: `fw-usage-refusal-counted` on a `USAGE` row the platform refused
+([metering](metering.md) section 4, amendment 2026-12-04). The platform reads only `traceparent` and
+`tracestate`.
 
 Platform work (section 11): the outbox processor reads the row's `headers` column and puts
 `traceparent` and `tracestate` on the event, dispatch-job, push, mail and usage batch items, which

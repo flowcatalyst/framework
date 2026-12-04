@@ -7,9 +7,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/flowcatalyst/framework/go/background"
 	"github.com/flowcatalyst/framework/go/config"
 	"github.com/flowcatalyst/framework/go/database"
 	"github.com/flowcatalyst/framework/go/fw"
+	"github.com/flowcatalyst/framework/go/locks"
 	"github.com/flowcatalyst/framework/go/metrics"
 )
 
@@ -36,12 +38,14 @@ type Declared struct {
 	driver   config.Handle[Driver]
 	cacheTTL config.Handle[time.Duration]
 	timeout  config.Handle[time.Duration]
+	refusals config.Handle[time.Duration]
 }
 
 // Declare declares the module (contract section 8) with every meter of the application, and its
 // settings: metering.driver (platform or log, default platform), metering.check.cache-ttl (0 to 5m,
-// default 10s) and metering.check.timeout (50ms to 5s, default 500ms). A meter that is not given
-// here cannot be recorded on or checked. The meters are checked by [Build].
+// default 10s), metering.check.timeout (50ms to 5s, default 500ms) and metering.refusals.interval
+// (0s, which turns the loop off, or 10s to 1h; default 1m). A meter that is not given here cannot
+// be recorded on or checked. The meters are checked by [Build].
 func Declare(app *fw.App, meters ...Meter) *Declared {
 	m := app.Module(ModuleID)
 	m.ClaimComponent("metering")
@@ -56,6 +60,14 @@ func Declare(app *fw.App, meters ...Meter) *Declared {
 		timeout: config.Declare(m, config.Duration("metering.check.timeout",
 			"Longest wait for the platform's answer to a quota check (50ms to 5s); a check that takes longer is unavailable.").
 			WithDefault(500*time.Millisecond).Checked(config.Between(50*time.Millisecond, 5*time.Second))),
+		refusals: config.Declare(m, config.Duration("metering.refusals.interval",
+			"How often the platform driver looks in the outbox for USAGE rows the platform refused, to count and log each once (10s to 1h); 0s turns the loop off.").
+			WithDefault(time.Minute).Checked(func(d time.Duration) string {
+			if d != 0 && (d < 10*time.Second || d > time.Hour) {
+				return "must be 0s (off) or from 10s to 1h"
+			}
+			return ""
+		})),
 	}
 }
 
@@ -135,15 +147,24 @@ type BuildOption func(*buildConfig)
 type buildConfig struct {
 	platform Platform
 	db       *database.DB
+	locks    *locks.Locks
 }
 
 // WithPlatform gives the module the platform (flowcatalyst.Metering(platform, declared)): the
 // platform driver needs it, enabled.
 func WithPlatform(p Platform) BuildOption { return func(c *buildConfig) { c.platform = p } }
 
-// WithDatabase gives the module the database whose outbox the log driver reads (the default
-// instance). The log driver needs it; the platform driver does not use it.
+// WithDatabase gives the module the database whose outbox it reads (the default instance, where
+// the use cases write their USAGE rows). The log driver reads the rows it logs; the platform driver
+// reads the rows the platform refused (metering.refusals.interval). Both need it, unless that
+// interval is 0s with the platform driver.
 func WithDatabase(db *database.DB) BuildOption { return func(c *buildConfig) { c.db = db } }
+
+// WithLocks puts the refusals loop behind the service lock [RefusalsLockName] on the default lock
+// instance, so that one replica runs each pass. Without it every replica looks; that is safe (a row
+// is marked and returned by one statement, so it is counted by one pass) and only repeats a cheap
+// look.
+func WithLocks(l *locks.Locks) BuildOption { return func(c *buildConfig) { c.locks = l } }
 
 // Meters is the built module: [Meters.Record] and [Meters.Check]. Safe for concurrent use.
 type Meters struct {
@@ -158,6 +179,7 @@ type Meters struct {
 
 	recorded *metrics.Counter
 	checks   *metrics.Counter
+	refused  *metrics.Counter
 
 	mu    sync.Mutex
 	cache map[cacheKey]cached
@@ -165,8 +187,9 @@ type Meters struct {
 
 // Build builds the module. Every problem is returned at once as a *fw.StartupError (contract
 // section 8): a malformed meter, a meter code of another application, two meters with one code,
-// the log driver outside local and test (or without [WithDatabase]), and the platform driver
-// without the FlowCatalyst module ([WithPlatform], enabled).
+// the log driver outside local and test (or without [WithDatabase]), the platform driver without
+// the FlowCatalyst module ([WithPlatform], enabled) or, with a refusals interval, without
+// [WithDatabase], and [WithLocks] without a default lock instance.
 func Build(_ context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Meters, error) {
 	var cfg buildConfig
 	for _, o := range opts {
@@ -185,6 +208,7 @@ func Build(_ context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Me
 		log: b.Logger(ModuleID), ttl: d.cacheTTL.Get(b), timeout: d.timeout.Get(b), cache: map[cacheKey]cached{},
 	}
 	driverKey := d.driver.Setting().Key()
+	refusalsEvery := d.refusals.Get(b)
 	app := b.AppName()
 	switch m.driver {
 	case DriverLog:
@@ -200,6 +224,10 @@ func Build(_ context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Me
 				"or set metering.driver to log (APP_ENV local or test only)")
 		} else {
 			app = cfg.platform.Application()
+		}
+		if refusalsEvery > 0 && cfg.db == nil {
+			add(d.refusals.Setting().Key(), "the platform driver reads the USAGE rows the platform refused from the outbox: build the module with metering.WithDatabase(db), "+
+				"or set metering.refusals.interval to 0s (a refusal is then seen only on the platform)")
 		}
 	}
 	for _, meter := range d.meters {
@@ -225,11 +253,28 @@ func Build(_ context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Me
 		"Quota checks by meter and outcome: allowed, exceeded, unavailable, allowed_cached, exceeded_cached.", "meter", "outcome"); err != nil {
 		add("metering", err.Error())
 	}
+	if m.refused, err = b.Metrics().Counter("fw_usage_refused_total",
+		"USAGE rows the platform refused (a bug in the application: the row is kept and not retried), by meter and the platform's code; each row once.", "meter", "code"); err != nil {
+		add("metering", err.Error())
+	}
+	serveRefusals := m.driver == DriverPlatform && refusalsEvery > 0
+	var gate background.Gate
+	if cfg.locks != nil && serveRefusals {
+		g, err := locks.ServiceGate(cfg.locks, RefusalsLockName, refusalsLease)
+		if err != nil {
+			add("metering", "metering.WithLocks: "+err.Error())
+		} else {
+			gate = g
+		}
+	}
 	if len(problems) > 0 {
 		return nil, &fw.StartupError{Problems: problems}
 	}
 	if m.driver == DriverLog {
 		m.serveLog(b, cfg.db)
+	}
+	if serveRefusals {
+		m.serveRefusals(b, cfg.db, refusalsEvery, gate)
 	}
 	return m, nil
 }
