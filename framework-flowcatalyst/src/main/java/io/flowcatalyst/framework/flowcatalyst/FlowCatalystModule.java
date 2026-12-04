@@ -411,7 +411,9 @@ public final class FlowCatalystModule implements Module {
                 lookup.get(OperatorsOnlyGuard.class),
                 lookup.contributions(FlagDefinition.class),
                 lookup.contributions(PlatformMetering.MeterDefinition.class),
-                lookup.contributions(PlatformMail.MailTypeDefinition.class)));
+                lookup.contributions(PlatformMail.MailTypeDefinition.class),
+                lookup.contributions(PlatformResources.ResourceSource.class),
+                lookup.get(Config.class)));
     app.command(new SyncCommand());
   }
 

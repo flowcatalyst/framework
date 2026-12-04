@@ -1,5 +1,6 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
+import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.flags.FlagDefinition;
 import io.flowcatalyst.sdk.sync.DefinitionSyncException;
 import io.flowcatalyst.sdk.sync.Definitions.DefinitionSet;
@@ -68,7 +69,12 @@ public final class DefinitionSync {
     /** Feature flags declared via {@code FlagsModule}. */
     FLAGS,
     /** Meters declared on {@code MeteringModule} with {@link PlatformMetering#platform()}. */
-    METERS
+    METERS,
+    /**
+     * The MCP endpoint as the application's protected resource, declared on {@code McpModule} with
+     * {@link PlatformResources#sync()}; synced last (MCP contract section 4.5).
+     */
+    RESOURCES
   }
 
   private record Step(
@@ -84,6 +90,8 @@ public final class DefinitionSync {
   private final List<FlagDefinition> flagDefinitions;
   private final List<PlatformMetering.MeterDefinition> meters;
   private final List<PlatformMail.MailTypeDefinition> mailTypes;
+  private final List<PlatformResources.ResourceSource> resources;
+  private final @Nullable Config config;
 
   DefinitionSync(PlatformClient client, DefinitionCatalog catalog, Supplier<JobTargets> jobTargets) {
     this(client, catalog, jobTargets, OperatorsOnlyGuard.NONE, List.of());
@@ -110,6 +118,21 @@ public final class DefinitionSync {
       List<FlagDefinition> flagDefinitions,
       List<PlatformMetering.MeterDefinition> meters,
       List<PlatformMail.MailTypeDefinition> mailTypes) {
+    this(client, catalog, jobTargets, guard, flagDefinitions, meters, mailTypes, List.of(), null);
+  }
+
+  DefinitionSync(
+      PlatformClient client,
+      DefinitionCatalog catalog,
+      Supplier<JobTargets> jobTargets,
+      OperatorsOnlyGuard guard,
+      List<FlagDefinition> flagDefinitions,
+      List<PlatformMetering.MeterDefinition> meters,
+      List<PlatformMail.MailTypeDefinition> mailTypes,
+      List<PlatformResources.ResourceSource> resources,
+      @Nullable Config config) {
+    this.resources = List.copyOf(resources);
+    this.config = config;
     this.client = client;
     this.catalog = catalog;
     this.jobTargets = jobTargets;
@@ -163,6 +186,13 @@ public final class DefinitionSync {
       CategoryResult meterResult = PlatformMetering.syncCategory(client, meters, mode);
       LOG.info("sync {}", meterResult.describe());
       results.add(meterResult);
+    }
+    Config cfg = config;
+    if (!resources.isEmpty() && cfg != null) {
+      // last, as in Go; nothing is sent while the endpoint is disabled
+      CategoryResult resourceResult = PlatformResources.syncCategory(client, cfg, resources.getFirst(), mode);
+      LOG.info("sync {}", resourceResult.describe());
+      results.add(resourceResult);
     }
     SyncReport report = new SyncReport(mode, results);
     if (report.hasFailures()) {

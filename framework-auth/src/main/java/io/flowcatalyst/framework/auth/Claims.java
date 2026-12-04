@@ -56,13 +56,17 @@ final class Claims {
     return Optional.empty();
   }
 
-  /** Checks an access token's claims; returns the refusal reason or empty. */
-  static Optional<String> accessToken(JsonNode claims, String issuer, Instant now) {
+  /**
+   * Checks an access token's claims; returns the refusal reason or empty. {@code aud} must contain
+   * one of {@code audiences}: the issuer on an ordinary route, a resource's URI on a route of that
+   * resource (MCP contract section 4.4).
+   */
+  static Optional<String> accessToken(JsonNode claims, String issuer, List<String> audiences, Instant now) {
     if (!issuer.equals(Jwt.text(claims, "iss"))) {
       return Optional.of("iss");
     }
     JsonNode aud = claims.get("aud");
-    if (aud == null || (!aud.isString() && !aud.isArray()) || !Jwt.texts(aud).contains(issuer)) {
+    if (aud == null || (!aud.isString() && !aud.isArray()) || audiences.stream().noneMatch(Jwt.texts(aud)::contains)) {
       return Optional.of("aud");
     }
     Optional<String> times = Jwt.times(claims, now);

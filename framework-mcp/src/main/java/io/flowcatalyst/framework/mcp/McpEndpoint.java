@@ -11,6 +11,7 @@ import io.flowcatalyst.framework.http.OperationCalls;
 import io.flowcatalyst.framework.http.OperationResult;
 import io.flowcatalyst.framework.http.Request;
 import io.flowcatalyst.framework.http.Response;
+import io.flowcatalyst.framework.http.ResourceAudience;
 import io.flowcatalyst.framework.http.RouteOptions;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.metrics.Counter;
@@ -79,7 +80,9 @@ final class McpEndpoint {
    *
    * @param application the application's code
    * @param path {@code mcp.path}
-   * @param publicUrl the endpoint's public URL
+   * @param resource the canonical {@code mcp.public-url}: the audience a token must name (contract
+   *     section 4.4)
+   * @param issuerAllowedBy the transition setting's key when it is on, empty otherwise
    * @param issuer the authorization server
    * @param origins {@code mcp.allowed-origins}
    * @param maxResult {@code mcp.max-result-bytes}
@@ -89,7 +92,8 @@ final class McpEndpoint {
   record Settings(
       ApplicationCode application,
       String path,
-      String publicUrl,
+      String resource,
+      String issuerAllowedBy,
       String issuer,
       List<String> origins,
       long maxResult,
@@ -131,7 +135,7 @@ final class McpEndpoint {
     serverInfo.put("name", settings.application().value());
     serverInfo.put("version", settings.version());
 
-    URI publicUrl = URI.create(settings.publicUrl());
+    URI publicUrl = URI.create(settings.resource());
     String path = publicUrl.getRawPath() == null ? "" : publicUrl.getRawPath();
     if (path.endsWith("/")) {
       path = path.substring(0, path.length() - 1);
@@ -146,7 +150,7 @@ final class McpEndpoint {
       }
     }
     ObjectNode md = JsonOut.object();
-    md.put("resource", settings.publicUrl());
+    md.put("resource", settings.resource());
     md.putArray("authorization_servers").add(settings.issuer());
     ArrayNode supported = md.putArray("scopes_supported");
     scopes.forEach(supported::add);
@@ -162,7 +166,8 @@ final class McpEndpoint {
   /** Registers the guard, the endpoint behind the limit, and the protected resource metadata. */
   void mount(Routes routes) {
     routes.use(this::guard);
-    routes.post(settings.path(), this::serve, RouteOptions.requiresContext().with(limit));
+    ResourceAudience audience = new ResourceAudience(settings.resource(), settings.issuerAllowedBy());
+    routes.post(settings.path(), this::serve, RouteOptions.forResource(audience).with(limit));
     routes.get(WELL_KNOWN + settings.path(), this::resourceMetadata);
     routes.get(WELL_KNOWN, this::resourceMetadata);
   }

@@ -11,6 +11,8 @@ import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.http.ContextResolver;
+import io.flowcatalyst.framework.http.ResourceAudience;
+import io.flowcatalyst.framework.http.ResourceResolver;
 import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
@@ -198,21 +200,48 @@ final class Things {
           "reader", Set.of(DOOR, READ),
           "nodoor", Set.of(READ, MANAGE));
 
-  static final ContextResolver RESOLVER =
-      request -> {
-        String authorization = request.header("Authorization");
-        Set<String> permissions = null;
-        String token = "";
-        if (authorization != null && authorization.startsWith("Bearer ")) {
-          token = authorization.substring(7);
-          permissions = CALLERS.get(token);
+  /**
+   * The audiences the endpoint asked the resolver for, by resource: the endpoint must ask for the
+   * canonical {@code mcp.public-url} (contract section 4.4).
+   */
+  static final Map<String, ResourceAudience> ASKED = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * The token {@code platform} stands for one issued for the platform rather than for the endpoint,
+   * with the reader's permissions: accepted only while the transition allows it.
+   */
+  static final ResourceResolver RESOLVER =
+      new ResourceResolver() {
+        @Override
+        public Context resolve(Request request) {
+          String authorization = request.header("Authorization");
+          Set<String> permissions = null;
+          String token = "";
+          if (authorization != null && authorization.startsWith("Bearer ")) {
+            token = authorization.substring(7);
+            permissions = CALLERS.get(token);
+          }
+          if (permissions == null) {
+            throw new HttpException(401, "UNAUTHENTICATED", "authentication is required");
+          }
+          return Context.of(new ClientId("acme"))
+              .withPrincipal(new PrincipalId("agent-" + token), PrincipalKind.SERVICE)
+              .withPermissions(permissions);
         }
-        if (permissions == null) {
-          throw new HttpException(401, "UNAUTHENTICATED", "authentication is required");
+
+        @Override
+        public Context resolveResource(Request request, ResourceAudience audience) {
+          ASKED.put(audience.resource(), audience);
+          if ("Bearer platform".equals(request.header("Authorization"))) {
+            if (audience.issuerAllowedBy().isEmpty()) {
+              throw new HttpException(401, "UNAUTHENTICATED", "authentication is required");
+            }
+            return Context.of(new ClientId("acme"))
+                .withPrincipal(new PrincipalId("agent-platform"), PrincipalKind.SERVICE)
+                .withPermissions(Set.of(DOOR, READ));
+          }
+          return resolve(request);
         }
-        return Context.of(new ClientId("acme"))
-            .withPrincipal(new PrincipalId("agent-" + token), PrincipalKind.SERVICE)
-            .withPermissions(permissions);
       };
 
   /** Declares the operations, provides the resolver and binds the handlers. */

@@ -116,6 +116,13 @@
       <artifactId>framework-client-lifecycle</artifactId>
       <optional>true</optional>
     </dependency>
+    <!-- PlatformResources (the RESOURCES sync of the MCP endpoint); optional: an application without
+         an MCP endpoint does not get the MCP module. -->
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-mcp</artifactId>
+      <optional>true</optional>
+    </dependency>
     <!-- The outbox table for the outbox health check's tests (framework-http no longer brings it). -->
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>

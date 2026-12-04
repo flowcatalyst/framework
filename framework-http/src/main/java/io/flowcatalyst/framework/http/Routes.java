@@ -384,6 +384,9 @@ public final class Routes {
       if (options.opensToHeldClients()) {
         route = route.openingToHeldClients();
       }
+      if (options.resource().isPresent()) {
+        route = route.servingResource(options.resource().get());
+      }
       for (Middleware<Request, Response> m : options.middleware()) {
         route = route.with(m);
       }
@@ -513,6 +516,18 @@ public final class Routes {
                     + " requires a context but no ContextResolver is provided"));
         continue;
       }
+      if (r.options().resource().isPresent() && !(resolver instanceof ResourceResolver)) {
+        problems.add(
+            Problem.of(
+                r.registrant(),
+                r.method() + " " + r.pattern().text(),
+                "route "
+                    + r.method()
+                    + " "
+                    + r.pattern().text()
+                    + " accepts only tokens issued for its resource (RouteOptions.forResource), but the ContextResolver is not a ResourceResolver"));
+        continue;
+      }
       Pipeline<Request, Response> pipeline = Pipeline.of(r.options().middleware(), r.handler()::handle);
       Router.Compiled route =
           new Router.Compiled(
@@ -522,6 +537,7 @@ public final class Routes {
               r.options().needsContext(),
               r.options().acceptsForms(),
               r.options().opensToHeldClients(),
+              r.options().resource().orElse(null),
               r.options().maxBodyBytes().orElse(-1),
               pipeline);
       router.add(route);

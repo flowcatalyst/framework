@@ -256,19 +256,34 @@ class RequestAuthenticationTest {
   void anApplicationResolverCanAddItsOwnCredentialsAndDelegateTheRest() throws Exception {
     t.close();
     t = AuthApp.start(dir, x -> x.provideContextResolver(false), Map.of());
-    io.flowcatalyst.framework.http.ContextResolver platform = t.app.get(AuthContextResolver.class);
-    io.flowcatalyst.framework.http.ContextResolver mine =
-        request ->
-            "operator-secret".equals(request.header("X-Operator"))
+    AuthContextResolver platform = t.app.get(AuthContextResolver.class);
+    // a resolver of the application's own is a ResourceResolver when the application has a route of
+    // a resource (the MCP endpoint; AuthApp has two), and leaves those to the auth module's: start-up
+    // refuses one that is not (MCP contract section 4.4)
+    io.flowcatalyst.framework.http.ResourceResolver mine =
+        new io.flowcatalyst.framework.http.ResourceResolver() {
+          @Override
+          public io.flowcatalyst.framework.context.Context resolve(io.flowcatalyst.framework.http.Request request) throws Exception {
+            return "operator-secret".equals(request.header("X-Operator"))
                 ? io.flowcatalyst.framework.context.Context.of(ClientSelector.PLATFORM)
                     .withPrincipal(new io.flowcatalyst.framework.context.PrincipalId("operator"))
                     .withPermissions(java.util.Set.of("orders:*:*"))
                 : platform.resolve(request);
+          }
+
+          @Override
+          public io.flowcatalyst.framework.context.Context resolveResource(
+              io.flowcatalyst.framework.http.Request request, io.flowcatalyst.framework.http.ResourceAudience audience)
+              throws Exception {
+            return platform.resolveResource(request, audience);
+          }
+        };
     TestClient client = TestClient.of(t.app.get(io.flowcatalyst.framework.http.Routes.class), mine);
     assertThat(client.get("/api/me").header("X-Operator", "operator-secret").send().tree().path("principal").asString()).isEqualTo("operator");
     String token = t.provider.accessToken(Map.of("sub", "prn_SVC"));
     assertThat(client.get("/api/me").header("Authorization", "Bearer " + token).send().tree().path("principal").asString()).isEqualTo("prn_SVC");
     assertThat(client.get("/api/me").send().status()).isEqualTo(401);
+    assertThat(client.post("/mcp").header("X-Operator", "operator-secret").send().status()).isEqualTo(401);
     assertThat(t.app.find(io.flowcatalyst.framework.http.ContextResolver.class)).isEmpty();
   }
 

@@ -95,6 +95,7 @@ class OrdersMcpTest {
           "Bearer "
               + provider.accessToken(
                   Map.of(
+                      "aud", "http://127.0.0.1:4400/mcp",
                       "sub", "prn_agent",
                       "tier", "CLIENT",
                       "clients", List.of("clt_demo:demo"),
@@ -124,6 +125,22 @@ class OrdersMcpTest {
                   + "\",\"body\":{\"reason\":\"x\"}}}}");
       assertThat(refused.status()).isEqualTo(403);
       assertThat(refused.header("WWW-Authenticate")).contains("scope=\"orders:order:manage\"");
+
+      // the endpoint's token opens nothing else, and a token issued for the platform does not open
+      // the endpoint (MCP contract section 4.4)
+      assertThat(client.get("/api/orders").header("Authorization", agent).send().status()).isEqualTo(401);
+      String platformToken =
+          "Bearer "
+              + provider.accessToken(
+                  Map.of(
+                      "sub", "prn_agent",
+                      "tier", "CLIENT",
+                      "clients", List.of("clt_demo:demo"),
+                      "scope", "orders:order:read orders-demo:admin:mcp:call"));
+      TestResponse wrongAudience = rpc(client, platformToken, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\"}");
+      assertThat(wrongAudience.status()).isEqualTo(401);
+      assertThat(wrongAudience.header("WWW-Authenticate"))
+          .contains("resource_metadata=\"http://127.0.0.1:4400/.well-known/oauth-protected-resource/mcp\"");
 
       // the page's session does not open the agents' door
       TestResponse session =

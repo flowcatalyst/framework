@@ -3,20 +3,23 @@ package io.flowcatalyst.framework.http;
 import io.flowcatalyst.framework.pipeline.Middleware;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalLong;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Per-route settings: whether a context is required, whether form bodies are accepted, whether a
- * client the application holds may still call it, the route's own request body limit, and route
- * middleware. Immutable.
+ * client the application holds may still call it, the resource whose tokens it accepts, the route's
+ * own request body limit, and route middleware. Immutable.
  */
 public final class RouteOptions {
 
-  private static final RouteOptions NONE = new RouteOptions(false, false, false, -1, List.of());
+  private static final RouteOptions NONE = new RouteOptions(false, false, false, null, -1, List.of());
 
   private final boolean requiresContext;
   private final boolean acceptsForms;
   private final boolean openToHeld;
+  private final @Nullable ResourceAudience resource;
   private final long maxBodyBytes;
   private final List<Middleware<Request, Response>> middleware;
 
@@ -24,11 +27,13 @@ public final class RouteOptions {
       boolean requiresContext,
       boolean acceptsForms,
       boolean openToHeld,
+      @Nullable ResourceAudience resource,
       long maxBodyBytes,
       List<Middleware<Request, Response>> middleware) {
     this.requiresContext = requiresContext;
     this.acceptsForms = acceptsForms;
     this.openToHeld = openToHeld;
+    this.resource = resource;
     this.maxBodyBytes = maxBodyBytes;
     this.middleware = middleware;
   }
@@ -48,7 +53,7 @@ public final class RouteOptions {
    * @return options with a context required
    */
   public static RouteOptions requiresContext() {
-    return new RouteOptions(true, false, false, -1, List.of());
+    return new RouteOptions(true, false, false, null, -1, List.of());
   }
 
   /**
@@ -70,7 +75,7 @@ public final class RouteOptions {
    * @return a copy that accepts form bodies
    */
   public RouteOptions acceptingForms() {
-    return new RouteOptions(requiresContext, true, openToHeld, maxBodyBytes, middleware);
+    return new RouteOptions(requiresContext, true, openToHeld, resource, maxBodyBytes, middleware);
   }
 
   /**
@@ -101,7 +106,7 @@ public final class RouteOptions {
    * @return a copy open to held clients
    */
   public RouteOptions openingToHeldClients() {
-    return new RouteOptions(requiresContext, acceptsForms, true, maxBodyBytes, middleware);
+    return new RouteOptions(requiresContext, acceptsForms, true, resource, maxBodyBytes, middleware);
   }
 
   /**
@@ -114,6 +119,40 @@ public final class RouteOptions {
   }
 
   /**
+   * Options for a route that is a protected resource of its own (MCP contract section 4.4): a
+   * context is required, and the {@link ResourceResolver} accepts a bearer token there only when the
+   * token was issued for {@code audience.resource()}, never one issued for the platform (unless
+   * {@code audience.issuerAllowedBy()} says otherwise). A session cookie or any other credential does
+   * not open it. Start-up fails when the provided resolver is not a {@code ResourceResolver}.
+   *
+   * @param audience the resource's audience
+   * @return options with a context required, for the resource
+   */
+  public static RouteOptions forResource(ResourceAudience audience) {
+    return requiresContext().servingResource(audience);
+  }
+
+  /**
+   * These options, also marking the route a protected resource of its own (see {@link
+   * #forResource(ResourceAudience)}); a context is then required. Works for typed operations too.
+   *
+   * @param audience the resource's audience
+   * @return a copy for the resource
+   */
+  public RouteOptions servingResource(ResourceAudience audience) {
+    return new RouteOptions(true, acceptsForms, openToHeld, java.util.Objects.requireNonNull(audience), maxBodyBytes, middleware);
+  }
+
+  /**
+   * The resource whose tokens the route accepts.
+   *
+   * @return the audience, or empty for a route that accepts tokens issued for the platform
+   */
+  public Optional<ResourceAudience> resource() {
+    return Optional.ofNullable(resource);
+  }
+
+  /**
    * Adds route middleware, inside the global middleware and the context resolution; the first
    * added is outermost.
    *
@@ -123,7 +162,7 @@ public final class RouteOptions {
   public RouteOptions with(Middleware<Request, Response> m) {
     List<Middleware<Request, Response>> list = new ArrayList<>(middleware);
     list.add(m);
-    return new RouteOptions(requiresContext, acceptsForms, openToHeld, maxBodyBytes, List.copyOf(list));
+    return new RouteOptions(requiresContext, acceptsForms, openToHeld, resource, maxBodyBytes, List.copyOf(list));
   }
 
   /**
@@ -141,7 +180,7 @@ public final class RouteOptions {
     if (bytes < 0) {
       throw new IllegalArgumentException("a body limit must not be negative");
     }
-    return new RouteOptions(requiresContext, acceptsForms, openToHeld, bytes, middleware);
+    return new RouteOptions(requiresContext, acceptsForms, openToHeld, resource, bytes, middleware);
   }
 
   /**

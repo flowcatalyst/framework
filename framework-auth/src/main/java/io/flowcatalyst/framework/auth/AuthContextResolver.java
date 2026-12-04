@@ -6,9 +6,12 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.Request;
+import io.flowcatalyst.framework.http.ResourceAudience;
+import io.flowcatalyst.framework.http.ResourceResolver;
 import java.util.Collection;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,9 +20,10 @@ import org.slf4j.LoggerFactory;
  * The real {@link ContextResolver} (contract section 7.1): a platform bearer token wins and never
  * falls back to the cookie; with field workers enabled, so does the {@code DPoP} scheme (section
  * 15); else the session cookie; else {@code 401 UNAUTHENTICATED}, which
- * {@link AuthModule}'s middleware turns into a {@code 302} for an HTML navigation.
+ * {@link AuthModule}'s middleware turns into a {@code 302} for an HTML navigation. It is also the
+ * {@link ResourceResolver} of a route that is a protected resource of its own (the MCP endpoint).
  */
-public final class AuthContextResolver implements ContextResolver {
+public final class AuthContextResolver implements ResourceResolver {
 
   private static final Logger LOG = LoggerFactory.getLogger(AuthContextResolver.class);
 
@@ -28,6 +32,9 @@ public final class AuthContextResolver implements ContextResolver {
   private final Authorities authorities;
   private final @Nullable FieldAuth field;
   private volatile @Nullable ClientGate gate;
+  // set once a token issued for the platform was let through on a resource route by the transition
+  // setting, so the WARN line is written once per process
+  private final AtomicBoolean issuerWarned = new AtomicBoolean();
 
   AuthContextResolver(Sessions sessions, @Nullable PlatformTokens bearer, Authorities authorities) {
     this(sessions, bearer, authorities, null);
@@ -84,7 +91,52 @@ public final class AuthContextResolver implements ContextResolver {
 
   @Override
   public Context resolve(Request request) throws Exception {
-    Authenticated a = authenticate(request);
+    return contextOf(request, authenticate(request));
+  }
+
+  /**
+   * Resolves the context of a route marked {@code RouteOptions.forResource} (the MCP endpoint, MCP
+   * contract section 4.4): only a platform bearer token opens it, and only one issued for the
+   * route's resource ({@code aud} is the resource's canonical URI). A token issued for the platform
+   * ({@code aud} the issuer), which every other route requires, is refused there unless {@code
+   * audience.issuerAllowedBy()} names the transition setting, which is then reported at WARN once
+   * per process. A session cookie, a field credential or any other scheme is {@code 401}.
+   */
+  @Override
+  public Context resolveResource(Request request, ResourceAudience audience) throws Exception {
+    PlatformTokens tokens = bearer;
+    String authorization = request.header("Authorization");
+    if (tokens == null || authorization == null || !authorization.regionMatches(true, 0, "Bearer ", 0, 7)) {
+      throw unauthenticated();
+    }
+    TokenResult result =
+        tokens.verifyResource(authorization.substring(7).trim(), audience.resource(), !audience.issuerAllowedBy().isEmpty());
+    return switch (result) {
+      case TokenResult.Valid v -> {
+        if (v.token().resource() == null && issuerWarned.compareAndSet(false, true)) {
+          LOG.warn(
+              "a token issued for the platform, not for this resource, was accepted because {} is true; the agent must ask the platform"
+                  + " for a token with resource={}. The setting is a transition and is removed in the release after next (MCP contract section 4.4)",
+              audience.issuerAllowedBy(),
+              audience.resource());
+        }
+        yield contextOf(
+            request,
+            authorities.authenticate(v.token().principal(), request, Authenticated.Source.BEARER, v.token().expiresAt(), null, null));
+      }
+      case TokenResult.Invalid i -> {
+        LOG.debug("refused a bearer token for the resource {}: {}", audience.resource(), i.reason());
+        throw unauthenticated();
+      }
+      case TokenResult.Unavailable u -> {
+        LOG.warn("a bearer token could not be checked: {}", u.reason());
+        throw new HttpException(503, "UNAVAILABLE", "tokens cannot be checked right now; try again");
+      }
+    };
+  }
+
+  /** The context of an authenticated request, through the client lifecycle's gate. */
+  private Context contextOf(Request request, Authenticated a) throws Exception {
     request.attribute(RequestState.AUTHENTICATED, a);
     Context cx = authorities.context(a, request);
     ClientGate g = gate;

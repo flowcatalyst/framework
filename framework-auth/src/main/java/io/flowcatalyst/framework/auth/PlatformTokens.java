@@ -3,6 +3,8 @@ package io.flowcatalyst.framework.auth;
 import java.net.URI;
 import java.time.Duration;
 import java.time.InstantSource;
+import java.util.List;
+import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -95,29 +97,61 @@ public final class PlatformTokens {
   }
 
   /**
-   * Verifies an access token.
+   * Verifies an access token issued for the platform: its {@code aud} is the issuer.
    *
    * @param token the compact token, without the {@code Bearer} prefix
    * @return valid, invalid with a reason, or unavailable
    */
   public TokenResult verify(String token) {
+    return verify(token, null, false);
+  }
+
+  /**
+   * Verifies an access token issued for a resource (RFC 8707; MCP contract section 4.4): its {@code
+   * aud} is {@code resource}, a canonical URI, as a string or in an array. A token whose audience is
+   * only the issuer is refused ({@code aud}), unless {@code alsoIssuer} is true (the one-release
+   * transition), when its {@link AccessToken#resource()} is null. Every other rule of {@link
+   * #verify(String)} applies.
+   *
+   * @param token the compact token, without the {@code Bearer} prefix
+   * @param resource the resource's canonical URI
+   * @param alsoIssuer whether a token issued for the platform is accepted as well
+   * @return valid, invalid with a reason, or unavailable
+   */
+  public TokenResult verifyResource(String token, String resource, boolean alsoIssuer) {
+    if (resource.isEmpty()) {
+      return new TokenResult.Invalid("aud");
+    }
+    return verify(token, resource, alsoIssuer);
+  }
+
+  private TokenResult verify(String token, @Nullable String resource, boolean alsoIssuer) {
     try {
       return switch (Jwt.verify(token, platform)) {
         case Jwt.Checked.Refused r -> new TokenResult.Invalid(r.reason());
-        case Jwt.Checked.Ok ok -> claims(ok.claims());
+        case Jwt.Checked.Ok ok -> claims(ok.claims(), resource, alsoIssuer);
       };
     } catch (PlatformUnavailableException e) {
       return new TokenResult.Unavailable(e.getMessage() == null ? "the platform cannot be reached" : e.getMessage());
     }
   }
 
-  private TokenResult claims(JsonNode claims) {
-    var refused = Claims.accessToken(claims, platform.issuer(), clock.instant());
+  private TokenResult claims(JsonNode claims, @Nullable String resource, boolean alsoIssuer) {
+    List<String> audiences;
+    if (resource == null) {
+      audiences = List.of(platform.issuer());
+    } else if (alsoIssuer) {
+      audiences = List.of(resource, platform.issuer());
+    } else {
+      audiences = List.of(resource);
+    }
+    var refused = Claims.accessToken(claims, platform.issuer(), audiences, clock.instant());
     if (refused.isPresent()) {
       return new TokenResult.Invalid(refused.get());
     }
+    String issuedFor = resource != null && Jwt.texts(claims.get("aud")).contains(resource) ? resource : null;
     return new TokenResult.Valid(
-        new AccessToken(Claims.principal(claims, true), Jwt.text(claims, "azp"), Jwt.seconds(claims.get("exp"))));
+        new AccessToken(Claims.principal(claims, true), Jwt.text(claims, "azp"), Jwt.seconds(claims.get("exp")), issuedFor));
   }
 
   Platform platform() {

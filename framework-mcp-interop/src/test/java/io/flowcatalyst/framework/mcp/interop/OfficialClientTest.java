@@ -12,6 +12,9 @@ import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.http.ContextResolver;
+import io.flowcatalyst.framework.http.ResourceAudience;
+import io.flowcatalyst.framework.http.Request;
+import io.flowcatalyst.framework.http.ResourceResolver;
 import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
@@ -72,14 +75,23 @@ class OfficialClientTest {
           .permission("things:thing:manage")
           .build();
 
-  static final ContextResolver RESOLVER =
-      request -> {
-        if (!"Bearer agent".equals(request.header("Authorization"))) {
-          throw new HttpException(401, "UNAUTHENTICATED", "authentication is required");
+  /** The token {@code agent} stands for one issued for the endpoint's resource. */
+  static final ResourceResolver RESOLVER =
+      new ResourceResolver() {
+        @Override
+        public Context resolve(Request request) {
+          if (!"Bearer agent".equals(request.header("Authorization"))) {
+            throw new HttpException(401, "UNAUTHENTICATED", "authentication is required");
+          }
+          return Context.of(new ClientId("acme"))
+              .withPrincipal(new PrincipalId("agent"), PrincipalKind.SERVICE)
+              .withPermissions(Set.of("things:admin:mcp:call", "things:thing:read", "things:thing:manage"));
         }
-        return Context.of(new ClientId("acme"))
-            .withPrincipal(new PrincipalId("agent"), PrincipalKind.SERVICE)
-            .withPermissions(Set.of("things:admin:mcp:call", "things:thing:read", "things:thing:manage"));
+
+        @Override
+        public Context resolveResource(Request request, ResourceAudience audience) {
+          return resolve(request);
+        }
       };
 
   static Module things() {

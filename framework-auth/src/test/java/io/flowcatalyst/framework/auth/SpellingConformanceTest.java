@@ -141,7 +141,7 @@ class SpellingConformanceTest {
     try {
       return switch (Jwt.verify(token, kid -> kid.equals(KID) ? Optional.of(key) : Optional.empty())) {
         case Jwt.Checked.Refused r -> r.reason();
-        case Jwt.Checked.Ok ok -> Claims.accessToken(ok.claims(), ISSUER, NOW).orElse("valid");
+        case Jwt.Checked.Ok ok -> Claims.accessToken(ok.claims(), ISSUER, java.util.List.of(ISSUER), NOW).orElse("valid");
       };
     } catch (PlatformUnavailableException e) {
       throw new IllegalStateException(e);

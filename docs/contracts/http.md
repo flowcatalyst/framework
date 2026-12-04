@@ -194,10 +194,12 @@ itself still has no cookie or session support.
 
 *Amended 2026-12-04 (MCP contract section 4.4):* a route that is a protected resource of its own
 (the MCP endpoint) is registered with the resource's audience (Go
-`httpfw.ForResource(httpfw.ResourceAudience{Resource, IssuerAllowedBy})`), which implies a context.
-The dispatcher resolves it with `ResolveResource(request, audience)` of an
-`httpfw.ResourceResolver` instead of `Resolve`; **start-up fails** if such a route exists and the
-resolver is not one, naming the route. The auth module's resolver is one.
+`httpfw.ForResource(httpfw.ResourceAudience{Resource, IssuerAllowedBy})`, Java
+`RouteOptions.forResource(new ResourceAudience(resource, issuerAllowedBy))`), which implies a
+context. The dispatcher resolves it with `ResolveResource(request, audience)` of an
+`httpfw.ResourceResolver` (Java `ResourceResolver.resolveResource`) instead of `Resolve`;
+**start-up fails** if such a route exists and the resolver is not one, naming the route. The auth
+module's resolver is one in both languages.
 
 **Correlation id:** the `X-Correlation-Id` request header is used when present and valid
 (`[A-Za-z0-9._-]{1,100}`), else one is generated; an invalid supplied value is replaced, not

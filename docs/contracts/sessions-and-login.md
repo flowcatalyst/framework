@@ -406,7 +406,9 @@ transition setting allows it); every other rule above is unchanged, and every ot
 requiring the issuer. The platform issues such a token for an RFC 8707 `resource`. Go:
 `PlatformTokens.VerifyResource(ctx, token, resource, alsoIssuer)` and
 `ContextResolver.ResolveResource`; the verified token's `Resource` names the resource it was
-issued for.
+issued for. Java: `PlatformTokens.verifyResource(token, resource, alsoIssuer)` and
+`AuthContextResolver.resolveResource`; `AccessToken.resource()` is null for a token issued for the
+platform.
 
 The verifier is usable on its own, without sessions (Java: `PlatformTokens`), for an application
 that only accepts service tokens on some endpoints. Its result is a closed set: valid (the claims

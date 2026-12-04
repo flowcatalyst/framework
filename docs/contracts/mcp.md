@@ -13,7 +13,8 @@ speaks (`framework-mcp-interop`, a test-only module of the reactor, for the same
 indicators), which the platform now issues (its MCP authorization specification,
 `flowcatalyst-go/docs/mcp-auth-spec.md`, approved by the owner 2026-12-04, built on the platform's
 branch `platform/mcp-auth`). Section 4.4 is the rule; the interim rule it replaces, the scope as the
-audience, is retired. Section 4.5 declares the endpoint to the platform. Built in Go first.
+audience, is retired. Section 4.5 declares the endpoint to the platform. Built in Go, then in Java
+the same day (section 15).
 
 An agent (a model with tools) can already call an application's HTTP API if someone writes it a
 client. The Model Context Protocol (MCP) removes that step: the agent asks a server which tools it
@@ -267,10 +268,13 @@ request passed the endpoint without `{application}:admin:mcp:call`. That permiss
 (section 4.3) but no longer carries the audience rule.
 
 Both languages put the rule on the route, not in the adapter: the endpoint is registered as a route
-of its resource (Go `httpfw.ForResource(httpfw.ResourceAudience{...})`), and the context resolver
-resolves it by the resource's audience (`httpfw.ResourceResolver`, which the auth module's resolver
-is). A server with such a route and a resolver that cannot check the audience does not start, so a
-resolver of the application's own never lets every token through by default.
+of its resource (Go `httpfw.ForResource(httpfw.ResourceAudience{...})`, Java
+`RouteOptions.forResource(ResourceAudience)`), and the context resolver resolves it by the
+resource's audience (Go `httpfw.ResourceResolver`, Java `ResourceResolver.resolveResource`, which
+the auth module's resolver implements in both). A server with such a route and a resolver that cannot check the audience does not start, so a
+resolver of the application's own never lets every token through by default. A resolver of the
+application's own that adds its credentials and delegates the rest to the auth module's delegates
+`ResolveResource` (Java `resolveResource`) to it as well.
 
 ### 4.5 Declaring the resource
 
@@ -283,7 +287,9 @@ definitions:
   `{"resources":[{"uri": the canonical mcp.public-url, "name": "{application} tools"}]}`, as the
   category `RESOURCES`, **after every other category**. The platform answers the shared sync result;
   its `syncedCodes` are the canonical URIs. A dry run reports the URI and sends nothing. Go passes
-  the MCP declaration to the module: `flowcatalyst.Build(..., flowcatalyst.WithMCP(agents))`.
+  the MCP declaration to the module: `flowcatalyst.Build(..., flowcatalyst.WithMCP(agents))`; Java
+  gives the MCP module the flowcatalyst module's hook:
+  `McpModule.builder(...).sync(PlatformResources.sync())`.
 - **Disabled, nothing is sent.** The platform takes the payload as the set and deletes a resource
   that is not listed, so a process that does not serve the endpoint (a worker with `mcp.enabled`
   false) must not withdraw the resource another serves. Without the platform (`flowcatalyst.enabled`
@@ -472,6 +478,24 @@ limited, the same path as HTTP, the agent a platform principal. This contract ad
   committed file in a unit test and rewrites it when run with `-Dmcp.update=true`. The file is
   written byte for byte as Go writes it (tab-indented, a final newline), so the Java and Go orders
   demos commit the same bytes and the Java test compares them.
+- **The audience rule** (section 4.4). `framework-http` has the record `ResourceAudience(String
+  resource, String issuerAllowedBy)` (`ResourceAudience.of(resource)` for no transition), the route
+  option `RouteOptions.forResource(audience)` (or `.servingResource(audience)` on other options),
+  and the interface `ResourceResolver extends ContextResolver` with `resolveResource(Request,
+  ResourceAudience)`; `Routes.compile` reports a resource route under a resolver that is not one.
+  `AuthContextResolver` implements it. `PlatformTokens.verifyResource(token, resource, alsoIssuer)`
+  is the token check; `AccessToken` gained `resource` (null for a token issued for the platform),
+  with the three-argument constructor kept. The canonical form is
+  `ResourceUris.canonical(String)` in `framework-mcp`, a sealed `Accepted(uri)` or `Refused(reason)`,
+  written without `java.net.URI` (which refuses some URIs Go's parser takes and keeps an upper-case
+  scheme), so `mcp.public-url` is checked by the canonical form and the messages of the other checks
+  are kept where they apply. The transition setting is `McpModule.ACCEPT_ISSUER_AUDIENCE`.
+- **Declaring the resource** (section 4.5). `McpModule.Builder.sync(McpModule.Sync)` is the hook,
+  as `MailModule.Builder.sync` is for mail types; `PlatformResources.sync()` in
+  `framework-flowcatalyst` (which has `framework-mcp` as an optional dependency) is the one
+  implementation and adds the category `DefinitionSync.Category.RESOURCES`, last.
+  `McpModule.protectedResource(Config, ApplicationCode)` answers what is declared: a sealed `Off`,
+  `Resource(uri, name)` or `Invalid(problem)`. Go's equivalent is `Declared.ProtectedResource`.
 - **The official client.** The MCP Java SDK's client (2.2.0) speaks 2024-11-05 to 2025-11-25 and
   not 2026-07-28, so `framework-mcp-interop` checks 2025-11-25, 2025-06-18 and 2025-03-26 with it;
   the stateless revision is checked by the module's own tests, as in Go, and by the Go SDK against

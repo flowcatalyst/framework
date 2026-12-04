@@ -43,8 +43,10 @@ import org.jspecify.annotations.Nullable;
  * McpTool}). A tool call runs the operation's own route in process ({@code OperationCalls}): the
  * same permission check, validation, route middleware, handler, use case and audit row as the HTTP
  * call. The tool's schema is the operation's, taken from the OpenAPI document. The agent signs in
- * through the platform; the endpoint accepts only a bearer token and gives no tool to a caller
- * without the tool's permission.
+ * through the platform; the endpoint accepts only a bearer token issued for it (RFC 8707: its
+ * {@code aud} is the canonical {@code mcp.public-url}, {@link ResourceUris}) and gives no tool to a
+ * caller without the tool's permission. With the platform, {@link Builder#sync} declares the endpoint
+ * as the application's resource.
  *
  * <pre>{@code
  * .module(McpModule.builder(new ApplicationCode("orders-demo"))
@@ -67,6 +69,7 @@ public final class McpModule implements Module {
   /** The module id; it claims the configuration component {@code mcp}. */
   public static final String ID = "mcp";
 
+  private static final String HTTPS_ONLY = "must be https (http is allowed only when APP_ENV is local or test)";
   private static final Pattern LITERAL_PATH = Pattern.compile("(/[A-Za-z0-9._~-]+)+");
 
   /** {@code mcp.enabled}: serve the endpoint. Off, its routes do not exist. */
@@ -90,6 +93,20 @@ public final class McpModule implements Module {
       Setting.string("mcp.authorization-server")
           .describedAs("The FlowCatalyst platform's base URL, where an agent signs in; defaults to auth.issuer.");
 
+  /**
+   * {@code mcp.accept-issuer-audience}: the transition of MCP contract section 4.4. True, the
+   * endpoint also accepts a token whose audience is the platform's issuer, as an agent held before
+   * the platform issued tokens for a resource (RFC 8707). Off by default; removed in the release
+   * after next, so an agent's service account must ask for a token with {@code resource} set to the
+   * endpoint's URL.
+   */
+  public static final Setting<Boolean> ACCEPT_ISSUER_AUDIENCE =
+      Setting.bool("mcp.accept-issuer-audience")
+          .withDefault(false)
+          .describedAs(
+              "Transition, for one release: the MCP endpoint also accepts a token issued for the platform (audience the issuer), "
+                  + "not for the endpoint. Removed in the release after next.");
+
   /** {@code mcp.allowed-origins}: origins a browser-based client may call from. */
   public static final Setting<List<String>> ALLOWED_ORIGINS =
       Setting.stringList("mcp.allowed-origins")
@@ -110,6 +127,7 @@ public final class McpModule implements Module {
   private final String instructions;
   private final String version;
   private final @Nullable Provider<? extends Middleware<Request, Response>> limit;
+  private final @Nullable Sync sync;
 
   private McpModule(Builder b) {
     this.application = b.application;
@@ -117,6 +135,97 @@ public final class McpModule implements Module {
     this.instructions = b.instructions;
     this.version = b.version;
     this.limit = b.limit;
+    this.sync = b.sync;
+  }
+
+  /**
+   * Declares the endpoint to the platform as the application's protected resource (contract section
+   * 4.5): called once in {@link #register}. The flowcatalyst module's {@code
+   * PlatformResources.sync()} is the one implementation; it adds the resource to the definition sync.
+   */
+  @FunctionalInterface
+  public interface Sync {
+
+    /**
+     * Declares the endpoint.
+     *
+     * @param app the application being built
+     * @param application the application's code, as given to {@link McpModule#builder}
+     */
+    void declare(AppBuilder app, ApplicationCode application);
+  }
+
+  /** What the definition sync declares for the endpoint: {@link Off}, {@link Resource} or {@link Invalid}. */
+  public sealed interface ProtectedResource permits Off, Resource, Invalid {}
+
+  /** The endpoint is disabled ({@code mcp.enabled} false): nothing is declared. */
+  public record Off() implements ProtectedResource {}
+
+  /**
+   * The endpoint as the platform registers it (the platform's MCP authorization specification,
+   * section 2.1).
+   *
+   * @param uri the canonical {@code mcp.public-url}, which a resource token carries as {@code aud}
+   * @param name {@code "{application} tools"}, shown to a person approving an agent
+   */
+  public record Resource(String uri, String name) implements ProtectedResource {}
+
+  /**
+   * The public URL is missing or not acceptable as a resource: the start-up problem the endpoint
+   * reports.
+   *
+   * @param problem what is wrong, naming the setting
+   */
+  public record Invalid(String problem) implements ProtectedResource {}
+
+  /**
+   * The endpoint as the definition sync declares it: the canonical {@code mcp.public-url} (or its
+   * default from {@code auth.public-base-url}) and {@code "{application} tools"}, while {@code
+   * mcp.enabled} is true.
+   *
+   * @param config the configuration
+   * @param application the application's code
+   * @return {@link Off}, {@link Resource} or {@link Invalid}
+   */
+  public static ProtectedResource protectedResource(Config config, ApplicationCode application) {
+    if (!config.get(ENABLED)) {
+      return new Off();
+    }
+    return switch (resource(config)) {
+      case ResourceUris.Accepted a -> new Resource(a.uri(), application.value() + " tools");
+      case ResourceUris.Refused r -> new Invalid(PUBLIC_URL.key() + " " + r.reason());
+    };
+  }
+
+  /**
+   * The endpoint's canonical URI (contract section 4.4), from {@code mcp.public-url} or its default;
+   * refused with the problem when the URL is missing or not acceptable.
+   */
+  private static ResourceUris.Canonical resource(Config config) {
+    String publicUrl = settingOr(config, PUBLIC_URL, "auth.public-base-url", config.get(PATH));
+    boolean local = config.environment().equals("local") || config.environment().equals("test");
+    if (publicUrl.isEmpty()) {
+      return new ResourceUris.Refused("is required when mcp.enabled is true");
+    }
+    // the canonical form decides; the messages of checkUrl (Go's checkURL) are kept where they apply,
+    // since java.net.URI refuses some URIs Go's url.Parse takes
+    return switch (ResourceUris.canonical(publicUrl)) {
+      case ResourceUris.Accepted a when a.uri().startsWith("http:") && !local ->
+          new ResourceUris.Refused(HTTPS_ONLY);
+      case ResourceUris.Accepted a -> a;
+      case ResourceUris.Refused r ->
+          switch (r.reason()) {
+            case "has a query", "has a fragment", "has user information" ->
+                new ResourceUris.Refused("must carry no user, query or fragment");
+            case "is not an absolute URI with a host", "must use https" ->
+                new ResourceUris.Refused("must be an absolute http or https URL");
+            default ->
+                r.reason().startsWith("must use https") && !local
+                    ? new ResourceUris.Refused(HTTPS_ONLY)
+                    : new ResourceUris.Refused(
+                        "is not acceptable as a resource the platform can issue tokens for: it " + r.reason());
+          };
+    };
   }
 
   /**
@@ -142,12 +251,17 @@ public final class McpModule implements Module {
     app.declare(PATH);
     app.declare(PUBLIC_URL);
     app.declare(AUTHORIZATION_SERVER);
+    app.declare(ACCEPT_ISSUER_AUDIENCE);
     app.declare(ALLOWED_ORIGINS);
     app.declare(MAX_RESULT_BYTES);
     // java -jar app.jar mcp-tools [--out web/mcp-tools.json]: the tools, after register only
     app.contribute(Declared.class, new Declared(tools));
     app.command(new ToolsCommand());
     app.provide(Endpoint.class, this::endpoint);
+    Sync s = sync;
+    if (s != null) {
+      s.declare(app, application);
+    }
   }
 
   @Override
@@ -191,10 +305,10 @@ public final class McpModule implements Module {
     }
     String path = config.get(PATH);
     boolean local = config.environment().equals("local") || config.environment().equals("test");
-    String publicUrl = settingOr(config, PUBLIC_URL, "auth.public-base-url", path);
-    String publicProblem = checkUrl(publicUrl, local);
-    if (publicProblem != null) {
-      problems.add(Problem.of(ID, PUBLIC_URL.key(), publicProblem));
+    String resource = "";
+    switch (resource(config)) {
+      case ResourceUris.Accepted a -> resource = a.uri();
+      case ResourceUris.Refused r -> problems.add(Problem.of(ID, PUBLIC_URL.key(), r.reason()));
     }
     String issuer = settingOr(config, AUTHORIZATION_SERVER, "auth.issuer", "");
     String issuerProblem = checkUrl(issuer, local);
@@ -212,7 +326,8 @@ public final class McpModule implements Module {
         new McpEndpoint.Settings(
             application,
             path,
-            publicUrl,
+            resource,
+            config.get(ACCEPT_ISSUER_AUDIENCE) ? ACCEPT_ISSUER_AUDIENCE.key() : "",
             issuer,
             config.get(ALLOWED_ORIGINS),
             config.get(MAX_RESULT_BYTES),
@@ -262,7 +377,7 @@ public final class McpModule implements Module {
       return "must be an absolute http or https URL";
     }
     if (scheme.equals("http") && !local) {
-      return "must be https (http is allowed only when APP_ENV is local or test)";
+      return HTTPS_ONLY;
     }
     if (u.getRawUserInfo() != null || u.getRawQuery() != null || u.getRawFragment() != null) {
       return "must carry no user, query or fragment";
@@ -362,6 +477,7 @@ public final class McpModule implements Module {
     private String instructions = "";
     private String version = "0";
     private @Nullable Provider<? extends Middleware<Request, Response>> limit;
+    private @Nullable Sync sync;
 
     private Builder(ApplicationCode application) {
       this.application = Objects.requireNonNull(application);
@@ -431,6 +547,20 @@ public final class McpModule implements Module {
      */
     public Builder limit(Provider<? extends Middleware<Request, Response>> provider) {
       this.limit = Objects.requireNonNull(provider);
+      return this;
+    }
+
+    /**
+     * Declares the endpoint to the platform with the other definitions (contract section 4.5):
+     * {@code .sync(PlatformResources.sync())} from the flowcatalyst module. While {@code
+     * mcp.enabled} is true the definition sync then sends the canonical {@code mcp.public-url} as
+     * the application's resource, last; without it no agent can get a token for the endpoint.
+     *
+     * @param value the flowcatalyst module's sync
+     * @return this builder
+     */
+    public Builder sync(Sync value) {
+      this.sync = Objects.requireNonNull(value);
       return this;
     }
 

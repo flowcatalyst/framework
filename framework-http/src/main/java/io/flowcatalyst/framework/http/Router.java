@@ -20,6 +20,7 @@ final class Router {
       boolean requiresContext,
       boolean acceptsForms,
       boolean openToHeld,
+      @Nullable ResourceAudience resource,
       long maxBodyBytes,
       Pipeline<Request, Response> pipeline) {}
 

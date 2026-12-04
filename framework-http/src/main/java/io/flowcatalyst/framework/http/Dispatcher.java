@@ -270,7 +270,15 @@ public final class Dispatcher {
           if (r == null) {
             throw new IllegalStateException("route requires a context but there is no resolver");
           }
-          Context ctx = r.resolve(request);
+          ResourceAudience audience = f.route().resource();
+          Context ctx;
+          if (audience == null) {
+            ctx = r.resolve(request);
+          } else if (r instanceof ResourceResolver rr) {
+            ctx = rr.resolveResource(request, audience);
+          } else {
+            throw new IllegalStateException("a route marked RouteOptions.forResource without a ResourceResolver");
+          }
           if (ctx == null) {
             throw new IllegalStateException("the ContextResolver returned null");
           }

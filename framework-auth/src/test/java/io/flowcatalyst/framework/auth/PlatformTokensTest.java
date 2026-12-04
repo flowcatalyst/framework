@@ -63,6 +63,37 @@ class PlatformTokensTest {
         .isInstanceOf(TokenResult.Valid.class);
   }
 
+  /** A token issued for a resource (MCP contract section 4.4): its aud is the resource. */
+  @Test
+  void aResourceTokenRules() {
+    String resource = "https://orders.example.com/mcp";
+    String issuer = provider.issuer().toString();
+    String forResource = provider.accessToken(Map.of("aud", resource));
+    String forPlatform = provider.accessToken(Map.of());
+
+    TokenResult r = tokens.verifyResource(forResource, resource, false);
+    assertThat(r).isInstanceOf(TokenResult.Valid.class);
+    assertThat(((TokenResult.Valid) r).token().resource()).isEqualTo(resource);
+    assertThat(tokens.verifyResource(provider.accessToken(Map.of("aud", List.of("x", resource))), resource, false))
+        .isInstanceOf(TokenResult.Valid.class);
+    // a resource token is not a platform token, and the other way round
+    assertThat(invalid(forResource)).isEqualTo("aud");
+    assertThat(tokens.verifyResource(forPlatform, resource, false)).isEqualTo(new TokenResult.Invalid("aud"));
+    assertThat(tokens.verifyResource(forResource, "https://other.example/mcp", false)).isEqualTo(new TokenResult.Invalid("aud"));
+    assertThat(tokens.verifyResource(forResource, "", true)).isEqualTo(new TokenResult.Invalid("aud"));
+    // the transition: the issuer is accepted as well, and the token says it is not the resource's
+    TokenResult t = tokens.verifyResource(forPlatform, resource, true);
+    assertThat(t).isInstanceOf(TokenResult.Valid.class);
+    assertThat(((TokenResult.Valid) t).token().resource()).isNull();
+    TokenResult both = tokens.verifyResource(provider.accessToken(Map.of("aud", List.of(issuer, resource))), resource, true);
+    assertThat(((TokenResult.Valid) both).token().resource()).isEqualTo(resource);
+    // the other rules still apply
+    assertThat(tokens.verifyResource(provider.accessToken(Map.of("aud", resource, "token_use", "identity")), resource, false))
+        .isEqualTo(new TokenResult.Invalid("token_use"));
+    assertThat(tokens.verifyResource(provider.accessToken(Map.of("aud", resource, "iss", "https://evil.example")), resource, false))
+        .isEqualTo(new TokenResult.Invalid("iss"));
+  }
+
   @Test
   void timesAreChecked() {
     long now = clock.instant().getEpochSecond();

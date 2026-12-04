@@ -91,8 +91,9 @@ The endpoint is off until `mcp.enabled` is true. `mcp.path` is `/mcp`. `mcp.publ
 (262144) caps a result.
 
 Declare the endpoint to the platform, or no agent can get a token for it: Go
-`flowcatalyst.Build(ctx, b, fcd, flowcatalyst.WithMCP(d.agents))`. The sync then sends the canonical
-`mcp.public-url` as the application's resource, last, while the endpoint is enabled.
+`flowcatalyst.Build(ctx, b, fcd, flowcatalyst.WithMCP(d.agents))`, Java `.sync(PlatformResources.sync())`
+on the MCP builder. The sync then sends the canonical `mcp.public-url` as the application's
+resource, last, while the endpoint is enabled.
 
 ## Who the agent is
 
@@ -128,7 +129,7 @@ A caller is listed only the tools it holds the permission for.
   permissions. Never grant it through a wildcard role or hand an agent an administrator's role: the
   audience says which tokens reach the endpoint, the permission which principals.
 - **Never loosen the audience.** Do not serve the endpoint behind a resolver of your own that skips
-  it (start-up refuses one that is not a `httpfw.ResourceResolver`). `mcp.accept-issuer-audience`
+  it (start-up refuses one that is not a `httpfw.ResourceResolver`, Java `ResourceResolver`). `mcp.accept-issuer-audience`
   is a transition for agents that do not send `resource` yet: off by default, logged, and removed
   in the release after next.
 - **Never add an API key or a credential of the endpoint's own.** The agent is a platform principal.

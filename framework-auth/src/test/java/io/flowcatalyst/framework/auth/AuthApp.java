@@ -6,6 +6,7 @@ import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.HttpErrors;
 import io.flowcatalyst.framework.http.Response;
+import io.flowcatalyst.framework.http.ResourceAudience;
 import io.flowcatalyst.framework.http.RouteOptions;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
@@ -22,6 +23,9 @@ final class AuthApp implements AutoCloseable {
 
   static final String ORIGIN = "https://app.example";
   static final String CLIENT_ID = "app-client";
+  /** The resource of the resource routes, as a canonical URI. */
+  static final String RESOURCE = "https://app.example/mcp";
+
   static final Instant START = Instant.parse("2026-10-13T08:00:00Z");
 
   final MutableClock clock;
@@ -154,6 +158,11 @@ final class AuthApp implements AutoCloseable {
             request -> Response.ok(Map.of("ok", true)),
             RouteOptions.requiresContext().with(Auth.requireSource(Authenticated.Source.SESSION, Authenticated.Source.BEARER)));
         routes.get("/public", request -> HttpErrors.unauthenticated("handler says no"));
+        // routes that are a protected resource of their own (MCP contract section 4.4): only a token
+        // issued for RESOURCE opens them; the second also takes the issuer, as the transition does
+        routes.post("/mcp", me, RouteOptions.forResource(ResourceAudience.of(RESOURCE)));
+        routes.post(
+            "/mcp-transition", me, RouteOptions.forResource(new ResourceAudience(RESOURCE, "mcp.accept-issuer-audience")));
       }
     };
   }
