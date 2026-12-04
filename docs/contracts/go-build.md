@@ -69,7 +69,9 @@ revive's `exported`), `vet` (`go vet` with the framework's analyzers, `cmd/fwvet
   PostgreSQL or Redis always runs and fails, with instructions, when the server cannot be had.
 - PostgreSQL: `fwtest` starts one embedded PostgreSQL 18 per test binary on a free port and gives
   each test a database cloned from a template prepared once; `FW_TEST_DATABASE_URL` points it at
-  another server (CI's service container). Redis: `redis-server` or `valkey-server` from `PATH`, or
+  another server (CI's service container); `FW_EMBEDDED_POSTGRES_VERSION` (`17` or `18`, unset is
+  18, anything else refused) chooses the embedded server's version, for `fwtest` and `fwsql check`;
+  the test that starts a non-default version is opt-in (`FW_TEST_NON_DEFAULT_POSTGRES=1`). Redis: `redis-server` or `valkey-server` from `PATH`, or
   `FW_TEST_REDIS_URL`. No test connects to port 15432 or binds 8080.
 - Time comes from `fwtest.Clock`; code that waits is tested with short real leases or
   `testing/synctest`.

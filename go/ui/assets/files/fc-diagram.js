@@ -57,11 +57,37 @@ function scrub(root) {
 let seq = 0;
 
 class FCDiagram extends HTMLElement {
+  #observer;
+  #source; // the source of the last draw, finished or under way
+  #draws = 0;
+
+  // A page patch (Datastar's morph) keeps this element and rewrites what is
+  // inside it: the source text becomes another diagram's and the view goes
+  // back to the server's empty, hidden one. connectedCallback does not run
+  // again for that, so the element watches its own content and draws again.
   connectedCallback() {
+    this.#observer ??= new MutationObserver(() => this.#draw());
+    this.#observer.observe(this, { subtree: true, childList: true, characterData: true, attributes: true });
+    this.#draw();
+  }
+
+  disconnectedCallback() {
+    this.#observer?.disconnect();
+  }
+
+  // Draws the source unless the view already holds its drawing. The view's
+  // data-drawn marks a view this element has filled: a patch that resets the
+  // view removes it. The element's own changes to the view arrive here too
+  // (the observer sees them) and stop at this check.
+  #draw() {
     const view = this.querySelector(".fc-diagram-view");
     const source = this.querySelector("pre")?.textContent ?? "";
-    if (!view || !source.trim() || view.dataset.drawn) return;
+    if (!view || !source.trim()) return;
+    if ("drawn" in view.dataset && source === this.#source) return;
+    this.#source = source;
+    const draw = ++this.#draws; // a later draw supersedes this one
     view.dataset.drawn = "";
+    delete this.dataset.failed;
     view.textContent = "Rendering diagram...";
     view.hidden = false;
     // Mermaid measures text while it draws, so the scratch node is laid out
@@ -82,12 +108,14 @@ class FCDiagram extends HTMLElement {
           theme: document.documentElement.classList.contains("dark") ? "dark" : "default",
         });
         const { svg } = await mermaid.render("fc-diagram-" + ++seq, source, scratch);
+        if (draw !== this.#draws) return;
         const t = document.createElement("template");
         t.innerHTML = svg;
         scrub(t.content);
         view.replaceChildren(t.content);
       })
       .catch(() => {
+        if (draw !== this.#draws) return;
         view.replaceChildren(); // also drops Mermaid's scratch nodes after a failed render
         view.hidden = true;
         this.querySelector("details")?.setAttribute("open", "");
