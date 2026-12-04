@@ -1,11 +1,9 @@
 ---
 name: flowcatalyst-mcp-tool
-description: Use when exposing an existing HTTP operation of an application built on the FlowCatalyst framework to AI agents as an MCP tool (Go `mcp`; there is no Java module yet), which means naming a tool, writing its description for a model, marking it as writing or destructive, the agent's role and permissions, the required rate limit, the `mcp.*` settings and the committed tool list.
+description: Use when exposing an existing HTTP operation of an application built on the FlowCatalyst framework to AI agents as an MCP tool (Go `mcp`, Java `framework-mcp`), which means naming a tool, writing its description for a model, marking it as writing or destructive, the agent's role and permissions, the required rate limit, the `mcp.*` settings and the committed tool list.
 ---
 
 # Exposing an operation as an MCP tool
-
-Go only so far.
 
 A **tool** is a typed operation the application already has, plus a name and a description written
 for a model. A tool call runs the operation's own route inside the process: the permission check,
@@ -26,11 +24,11 @@ The required limit: <https://docs.flowcatalyst.tech/framework/web/rate-limiting/
    derived from the operation's id.
 4. Find where the application declares its tools. The orders example in the framework's repository
    shows all of it: `go/examples/orders-demo/orders/api.go` (`DeclareTools`) and
-   `go/examples/orders-demo/ordersweb/app.go`.
+   `go/examples/orders-demo/ordersweb/app.go`; Java the `agents` method of `OrdersWeb` in `examples/orders-demo`.
 
 ## Naming the tools
 
-At declaration time, next to the HTTP module (`d.agents = mcp.Declare(app, d.web)`):
+At declaration time. Go, next to the HTTP module (`d.agents = mcp.Declare(app, d.web)`):
 
 ```go
 func DeclareTools(agents *mcp.Declared) {
@@ -46,11 +44,18 @@ func DeclareTools(agents *mcp.Declared) {
 }
 ```
 
+Java, in `McpModule.builder(APPLICATION).instructions(...).tools(...).limit(...).build()`:
+
+```java
+McpTool.of(OrdersApi.CANCEL, "cancel_order",
+    "Cancel an open order, with a reason. A cancelled order cannot be opened again.").destructive()
+```
+
 | The operation | Mark the tool |
 |---|---|
 | `GET` | nothing: it is read-only. Marking it as writing stops start-up |
-| Any other method | `.Writes()` |
-| `DELETE`, or an effect no other tool can undo (a cancellation) | `.Destructive()`, which implies `.Writes()` |
+| Any other method | `.Writes()` (Java `.writes()`) |
+| `DELETE`, or an effect no other tool can undo (a cancellation) | `.Destructive()`, which implies writing |
 | A write that changes nothing more when repeated with the same arguments | add `.Idempotent()` |
 
 The agent sends one JSON object: each path and query parameter by its name, and the request body
@@ -59,7 +64,7 @@ error that carries the error envelope of the HTTP call, so the model can correct
 
 ## Serving the endpoint
 
-In the build function, with the other route tables:
+Go, in the build function, with the other route tables:
 
 ```go
 agentBudget, err := ratelimit.NewMemory("mcp", ratelimit.MustPolicy(120, time.Minute, 30))
@@ -76,6 +81,9 @@ if err != nil {
 }
 tables := []*httpfw.Routes{mod.Routes(), rt, agentRoutes}
 ```
+
+Java: `.limit(RateLimit.by(MemoryRateLimiter.create("mcp", new RateLimitPolicy(120, Duration.ofMinutes(1), 30)),
+KeyResolvers.principal()).build())` on the builder, or `.limit(lookup -> ...)` for the Redis limiter.
 
 The endpoint is off until `mcp.enabled` is true. `mcp.path` is `/mcp`. `mcp.public-url` and
 `mcp.authorization-server` default from the auth module's settings and are required without it.
@@ -101,7 +109,8 @@ A caller is listed only the tools it holds the permission for.
   about what an agent may do.
 - **Do not validate or authorize again in front of a tool.** The route does both, so the tool and
   the HTTP call can never disagree.
-- **A handler never calls another operation through `httpfw.CallOperation`.** That is the seam for
+- **A handler never calls another operation through `httpfw.CallOperation`** (Java
+  `OperationCalls.call`). That is the seam for
   adapters such as this module. A handler calls the use case.
 - **Write the description for a model**: what the tool does, when to use it, what comes back, what a
   common error means. It is all the model has to choose a tool by. It is required, at most 1,024
@@ -111,30 +120,29 @@ A caller is listed only the tools it holds the permission for.
 - **Make a role for agents** that grants `{application}:admin:mcp:call` and exactly the tools'
   permissions. Never grant it through a wildcard role or hand an agent an administrator's role: a
   platform token names no single application, so this permission is what limits a token to yours.
-- **Never add an API key or a credential of the endpoint's own.** The agent's identity is a platform
-  principal, which is what the audit row and the permission checks rely on.
-- **`Build` needs a limit keyed by principal** when the endpoint is on. An agent in a loop calls far
+- **Never add an API key or a credential of the endpoint's own.** The agent is a platform principal.
+- **The endpoint needs a limit keyed by principal** when it is on. An agent in a loop calls far
   faster than a person, and one agent must not spend another's budget. With more than one replica
-  use the Redis limiter (`ratelimit/redisrl`): the memory limiter counts per process.
+  use the Redis limiter (`ratelimit/redisrl`, Java `RedisRateLimiter`): the memory one counts per process.
 - **A tool call can arrive twice, and there is no idempotency key for it.** An operation that must
   be safe to repeat takes a reference of the caller's in its request, and its use case returns no
   change the second time.
-- **Keep `GET` operations free of effects.** The framework cannot see a `GET` handler that writes,
-  and the tool is announced as read-only.
+- **Keep `GET` operations free of effects.** The tool is announced as read-only.
 - **Give list operations a page size and a filter**, and say in the description how to read on. A
   result over `mcp.max-result-bytes` is refused after the operation ran; for a writing tool the
   write has already happened.
-- **Do not add an MCP SDK or an MCP client.** The module serves the protocol itself, and it serves
-  tools only.
+- **Do not add an MCP SDK or an MCP client.** The module serves the protocol itself, tools only.
 
 ## When you are done
 
 - The tool list is regenerated and committed (`<app> mcp-tools --out web/mcp-tools.json`), and a
   test compares it with the command's output, as for the OpenAPI document
-  (`TestTheCommittedToolListIsCurrent` in the example's `ordersweb/web_test.go`). A new tool then
-  shows up in review as a change to that file.
+  (`TestTheCommittedToolListIsCurrent` in the example's `ordersweb/web_test.go`; Java
+  `McpTesting.assertCommitted(builder, file)`, `-Dmcp.update=true` to
+  rewrite). A new tool then shows up in review as a change to that file.
 - A test through the endpoint shows the reach: which tools a role is listed, and that a tool outside
-  the role is refused with `403`. Mint the token with `authtest.Provider.AccessToken`. The
+  the role is refused with `403`. Mint the token with `authtest.Provider.AccessToken` (Java
+  `TestOidcProvider.accessToken`). The
   operation's behaviour is tested as an HTTP operation, not a second time here.
 - The role for agents is in the application's definitions.
 - `mcp.enabled` is set where the endpoint should be served.
