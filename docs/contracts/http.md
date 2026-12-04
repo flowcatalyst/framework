@@ -192,6 +192,13 @@ cookie, the CSRF rules, and the rule that turns a `401` into a `302` to `/auth/l
 navigation. Cookies are plain `Set-Cookie` headers added with `Response.addHeader`; the http layer
 itself still has no cookie or session support.
 
+*Amended 2026-12-04 (MCP contract section 4.4):* a route that is a protected resource of its own
+(the MCP endpoint) is registered with the resource's audience (Go
+`httpfw.ForResource(httpfw.ResourceAudience{Resource, IssuerAllowedBy})`), which implies a context.
+The dispatcher resolves it with `ResolveResource(request, audience)` of an
+`httpfw.ResourceResolver` instead of `Resolve`; **start-up fails** if such a route exists and the
+resolver is not one, naming the route. The auth module's resolver is one.
+
 **Correlation id:** the `X-Correlation-Id` request header is used when present and valid
 (`[A-Za-z0-9._-]{1,100}`), else one is generated; an invalid supplied value is replaced, not
 rejected. It is echoed in the response header on every response including errors and 404s, put

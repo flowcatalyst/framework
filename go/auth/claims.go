@@ -58,15 +58,17 @@ func checkIDToken(claims claimSet, issuer, clientID, nonce string, now time.Time
 	return ""
 }
 
-// checkAccessToken applies contract section 5.6 to an access token's claims.
-func checkAccessToken(claims claimSet, issuer string, now time.Time) string {
+// checkAccessToken applies contract section 5.6 to an access token's claims: aud must contain one
+// of audiences (the issuer on an ordinary route; a resource's URI on a route of that resource, MCP
+// contract section 4.4).
+func checkAccessToken(claims claimSet, issuer string, audiences []string, now time.Time) string {
 	if text(claims, "iss") != issuer {
 		return "iss"
 	}
 	aud := claims["aud"]
 	_, isString := aud.(string)
 	_, isArray := aud.([]any)
-	if aud == nil || (!isString && !isArray) || !slices.Contains(texts(aud), issuer) {
+	if aud == nil || (!isString && !isArray) || !slices.ContainsFunc(audiences, func(a string) bool { return slices.Contains(texts(aud), a) }) {
 		return "aud"
 	}
 	if r := times(claims, now); r != "" {

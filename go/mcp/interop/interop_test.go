@@ -55,6 +55,12 @@ func (resolver) Resolve(r *http.Request) (fw.Context, error) {
 	return cx.WithPrincipalOfKind(fw.MustPrincipalID("agent"), fw.PrincipalService).WithPermissions(door, read, manage), nil
 }
 
+// ResolveResource implements httpfw.ResourceResolver: the token "agent" stands for one issued for
+// the endpoint (the audience rule itself is checked by the auth module's tests).
+func (rv resolver) ResolveResource(r *http.Request, _ httpfw.ResourceAudience) (fw.Context, error) {
+	return rv.Resolve(r)
+}
+
 // bearer adds the agent's token to every request.
 type bearer struct{ token string }
 

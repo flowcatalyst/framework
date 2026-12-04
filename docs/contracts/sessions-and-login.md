@@ -399,6 +399,15 @@ is a non-empty string. The keys being unreadable is not a refusal of the token: 
 UNAVAILABLE` ("tokens cannot be checked right now"), so a platform outage is not reported as bad
 credentials.
 
+*Amended 2026-12-04 (MCP contract section 4.4):* on a route that is a protected resource of its own
+(the MCP endpoint), `aud` must be the resource's canonical URI (string, or an array containing it)
+instead of the issuer, and a token whose audience is the issuer is refused there (unless the MCP
+transition setting allows it); every other rule above is unchanged, and every other route keeps
+requiring the issuer. The platform issues such a token for an RFC 8707 `resource`. Go:
+`PlatformTokens.VerifyResource(ctx, token, resource, alsoIssuer)` and
+`ContextResolver.ResolveResource`; the verified token's `Resource` names the resource it was
+issued for.
+
 The verifier is usable on its own, without sessions (Java: `PlatformTokens`), for an application
 that only accepts service tokens on some endpoints. Its result is a closed set: valid (the claims
 below), invalid (a reason from the list above), unavailable.

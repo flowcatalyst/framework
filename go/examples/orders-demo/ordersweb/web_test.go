@@ -332,10 +332,12 @@ func TestAnAgentListsAndCallsTheOrdersTools(t *testing.T) {
 	t.Parallel()
 	s := startWeb(t, map[string]string{"MCP_ENABLED": "true"})
 	placed := decode[orderJSON](t, s.api(t, "POST", "/api/orders", `{"customer":"Ada"}`))
-	agent := "Bearer " + s.provider.AccessToken(map[string]any{
+	// the agent's token was issued for the endpoint (RFC 8707 resource): its audience is the endpoint
+	claims := map[string]any{
 		"sub": "prn_agent", "tier": "CLIENT", "clients": []any{"clt_demo:demo"},
-		"scope": "orders:order:read orders-demo:admin:mcp:call",
-	})
+		"scope": "orders:order:read orders-demo:admin:mcp:call", "aud": s.base + "/mcp",
+	}
+	agent := "Bearer " + s.provider.AccessToken(claims)
 	rpc := func(body string) answer {
 		return s.call(t, "POST", "/mcp", body, "Authorization", agent, "Content-Type", "application/json")
 	}
@@ -351,6 +353,14 @@ func TestAnAgentListsAndCallsTheOrdersTools(t *testing.T) {
 	refused := rpc(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"cancel_order","arguments":{"orderId":"` + placed.ID + `","body":{"reason":"x"}}}}`)
 	if refused.status != 403 || !strings.Contains(refused.header.Get("WWW-Authenticate"), `scope="orders:order:manage"`) {
 		t.Errorf("a tool the agent's role does not grant: %d %q", refused.status, refused.header.Get("WWW-Authenticate"))
+	}
+	// the endpoint's token opens nothing else, and a token issued for the platform does not open the endpoint
+	if a := s.call(t, "GET", "/api/orders", "", "Authorization", agent); a.status != 401 {
+		t.Errorf("the endpoint's token at the orders API: %d %s", a.status, a.body)
+	}
+	claims["aud"] = s.provider.Issuer()
+	if a := s.call(t, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Authorization", "Bearer "+s.provider.AccessToken(claims), "Content-Type", "application/json"); a.status != 401 {
+		t.Errorf("a token issued for the platform at the MCP endpoint: %d %s", a.status, a.body)
 	}
 	// the page's session does not open the agents' door
 	if a := s.call(t, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Cookie", s.cookie(t, "orders-demo:admin"), "Sec-Fetch-Site", "same-origin", "Content-Type", "application/json"); a.status != 401 {

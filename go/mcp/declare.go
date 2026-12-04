@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -19,6 +20,13 @@ import (
 // ModuleID is the MCP module's id; it claims the configuration component "mcp".
 const ModuleID = "mcp"
 
+// IssuerAudienceSetting is the transition setting of MCP contract section 4.4: true, the endpoint
+// also accepts a token whose audience is the platform's issuer, as an agent held before the
+// platform issued tokens for a resource (RFC 8707). Off by default; it is removed in the release
+// after next, so an agent's service account must ask for a token with resource set to the
+// endpoint's URL.
+const IssuerAudienceSetting = "mcp.accept-issuer-audience"
+
 var literalPath = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
 
 // Declared is the MCP module's declaration, from [Declare]: the mcp.* settings and the tools.
@@ -29,6 +37,7 @@ type Declared struct {
 	path        config.Handle[string]
 	publicURL   config.Handle[string]
 	authServer  config.Handle[string]
+	issuerAud   config.Handle[bool]
 	origins     config.Handle[[]string]
 	maxResult   config.Handle[int64]
 	mu          sync.Mutex
@@ -38,8 +47,8 @@ type Declared struct {
 }
 
 // Declare declares the MCP module: the settings mcp.enabled (default false: the endpoint does not
-// exist), mcp.path, mcp.public-url, mcp.authorization-server, mcp.allowed-origins and
-// mcp.max-result-bytes, the claim on the "mcp" component, and the declaration-phase command
+// exist), mcp.path, mcp.public-url, mcp.authorization-server, mcp.accept-issuer-audience,
+// mcp.allowed-origins and mcp.max-result-bytes, the claim on the "mcp" component, and the declaration-phase command
 // mcp-tools, which prints every tool as tools/list would answer a caller holding every permission.
 // web is the HTTP module's declaration: a tool's schema comes from its OpenAPI document.
 func Declare(app *fw.App, web *httpfw.Declared) *Declared {
@@ -60,6 +69,9 @@ func Declare(app *fw.App, web *httpfw.Declared) *Declared {
 			"The MCP endpoint's public URL; defaults to auth.public-base-url followed by mcp.path.")),
 		authServer: config.Declare(m, config.String("mcp.authorization-server",
 			"The FlowCatalyst platform's base URL, where an agent signs in; defaults to auth.issuer.")),
+		issuerAud: config.Declare(m, config.Bool(IssuerAudienceSetting,
+			"Transition, for one release: the MCP endpoint also accepts a token issued for the platform (audience the issuer), "+
+				"not for the endpoint. Removed in the release after next.").WithDefault(false)),
 		origins: config.Declare(m, config.StringList("mcp.allowed-origins",
 			"Origins (scheme://host[:port]) a browser-based MCP client may call from; a request with any other Origin is refused.").
 			WithDefault([]string{}).Checked(checkOrigins)),
@@ -196,8 +208,8 @@ func (d *Declared) Build(b *fw.Boot, opts Options) (*httpfw.Routes, error) {
 	}
 	path := d.path.Get(b)
 	local := b.Environment() == "local" || b.Environment() == "test"
-	public := d.settingOr(b, d.publicURL, "auth.public-base-url", path)
-	if msg := checkURL(public, local); msg != "" {
+	resource, msg := d.resource(b)
+	if msg != "" {
 		add(d.publicURL.Setting().Key(), msg)
 	}
 	issuer := d.settingOr(b, d.authServer, "auth.issuer", "")
@@ -214,8 +226,12 @@ func (d *Declared) Build(b *fw.Boot, opts Options) (*httpfw.Routes, error) {
 	d.mu.Lock()
 	instructions, version := d.instruction, d.version
 	d.mu.Unlock()
+	allowedBy := ""
+	if d.issuerAud.Get(b) {
+		allowedBy = IssuerAudienceSetting
+	}
 	s, err := newServer(b, serverConfig{
-		path: path, publicURL: public, issuer: issuer, origins: d.origins.Get(b), maxResult: d.maxResult.Get(b),
+		path: path, resource: resource, issuerAllowedBy: allowedBy, issuer: issuer, origins: d.origins.Get(b), maxResult: d.maxResult.Get(b),
 		door: door, specs: specs, instructions: instructions, version: version,
 	})
 	if err != nil {
@@ -223,6 +239,44 @@ func (d *Declared) Build(b *fw.Boot, opts Options) (*httpfw.Routes, error) {
 	}
 	s.mount(routes, opts.Limit)
 	return routes, nil
+}
+
+// resource is the endpoint's canonical URI (contract section 4.4), from mcp.public-url or its
+// default; the message says what is wrong, "" when nothing is.
+func (d *Declared) resource(b *fw.Boot) (string, string) {
+	public := d.settingOr(b, d.publicURL, "auth.public-base-url", d.path.Get(b))
+	local := b.Environment() == "local" || b.Environment() == "test"
+	if msg := checkURL(public, local); msg != "" {
+		return "", msg
+	}
+	resource, err := CanonicalResource(public)
+	if err != nil {
+		return "", "is not acceptable as a resource the platform can issue tokens for: it " + err.Error()
+	}
+	return resource, ""
+}
+
+// ProtectedResource is the MCP endpoint as the platform registers it (the platform's MCP
+// authorization specification, section 2.1): its canonical URI, which a resource token carries as
+// aud, and the name a person is shown when approving an agent. A value.
+type ProtectedResource struct {
+	URI  string
+	Name string
+}
+
+// ProtectedResource returns the endpoint as the flowcatalyst module syncs it
+// (POST /api/applications/{app}/resources/sync): the canonical mcp.public-url and "{application}
+// tools". false when mcp.enabled is false: nothing is synced then. An error when the public URL is
+// missing or not acceptable, the problem [Declared.Build] reports.
+func (d *Declared) ProtectedResource(b *fw.Boot) (ProtectedResource, bool, error) {
+	if !d.enabled.Get(b) {
+		return ProtectedResource{}, false, nil
+	}
+	resource, msg := d.resource(b)
+	if msg != "" {
+		return ProtectedResource{}, false, errors.New(d.publicURL.Setting().Key() + " " + msg)
+	}
+	return ProtectedResource{URI: resource, Name: b.AppName() + " tools"}, true, nil
 }
 
 // settingOr returns the setting's value, or the value of another module's string setting followed

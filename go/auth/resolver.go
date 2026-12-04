@@ -22,6 +22,9 @@ type ContextResolver struct {
 	field       *fieldRuntime // nil when field workers are not enabled
 	log         *slog.Logger
 	gate        atomic.Pointer[ClientGate]
+	// issuerWarned is set once a token whose audience is the issuer was let through on a resource
+	// route by the transition setting, so the WARN line is written once per process
+	issuerWarned atomic.Bool
 }
 
 // ClientGate decides, right after a request's Context is resolved, whether the application serves
@@ -42,6 +45,8 @@ func (m *Module) GateClients(g ClientGate) {
 	m.resolver.gate.Store(&g)
 }
 
+var _ httpfw.ResourceResolver = (*ContextResolver)(nil)
+
 func unauthenticated() error { return httpfw.Unauthenticated("authentication is required") }
 
 // Resolve implements httpfw.ContextResolver.
@@ -50,6 +55,45 @@ func (c *ContextResolver) Resolve(r *http.Request) (fw.Context, error) {
 	if err != nil {
 		return fw.Context{}, err
 	}
+	return c.contextOf(r, a)
+}
+
+// ResolveResource implements httpfw.ResourceResolver, for a route marked httpfw.ForResource (the
+// MCP endpoint, MCP contract section 4.4): only a platform bearer token opens it, and only one
+// issued for the route's resource (aud is the resource's canonical URI). A token issued for the
+// platform (aud the issuer), which every other route requires, is refused there unless
+// a.IssuerAllowedBy names the transition setting, which is then reported at WARN once per process.
+// A session cookie, a field credential or any other scheme is 401.
+func (c *ContextResolver) ResolveResource(r *http.Request, a httpfw.ResourceAudience) (fw.Context, error) {
+	authorization := r.Header.Get("Authorization")
+	if c.bearer == nil || len(authorization) < 7 || !strings.EqualFold(authorization[:7], "Bearer ") {
+		return fw.Context{}, unauthenticated()
+	}
+	switch res := c.bearer.VerifyResource(r.Context(), strings.TrimSpace(authorization[7:]), a.Resource, a.IssuerAllowedBy != "").(type) {
+	case Valid:
+		if res.Token.Resource == "" && c.issuerWarned.CompareAndSwap(false, true) {
+			c.log.WarnContext(r.Context(), "a token issued for the platform, not for this resource, was accepted because "+a.IssuerAllowedBy+
+				" is true; the agent must ask the platform for a token with resource="+a.Resource+
+				". The setting is a transition and is removed in the release after next (MCP contract section 4.4)",
+				"resource", a.Resource)
+		}
+		authenticated, err := c.authorities.authenticate(res.Token.Principal, r, SourceBearer, res.Token.ExpiresAt, time.Time{}, time.Time{})
+		if err != nil {
+			return fw.Context{}, err
+		}
+		return c.contextOf(r, authenticated)
+	case Invalid:
+		c.log.Debug("refused a bearer token for a resource", "reason", res.Reason, "resource", a.Resource)
+		return fw.Context{}, unauthenticated()
+	case Unavailable:
+		c.log.Warn("a bearer token could not be checked", "reason", res.Reason)
+		return fw.Context{}, httpfw.NewError(http.StatusServiceUnavailable, "UNAVAILABLE", "tokens cannot be checked right now; try again")
+	}
+	return fw.Context{}, unauthenticated()
+}
+
+// contextOf is the Context of an authenticated request, through the client lifecycle's gate.
+func (c *ContextResolver) contextOf(r *http.Request, a Authenticated) (fw.Context, error) {
 	stateOf(r).setAuthenticated(&a)
 	cx, err := c.authorities.context(a, r)
 	if err != nil {

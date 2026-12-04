@@ -239,3 +239,37 @@ func TestAllowPlainHTTPIn(t *testing.T) {
 		}
 	}
 }
+
+// VerifyResource (MCP contract section 4.4): aud must be the resource, as a string or in an array;
+// the issuer as audience only with the transition, and the token then names no resource.
+func TestAResourceTokenRules(t *testing.T) {
+	f := newTokens(t)
+	const res = "https://app.example/mcp"
+	verify := func(aud any, alsoIssuer bool) TokenResult {
+		return f.tokens.VerifyResource(context.Background(), f.provider.AccessToken(map[string]any{"aud": aud}), res, alsoIssuer)
+	}
+	for _, aud := range []any{res, []any{"x", res}} {
+		v, ok := verify(aud, false).(Valid)
+		if !ok || v.Token.Resource != res {
+			t.Errorf("aud %v: %#v", aud, verify(aud, false))
+		}
+	}
+	for _, aud := range []any{f.provider.Issuer(), "https://other.example/mcp", []any{"https://other.example/mcp"}, "https://APP.example/mcp", 7} {
+		if r, ok := verify(aud, false).(Invalid); !ok || r.Reason != "aud" {
+			t.Errorf("aud %v: %#v", aud, verify(aud, false))
+		}
+	}
+	if v, ok := verify(f.provider.Issuer(), true).(Valid); !ok || v.Token.Resource != "" {
+		t.Errorf("the issuer during the transition: %#v", verify(f.provider.Issuer(), true))
+	}
+	if r, ok := verify("https://other.example/mcp", true).(Invalid); !ok || r.Reason != "aud" {
+		t.Errorf("another resource during the transition: %#v", r)
+	}
+	if r, ok := f.tokens.VerifyResource(context.Background(), f.provider.AccessToken(map[string]any{"aud": res}), "", false).(Invalid); !ok || r.Reason != "aud" {
+		t.Errorf("no resource: %#v", r)
+	}
+	// a resource token is refused where the platform is the audience
+	if got := f.invalid(t, f.provider.AccessToken(map[string]any{"aud": res})); got != "aud" {
+		t.Errorf("a resource token at Verify: %q", got)
+	}
+}

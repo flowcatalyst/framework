@@ -48,6 +48,8 @@ type config struct {
 	logger  *slog.Logger // default: discard
 	// wrap, when set, wraps the module's resolver (a test puts a value in the request context)
 	wrap func(httpfw.ContextResolver) httpfw.ContextResolver
+	// extra is a route table served beside the test routes
+	extra func() *httpfw.Routes
 }
 
 // startApp starts the application; a start-up failure is returned.
@@ -101,7 +103,11 @@ func startApp(t *testing.T, c config) (*app, error) {
 		if c.wrap != nil {
 			resolver = c.wrap(resolver)
 		}
-		srv, err := httpfw.NewServer(b, web, []*httpfw.Routes{m.Routes(), testRoutes()}, httpfw.WithResolver(resolver))
+		tables := []*httpfw.Routes{m.Routes(), testRoutes()}
+		if c.extra != nil {
+			tables = append(tables, c.extra())
+		}
+		srv, err := httpfw.NewServer(b, web, tables, httpfw.WithResolver(resolver))
 		out.server = srv
 		return srv, err
 	})

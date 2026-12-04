@@ -48,6 +48,9 @@ const (
 	// CategoryMailTypes is the application's message types (mail contract section 2); only with
 	// [WithMail]. It is synced after the event types.
 	CategoryMailTypes
+	// CategoryResources is the MCP endpoint as a protected resource (MCP contract section 4.4);
+	// only with [WithMCP] and mcp.enabled true. It is synced last.
+	CategoryResources
 )
 
 func (c Category) String() string {
@@ -76,6 +79,8 @@ func (c Category) String() string {
 		return "METERS"
 	case CategoryMailTypes:
 		return "MAIL_TYPES"
+	case CategoryResources:
+		return "RESOURCES"
 	}
 	return "UNKNOWN"
 }
@@ -240,7 +245,8 @@ func (p *Platform) steps() []step {
 // Sync pushes the definitions to the platform (flowcatalyst contract section 2): one SDK call per
 // category, in the order roles, event types, (with [WithMail]) mail types, connections, dispatch pools, subscriptions,
 // processes, scheduled jobs, docs, then (push.driver=platform with [WithPushes]) the push
-// gateway's rules and ticket keys, the feature flags ([WithFlags]) and the meters ([Metering]), so
+// gateway's rules and ticket keys, the feature flags ([WithFlags]), the meters ([Metering]) and the
+// MCP endpoint as a protected resource ([WithMCP]), so
 // one category's failure does not stop the others. A dry run
 // validates (the catalog was validated at Build) and reports what would be sent; it makes no
 // request. It returns a [*SyncError], with the report, when any category failed after all were
@@ -294,6 +300,11 @@ func (p *Platform) Sync(ctx context.Context, mode SyncMode) (SyncReport, error) 
 	}
 	if p.meters != nil {
 		res := p.syncMeters(ctx, mode)
+		p.log.InfoContext(ctx, "sync "+res.Describe())
+		report.Categories = append(report.Categories, res)
+	}
+	if p.cfg.mcp != nil {
+		res := p.syncResources(ctx, mode)
 		p.log.InfoContext(ctx, "sync "+res.Describe())
 		report.Categories = append(report.Categories, res)
 	}

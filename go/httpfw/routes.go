@@ -44,6 +44,7 @@ type routeOptions struct {
 	requiresContext bool
 	acceptForms     bool
 	openToHeld      bool
+	resource        *ResourceAudience // ForResource: bearer tokens must be issued for this resource
 	middleware      []Middleware
 	maxBody         int64 // the route's body limit when maxBodySet, else http.max-body-bytes
 	maxBodySet      bool
@@ -64,6 +65,37 @@ func RequiresContext() RouteOption {
 // ([RouteOpenToHeldClients]); without a gate it changes nothing.
 func OpenToHeldClients() RouteOption {
 	return routeOptionFunc(func(o *routeOptions) { o.openToHeld = true })
+}
+
+// ResourceAudience is the audience a route's bearer tokens must name when the route is a protected
+// resource of its own (RFC 8707 resource indicators; MCP contract section 4.4), such as the MCP
+// endpoint. A value.
+type ResourceAudience struct {
+	// Resource is the resource's canonical URI: a token is accepted when its aud is this string or
+	// an array containing it.
+	Resource string
+	// IssuerAllowedBy, when not "", also accepts a token whose audience is the platform's issuer,
+	// as every other route requires, and names the setting that allows it (the one-release
+	// transition of MCP contract section 4.4). The resolver says so at WARN, once per process.
+	IssuerAllowedBy string
+}
+
+// ForResource marks a route that is a protected resource of its own: it requires a context, and
+// the [ResourceResolver] accepts a bearer token there only when the token was issued for
+// a.Resource, never one issued for the platform (unless a.IssuerAllowedBy says otherwise). A
+// session cookie or any other credential does not open it. A table with such a route and a
+// resolver that is not a ResourceResolver is a start-up problem naming the route.
+func ForResource(a ResourceAudience) RouteOption {
+	return routeOptionFunc(func(o *routeOptions) { o.requiresContext, o.resource = true, &a })
+}
+
+// ResourceResolver is a [ContextResolver] that also resolves the Context of a route marked with
+// [ForResource]. The auth module's resolver is one.
+type ResourceResolver interface {
+	ContextResolver
+	// ResolveResource resolves the Context from a bearer token issued for the route's resource
+	// (aud), and answers 401 UNAUTHENTICATED for anything else.
+	ResolveResource(r *http.Request, a ResourceAudience) (fw.Context, error)
 }
 
 // AcceptForms declares a route that server-rendered pages post to: the sessions CSRF check
@@ -317,6 +349,13 @@ func Compile(tables []*Routes, opts ...Option) (*Dispatcher, error) {
 			})
 			continue
 		}
+		if _, ok := o.resolver.(ResourceResolver); r.opts.resource != nil && !ok {
+			problems = append(problems, config.Problem{
+				Module: r.registrant, Key: label,
+				Message: "route " + label + " accepts only tokens issued for its resource (ForResource), but the ContextResolver is not an httpfw.ResourceResolver",
+			})
+			continue
+		}
 		if r.opts.maxBodySet && r.opts.maxBody < 1 {
 			problems = append(problems, config.Problem{Module: r.registrant, Key: label, Message: fmt.Sprintf(
 				"route %s: MaxBody must be at least 1 byte, was %d", label, r.opts.maxBody)})
@@ -330,7 +369,7 @@ func Compile(tables []*Routes, opts ...Option) (*Dispatcher, error) {
 		for _, mw := range slices.Backward(r.opts.middleware) {
 			h = mw(h)
 		}
-		c := &compiled{pattern: r.pattern, registrant: r.registrant, requiresContext: r.opts.requiresContext, acceptForms: r.opts.acceptForms, openToHeld: r.opts.openToHeld, maxBody: limit, handler: h}
+		c := &compiled{pattern: r.pattern, registrant: r.registrant, requiresContext: r.opts.requiresContext, acceptForms: r.opts.acceptForms, openToHeld: r.opts.openToHeld, resource: r.opts.resource, maxBody: limit, handler: h}
 		rt.add(c)
 		routes = append(routes, c)
 		if r.desc != nil {

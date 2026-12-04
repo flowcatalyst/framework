@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/flowcatalyst/framework/go/fw"
@@ -17,6 +18,9 @@ type AccessToken struct {
 	AuthorizedParty string
 	// ExpiresAt is when the token stops being valid.
 	ExpiresAt time.Time
+	// Resource is the resource the token was issued for (its aud, RFC 8707) when it was verified
+	// by [PlatformTokens.VerifyResource] and names it; "" for a token issued for the platform.
+	Resource string
 }
 
 // MayActFor reports whether the token's principal may act for a client ([Principal.MayActFor]).
@@ -91,8 +95,25 @@ func NewPlatformTokens(issuer string, timeout time.Duration, clock fw.Clock, log
 	return &PlatformTokens{platform: p, clock: clock}, nil
 }
 
-// Verify checks a compact access token (without the Bearer prefix).
+// Verify checks a compact access token (without the Bearer prefix) issued for the platform: its aud
+// is the issuer.
 func (t *PlatformTokens) Verify(ctx context.Context, token string) TokenResult {
+	return t.verify(ctx, token, "", false)
+}
+
+// VerifyResource checks a compact access token issued for a resource (RFC 8707; MCP contract
+// section 4.4): its aud is resource, a canonical URI, as a string or in an array. A token whose
+// audience is only the issuer is refused ("aud"), unless alsoIssuer is true (the one-release
+// transition), when its [AccessToken.Resource] is "". Every other rule of [PlatformTokens.Verify]
+// applies.
+func (t *PlatformTokens) VerifyResource(ctx context.Context, token, resource string, alsoIssuer bool) TokenResult {
+	if resource == "" {
+		return Invalid{Reason: "aud"}
+	}
+	return t.verify(ctx, token, resource, alsoIssuer)
+}
+
+func (t *PlatformTokens) verify(ctx context.Context, token, resource string, alsoIssuer bool) TokenResult {
 	c, err := verifyJWT(ctx, token, t.platform)
 	if err != nil {
 		if errors.Is(err, ErrPlatformUnavailable) {
@@ -103,13 +124,24 @@ func (t *PlatformTokens) Verify(ctx context.Context, token string) TokenResult {
 	if c.reason != "" {
 		return Invalid{Reason: c.reason}
 	}
-	if r := checkAccessToken(c.claims, t.platform.issuer, t.clock.Now()); r != "" {
+	audiences := []string{t.platform.issuer}
+	if resource != "" {
+		audiences = []string{resource}
+		if alsoIssuer {
+			audiences = append(audiences, t.platform.issuer)
+		}
+	}
+	if r := checkAccessToken(c.claims, t.platform.issuer, audiences, t.clock.Now()); r != "" {
 		return Invalid{Reason: r}
+	}
+	issuedFor := ""
+	if resource != "" && slices.Contains(texts(c.claims["aud"]), resource) {
+		issuedFor = resource
 	}
 	principal, ok := principalOf(c.claims, true)
 	if !ok {
 		return Invalid{Reason: "sub"}
 	}
 	exp, _ := c.claims["exp"].(float64)
-	return Valid{Token: AccessToken{Principal: principal, AuthorizedParty: text(c.claims, "azp"), ExpiresAt: seconds(exp)}}
+	return Valid{Token: AccessToken{Principal: principal, AuthorizedParty: text(c.claims, "azp"), ExpiresAt: seconds(exp), Resource: issuedFor}}
 }

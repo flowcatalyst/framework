@@ -9,6 +9,12 @@ endpoint is checked against the official MCP Go SDK's client (v1.8.0) in all fou
 Java endpoint against the official MCP Java SDK's client (2.2.0) in the three revisions that client
 speaks (`framework-mcp-interop`, a test-only module of the reactor, for the same reason).
 
+*Amended 2026-12-04:* the endpoint accepts only a token issued for it (RFC 8707 resource
+indicators), which the platform now issues (its MCP authorization specification,
+`flowcatalyst-go/docs/mcp-auth-spec.md`, approved by the owner 2026-12-04, built on the platform's
+branch `platform/mcp-auth`). Section 4.4 is the rule; the interim rule it replaces, the scope as the
+audience, is retired. Section 4.5 declares the endpoint to the platform. Built in Go first.
+
 An agent (a model with tools) can already call an application's HTTP API if someone writes it a
 client. The Model Context Protocol (MCP) removes that step: the agent asks a server which tools it
 has and calls them. This contract lets an application serve **some of its typed operations as MCP
@@ -175,28 +181,32 @@ The endpoint is an OAuth resource server; the platform is the authorization serv
 
 - Every request must carry `Authorization: Bearer <token>`. A request without it is `401`, whatever
   else it carries: a session cookie or a field-worker token never opens this endpoint.
-- The token is checked by the application's context resolver exactly as on any other route
-  (sessions-and-login contract, section 5.6), and the `Context` it yields (client, principal,
-  permissions) is the one the operation runs with. The client the agent acts for is chosen as the
+- The token is checked by the application's context resolver as on any other route
+  (sessions-and-login contract, section 5.6), except its audience, which must be the endpoint
+  (section 4.4). The `Context` it yields (client, principal, permissions) is the one the operation
+  runs with. The client the agent acts for is chosen as the
   application's client selector chooses it for any bearer call.
 - **Two ways for an agent to hold a token, both existing platform features:**
   1. *An agent of its own* (the plan's "principal of its own"): a platform service account with
-     roles, which takes a token with the client-credentials grant. This is MCP's
-     `oauth-client-credentials` extension with a client secret. Its calls are audited under the
-     service account's principal.
+     roles, which takes a token with the client-credentials grant and `resource` set to the
+     endpoint's URL (`mcp.public-url`). This is MCP's `oauth-client-credentials` extension with a
+     client secret. Its calls are audited under the service account's principal.
   2. *An agent acting for a person:* the person signs in at the platform through an OAuth client
-     that an operator registered for the agent application (public, PKCE, with API access to this
-     application). Calls are audited under the person's principal.
+     (one an operator registered for the agent application, public, PKCE, with API access to this
+     application; or, where the platform's operator switched them on, a Client ID Metadata
+     Document), with `resource` set to the endpoint's URL. Calls are audited under the person's
+     principal.
 
 ### 4.2 Discovery
 
 - `GET /.well-known/oauth-protected-resource{mcp.path}` and `GET /.well-known/oauth-protected-resource`
   answer the protected resource metadata (RFC 9728), without authentication:
-  `resource` (`mcp.public-url`), `authorization_servers` (one: `mcp.authorization-server`),
+  `resource` (the canonical form of `mcp.public-url`, section 4.4), `authorization_servers` (one:
+  `mcp.authorization-server`, the platform's issuer, the only authorization server),
   `scopes_supported` (the endpoint's permission and each tool's, without duplicates, in tool order),
   `bearer_methods_supported: ["header"]`, `resource_name` (the application's name).
 - Every `401` from the endpoint carries
-  `WWW-Authenticate: Bearer resource_metadata="{origin of mcp.public-url}/.well-known/oauth-protected-resource{mcp.path}"`.
+  `WWW-Authenticate: Bearer resource_metadata="{origin of the canonical mcp.public-url}/.well-known/oauth-protected-resource{mcp.path}"`.
 
 ### 4.3 Permissions are the scopes
 
@@ -205,7 +215,9 @@ platform for fewer. So MCP's scopes and the framework's permissions are the same
 
 - **The endpoint's own permission:** `{application}:admin:mcp:call`. A caller without it is `403`
   on every method. A role that should reach tools grants it beside the tools' permissions, so an
-  operator can see and remove agent access in one place.
+  operator can see and remove agent access in one place. It stays required, but it no longer stands
+  in for the audience rule (section 4.4): the audience decides which tokens may reach the endpoint,
+  the permission which principals.
 - **A tool's permission** is its operation's. `tools/list` shows only the tools the caller holds
   the permission for. `tools/call` of a tool the caller lacks the permission for is `403`.
 - Every `403` for a missing permission carries
@@ -214,11 +226,74 @@ platform for fewer. So MCP's scopes and the framework's permissions are the same
 
 ### 4.4 The audience rule
 
-MCP requires a server to accept only tokens issued for it. The platform's tokens name the platform
-as their audience, for every application (sessions-and-login contract), and it has no resource
-indicator (RFC 8707). Until it does, the rule is met by the scope: no request passes the endpoint
-without `{application}:admin:mcp:call`, a permission that names this application and that only a
-role of this application grants. The adapter never sends the caller's token anywhere.
+MCP requires a server to accept only tokens issued for it. The platform issues such a token when the
+agent names the endpoint as the `resource` (RFC 8707) of its authorization or token request: the
+token's `aud` is then the endpoint's canonical URI and not the platform's issuer, and its roles and
+`scope` are narrowed to this application's (the platform's MCP authorization specification,
+section 3).
+
+- **On the endpoint** (`POST {mcp.path}`), a bearer token is accepted only when its `aud`, a string
+  or an array, equals or contains the canonical form of `mcp.public-url`. Everything else of
+  sessions-and-login 5.6 still applies: `iss`, the signature, `exp` (with `nbf` and `iat`),
+  `token_use` `api`, `sub`. A token whose audience is the platform's issuer was not issued for the
+  endpoint and is refused there (`401`, with the challenge of section 4.2), as is a token for
+  another resource and a resource spelled differently.
+- **On every other route** the issuer stays the required audience, so a token issued for the
+  endpoint opens nothing else of the application (and nothing of the platform, whose own check
+  requires its audience too). A tool call runs the operation's route in process with the `Context`
+  already resolved (section 6), so it is not checked a second time.
+- **The protected resource metadata** (section 4.2) names the canonical URI as `resource` and the
+  platform as the only authorization server. Its routes take no token.
+- **The canonical form** is the platform's (its specification, section 2.2): the scheme and the host
+  lower-cased, the default port (`:443` for `https`, `:80` for `http`) dropped, a path that is
+  exactly `/` dropped, the rest of the path kept as given (no trailing-slash folding, no
+  percent-decoding); no user information, no query, no fragment; `https`, or `http` on `localhost`,
+  `127.0.0.0/8` or `[::1]`; at most 500 characters. The framework accepts a subset (printable ASCII;
+  a host of letters, digits, `-`, `.` and `_`, or a bracketed IPv6 address; a port of digits; a
+  path of RFC 3986 path characters with well-formed percent-escapes) and, for every URI it accepts,
+  gives the platform's result. The shared vectors are `conformance/mcp/resource-uris.json`, checked
+  case by case against the platform's function. `mcp.public-url` must be acceptable (a start-up
+  problem otherwise), and `http` stays allowed only when `APP_ENV` is `local` or `test`.
+- **The transition** (the platform specification's decision 10): `mcp.accept-issuer-audience`,
+  `false` by default. While it is `true` the endpoint also accepts a token whose audience is the
+  issuer, as service accounts held before they sent `resource`; the first such token is reported at
+  `WARN` once per process, with the resource and the setting's name and no token data. Nothing else
+  changes: the issuer is still never accepted for another resource, and no other route is affected.
+  The setting exists for one release and **is removed in the release after next**.
+- The adapter never sends the caller's token anywhere.
+
+*Retired 2026-12-04:* until the platform had resource indicators, the rule was met by the scope: no
+request passed the endpoint without `{application}:admin:mcp:call`. That permission stays required
+(section 4.3) but no longer carries the audience rule.
+
+Both languages put the rule on the route, not in the adapter: the endpoint is registered as a route
+of its resource (Go `httpfw.ForResource(httpfw.ResourceAudience{...})`), and the context resolver
+resolves it by the resource's audience (`httpfw.ResourceResolver`, which the auth module's resolver
+is). A server with such a route and a resolver that cannot check the audience does not start, so a
+resolver of the application's own never lets every token through by default.
+
+### 4.5 Declaring the resource
+
+The platform issues a token for a resource only once the resource is registered to the application
+(its specification, section 2.1), so the endpoint is declared with the application's other
+definitions:
+
+- While `mcp.enabled` is `true` and the flowcatalyst module is enabled, `sync` (and sync on boot)
+  sends `POST /api/applications/{application}/resources/sync` with
+  `{"resources":[{"uri": the canonical mcp.public-url, "name": "{application} tools"}]}`, as the
+  category `RESOURCES`, **after every other category**. The platform answers the shared sync result;
+  its `syncedCodes` are the canonical URIs. A dry run reports the URI and sends nothing. Go passes
+  the MCP declaration to the module: `flowcatalyst.Build(..., flowcatalyst.WithMCP(agents))`.
+- **Disabled, nothing is sent.** The platform takes the payload as the set and deletes a resource
+  that is not listed, so a process that does not serve the endpoint (a worker with `mcp.enabled`
+  false) must not withdraw the resource another serves. Without the platform (`flowcatalyst.enabled`
+  false) nothing is synced either.
+- A refusal fails the category, as any sync failure does (the `sync` command exits `1`; sync on boot
+  logs it at `ERROR` and the application continues), with a message that says what to do:
+  `RESOURCE_TAKEN` (another application holds the URI: set `mcp.public-url` to the application's own
+  address, or an operator resolves it), `RESOURCE_RESERVED` (the URI is on the platform's own
+  origin), `RESOURCE_URI_INVALID`. Until the resource is synced, an agent's request for it is
+  `invalid_target` at the platform.
 
 ## 5. The limit
 
@@ -253,8 +328,9 @@ Service settings (configuration), component `mcp`:
 |---|---|---|---|
 | `mcp.enabled` | bool | `false` | Serve the endpoint. Off, its routes do not exist (`404`) |
 | `mcp.path` | string | `/mcp` | Literal segments |
-| `mcp.public-url` | string | `{auth.public-base-url}{mcp.path}` when the auth module is declared | The endpoint's public URL; required when enabled and there is no default. `https`, or `http` when `APP_ENV` is `local` or `test` |
+| `mcp.public-url` | string | `{auth.public-base-url}{mcp.path}` when the auth module is declared | The endpoint's public URL, and in canonical form the resource tokens name (section 4.4); required when enabled and there is no default. Acceptable as a resource: `https`, or `http` on a loopback host when `APP_ENV` is `local` or `test` |
 | `mcp.authorization-server` | string | `auth.issuer` when the auth module is declared | The platform's base URL; required when enabled and there is no default |
+| `mcp.accept-issuer-audience` | bool | `false` | The transition of section 4.4: also accept a token whose audience is the issuer. Removed in the release after next |
 | `mcp.allowed-origins` | list | none | Origins a browser-based client may call from |
 | `mcp.max-result-bytes` | int | `262144` | 1,024 to 4,194,304 |
 
@@ -265,7 +341,8 @@ database. An application commits that output and reviews its changes like its Op
 
 Start-up problems, all reported together: the tool rules of section 2, a tool whose operation is
 not declared, two tools with one name or over one operation, no limit, an enabled endpoint without
-a public URL or an authorization server.
+a public URL or an authorization server, a public URL that is not acceptable as a resource
+(section 4.4).
 
 ## 8. Tracing, logs and metrics
 
@@ -293,7 +370,8 @@ record; it is left as an open question (section 14).
 
 1. No tool without a permission, no call without the endpoint's permission, no listing of a tool
    the caller cannot call.
-2. Only bearer tokens. The caller's token is used to resolve its `Context` and is passed nowhere.
+2. Only bearer tokens, and only those issued for the endpoint (section 4.4). The caller's token is
+   used to resolve its `Context` and is passed nowhere.
 3. Tool descriptions and the instructions text are written by the application in code. Nothing a
    user stored is ever placed in them, so a record's content cannot become an instruction to every
    agent. What a tool returns is data, and an application that returns text written by its users
@@ -316,16 +394,18 @@ record; it is left as an open question (section 14).
 
 Nothing for an agent of its own: service accounts, roles and the client-credentials grant exist.
 
-Wanted, for agents acting for a person and to follow the MCP authorization rules in full; none of it
-blocks this contract:
+For agents acting for a person and to follow the MCP authorization rules in full, the platform's MCP
+authorization specification (approved by the owner 2026-12-04, built on the platform's branch
+`platform/mcp-auth`, not yet on its main) provides all three items this section asked for:
 
-1. **A token's audience per resource** (RFC 8707 `resource` on the authorization and token
-   requests), so that a token for one application's endpoint is not a token for another's. The
-   adapter then checks the audience and section 4.4 is retired.
-2. **Client ID Metadata Documents** (or, less preferred, dynamic client registration), so that an
-   agent application does not need an operator to register a client by hand.
-3. `/.well-known/oauth-authorization-server` beside the OpenID configuration (clients fall back to
-   the second today), and the `iss` parameter on the authorization response (RFC 9207).
+1. ~~A token's audience per resource~~ **Provided** (its sections 2 and 3): protected resources
+   declared by the application and synced, `resource` on the authorization and token requests, `aud`
+   the resource. The adapter checks the audience (section 4.4) and declares the resource (4.5).
+2. ~~Client ID Metadata Documents~~ **Provided** (its section 4), behind an operator switch, off by
+   default; no dynamic client registration. Nothing changes in the framework: the client discovers
+   the platform from the protected resource metadata.
+3. ~~`/.well-known/oauth-authorization-server` and `iss` on the authorization response~~ **Provided**
+   (its section 5). Nothing changes in the framework.
 
 ## 13. Decisions, confirmed by the owner 2026-12-03
 
@@ -339,7 +419,10 @@ limited, the same path as HTTP, the agent a platform principal. This contract ad
 2. The endpoint's own permission `{application}:admin:mcp:call` (section 4.3).
 3. Off by default (`mcp.enabled`).
 4. A person's token is accepted as well as a service account's (section 4.1).
-5. The scope as the audience rule until the platform has resource indicators (section 4.4).
+5. ~~The scope as the audience rule until the platform has resource indicators (section 4.4).~~
+   Retired 2026-12-04, when the platform issued tokens per resource: the audience is the endpoint
+   (section 4.4), with the one-release transition the owner confirmed as the platform
+   specification's decision 10 (2026-12-04).
 6. No MCP SDK in the framework; the adapter is about 1,000 lines on the standard library.
 7. Arguments nest the body under `body` rather than merging it with the parameters.
 
@@ -351,6 +434,11 @@ limited, the same path as HTTP, the agent a platform principal. This contract ad
    that roles and reports can tell agents from integrations?
 3. ~~Java: the same contract; the tool declaration follows `Operation` in `framework-http`.~~
    Built 2026-12-04: section 15.
+4. Withdrawing the resource: nothing is synced while the endpoint is disabled (section 4.5), so a
+   resource stays registered on the platform after an application turns its endpoint off, and the
+   platform gives operators no way to delete one. Tokens issued for it reach nothing (the endpoint
+   is off), but a sync that withdraws it on purpose (an explicit command, or an empty set when the
+   module is configured off everywhere) is not built.
 
 ## 15. Java
 

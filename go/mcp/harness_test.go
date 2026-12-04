@@ -171,22 +171,56 @@ func (ts tokens) Resolve(r *http.Request) (fw.Context, error) {
 	return cx.WithPrincipalOfKind(fw.MustPrincipalID("agent-"+token), fw.PrincipalService).WithPermissions(perms...), nil
 }
 
+// ResolveResource implements httpfw.ResourceResolver: a token of the map stands for one issued for
+// the endpoint, except "platform", which stands for one issued for the platform and is accepted only
+// while the transition setting is on. The audience rule itself is the auth module's (its tests).
+func (ts tokens) ResolveResource(r *http.Request, a httpfw.ResourceAudience) (fw.Context, error) {
+	audiences.record(a)
+	if strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") == "platform" && a.IssuerAllowedBy == "" {
+		return fw.Context{}, httpfw.Unauthenticated("authentication is required")
+	}
+	return ts.Resolve(r)
+}
+
+// audiences records the audiences the endpoint asked the resolver for, by resource.
+var audiences = &askedAudiences{seen: map[string]httpfw.ResourceAudience{}}
+
+type askedAudiences struct {
+	mu   sync.Mutex
+	seen map[string]httpfw.ResourceAudience
+}
+
+func (a *askedAudiences) record(x httpfw.ResourceAudience) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.seen[x.Resource] = x
+}
+
+func (a *askedAudiences) of(resource string) (httpfw.ResourceAudience, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	x, ok := a.seen[resource]
+	return x, ok
+}
+
 var callers = tokens{
-	"all":    {door, readThings, manageThings},
-	"reader": {door, readThings},
-	"nodoor": {readThings, manageThings},
+	"platform": {door, readThings},
+	"all":      {door, readThings, manageThings},
+	"reader":   {door, readThings},
+	"nodoor":   {readThings, manageThings},
 }
 
 // ---- the application ------------------------------------------------------------------------------
 
 type rig struct {
-	t      *testing.T
-	base   string
-	things *things
-	logs   *syncBuffer
-	spans  *spanSink
-	boot   *fw.Boot
-	stop   func() // shuts the application down, once: what is left in the export queue is sent
+	t        *testing.T
+	base     string
+	things   *things
+	logs     *syncBuffer
+	spans    *spanSink
+	boot     *fw.Boot
+	declared *mcp.Declared
+	stop     func() // shuts the application down, once: what is left in the export queue is sent
 }
 
 type rigOptions struct {
@@ -221,6 +255,7 @@ func newApp(t *testing.T, o rigOptions, out io.Writer) (*fw.App, fw.BuildFunc, *
 		web.Operations(publicOp, operatorsOp)
 	}
 	agents := mcp.Declare(app, web)
+	r.declared = agents
 	tools := o.tools
 	if tools == nil {
 		tools = goodTools()

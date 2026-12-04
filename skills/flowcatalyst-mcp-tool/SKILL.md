@@ -90,14 +90,21 @@ The endpoint is off until `mcp.enabled` is true. `mcp.path` is `/mcp`. `mcp.publ
 `mcp.allowed-origins` lists the origins of browser-based clients, and `mcp.max-result-bytes`
 (262144) caps a result.
 
+Declare the endpoint to the platform, or no agent can get a token for it: Go
+`flowcatalyst.Build(ctx, b, fcd, flowcatalyst.WithMCP(d.agents))`. The sync then sends the canonical
+`mcp.public-url` as the application's resource, last, while the endpoint is enabled.
+
 ## Who the agent is
 
 | The agent | Signs in as | The audit row names |
 |---|---|---|
 | Works on its own | a service account on the platform, with roles, through the client-credentials grant | the service account |
-| Acts for a person, in that person's chat | the person, through an OAuth client an operator registered | the person |
+| Acts for a person, in that person's chat | the person, through an OAuth client the platform knows | the person |
 
-The endpoint accepts only a platform bearer token. Two permissions decide every call:
+Either way the agent asks the platform for a token with `resource` set to the endpoint's URL
+(`mcp.public-url`). The endpoint accepts only a platform bearer token whose `aud` is that URL in
+canonical form; a token for the platform itself opens every other route and not this one, and a
+token for the endpoint opens nothing else. Two permissions decide every call:
 `{application}:admin:mcp:call` for the endpoint, and the operation's own permission for each tool.
 A caller is listed only the tools it holds the permission for.
 
@@ -118,8 +125,12 @@ A caller is listed only the tools it holds the permission for.
 - **Never put stored data in a description or in `Instructions`.** Anyone who can edit that record
   could then instruct every agent.
 - **Make a role for agents** that grants `{application}:admin:mcp:call` and exactly the tools'
-  permissions. Never grant it through a wildcard role or hand an agent an administrator's role: a
-  platform token names no single application, so this permission is what limits a token to yours.
+  permissions. Never grant it through a wildcard role or hand an agent an administrator's role: the
+  audience says which tokens reach the endpoint, the permission which principals.
+- **Never loosen the audience.** Do not serve the endpoint behind a resolver of your own that skips
+  it (start-up refuses one that is not a `httpfw.ResourceResolver`). `mcp.accept-issuer-audience`
+  is a transition for agents that do not send `resource` yet: off by default, logged, and removed
+  in the release after next.
 - **Never add an API key or a credential of the endpoint's own.** The agent is a platform principal.
 - **The endpoint needs a limit keyed by principal** when it is on. An agent in a loop calls far
   faster than a person, and one agent must not spend another's budget. With more than one replica
@@ -142,7 +153,7 @@ A caller is listed only the tools it holds the permission for.
   rewrite). A new tool then shows up in review as a change to that file.
 - A test through the endpoint shows the reach: which tools a role is listed, and that a tool outside
   the role is refused with `403`. Mint the token with `authtest.Provider.AccessToken` (Java
-  `TestOidcProvider.accessToken`). The
+  `TestOidcProvider.accessToken`), with `aud` set to the endpoint's URL. The
   operation's behaviour is tested as an HTTP operation, not a second time here.
 - The role for agents is in the application's definitions.
 - `mcp.enabled` is set where the endpoint should be served.

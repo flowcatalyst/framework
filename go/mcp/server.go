@@ -57,12 +57,16 @@ const (
 )
 
 type serverConfig struct {
-	path, publicURL, issuer string
-	origins                 []string
-	maxResult               int64
-	door                    fw.Permission
-	specs                   []*spec
-	instructions, version   string
+	path, issuer string
+	// resource is the canonical mcp.public-url: the audience a token must name (section 4.4)
+	resource string
+	// issuerAllowedBy names the transition setting when it is on, "" otherwise
+	issuerAllowedBy       string
+	origins               []string
+	maxResult             int64
+	door                  fw.Permission
+	specs                 []*spec
+	instructions, version string
 }
 
 // server is the endpoint: stateless, one JSON answer per request.
@@ -89,7 +93,7 @@ func newServer(b *fw.Boot, cfg serverConfig) (*server, error) {
 	info.add("version", mustJSON(cfg.version))
 	s.serverInfo = info.value()
 
-	public, err := url.Parse(cfg.publicURL)
+	public, err := url.Parse(cfg.resource)
 	if err != nil {
 		return nil, startupProblem("mcp.public-url", "must be an absolute http or https URL")
 	}
@@ -101,7 +105,7 @@ func newServer(b *fw.Boot, cfg serverConfig) (*server, error) {
 		}
 	}
 	md := objectWriter{}
-	md.add("resource", mustJSON(cfg.publicURL))
+	md.add("resource", mustJSON(cfg.resource))
 	md.add("authorization_servers", mustJSON([]string{cfg.issuer}))
 	md.add("scopes_supported", mustJSON(scopes))
 	md.add("bearer_methods_supported", mustJSON([]string{"header"}))
@@ -128,7 +132,8 @@ func startupProblem(key, message string) error {
 // mount registers the endpoint, the protected resource metadata and the guard.
 func (s *server) mount(routes *httpfw.Routes, limit httpfw.Middleware) {
 	routes.Use(s.guard)
-	routes.HandleContext("POST "+s.cfg.path, s.serve, httpfw.With(limit))
+	audience := httpfw.ResourceAudience{Resource: s.cfg.resource, IssuerAllowedBy: s.cfg.issuerAllowedBy}
+	routes.HandleContext("POST "+s.cfg.path, s.serve, httpfw.ForResource(audience), httpfw.With(limit))
 	routes.Handle("GET "+wellKnown+s.cfg.path, s.resourceMetadata)
 	routes.Handle("GET "+wellKnown, s.resourceMetadata)
 }

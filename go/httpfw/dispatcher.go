@@ -359,7 +359,7 @@ func (d *Dispatcher) route(w http.ResponseWriter, r *http.Request) error {
 			r.SetPathValue(name, v)
 		}
 		if route.requiresContext {
-			cx, err := d.opts.resolver.Resolve(r)
+			cx, err := d.resolve(r, route)
 			if err != nil {
 				return err
 			}
@@ -372,6 +372,18 @@ func (d *Dispatcher) route(w http.ResponseWriter, r *http.Request) error {
 		return route.handler(w, r)
 	}
 	return fmt.Errorf("httpfw: unknown match kind %d", m.kind)
+}
+
+// resolve resolves the Context of a route that requires one: by the resource's rule for a route
+// marked ForResource (Compile checked that the resolver can), by the resolver's own otherwise.
+func (d *Dispatcher) resolve(r *http.Request, route *compiled) (fw.Context, error) {
+	if route.resource != nil {
+		if rr, ok := d.opts.resolver.(ResourceResolver); ok {
+			return rr.ResolveResource(r, *route.resource)
+		}
+		return fw.Context{}, errors.New("httpfw: a route marked ForResource without a ResourceResolver")
+	}
+	return d.opts.resolver.Resolve(r)
 }
 
 // traced places the resolved Context beside the request's span and applies the two keep rules that

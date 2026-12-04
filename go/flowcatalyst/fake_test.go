@@ -314,7 +314,7 @@ func (f *fakePlatform) sync(w http.ResponseWriter, r *http.Request, rec recorded
 			if !isObj {
 				continue
 			}
-			for _, key := range []string{"code", "name", "slug"} {
+			for _, key := range []string{"code", "uri", "name", "slug"} {
 				if s, isString := obj[key].(string); isString {
 					codes = append(codes, s)
 					break

@@ -18,6 +18,7 @@ import (
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/locks"
+	"github.com/flowcatalyst/framework/go/mcp"
 	"github.com/flowcatalyst/framework/go/metering"
 	"github.com/flowcatalyst/framework/go/push"
 )
@@ -37,6 +38,7 @@ type buildConfig struct {
 	pushes *push.Pushes
 	flags  FlagDefinitions
 	mail   MailTypes
+	mcp    *mcp.Declared
 	// mapping is the application's permission mapping (see WithPermissionMapping).
 	mapping auth.PermissionMapper
 }
