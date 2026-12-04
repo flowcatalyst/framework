@@ -17,6 +17,11 @@ const (
 	DefaultLiveFallbackPoll = 15 * time.Second
 )
 
+// liveOpenWait bounds how long [Live] waits for its watch to say it is open before the first render.
+// Opening is an in-memory subscription, so the wait is short; past it the render goes ahead, and a
+// change made before the watch opens shows with the next push.
+const liveOpenWait = 2 * time.Second
+
 // LiveOption configures [Live].
 type LiveOption func(*liveConfig)
 
@@ -58,7 +63,9 @@ func WithoutInitialRender() LiveOption {
 //
 //  1. Clears the HTTP server's write deadline for the long-lived SSE stream.
 //  2. Watches topics in-process on pushes for cx's client (enforcing client isolation, stream
-//     limits, principal revocation, and graceful shutdown drain), started before the first render.
+//     limits, principal revocation, and graceful shutdown drain), and waits until the watch is open
+//     ([push.OnOpen], for at most a couple of seconds) before the first render, so a change made
+//     after that render's read is always followed by another render.
 //  3. Renders initial fragments via render(ctx, patches) unless [WithoutInitialRender] is set.
 //  4. Coalesces burst pushes over a short debounce window (default 150ms) and invokes render once
 //     per burst to emit Datastar HTML morph patches.
@@ -87,9 +94,10 @@ func Live(
 	return v.Stream(w, r, func(p *views.Patches) error {
 		ctx := v.Context(r)
 
-		// Start in-process push watch when a local hub is available, before the first render: a
-		// change between that render's read and the watch would otherwise not be shown until the
-		// next push. A push that arrives during the first render only causes one more render.
+		// Start in-process push watch when a local hub is available, and wait until it is open
+		// before the first render: a change between that render's read and the watch would
+		// otherwise not be shown until the next push. A push that arrives during the first render
+		// only causes one more render.
 		watchCtx, cancelWatch := context.WithCancel(ctx)
 		defer cancelWatch()
 
@@ -97,6 +105,7 @@ func Live(
 		watchErr := make(chan error, 1)
 		useFallback := pushes == nil || pushes.UsesPlatform()
 		if !useFallback {
+			opened := make(chan struct{})
 			go func() {
 				err := pushes.Watch(watchCtx, cx, topics, func(push.Entry) error {
 					select {
@@ -104,9 +113,21 @@ func Live(
 					default:
 					}
 					return nil
-				})
+				}, push.OnOpen(func() { close(opened) }))
 				watchErr <- err
 			}()
+			wait := time.NewTimer(liveOpenWait)
+			select {
+			case <-opened:
+			case err := <-watchErr:
+				// it ended before opening: the loop below handles the end as it always has
+				watchErr <- err
+			case <-wait.C: // not open in time: render anyway, as before the watch could say so
+			case <-ctx.Done():
+				wait.Stop()
+				return nil
+			}
+			wait.Stop()
 		}
 		if cfg.initialRender {
 			if err := render(ctx, p); err != nil {

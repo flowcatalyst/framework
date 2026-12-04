@@ -21,6 +21,7 @@ import (
 	"github.com/flowcatalyst/framework/go/fwtest"
 	"github.com/flowcatalyst/framework/go/locks"
 	"github.com/flowcatalyst/framework/go/locks/dblock"
+	"github.com/flowcatalyst/framework/go/metrics"
 	"github.com/flowcatalyst/framework/go/partitions"
 	"github.com/flowcatalyst/framework/go/push"
 	"github.com/flowcatalyst/framework/go/ui/fwui"
@@ -29,7 +30,10 @@ import (
 
 func TestMain(m *testing.M) { fwtest.Main(m) }
 
-func TestLiveBridgePushesCoalescedDatastarMorphs(t *testing.T) {
+// startLive starts an application with the postgres push log and the UI module, and returns its
+// pushes, its UI module and its metrics.
+func startLive(t *testing.T) (*push.Pushes, *fwui.Module, *metrics.Registry) {
+	t.Helper()
 	dbURL := fwtest.NewDatabase(t).URL
 	db, err := database.Open(t.Context(), "main", dbURL)
 	if err != nil {
@@ -68,6 +72,7 @@ func TestLiveBridgePushesCoalescedDatastarMorphs(t *testing.T) {
 	var (
 		pushes *push.Pushes
 		uim    *fwui.Module
+		reg    *metrics.Registry
 	)
 	run, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
 		lks, err := locks.Build(ctx, b, lkd, locks.WithStore("main", func(context.Context, *fw.Boot) (locks.Store, error) {
@@ -89,6 +94,7 @@ func TestLiveBridgePushesCoalescedDatastarMorphs(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
+		reg = b.Metrics()
 		uim, err = uid.Build(b)
 		return nil, err
 	})
@@ -96,7 +102,11 @@ func TestLiveBridgePushesCoalescedDatastarMorphs(t *testing.T) {
 		t.Fatalf("app.Start: %v", err)
 	}
 	t.Cleanup(func() { _ = run.Shutdown() })
+	return pushes, uim, reg
+}
 
+func TestLiveBridgePushesCoalescedDatastarMorphs(t *testing.T) {
+	pushes, uim, _ := startLive(t)
 	acme := fw.MustClientID("acme")
 	beta := fw.MustClientID("beta")
 	cxAcme := fw.ContextFor(acme).WithPrincipal(fw.MustPrincipalID("usr_1"))
@@ -164,6 +174,75 @@ func TestLiveBridgePushesCoalescedDatastarMorphs(t *testing.T) {
 	if got := renders.Load(); got > 3 {
 		t.Fatalf("expected burst pushes to coalesce, got %d renders", got)
 	}
+}
+
+// The first render runs only once the watch is open: a change made right after the render's read
+// is delivered and rendered, never left for the next push.
+func TestLiveRendersFirstOnlyOnceTheWatchIsOpen(t *testing.T) {
+	pushes, uim, reg := startLive(t)
+	cx := fw.ContextFor(fw.MustClientID("acme")).WithPrincipal(fw.MustPrincipalID("usr_1"))
+
+	var renders, openAtFirst atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = fwui.Live(w, r, uim.Views(), pushes, cx, []string{"orders:board:main"},
+			func(ctx context.Context, p *views.Patches) error {
+				n := renders.Add(1)
+				if n == 1 {
+					openAtFirst.Store(int32(gauge(reg, "fw_push_streams_open")))
+					// the change right after the first render's read, handed to every stream
+					// before the render returns
+					before := pushes.Cursor()
+					c, err := push.New("orders:board:main", "changed", map[string]int{"n": 1})
+					if err != nil {
+						return err
+					}
+					if err := pushes.PublishAlone(ctx, cx, c); err != nil {
+						return err
+					}
+					for pushes.Cursor() == before && ctx.Err() == nil {
+						time.Sleep(5 * time.Millisecond)
+					}
+				}
+				return p.Outer(templ.Raw(`<div id="board">w` + string(rune('0'+n)) + `</div>`))
+			},
+			fwui.WithDebounce(0),
+		)
+	}))
+	t.Cleanup(srv.Close)
+
+	reqCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, srv.URL, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	text := readUntil(resp.Body, `<div id="board">w2</div>`, 15*time.Second)
+	cancel()
+	if got := openAtFirst.Load(); got != 1 {
+		t.Fatalf("%d push streams open at the first render, want the watch's one", got)
+	}
+	if !strings.Contains(text, `<div id="board">w2</div>`) {
+		t.Fatalf("the change made right after the first render was not rendered:\n%s", text)
+	}
+}
+
+// gauge reads a series without labels from a registry snapshot (0 when absent).
+func gauge(reg *metrics.Registry, name string) float64 {
+	for _, f := range reg.Snapshot().Families {
+		if f.Name == name {
+			for _, s := range f.Samples {
+				if len(s.LabelValues) == 0 {
+					return s.Value
+				}
+			}
+		}
+	}
+	return 0
 }
 
 func TestLiveBridgeFallbackPollWithoutPushHub(t *testing.T) {
