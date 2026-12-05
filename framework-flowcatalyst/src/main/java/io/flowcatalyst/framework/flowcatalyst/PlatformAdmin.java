@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.context.ApplicationCode;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.secrets.SecretResolver;
 import org.jspecify.annotations.Nullable;
@@ -28,28 +28,28 @@ public final class PlatformAdmin {
 
   /** Declares the {@code event-types} and {@code roles} admin sections. */
   public static EventTypesAndRoles declareEventTypesAndRoles(
-      FwApp app, ApplicationCode application) {
+      App app, ApplicationCode application) {
     PlatformEventTypesAndRolesAdmin section = new PlatformEventTypesAndRolesAdmin(application);
     section.declare(app.module(PlatformEventTypesAndRolesAdmin.ID));
     return new EventTypesAndRoles(section);
   }
 
   /** Declares the {@code users} admin section. */
-  public static Users declareUsers(FwApp app, ApplicationCode application) {
+  public static Users declareUsers(App app, ApplicationCode application) {
     PlatformUsersAdmin section = new PlatformUsersAdmin(application);
     section.declare(app.module(PlatformUsersAdmin.ID));
     return new Users(section);
   }
 
   /** Declares the {@code activity} admin section. */
-  public static Activity declareActivity(FwApp app, ApplicationCode application) {
+  public static Activity declareActivity(App app, ApplicationCode application) {
     PlatformActivityAdmin section = new PlatformActivityAdmin(application);
     section.declare(app.module(PlatformActivityAdmin.ID));
     return new Activity(section);
   }
 
   /** Declares the {@code platform-config} admin section. */
-  public static ConfigSection declareConfig(FwApp app, ApplicationCode application) {
+  public static ConfigSection declareConfig(App app, ApplicationCode application) {
     PlatformConfigAdmin section = new PlatformConfigAdmin(application);
     section.declare(app.module(PlatformConfigAdmin.ID));
     return new ConfigSection(section);

@@ -12,7 +12,7 @@ import io.flowcatalyst.framework.auth.TestFieldDevice;
 import io.flowcatalyst.framework.auth.TestOidcProvider;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.RouteOptions;
@@ -47,7 +47,7 @@ class RedisFieldReplayCacheTest {
     redis = RedisFixture.start();
     Path dir = Files.createTempDirectory("auth-redis-field");
     Files.writeString(dir.resolve("application.yaml"), "redis:\n  instances:\n    main: { url: \"" + redis.url() + "\" }\n");
-    FwApp fw = FwApp.create("redis", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App fw = App.create("redis", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     RedisConnections.declare(fw);
     redisApp = fw.start(RedisConnections::build);
     connection = redisApp.services().defaultInstance();
@@ -90,8 +90,8 @@ class RedisFieldReplayCacheTest {
     env.put("AUTH_CLIENT_ID", "app-client");
     env.put("AUTH_PUBLIC_BASE_URL", ORIGIN);
     env.put("AUTH_COOKIE_KEYS", KEYS);
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "app",
             AppOptions.builder().configDirectory(dir).environment(env).instantSource(clock).build());
     Auth.declare(fw, true, true);

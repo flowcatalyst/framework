@@ -13,7 +13,7 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.HealthResult;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.Running;
@@ -790,8 +790,8 @@ class DispatchReceiverTest {
     Throwable t =
         catchThrowable(
             () -> {
-              FwApp fw =
-                  FwApp.create(
+              App fw =
+                  App.create(
                       "orders",
                       AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
               FlowCatalyst.declare(fw);

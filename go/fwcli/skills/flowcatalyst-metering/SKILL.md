@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-metering
-description: Use when an application built on the FlowCatalyst framework must count what a client uses (documents rendered, shipments dispatched, pages, bytes) for the platform's usage statements, or must stop expensive work when a client's quota is used up (Go `metering`, Java `framework-metering`). Covers declaring a meter, recording usage in a use case, checking a quota before the work, the drivers, refused usage rows, tests with meteringtest, and what never to build (a usage table, a counter of your own, prices, a USAGE row by hand).
+description: Use when an application built on the FlowCatalyst framework must count what a client uses (documents rendered, shipments dispatched, pages, bytes) for the platform's usage statements, or must stop expensive work when a client's quota is used up (Go `metering`, Java `framework-data` `Meters`). Covers declaring a meter, recording usage in a use case, checking a quota before the work, the drivers, refused usage rows, tests with meteringtest, and what never to build (a usage table, a counter of your own, prices, a USAGE row by hand).
 ---
 
 # Metering usage
@@ -12,8 +12,8 @@ platform whether a client may use more before expensive work. The platform owns 
 quotas (an operator sets them per client) and the statements, and stops at the statement: there are
 no prices anywhere.
 
-Built in Go (package `metering`, test kit `metering/meteringtest`) and Java (`framework-metering`,
-test kit `MeteringTestPlatform`; the platform half `PlatformMetering` in `framework-flowcatalyst`).
+Built in Go (package `metering`, test kit `metering/meteringtest`) and Java (`framework-data` for
+`Meters` and `MeteringTestPlatform`; the platform half `PlatformMetering` in `framework-flowcatalyst`).
 There is no docs page yet.
 
 **It needs the platform's metering half.** That half is built on the platform but not yet deployed.
@@ -34,7 +34,7 @@ place of delivery, and every check is allowed. Do not deploy code that records u
 
 ## Before you start
 
-1. Find where the meters are declared (Go `metering.Declare`, Java `MeteringModule.builder()`). A new
+1. Find where the meters are declared (Go `metering.Declare`, Java `Meters.declare`). A new
    meter is one more argument there.
 2. Choose the code `{application}:{subdomain}:{aggregate}:{meter}`, each segment `[a-z][a-z0-9-]*`,
    the first the application's code on the platform. The unit is a label (`count`, `pages`,
@@ -58,11 +58,11 @@ meters, err := metering.Build(ctx, b, declared, metering.WithPlatform(flowcataly
 | Part | Go | Java |
 |---|---|---|
 | A meter | package-level `metering.NewMeter(...)` | a constant `new Meter(code, unit, name, description)` |
-| Wiring | `metering.Declare`, `metering.Build` with `WithPlatform`, `WithDatabase`, `WithLocks` | `MeteringModule.builder().meter(m).platform(PlatformMetering.platform()).locks().build()`, after `DatabaseModule`, `OutboxModule`, `UseCaseModule` |
+| Wiring | `metering.Declare`, `metering.Build` with `WithPlatform`, `WithDatabase`, `WithLocks` | `Meters.declare(app, m)` + `PlatformMetering.declare(fcDecl.declarer(), decl.meters())`; `Meters.builder(boot, decl, db).platform(PlatformMetering.platform(fc.client())).locks(lockStore).build()` |
 | Record, in execute | `meters.Record(cx, m, n, metering.Reference(id))`, the step in the plan | `plan.andStep(meters.record(cx, m, n, id))` |
 | Check | `meters.Check(ctx, cx, m, n, metering.RefuseWhenUnavailable)`, `answer.Refusal()` | `meters.check(cx, m, n, WhenUnavailable.REFUSE)`, `answer.throwIfRefused()` |
 | A bug (undeclared meter, bad quantity) | an error: return it | an `IllegalArgumentException` |
-| Test kit | `meteringtest.New(app)`, `meteringtest.Recorded` | `new MeteringTestPlatform(app)`, `.factory()`, `MeteringTestPlatform.recorded(dataSource)` |
+| Test kit | `meteringtest.New(app)`, `meteringtest.Recorded` | `new MeteringTestPlatform(app)` (pass to `.platform(...)`), `MeteringTestPlatform.recorded(dataSource)` |
 
 ## Recording
 
@@ -123,7 +123,7 @@ letting work through unbilled during an outage is a business decision made where
 - **A `USAGE` row the platform refuses is a bug, not an outcome.** With the `platform` driver the
   loop `metering-refusals` counts each once in `fw_usage_refused_total{meter,code}` and logs one
   `ERROR` line: alert on it. It needs the database (unless `metering.refusals.interval` is `0s`)
-  and, with more than one replica, the lock (`metering.WithLocks`, Java `.locks()`).
+  and, with more than one replica, the lock (`metering.WithLocks`, Java `.locks(lockStore)`).
 - **Never touch a refused row.** Do not write the header key `fw-usage-refusal-counted`, and do not
   change a row's status or message to silence it: requeueing is an operator's act. Add no sweep or
   table of your own for refusals.
@@ -137,6 +137,6 @@ letting work through unbilled during an outage is a business decision made where
 - A test shows that a rejected command or a failed run records nothing.
 - A test sets an exceeded answer (`answer` on the test kit) and shows the route answers `429` and the
   work was not done; one with `fail` shows the choice made when the platform cannot be asked.
-- The meter is declared, and the platform half (`flowcatalyst.Metering`, `PlatformMetering.platform()`)
-  is in the wiring, so `sync` sends it.
+- The meter is declared, and the platform half (`flowcatalyst.Metering`, `PlatformMetering.declare`
+  and `PlatformMetering.platform(fc.client())`) is in the wiring, so `sync` sends it.
 - An alert exists on `fw_usage_refused_total`.

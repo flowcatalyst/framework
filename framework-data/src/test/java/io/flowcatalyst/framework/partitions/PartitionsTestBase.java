@@ -7,7 +7,7 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Ids;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Running;
@@ -176,8 +176,8 @@ abstract class PartitionsTestBase {
               .formatted(pg.jdbcUrl("other"), pg.username(), pg.password(), poolMax);
     }
     Files.writeString(dir.resolve("application.yaml"), yaml, StandardCharsets.UTF_8);
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "app",
             AppOptions.builder()
                 .configDirectory(dir)

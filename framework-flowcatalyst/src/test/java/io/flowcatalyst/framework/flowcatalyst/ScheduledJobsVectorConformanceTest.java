@@ -10,7 +10,7 @@ import io.flowcatalyst.framework.conformance.JsonVectors;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Routes;
@@ -341,8 +341,8 @@ class ScheduledJobsVectorConformanceTest {
         env.add(v);
       });
       JobOptions options = c.options().equals("alwaysConcurrent") ? JobOptions.alwaysConcurrent() : JobOptions.exclusive();
-      FwApp fw =
-          FwApp.create(
+      App fw =
+          App.create(
               "orders",
               AppOptions.builder()
                   .configDirectory(dir)

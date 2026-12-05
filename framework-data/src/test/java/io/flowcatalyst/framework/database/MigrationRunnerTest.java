@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.StartupException;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -66,33 +66,33 @@ class MigrationRunnerTest {
             .formatted(defaultName, pg.jdbcUrl(), pg.username(), pg.password(), extra));
   }
 
-  private FwApp buildApp(List<Consumer<FwApp>> contributors) {
-    FwApp app =
-        FwApp.create(
+  private App buildApp(List<Consumer<App>> contributors) {
+    App app =
+        App.create(
             "app", AppOptions.builder().configDirectory(configDir).environment(Map.of()).build());
     Databases.declare(app);
-    for (Consumer<FwApp> c : contributors) {
+    for (Consumer<App> c : contributors) {
       c.accept(app);
     }
     return app;
   }
 
   private StartupException failure(TestMigrations... modules) {
-    List<Consumer<FwApp>> list = new ArrayList<>();
+    List<Consumer<App>> list = new ArrayList<>();
     for (TestMigrations m : modules) {
       list.add(m::declare);
     }
     return failureWith(list);
   }
 
-  private StartupException failureWith(List<Consumer<FwApp>> contributors) {
+  private StartupException failureWith(List<Consumer<App>> contributors) {
     Throwable t = catchThrowable(() -> buildApp(contributors).start(Databases::build).close());
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;
   }
 
   private void startAndClose(TestMigrations... modules) {
-    List<Consumer<FwApp>> list = new ArrayList<>();
+    List<Consumer<App>> list = new ArrayList<>();
     for (TestMigrations m : modules) {
       list.add(m::declare);
     }
@@ -352,7 +352,7 @@ class MigrationRunnerTest {
 
   @Test
   void aMissingLocationFails() throws IOException {
-    Consumer<FwApp> broken =
+    Consumer<App> broken =
         app ->
             app.module("broken")
                 .contribute(
@@ -375,7 +375,7 @@ class MigrationRunnerTest {
     }
     java.net.URLClassLoader loader =
         new java.net.URLClassLoader(new java.net.URL[] {jar.toUri().toURL()}, null);
-    Consumer<FwApp> m =
+    Consumer<App> m =
         app ->
             app.module("jarmod")
                 .contribute(MigrationSet.class, new MigrationSet("jarmod", loader, "db/migration"));

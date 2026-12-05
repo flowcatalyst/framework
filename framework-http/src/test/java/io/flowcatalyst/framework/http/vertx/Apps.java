@@ -2,7 +2,7 @@ package io.flowcatalyst.framework.http.vertx;
 
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.Routes;
@@ -36,7 +36,7 @@ final class Apps {
       Map<String, String> env,
       Consumer<Routes> registrar,
       BiConsumer<Boot, Http.Server> extra) {
-    FwApp app = FwApp.create("test", AppOptions.builder().configDirectory(dir).environment(env).build());
+    App app = App.create("test", AppOptions.builder().configDirectory(dir).environment(env).build());
     Http.declare(app);
     return app.start(
         boot -> {

@@ -10,7 +10,7 @@ import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Options for creating an application with {@link FwApp#create(String, AppOptions)}. Defaults suit
+ * Options for creating an application with {@link App#create(String, AppOptions)}. Defaults suit
  * production ({@code config/}, process environment, system clocks, stdout); tests override what
  * they need.
  */

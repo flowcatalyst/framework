@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Method;
 import io.flowcatalyst.framework.http.Routes;
@@ -57,7 +57,7 @@ class PlatformConfigAdminTest {
   }
 
   Running<Routes> starting() {
-    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
     PlatformAdminTest.declareHttp(fw);
     var admin = Admin.declare(fw, APP);
     var cfg = PlatformAdmin.declareConfig(fw, APP);
@@ -384,7 +384,7 @@ class PlatformConfigAdminTest {
 
   @Test
   void aModuleForAnotherApplicationThanTheConfiguredOneFailsStartUp() {
-    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
     PlatformAdminTest.declareHttp(fw);
     var admin = Admin.declare(fw, new ApplicationCode("billing"));
     var cfg = PlatformAdmin.declareConfig(fw, new ApplicationCode("billing"));
@@ -503,7 +503,7 @@ class PlatformConfigAdminTest {
   void aWriteOrDeleteDropsTheCachedSecretOfThatClientSoTheNextLookupSeesIt() {
     app.close();
     record Rig(Routes routes, SecretResolver secrets) {}
-    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
     PlatformAdminTest.declareHttp(fw);
     var admin = Admin.declare(fw, APP);
     var cfg = PlatformAdmin.declareConfig(fw, APP);

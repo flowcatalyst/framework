@@ -12,7 +12,7 @@ import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
@@ -87,8 +87,8 @@ class ScheduledJobReceiverTest {
     all[0] = "FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY";
     all[1] = "10ms";
     System.arraycopy(env, 0, all, 2, env.length);
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder()
                 .configDirectory(dir)

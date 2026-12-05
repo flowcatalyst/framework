@@ -23,7 +23,7 @@ import io.flowcatalyst.framework.context.CorrelationId;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.PathParam;
@@ -261,8 +261,8 @@ final class OpenApiFixture {
   }
 
   /** An application with one module that declares with {@code register}. */
-  static FwApp app(Consumer<Declarer> register) {
-    FwApp app = FwApp.create("fixture", AppOptions.builder().environment(Map.of()).build());
+  static App app(Consumer<Declarer> register) {
+    App app = App.create("fixture", AppOptions.builder().environment(Map.of()).build());
     register.accept(app.module("fixture"));
     return app;
   }

@@ -77,7 +77,7 @@ class InstancesTest {
   }
 
   private Running<Instances<Greeter>> start(Map<String, String> env) {
-    FwApp app = FwApp.create("instances-test", AppOptions.builder().configDirectory(dir).environment(env).build());
+    App app = App.create("instances-test", AppOptions.builder().configDirectory(dir).environment(env).build());
     app.module("greetings");
     return app.start(
         b -> {

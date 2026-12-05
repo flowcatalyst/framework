@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.flowcatalyst.CategoryResult.Outcome;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Category;
@@ -49,8 +49,8 @@ class AdminDefinitionsTest {
   }
 
   Running<FlowCatalyst.Service> start(Contributor... extra) {
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder().configDirectory(dir).environment(Contributor.env(platform)).build());
     var admin = Admin.declare(fw, APP).config();
@@ -132,8 +132,8 @@ class AdminDefinitionsTest {
 
   @Test
   void withoutAdminSectionsNothingIsAdded() {
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder().configDirectory(dir).environment(Contributor.env(platform)).build());
     FlowCatalyst.declare(fw);

@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.http.openapi;
 
 import io.flowcatalyst.framework.core.Declarations;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -30,7 +30,7 @@ public final class OpenApiTesting {
   private OpenApiTesting() {}
 
   /** Fails unless the OpenAPI document declared on {@code app} can be written. */
-  public static void assertBuilds(FwApp app) {
+  public static void assertBuilds(App app) {
     written(app.declarations());
   }
 
@@ -49,7 +49,7 @@ public final class OpenApiTesting {
   }
 
   /** Fails unless the committed document equals the one declared on {@code app}. */
-  public static void assertCommitted(FwApp app, Path committed) {
+  public static void assertCommitted(App app, Path committed) {
     assertCommitted(app.declarations(), committed);
   }
 

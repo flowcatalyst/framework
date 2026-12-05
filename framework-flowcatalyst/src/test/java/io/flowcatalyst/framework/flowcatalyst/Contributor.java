@@ -1,11 +1,11 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 
-/** A helper that contributes definitions to an {@link FwApp}, plus environment helpers for {@link FakePlatform}. */
+/** A helper that contributes definitions to an {@link App}, plus environment helpers for {@link FakePlatform}. */
 final class Contributor {
 
   private final String id;
@@ -20,7 +20,7 @@ final class Contributor {
     return new Contributor(id, contribute);
   }
 
-  void declare(FwApp app) {
+  void declare(App app) {
     contribute.accept(Definitions.in(app.module(id)));
   }
 

@@ -21,11 +21,11 @@ class CoreSettingsTest {
 
   @TempDir Path dir;
 
-  private FwApp createApp(Map<String, String> env) {
-    return FwApp.create("core-settings", AppOptions.builder().configDirectory(dir).environment(env).build());
+  private App createApp(Map<String, String> env) {
+    return App.create("core-settings", AppOptions.builder().configDirectory(dir).environment(env).build());
   }
 
-  private FwApp createApp() {
+  private App createApp() {
     return createApp(Map.of());
   }
 
@@ -33,7 +33,7 @@ class CoreSettingsTest {
     Files.writeString(dir.resolve("application.yaml"), yaml);
   }
 
-  private static StartupException failure(FwApp app) {
+  private static StartupException failure(App app) {
     Throwable t = catchThrowable(() -> app.startAction(b -> {}));
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;

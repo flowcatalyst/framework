@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.push;
 
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.partitions.Partitions;
@@ -31,7 +31,7 @@ interface LogBackend extends AutoCloseable {
    * Declares backend dependencies on the application before push: A1 declares the partition
    * manager; A2 declares Redis.
    */
-  default void declare(FwApp app) {}
+  default void declare(App app) {}
 
   /**
    * Builds backend dependencies and wires them onto {@link Pushes.Builder}; returns the built

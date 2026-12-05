@@ -39,7 +39,7 @@ public final class PlatformMail {
   }
 
   /**
-   * The sync for {@link Mails#declare(io.flowcatalyst.framework.core.FwApp, List, Mails.Sync)}.
+   * The sync for {@link Mails#declare(io.flowcatalyst.framework.core.App, List, Mails.Sync)}.
    *
    * @return the sync
    */

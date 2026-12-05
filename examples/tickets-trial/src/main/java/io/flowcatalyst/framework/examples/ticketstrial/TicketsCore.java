@@ -2,7 +2,7 @@ package io.flowcatalyst.framework.examples.ticketstrial;
 
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
@@ -43,7 +43,7 @@ public final class TicketsCore {
    *
    * @param app the application being declared
    */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     Databases.declare(app);
     UseCases.declare(app);
     ClientSettingsStore.declare(app);
@@ -81,7 +81,7 @@ public final class TicketsCore {
    * @return the running application
    */
   public static Running<Services> start(AppOptions options) {
-    FwApp app = FwApp.create("tickets-trial", options);
+    App app = App.create("tickets-trial", options);
     declare(app);
     return app.start(TicketsCore::build);
   }

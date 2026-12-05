@@ -7,7 +7,7 @@ import io.flowcatalyst.framework.conformance.JsonVectors;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.CorrelationId;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -27,7 +27,7 @@ class MailVectorTest {
   static final MailType UNDECLARED = MailType.of("test:billing:invoice:issued", "Invoice issued", "");
 
   static {
-    Mails.declare(FwApp.create("test"), DECLARED);
+    Mails.declare(App.create("test"), DECLARED);
   }
 
   /** A string of the case, or {@code {repeat, times}}. */

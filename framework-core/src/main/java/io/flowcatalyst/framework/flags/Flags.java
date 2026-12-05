@@ -4,7 +4,7 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Criticality;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.flags.FlagEvaluator.IndexedFlag;
 import io.flowcatalyst.framework.flags.FlagEvaluator.IndexedSnapshot;
 import io.flowcatalyst.framework.flags.FlagModel.ClientExposedSnapshot;
@@ -382,7 +382,7 @@ public final class Flags implements AutoCloseable {
     }
   }
 
-  /** Declared feature flags returned by {@link #declare(FwApp)}. */
+  /** Declared feature flags returned by {@link #declare(App)}. */
   public static final class Declared {
     private final Declarer declarer;
     private final List<FlagDefinition> definitions = new ArrayList<>();
@@ -424,7 +424,7 @@ public final class Flags implements AutoCloseable {
   }
 
   /** Declares the {@code flags} component on an application. */
-  public static Declared declare(FwApp app) {
+  public static Declared declare(App app) {
     Declarer d = app.module(ID);
     d.claimComponent("flags");
     d.contribute(FlagDefinition.class, TRACING_CAPTURE.definition());

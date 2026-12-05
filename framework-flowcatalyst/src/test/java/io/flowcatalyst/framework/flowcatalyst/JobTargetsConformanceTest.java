@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.conformance.JsonVectors;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Mode;
@@ -149,8 +149,8 @@ class JobTargetsConformanceTest {
       started[0] =
           catchThrowable(
               () -> {
-                FwApp fw =
-                    FwApp.create(
+                App fw =
+                    App.create(
                         "orders",
                         AppOptions.builder()
                             .configDirectory(dir)

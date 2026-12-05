@@ -8,7 +8,7 @@ import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.ErrorLog;
 import io.flowcatalyst.framework.core.ErrorOrigin;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.LogCapture;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Databases;
@@ -77,8 +77,8 @@ class UseCaseErrorLogTest {
             main: { url: %s, username: %s, password: %s }
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "app",
             AppOptions.builder()
                 .configDirectory(dir)

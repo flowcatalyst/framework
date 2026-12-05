@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.locks;
 
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -27,7 +27,7 @@ public final class Locks {
   }
 
   /** Declares the {@code locks} component on an application. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     app.module(ID).claimComponent("locks");
   }
 

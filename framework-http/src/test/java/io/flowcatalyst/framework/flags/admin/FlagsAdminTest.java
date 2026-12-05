@@ -10,7 +10,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.flags.BoolFlag;
 import io.flowcatalyst.framework.flags.FakeFlags;
 import io.flowcatalyst.framework.flags.FlagDefinition.Governance;
@@ -35,7 +35,7 @@ final class FlagsAdminTest {
 
   @Test
   void operatorsOnlyConflictsCatchManagePermissionAndWildcards() {
-    List<AdminSection> sections = List.of(FlagsAdmin.declare(FwApp.create("haul"), APP).section());
+    List<AdminSection> sections = List.of(FlagsAdmin.declare(App.create("haul"), APP).section());
 
     assertThat(
             Admin.operatorsOnlyConflicts(

@@ -6,7 +6,7 @@ import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.locks.LockDriver;
@@ -169,8 +169,8 @@ final class Fleet implements AutoCloseable {
   Running<Protector> start(Setup s) {
     SecretResolver.BootFactory store =
         s.store != null ? s.store : (name, boot) -> SecretStores.cached(keys, s.cache, boot);
-    FwApp app =
-        FwApp.create(
+    App app =
+        App.create(
             "protect-test",
             AppOptions.builder()
                 .configDirectory(dir)

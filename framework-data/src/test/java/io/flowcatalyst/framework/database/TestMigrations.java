@@ -1,6 +1,6 @@
 package io.flowcatalyst.framework.database;
 
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -38,7 +38,7 @@ final class TestMigrations {
     return id;
   }
 
-  void declare(FwApp app) {
+  void declare(App app) {
     app.module(id).contribute(MigrationSet.class, new MigrationSet(id, loader, "migrations"));
   }
 }

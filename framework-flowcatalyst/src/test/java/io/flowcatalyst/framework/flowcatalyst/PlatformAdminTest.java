@@ -10,7 +10,7 @@ import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.HttpException;
@@ -67,7 +67,7 @@ class PlatformAdminTest {
   Running<Routes> starting(Map<String, String> more) {
     Map<String, String> env = new java.util.HashMap<>(Receiving.env(platform));
     env.putAll(more);
-    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
     declareHttp(fw);
     var admin = Admin.declare(fw, APP);
     var pa = PlatformAdmin.declareEventTypesAndRoles(fw, APP);
@@ -88,7 +88,7 @@ class PlatformAdminTest {
     platform.close();
   }
 
-  static void declareHttp(FwApp app) {
+  static void declareHttp(App app) {
     Declarer d = app.module("http");
     OpenApi.info(d, "orders", "1");
     OpenApi.securityScheme(d, "session", SecurityScheme.cookie("__Host-fw_session"));

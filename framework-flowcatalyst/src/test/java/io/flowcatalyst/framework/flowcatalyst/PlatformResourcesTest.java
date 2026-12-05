@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.flowcatalyst.CategoryResult.Outcome;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Category;
@@ -58,8 +58,8 @@ class PlatformResourcesTest {
     System.arraycopy(base, 0, all, 0, base.length);
     System.arraycopy(extra, 0, all, base.length, extra.length);
     ApplicationCode appCode = new ApplicationCode("orders");
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder()
                 .configDirectory(dir)

@@ -60,11 +60,11 @@ class TracingCoreTest {
     return AppOptions.builder().configDirectory(dir).environment(all);
   }
 
-  private FwApp createApp(Map<String, String> env) {
-    return FwApp.create("demo", options(env).build());
+  private App createApp(Map<String, String> env) {
+    return App.create("demo", options(env).build());
   }
 
-  private static List<Problem> problems(FwApp app) {
+  private static List<Problem> problems(App app) {
     Throwable t = catchThrowable(() -> app.startAction(b -> {}));
     assertThat(t).isInstanceOf(StartupException.class);
     return ((StartupException) t).problems();
@@ -100,8 +100,8 @@ class TracingCoreTest {
   @Test
   void keptSpansReachAnExporterGivenInCode() {
     CollectingExporter exporter = new CollectingExporter();
-    FwApp app =
-        FwApp.create("demo", options(Map.of("TRACING_SAMPLE_RATIO", "0")).traceExporter(exporter).build());
+    App app =
+        App.create("demo", options(Map.of("TRACING_SAMPLE_RATIO", "0")).traceExporter(exporter).build());
     Running<?> running = app.startAction(b -> {});
     Tracer tracer = running.tracer();
     tracer.root(Kind.SERVER, "GET /orders", Origin.none()).end();
@@ -146,7 +146,7 @@ class TracingCoreTest {
       env.put("TRACING_OTLP_ENDPOINT", "http://127.0.0.1:" + collector.getAddress().getPort());
       env.put("TRACING_OTLP_HEADERS", "X-Collector-Key=k1, X-Other=o");
       env.put("TRACING_SAMPLE_RATIO", "1");
-      FwApp app = FwApp.create("demo", options(env).version("1.4.2").build());
+      App app = App.create("demo", options(env).version("1.4.2").build());
       try (Running<?> running = app.startAction(b -> {})) {
         running.tracer().root(Kind.SERVER, "GET /orders", Origin.none()).end();
       }
@@ -244,8 +244,8 @@ class TracingCoreTest {
 
   @Test
   void anInvalidApplicationNameFailsStartUp() {
-    FwApp bad =
-        FwApp.create(
+    App bad =
+        App.create(
             "Not A Code",
             options(Map.of("TRACING_EXPORTER", "otlp", "TRACING_OTLP_ENDPOINT", "http://collector:4318")).build());
     List<Problem> found = problems(bad);
@@ -264,8 +264,8 @@ class TracingCoreTest {
   @Test
   void placingAContextSetsItsAttributesItsLogFieldsAndAppliesTheCaptureSwitch() {
     CollectingExporter exporter = new CollectingExporter();
-    FwApp app =
-        FwApp.create("demo", options(Map.of("TRACING_SAMPLE_RATIO", "0")).traceExporter(exporter).build());
+    App app =
+        App.create("demo", options(Map.of("TRACING_SAMPLE_RATIO", "0")).traceExporter(exporter).build());
     Running<?> running = app.startAction(b -> {});
     Tracer tracer = running.tracer();
     tracer.captureWhen(client -> client.equals("acme"));
@@ -317,8 +317,8 @@ class TracingCoreTest {
             return new Ran();
           }
         };
-    FwApp app =
-        FwApp.create(
+    App app =
+        App.create(
             "demo",
             options(Map.of("TRACING_SAMPLE_RATIO", "1", "APP_SHUTDOWN_DRAIN", "2s"))
                 .traceExporter(exporter)
@@ -365,8 +365,8 @@ class TracingCoreTest {
     CountDownLatch ran = new CountDownLatch(1);
     Map<String, String> spanOfLine = new java.util.concurrent.ConcurrentHashMap<>();
     Map<String, String> clientOfLine = new java.util.concurrent.ConcurrentHashMap<>();
-    FwApp app =
-        FwApp.create("demo", options(Map.of("TRACING_SAMPLE_RATIO", "0")).traceExporter(exporter).build());
+    App app =
+        App.create("demo", options(Map.of("TRACING_SAMPLE_RATIO", "0")).traceExporter(exporter).build());
     try (Running<?> running =
         app.startAction(
             b -> {

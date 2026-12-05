@@ -8,7 +8,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
@@ -94,7 +94,7 @@ class ClientSettingsTest {
             main: { url: %s, username: %s, password: %s }
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
-    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App fw = App.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     Databases.declare(fw);
     UseCases.declare(fw);
     ClientSettingsStore.declare(fw);

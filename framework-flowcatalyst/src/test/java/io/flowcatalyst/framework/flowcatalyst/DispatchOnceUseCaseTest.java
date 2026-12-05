@@ -7,7 +7,7 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.sign;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
@@ -104,8 +104,8 @@ class DispatchOnceUseCaseTest {
   /** The handler: once per job, the use case in the same transaction; optionally fails afterwards. */
   private void start(boolean failAfterTheUseCase) {
     AtomicInteger deliveries = new AtomicInteger();
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder()
                 .configDirectory(dir)

@@ -8,7 +8,7 @@ import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.DeclarationCommand;
 import io.flowcatalyst.framework.core.Declarations;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.http.Operation;
@@ -190,12 +190,12 @@ public final class Mcp {
   }
 
   /** Declares MCP settings, tools, and the {@code mcp-tools} declaration-phase command. */
-  public static Declared declare(FwApp app, ApplicationCode application, McpTool... tools) {
+  public static Declared declare(App app, ApplicationCode application, McpTool... tools) {
     return declare(app, application, List.of(tools));
   }
 
   /** Declares MCP settings, tools, and the {@code mcp-tools} declaration-phase command. */
-  public static Declared declare(FwApp app, ApplicationCode application, List<McpTool> tools) {
+  public static Declared declare(App app, ApplicationCode application, List<McpTool> tools) {
     List<McpTool> copy = List.copyOf(tools);
     Declarer d = app.module(ID);
     d.claimComponent("mcp");

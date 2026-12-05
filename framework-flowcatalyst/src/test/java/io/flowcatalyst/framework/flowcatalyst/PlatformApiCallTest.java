@@ -3,7 +3,7 @@ package io.flowcatalyst.framework.flowcatalyst;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.httpclient.Auth;
 import io.flowcatalyst.framework.httpclient.ServiceClient;
@@ -38,8 +38,8 @@ class PlatformApiCallTest {
 
   @Test
   void aRegisteredClientSendsThePlatformToken() {
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder()
                 .configDirectory(dir)
@@ -73,8 +73,8 @@ class PlatformApiCallTest {
   }
 
   private Running<PlatformClient> start() {
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder()
                 .configDirectory(dir)
@@ -143,8 +143,8 @@ class PlatformApiCallTest {
 
   @Test
   void aDisabledModuleHasNoBaseUrlOrSdkClient() {
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder()
                 .configDirectory(dir)

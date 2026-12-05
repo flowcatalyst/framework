@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.mcp;
 
 import io.flowcatalyst.framework.core.Declarations;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -29,7 +29,7 @@ public final class McpTesting {
   private McpTesting() {}
 
   /** The tool list declared on {@code app}, as {@code mcp-tools} prints it. */
-  public static String toolsDocument(FwApp app) {
+  public static String toolsDocument(App app) {
     return toolsDocument(app.declarations());
   }
 
@@ -43,7 +43,7 @@ public final class McpTesting {
   }
 
   /** Fails unless the committed tool list equals the one declared on {@code app}. */
-  public static void assertCommitted(FwApp app, Path committed) {
+  public static void assertCommitted(App app, Path committed) {
     assertCommitted(app.declarations(), committed);
   }
 

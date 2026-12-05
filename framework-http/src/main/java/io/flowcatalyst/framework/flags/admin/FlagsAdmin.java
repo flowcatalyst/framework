@@ -4,7 +4,7 @@ import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.admin.AdminSection;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.flags.Flags;
 import io.flowcatalyst.framework.flags.admin.FlagsAdminApi.AdminFlagList;
 import io.flowcatalyst.framework.flags.admin.FlagsAdminApi.FlagValue;
@@ -34,16 +34,16 @@ public final class FlagsAdmin {
   }
 
   /** Declares the flags admin section (client + operator permissions). */
-  public static Declared declare(FwApp app, ApplicationCode application) {
+  public static Declared declare(App app, ApplicationCode application) {
     return declare(app, application, false);
   }
 
   /** Declares the flags admin section as operators-only. */
-  public static Declared declareOperatorsOnly(FwApp app, ApplicationCode application) {
+  public static Declared declareOperatorsOnly(App app, ApplicationCode application) {
     return declare(app, application, true);
   }
 
-  private static Declared declare(FwApp app, ApplicationCode application, boolean operatorsOnly) {
+  private static Declared declare(App app, ApplicationCode application, boolean operatorsOnly) {
     FlagsAdminApi.Operations operations =
         new FlagsAdminApi.Operations(
             view(application), manageClient(application), manage(application), operatorsOnly);

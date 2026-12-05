@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
@@ -61,8 +61,8 @@ class S3ObjectStoreTest extends ObjectStoreCapabilityContract {
             .withPrefix("p/q")
             .withMaxBytes(4096)
             .withMaxStreamBytes(REQUIRED_STREAM_LIMIT);
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "s3-object-store-test",
             AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     ObjectStores.declare(fw);
@@ -121,8 +121,8 @@ class S3ObjectStoreTest extends ObjectStoreCapabilityContract {
     Throwable t =
         org.assertj.core.api.Assertions.catchThrowable(
             () -> {
-              FwApp fw =
-                  FwApp.create(
+              App fw =
+                  App.create(
                       "s3-missing-bucket",
                       AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
               ObjectStores.declare(fw);
@@ -140,8 +140,8 @@ class S3ObjectStoreTest extends ObjectStoreCapabilityContract {
             .withEndpoint(s3.endpoint())
             .withRegion("us-east-1")
             .withVerifyAtStartup(false);
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "s3-no-verify",
             AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     ObjectStores.declare(fw);
@@ -237,8 +237,8 @@ class S3ObjectStoreTest extends ObjectStoreCapabilityContract {
             .withEndpoint(s3.endpoint())
             .withRegion("us-east-1")
             .withUploadCleanup(false);
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "s3-no-cleanup",
             AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     ObjectStores.declare(fw);

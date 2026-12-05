@@ -48,14 +48,14 @@ class DeclarationCommandTest {
     };
   }
 
-  private FwApp createApp() {
+  private App createApp() {
     // a directory with no application.yaml and an environment with nothing in it
-    return FwApp.create(
+    return App.create(
         "decl-test",
         AppOptions.builder().configDirectory(dir.resolve("absent")).environment(Map.of()).build());
   }
 
-  private void declareFailingModule(FwApp app, String id, DeclarationCommand... commands) {
+  private void declareFailingModule(App app, String id, DeclarationCommand... commands) {
     Declarer d = app.module(id);
     d.declare(REQUIRED);
     d.contribute(Marker.class, new Marker(id));
@@ -64,7 +64,7 @@ class DeclarationCommandTest {
     }
   }
 
-  private FwApp.BuildAction failingBuild() {
+  private App.BuildAction failingBuild() {
     return b -> {
       log.add("build");
       throw new IllegalStateException("no database here");
@@ -82,11 +82,11 @@ class DeclarationCommandTest {
               return 3;
             });
 
-    FwApp app = createApp();
+    App app = createApp();
     declareFailingModule(app, "m", dump);
-    FwApp.LaunchResult<?> result = app.launchAction(new String[] {"dump", "--out", "x.json"}, failingBuild());
+    App.LaunchResult<?> result = app.launchAction(new String[] {"dump", "--out", "x.json"}, failingBuild());
 
-    assertThat(result).isEqualTo(new FwApp.LaunchResult.Ran<>(3));
+    assertThat(result).isEqualTo(new App.LaunchResult.Ran<>(3));
     // the required setting is missing and the build function throws: neither was looked at
     assertThat(log).containsExactly("run dump [--out, x.json]");
     Declarations d = seen.get();
@@ -99,7 +99,7 @@ class DeclarationCommandTest {
 
   @Test
   void theSameAppWithoutTheCommandFailsOnTheMissingSetting() {
-    FwApp app = createApp();
+    App app = createApp();
     declareFailingModule(app, "m", declared("dump", (d, a) -> 0));
     Throwable t = catchThrowable(() -> app.launchAction(new String[0], failingBuild()));
 
@@ -109,7 +109,7 @@ class DeclarationCommandTest {
 
   @Test
   void aDeclarationCommandThatThrowsExitsWithOne() {
-    FwApp app = createApp();
+    App app = createApp();
     declareFailingModule(
         app,
         "m",
@@ -118,14 +118,14 @@ class DeclarationCommandTest {
             (d, a) -> {
               throw new IllegalStateException("boom");
             }));
-    FwApp.LaunchResult<?> result = app.launchAction(new String[] {"dump"}, failingBuild());
+    App.LaunchResult<?> result = app.launchAction(new String[] {"dump"}, failingBuild());
 
-    assertThat(result).isEqualTo(new FwApp.LaunchResult.Ran<>(1));
+    assertThat(result).isEqualTo(new App.LaunchResult.Ran<>(1));
   }
 
   @Test
   void declarationProblemsStillFailTheCommand() {
-    FwApp app = createApp();
+    App app = createApp();
     declareFailingModule(app, "m", declared("dump", (d, a) -> 0));
     app.module("m");
     Throwable t = catchThrowable(() -> app.launchAction(new String[] {"dump"}, failingBuild()));
@@ -137,7 +137,7 @@ class DeclarationCommandTest {
 
   @Test
   void commandNamesAreOneNamespaceAcrossBothKinds() {
-    FwApp app = createApp();
+    App app = createApp();
     declareFailingModule(app, "a", declared("sync", (d, x) -> 0));
     app.module("b").command("sync", "boot sync");
 
@@ -149,7 +149,7 @@ class DeclarationCommandTest {
 
   @Test
   void aBadDeclarationCommandNameFailsStartUp() {
-    FwApp app = createApp();
+    App app = createApp();
     declareFailingModule(app, "a", declared("Dump It", (d, x) -> 0));
     Throwable t = catchThrowable(() -> app.launchAction(new String[] {"x"}, failingBuild()));
 
@@ -159,7 +159,7 @@ class DeclarationCommandTest {
 
   @Test
   void declarationsReturnsWhatWasDeclaredWithoutStarting() {
-    FwApp app = createApp();
+    App app = createApp();
     declareFailingModule(app, "m");
     app.module("n").contribute(Marker.class, new Marker("n"));
     Declarations d = app.declarations();
@@ -170,7 +170,7 @@ class DeclarationCommandTest {
 
   @Test
   void declarationsSealsTheAppAgainstFurtherDeclarations() {
-    FwApp app = createApp();
+    App app = createApp();
     declareFailingModule(app, "m");
     app.declarations();
 
@@ -179,7 +179,7 @@ class DeclarationCommandTest {
 
   @Test
   void declarationsOfAnAppWithProblemsThrows() {
-    FwApp app = createApp();
+    App app = createApp();
     declareFailingModule(app, "m");
     app.module("m");
     Throwable t = catchThrowable(app::declarations);

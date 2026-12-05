@@ -4,7 +4,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.Unavailability;
 import io.flowcatalyst.framework.database.Database;
@@ -106,8 +106,8 @@ final class Rig implements AutoCloseable {
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
     Map<String, String> all = new HashMap<>(Map.of("APP_ENV", "test"));
     all.putAll(env);
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder()
                 .configDirectory(dir)

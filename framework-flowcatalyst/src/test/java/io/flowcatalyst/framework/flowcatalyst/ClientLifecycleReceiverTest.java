@@ -10,7 +10,7 @@ import io.flowcatalyst.framework.clientlifecycle.ClientState;
 import io.flowcatalyst.framework.clientlifecycle.PurgeRecord;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.Database;
@@ -145,8 +145,8 @@ class ClientLifecycleReceiverTest {
             "LONGRUN_REPAIR_INTERVAL", "0s",
             "CLIENT_LIFECYCLE_MIN_WAIT", "0s",
             "CLIENT_LIFECYCLE_PURGE_LEAD", "1h");
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder()
                 .configDirectory(appDir)

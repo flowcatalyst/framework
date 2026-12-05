@@ -8,7 +8,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Background;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import java.io.IOException;
@@ -26,9 +26,9 @@ class ObjectStoresTest {
 
   record Started(ObjectStores stores, Background background) {}
 
-  private FwApp createApp(Map<String, String> env) {
-    FwApp app =
-        FwApp.create("objectstore-test", AppOptions.builder().configDirectory(dir).environment(env).build());
+  private App createApp(Map<String, String> env) {
+    App app =
+        App.create("objectstore-test", AppOptions.builder().configDirectory(dir).environment(env).build());
     ObjectStores.declare(app);
     return app;
   }

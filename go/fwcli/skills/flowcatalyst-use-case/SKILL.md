@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-use-case
-description: Use when adding or changing anything that writes business data in an application built on the FlowCatalyst framework (Go `usecase`, Java `framework-usecase`), such as a new command, a change to an aggregate, a domain event, a rule, a handler that saves something. Covers the use case's phases, the plan, events and the audit row, no-change outcomes, conflicts, and what must never be done inside a use case.
+description: Use when adding or changing anything that writes business data in an application built on the FlowCatalyst framework (Go `usecase`, Java `framework-data` `UseCases`), such as a new command, a change to an aggregate, a domain event, a rule, a handler that saves something. Covers the use case's phases, the plan, events and the audit row, no-change outcomes, conflicts, and what must never be done inside a use case.
 ---
 
 # Writing a use case
@@ -67,8 +67,8 @@ fail where it should be acknowledged.
 - **No side effects in a use case.** No HTTP call, no mail sent, no message, no file write. A retried
   attempt runs all three phases again, and a rolled-back transaction does not unsend anything. Work
   for another system is a **dispatch job in the plan**, done later in a receiver. A mail is a step of
-  the plan too (Go: `mails.Mail(cx, m)` for a `mail.New` message; Java: `framework-mail`, skill
-  `flowcatalyst-mail`): the platform sends it once the transaction commits. Usage on a meter is
+  the plan too (Go: `mails.Mail(cx, m)` for a `mail.New` message; Java: `Mails` in `framework-data`,
+  skill `flowcatalyst-mail`): the platform sends it once the transaction commits. Usage on a meter is
   recorded the same way (the skill `flowcatalyst-metering`).
 - **No transaction of your own, and no write outside the plan.** A row written on the side has no
   version check, no event and no audit row.

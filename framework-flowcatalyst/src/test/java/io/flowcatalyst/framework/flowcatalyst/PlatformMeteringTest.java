@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.Database;
@@ -101,7 +101,7 @@ class PlatformMeteringTest {
     env.put("APP_ENV", "test");
     env.put("METERING_REFUSALS_INTERVAL", "0s");
     env.putAll(extra);
-    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
     Databases.declare(fw);
     FlowCatalyst.Declared fcDecl = FlowCatalyst.declare(fw);
     Meters.Declared md = Meters.declare(fw, meters);
@@ -306,7 +306,7 @@ class PlatformMeteringTest {
     Throwable thrown =
         catchThrowable(
             () -> {
-              FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+              App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
               Databases.declare(fw);
               FlowCatalyst.Declared fcDecl = FlowCatalyst.declare(fw);
               Meters.Declared md = Meters.declare(fw, DISPATCHED);

@@ -150,7 +150,7 @@ final class TraceExport implements AutoCloseable {
           }
         },
         Criticality.INFORMATIONAL);
-    return new TraceExport(tracer.build(), queue, config.get(FwApp.SHUTDOWN_DRAIN));
+    return new TraceExport(tracer.build(), queue, config.get(App.SHUTDOWN_DRAIN));
   }
 
   /** The exporter the setting names, or null for none; what is wrong goes to {@code problems}. */
@@ -283,6 +283,6 @@ final class TraceExport implements AutoCloseable {
   }
 
   private static Problem problem(String key, String message) {
-    return Problem.of(FwApp.CORE_ID, key, message);
+    return Problem.of(App.CORE_ID, key, message);
   }
 }

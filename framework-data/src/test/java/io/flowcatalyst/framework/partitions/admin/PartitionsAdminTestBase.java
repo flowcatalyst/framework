@@ -9,7 +9,7 @@ import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Ids;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Running;
@@ -153,7 +153,7 @@ abstract class PartitionsAdminTestBase {
     return new LockStore(new MemoryLockDriver(MonotonicClock.system()::nanos), MonotonicClock.system());
   }
 
-  record DeclaredApp(FwApp fw, Admin.Declared admin, PartitionsAdmin.Declared partitionsAdmin) {}
+  record DeclaredApp(App fw, Admin.Declared admin, PartitionsAdmin.Declared partitionsAdmin) {}
 
   /** The application, not started (its declarations are what the OpenAPI document is made from). */
   DeclaredApp declareApp(boolean operatorsOnlyArea) throws IOException {
@@ -167,8 +167,8 @@ abstract class PartitionsAdminTestBase {
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()),
         StandardCharsets.UTF_8);
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "acme",
             AppOptions.builder()
                 .configDirectory(dir)

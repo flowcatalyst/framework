@@ -3,7 +3,7 @@ package io.flowcatalyst.framework.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.http.Http;
 import java.net.CookieManager;
 import java.net.ServerSocket;
@@ -37,8 +37,8 @@ class AuthOverHttpTest {
     try (TestOidcProvider provider = TestOidcProvider.start(clock)) {
       provider.client("app-client", "", origin + "/auth/callback");
       provider.signInAs(Map.of("roles", List.of("orders:clerk")));
-      FwApp fw =
-          FwApp.create(
+      App fw =
+          App.create(
               "auth-http",
               AppOptions.builder()
                   .configDirectory(dir)

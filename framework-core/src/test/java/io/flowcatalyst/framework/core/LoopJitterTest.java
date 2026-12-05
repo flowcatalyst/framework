@@ -27,8 +27,8 @@ class LoopJitterTest {
 
   @TempDir Path dir;
 
-  private Running<?> start(FwApp.BuildAction build) {
-    return FwApp.create(
+  private Running<?> start(App.BuildAction build) {
+    return App.create(
             "jitter-test",
             AppOptions.builder()
                 .configDirectory(dir)

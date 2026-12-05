@@ -12,7 +12,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.CorrelationId;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.Running;
@@ -96,7 +96,7 @@ class HttpClientModuleTest {
 
   Running<ServiceClients> start(String yaml, Map<String, String> env, Consumer<ServiceClients.Builder> customise) throws IOException {
     Files.writeString(dir.resolve("application.yaml"), yaml);
-    FwApp fw = FwApp.create("test", AppOptions.builder().configDirectory(dir).environment(env).build());
+    App fw = App.create("test", AppOptions.builder().configDirectory(dir).environment(env).build());
     ServiceClients.declare(fw);
     return fw.start(
         boot -> {
@@ -238,7 +238,7 @@ class HttpClientModuleTest {
         .withMessageContaining("requestTimeout");
     assertThatIllegalArgumentException().isThrownBy(() -> ClientAuth.header("Bad Header")).withMessageContaining("header name");
     assertThatIllegalArgumentException().isThrownBy(() -> ClientAuth.clientCredentials().withScope(" "));
-    FwApp fw = FwApp.create("test", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App fw = App.create("test", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     ServiceClients.declare(fw);
     try (var ignored =
         fw.start(
@@ -311,8 +311,8 @@ class HttpClientModuleTest {
   void optionsMayComeFromAnApplicationSetting() throws IOException {
     java.util.concurrent.atomic.AtomicReference<Duration> used = new java.util.concurrent.atomic.AtomicReference<>();
     Files.writeString(dir.resolve("application.yaml"), "http-clients:\n  instances:\n    billing: { base-url: " + base() + " }\n");
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "test",
             AppOptions.builder().configDirectory(dir).environment(Map.of("DEMO_BILLING_TIMEOUT", "7s")).build());
     ServiceClients.declare(fw);

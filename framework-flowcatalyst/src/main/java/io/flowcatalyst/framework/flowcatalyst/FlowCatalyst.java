@@ -11,7 +11,7 @@ import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Criticality;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.Database;
@@ -232,7 +232,7 @@ public final class FlowCatalyst {
    * Declares all {@code flowcatalyst.*} settings, the {@code fw_dispatch_once} migration, and the
    * {@code sync} CLI command.
    */
-  public static Declared declare(FwApp app) {
+  public static Declared declare(App app) {
     Declarer d = app.module(ID);
     d.claimComponent("flowcatalyst");
     d.declare(ENABLED);
@@ -322,7 +322,7 @@ public final class FlowCatalyst {
     }
   }
 
-  /** Declaration-phase handle returned by {@link #declare(FwApp)}. */
+  /** Declaration-phase handle returned by {@link #declare(App)}. */
   public static final class Declared {
     private final Declarer declarer;
 

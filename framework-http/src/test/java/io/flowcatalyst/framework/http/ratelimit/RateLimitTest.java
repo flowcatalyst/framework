@@ -11,7 +11,7 @@ import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.http.Request;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.RouteOptions;
@@ -549,8 +549,8 @@ class RateLimitTest {
   @Test
   void limitersAreBuiltInCodeFromTheApplicationsOwnSettings() throws IOException {
     Files.writeString(dir.resolve("application.yaml"), "ingest:\n  rate-limit: 20\n  rate-period: 10s\n");
-    FwApp app =
-        FwApp.create(
+    App app =
+        App.create(
             "ingest",
             AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     Declarer ingest = app.module("ingest");

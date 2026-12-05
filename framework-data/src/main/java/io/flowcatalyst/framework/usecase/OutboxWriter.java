@@ -3,7 +3,7 @@ package io.flowcatalyst.framework.usecase;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Ids;
 import io.flowcatalyst.framework.database.MigrationSet;
 import io.flowcatalyst.framework.trace.SpanContext;
@@ -83,7 +83,7 @@ public final class OutboxWriter implements Sink {
   private final InstantSource clock;
 
   /** Declares the {@code outbox_messages} migration on an application for linear assembly. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     MigrationSet.contribute(app.module(ID), OutboxWriter.class, "db/migration/outbox");
   }
 

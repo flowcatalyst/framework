@@ -29,11 +29,11 @@ class BackgroundTest {
 
   private final List<String> log = Collections.synchronizedList(new ArrayList<>());
 
-  private FwApp createApp(Map<String, String> env) {
-    return FwApp.create("bg-test", AppOptions.builder().configDirectory(dir).environment(env).build());
+  private App createApp(Map<String, String> env) {
+    return App.create("bg-test", AppOptions.builder().configDirectory(dir).environment(env).build());
   }
 
-  private Running<Background> start(FwApp.BuildAction build) {
+  private Running<Background> start(App.BuildAction build) {
     return createApp(Map.of("APP_SHUTDOWN_DRAIN", "300ms"))
         .start(
             b -> {
@@ -355,8 +355,8 @@ class BackgroundTest {
   @Test
   void aCommandNeverStartsLoops() {
     AtomicInteger runs = new AtomicInteger();
-    FwApp app = createApp(Map.of());
-    FwApp.LaunchResult<?> result =
+    App app = createApp(Map.of());
+    App.LaunchResult<?> result =
         app.launchAction(
             new String[] {"noop"},
             b ->
@@ -374,7 +374,7 @@ class BackgroundTest {
                         return 0;
                       }
                     }));
-    assertThat(result).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
+    assertThat(result).isEqualTo(new App.LaunchResult.Ran<>(0));
     assertThat(runs).hasValue(0);
   }
 

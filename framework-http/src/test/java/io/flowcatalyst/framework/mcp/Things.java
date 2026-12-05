@@ -8,7 +8,7 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.http.ResourceAudience;
 import io.flowcatalyst.framework.http.ResourceResolver;
 import io.flowcatalyst.framework.http.HttpException;
@@ -243,7 +243,7 @@ final class Things {
       };
 
   /** Declares the operations on {@code app}. */
-  static void declare(FwApp app, boolean odd) {
+  static void declare(App app, boolean odd) {
     Declarer d = app.module("things");
     OpenApi.declare(d, LIST, GET, CREATE, DELETE, BIG);
     if (odd) {

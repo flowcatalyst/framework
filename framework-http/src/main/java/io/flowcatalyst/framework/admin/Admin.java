@@ -15,7 +15,7 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarations;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.HealthReport;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
@@ -107,7 +107,7 @@ public final class Admin {
   }
 
   /** Declares the application's admin area ({@code about} + navigation) for linear assembly. */
-  public static Declared declare(FwApp app, ApplicationCode application, Option... options) {
+  public static Declared declare(App app, ApplicationCode application, Option... options) {
     boolean operatorsOnly = Arrays.asList(options).contains(Option.OPERATORS_ONLY);
     String view = consoleView(application);
     AdminApi.Operations operations = new AdminApi.Operations(view, operatorsOnly);
@@ -126,7 +126,7 @@ public final class Admin {
 
   /** Declared admin area returned by {@link #declare}. */
   public static final class Declared {
-    private final FwApp app;
+    private final App app;
     private final Declarer declarer;
     private final ApplicationCode application;
     private final boolean operatorsOnly;
@@ -135,7 +135,7 @@ public final class Admin {
     private boolean configShowValues = true;
 
     private Declared(
-        FwApp app,
+        App app,
         Declarer declarer,
         ApplicationCode application,
         boolean operatorsOnly,

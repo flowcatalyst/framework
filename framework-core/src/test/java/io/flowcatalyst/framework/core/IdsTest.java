@@ -127,8 +127,8 @@ class IdsTest {
 
   @Test
   void theFrameworkProvidesIdsFromTheInjectedClock() {
-    FwApp app =
-        FwApp.create(
+    App app =
+        App.create(
             "ids-test",
             AppOptions.builder()
                 .configDirectory(java.nio.file.Path.of("no-such-dir"))

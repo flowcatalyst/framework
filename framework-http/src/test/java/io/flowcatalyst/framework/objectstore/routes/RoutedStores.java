@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.objectstore.routes;
 
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
@@ -57,7 +57,7 @@ final class RoutedStores {
       String store,
       ObjectStoreFactories.MemoryStore factory,
       Map<String, String> env,
-      Consumer<FwApp> more) {
+      Consumer<App> more) {
     return start(config, store, factory::create, env, InstantSource.system(), more);
   }
 
@@ -77,9 +77,9 @@ final class RoutedStores {
       ObjectStores.BootFactory factory,
       Map<String, String> env,
       InstantSource clock,
-      Consumer<FwApp> more) {
-    FwApp fw =
-        FwApp.create(
+      Consumer<App> more) {
+    App fw =
+        App.create(
             "object-stores-test",
             AppOptions.builder()
                 .configDirectory(config)

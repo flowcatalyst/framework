@@ -10,7 +10,7 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Criticality;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.LoopOptions;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
@@ -124,7 +124,7 @@ public final class ClientLifecycle {
   private ClientLifecycle() {}
 
   /** Starts declaring the client lifecycle capability on an application. */
-  public static DeclarationBuilder declare(FwApp app) {
+  public static DeclarationBuilder declare(App app) {
     return new DeclarationBuilder(app);
   }
 
@@ -141,12 +141,12 @@ public final class ClientLifecycle {
 
   /** Declaration-phase options (basePath, exportPermission, admin section). */
   public static final class DeclarationBuilder {
-    private final FwApp app;
+    private final App app;
     private String basePath = ClientRegistry.DEFAULT_BASE_PATH;
     private @Nullable String exportPermission;
     private @Nullable ApplicationCode adminApplication;
 
-    private DeclarationBuilder(FwApp app) {
+    private DeclarationBuilder(App app) {
       this.app = app;
     }
 

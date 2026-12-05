@@ -71,7 +71,7 @@ class UnavailabilityTest {
 
   @Test
   void theApplicationProvidesOneForCapabilitiesToRegisterIn() {
-    FwApp app = FwApp.create("unavail-test", AppOptions.builder().environment(java.util.Map.of()).build());
+    App app = App.create("unavail-test", AppOptions.builder().environment(java.util.Map.of()).build());
     try (Running<Unavailability> running = app.start(Boot::unavailability)) {
       Unavailability u = running.services();
       u.add(UnavailabilityTest::detectGone);

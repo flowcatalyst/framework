@@ -6,7 +6,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Ids;
 import io.flowcatalyst.framework.core.LoopOptions;
 import io.flowcatalyst.framework.core.Problem;
@@ -117,16 +117,16 @@ public final class Meters {
     default void register(Declarer declarer, List<Meter> meters) {}
   }
 
-  /** Declared meters returned by {@link #declare(FwApp, Meter...)}. */
+  /** Declared meters returned by {@link #declare(App, Meter...)}. */
   public record Declared(List<Meter> meters) {}
 
   /** Declares {@code metering.*} settings and the application's meters. */
-  public static Declared declare(FwApp app, Meter... meters) {
+  public static Declared declare(App app, Meter... meters) {
     return declare(app, List.of(meters));
   }
 
   /** Declares {@code metering.*} settings and the application's meters. */
-  public static Declared declare(FwApp app, List<Meter> meters) {
+  public static Declared declare(App app, List<Meter> meters) {
     Declarer d = app.module(ID);
     d.claimComponent("metering");
     d.declare(DRIVER);

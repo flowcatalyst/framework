@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.locks.database;
 
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.MigrationSet;
@@ -9,7 +9,7 @@ import io.flowcatalyst.framework.locks.LockStore;
 
 /**
  * The {@code database} lock driver (locks contract section 5), chosen in code (config-and-code
- * contract, section 3.4). Call {@link #declare(FwApp)} to contribute the {@code fw_lock} migration,
+ * contract, section 3.4). Call {@link #declare(App)} to contribute the {@code fw_lock} migration,
  * then {@link #store(Database, Boot)} during boot.
  */
 public final class DatabaseLockStores {
@@ -20,7 +20,7 @@ public final class DatabaseLockStores {
   private DatabaseLockStores() {}
 
   /** Declares the {@code fw_lock} migration on an application for linear assembly. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     MigrationSet.contribute(app.module(ID), DatabaseLockStores.class, "db/migration/locks");
   }
 

@@ -7,7 +7,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.CorrelationId;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.Database;
@@ -61,7 +61,7 @@ class MailModuleTest {
 
   static {
     // declared once for the class, as an application's module does at start
-    Mails.declare(FwApp.create("orders"), INVOICE_ISSUED, SIGN_IN);
+    Mails.declare(App.create("orders"), INVOICE_ISSUED, SIGN_IN);
   }
 
   static final EventType ISSUED = new EventType("orders", "billing", "invoice", "issued");
@@ -111,8 +111,8 @@ class MailModuleTest {
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
     Map<String, String> all = new HashMap<>(Map.of("APP_ENV", "test"));
     all.putAll(env);
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders", AppOptions.builder().configDirectory(dir).environment(all).build());
     Databases.declare(fw);
     UseCases.declare(fw);

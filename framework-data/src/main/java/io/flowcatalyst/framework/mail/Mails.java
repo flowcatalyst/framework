@@ -5,7 +5,7 @@ import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Ids;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
@@ -77,21 +77,21 @@ public final class Mails {
   private static final Logger LOG = LoggerFactory.getLogger(Mails.class);
   private static final Pattern CODE = Pattern.compile("[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*){3}");
 
-  /** Declared mail message types returned by {@link #declare(FwApp, MailType...)}. */
+  /** Declared mail message types returned by {@link #declare(App, MailType...)}. */
   public record Declared(List<MailType> types) {}
 
   /** Declares {@code mail.driver} and the application's message types. */
-  public static Declared declare(FwApp app, MailType... types) {
+  public static Declared declare(App app, MailType... types) {
     return declare(app, List.of(types));
   }
 
   /** Declares {@code mail.driver} and the application's message types. */
-  public static Declared declare(FwApp app, List<MailType> types) {
+  public static Declared declare(App app, List<MailType> types) {
     return declare(app, types, null);
   }
 
   /** Declares {@code mail.driver}, the application's message types, and an optional platform sync. */
-  public static Declared declare(FwApp app, List<MailType> types, @Nullable Sync sync) {
+  public static Declared declare(App app, List<MailType> types, @Nullable Sync sync) {
     Declarer d = app.module(ID);
     d.claimComponent(ID);
     d.declare(DRIVER);

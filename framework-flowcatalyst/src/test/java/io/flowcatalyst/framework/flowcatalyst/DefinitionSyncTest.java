@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.flowcatalyst.CategoryResult.Outcome;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Category;
@@ -73,8 +73,8 @@ class DefinitionSyncTest {
   }
 
   private Running<FlowCatalyst.Service> start(Map<String, String> env, Contributor... contributors) {
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder().configDirectory(dir).environment(env).build());
     FlowCatalyst.declare(fw);

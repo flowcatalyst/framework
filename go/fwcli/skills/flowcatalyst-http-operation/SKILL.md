@@ -19,7 +19,7 @@ Rate limits: <https://docs.flowcatalyst.tech/framework/web/rate-limiting/>.
 
 1. Find an operation of the same kind in the application and copy its shape. The orders example in
    the framework's repository has list, read and write operations (Go
-   `go/examples/orders-demo/orders/api.go`, Java `OrdersApi` and `OrdersApiModule` in
+   `go/examples/orders-demo/orders/api.go`, Java `OrdersApi` and `OrdersWeb` in
    `examples/orders-demo`).
 2. Decide the id: `[a-z][A-Za-z0-9]*`, unique. It becomes the function name in the generated
    client. Do not rename an existing one.
@@ -49,8 +49,8 @@ AddOrderLineOp = httpfw.Post[AddLineBody, OrderView]("/api/orders/{orderId}/line
 | Step | Go | Java |
 |---|---|---|
 | Describe | `httpfw.Get`, `Post`, `Put`, `Patch`, `Delete`, `PostNoBody` | `Operation.get`, `post`, `put`, `patch`, `delete` |
-| Declare, before configuration is read | `web.Operations(...)` on the `*httpfw.Declared` | `OpenApi.declare(app, ...)` in `register` |
-| Bind the handler | `rt.Bind(httpfw.Handle(op, handler))` in the build function (`web.AddRoutes(rt)` merges tables automatically) | `routes.bind(op, handler)` in `boot` |
+| Declare, before configuration is read | `web.Operations(...)` on the `*httpfw.Declared` | `OpenApi.declare(app.module(id), ...)` during declare |
+| Bind the handler | `rt.Bind(httpfw.Handle(op, handler))` in the build function (`web.AddRoutes(rt)` merges tables automatically) | `routes.bind(op, handler)` during build |
 | Read the request | `in.Body`, `param.Value(in.Params)`, the `fw.Context` | `r.body()`, `r.path(P)`, `r.query(P)`, `r.context()` |
 | Answer | the response value, or an error | `Outcome.ok(v)`, `Outcome.noContent()`, `Outcome.failed(...)` |
 
@@ -71,7 +71,7 @@ A request is checked in a fixed order before the handler runs: the context (`401
 
 | The need | Add to the route |
 |---|---|
-| A client retries a `POST` (an offline queue) | the `Idempotency-Key` middleware: Go `httpfw.With(keys.Middleware)` from `httpfw/idempotency`, Java `Idempotency.middleware(store, clock)` with `IdempotencyDatabaseModule` |
+| A client retries a `POST` (an offline queue) | the `Idempotency-Key` middleware: Go `httpfw.With(keys.Middleware)` from `httpfw/idempotency`, Java `DatabaseIdempotencyStore.declare(app)` and `DatabaseIdempotencyStore.build(boot, db).middleware()` (`framework-data`) |
 | "How often may this caller do this?" | a rate limit: Go `ratelimit.Middleware(limiter, ratelimit.Principal())` in `httpfw.With`, Java `RateLimit.by(limiter, KeyResolvers.principal()).build()` in `RouteOptions.none().with` |
 | One route takes a larger body than `http.max-body-bytes` | the route's own limit: Go `httpfw.MaxBody(n)`, Java `RouteOptions.none().maxBodyBytes(n)` |
 
@@ -122,7 +122,7 @@ A request is checked in a fixed order before the handler runs: the context (`401
 ## When you are done
 
 - The document is regenerated and committed (`<app> openapi --out web/openapi.json`), and a test
-  fails when it is stale. In Java that is `OpenApiTesting.assertCommitted(builder, path)`, which
+  fails when it is stale. In Java that is `OpenApiTesting.assertCommitted(app, path)`, which
   rewrites the file when run with `-Dopenapi.update=true`. In Go it is the comparison below.
 - Tests cover the success answer, a `400` that names each bad field, each declared error, `403`
   without the permission and `401` without credentials (skill `flowcatalyst-testing`).

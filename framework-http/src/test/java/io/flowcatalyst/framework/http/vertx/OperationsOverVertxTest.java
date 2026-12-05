@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.NoBody;
@@ -47,7 +47,7 @@ class OperationsOverVertxTest {
 
   @Test
   void aDeclaredAndBoundOperationIsServed() throws Exception {
-    FwApp app = FwApp.create("greeter", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
+    App app = App.create("greeter", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
     Http.declare(app).info("greeter", "1").declare(GREET);
     try (var running =
         app.start(
@@ -70,7 +70,7 @@ class OperationsOverVertxTest {
 
   @Test
   void aDeclaredOperationThatNoModuleBindsFailsStartUp() {
-    FwApp app = FwApp.create("greeter", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
+    App app = App.create("greeter", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
     Http.declare(app).info("greeter", "1").declare(GREET);
     Throwable t = catchThrowable(() -> app.start(Http::build).close());
 
@@ -80,7 +80,7 @@ class OperationsOverVertxTest {
   @Test
   @SuppressWarnings("unchecked")
   void anOperationTheDocumentCannotDescribeFailsStartUpNotOnlyTheOpenapiCommand() {
-    FwApp app = FwApp.create("greeter", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
+    App app = App.create("greeter", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
     Http.declare(app).info("greeter", "1").declare(GREET, BAD);
     Throwable t =
         catchThrowable(
@@ -107,7 +107,7 @@ class OperationsOverVertxTest {
   @SuppressWarnings("unchecked")
   void startUpDoesNotNeedTheDocumentsInfoOrSecuritySchemes() throws Exception {
     // those are the openapi command's and OpenApiTesting's concern; start-up checks the schemas
-    FwApp app = FwApp.create("greeter", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
+    App app = App.create("greeter", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
     Http.declare(app);
     Declarer api = app.module("api");
     OpenApi.declare(api, GREET, PRIVATE);
@@ -134,8 +134,8 @@ class OperationsOverVertxTest {
   void theOpenapiCommandWritesTheDocumentWithoutStartingTheServer() {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     // HTTP_PORT is not given: port 8080 might be taken; nothing may bind
-    FwApp app =
-        FwApp.create(
+    App app =
+        App.create(
             "greeter",
             AppOptions.builder()
                 .configDirectory(dir)
@@ -150,7 +150,7 @@ class OperationsOverVertxTest {
               throw new IllegalStateException("must not boot for openapi");
             });
 
-    assertThat(launch).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
+    assertThat(launch).isEqualTo(new App.LaunchResult.Ran<>(0));
     String doc = out.toString(StandardCharsets.UTF_8);
     assertThat(doc).startsWith("{\n  \"openapi\": \"3.1.0\",").contains("\"operationId\": \"greet\"");
   }

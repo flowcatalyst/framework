@@ -6,7 +6,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.Database;
@@ -143,7 +143,7 @@ final class Rig implements AutoCloseable {
     @Nullable Gate gate;
     @Nullable Function<Locale, byte @Nullable []> page;
     int perHour = 10_000;
-    List<Consumer<FwApp>> extraDeclare = new ArrayList<>();
+    List<Consumer<App>> extraDeclare = new ArrayList<>();
 
     Options env(String key, String value) {
       env.put(key, value);
@@ -205,8 +205,8 @@ final class Rig implements AutoCloseable {
     env.putAll(o.env);
     env.values().removeIf(String::isEmpty);
 
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder()
                 .configDirectory(dir)

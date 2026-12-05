@@ -30,7 +30,7 @@ import org.slf4j.LoggerFactory;
  * {@link #launch(String[], BuildFunction)} validates all configuration at once and invokes the
  * linear build function with a {@link Boot}.
  */
-public final class FwApp {
+public final class App {
 
   /** Linear build function returning a typed services record/handle for tests or callers. */
   @FunctionalInterface
@@ -93,7 +93,7 @@ public final class FwApp {
           .describedAs(
               "Most series one metric may hold (1 to 100000); further label combinations are dropped.");
 
-  private static final Logger LOG = LoggerFactory.getLogger(FwApp.class);
+  private static final Logger LOG = LoggerFactory.getLogger(App.class);
   private static final Pattern SLUG = Pattern.compile("[a-z][a-z0-9-]*");
 
   private final String name;
@@ -110,7 +110,7 @@ public final class FwApp {
   private final Map<String, Declarations.CommandInfo> declaredBootCommands = new LinkedHashMap<>();
   private final Map<String, String> commandModules = new LinkedHashMap<>();
 
-  private FwApp(String name, AppOptions options) {
+  private App(String name, AppOptions options) {
     this.name = Objects.requireNonNull(name, "name");
     this.options = Objects.requireNonNull(options, "options");
     if (!SLUG.matcher(name).matches()) {
@@ -120,13 +120,13 @@ public final class FwApp {
   }
 
   /** Creates an application with production defaults. */
-  public static FwApp create(String name) {
-    return new FwApp(name, AppOptions.defaults());
+  public static App create(String name) {
+    return new App(name, AppOptions.defaults());
   }
 
   /** Creates an application with explicit options. */
-  public static FwApp create(String name, AppOptions options) {
-    return new FwApp(name, options);
+  public static App create(String name, AppOptions options) {
+    return new App(name, options);
   }
 
   /** The application's name. */
@@ -325,7 +325,7 @@ public final class FwApp {
   private void requireNotSealed(String what) {
     if (sealed) {
       throw new IllegalStateException(
-          "FwApp." + what + " called after start/launch/declarations began; declare everything before");
+          "App." + what + " called after start/launch/declarations began; declare everything before");
     }
   }
 

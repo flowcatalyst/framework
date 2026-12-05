@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.Databases;
@@ -66,7 +66,7 @@ class LocksDatabaseModuleTest {
 
   private Running<Locks> start(BiFunction<Databases, Boot, Locks> locksBuilder) throws IOException {
     yaml();
-    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App fw = App.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     Databases.declare(fw);
     Locks.declare(fw);
     DatabaseLockStores.declare(fw);
@@ -99,7 +99,7 @@ class LocksDatabaseModuleTest {
   @Test
   void theModuleListOrderDoesNotMatter() throws IOException {
     yaml();
-    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App fw = App.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     DatabaseLockStores.declare(fw);
     Locks.declare(fw);
     Databases.declare(fw);
@@ -116,7 +116,7 @@ class LocksDatabaseModuleTest {
   @Test
   void withoutTheMigrationModuleTheDefaultDatabaseStoreFailsStartUpSayingWhy() throws IOException {
     yaml();
-    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App fw = App.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     Databases.declare(fw);
     Locks.declare(fw);
     Throwable t =

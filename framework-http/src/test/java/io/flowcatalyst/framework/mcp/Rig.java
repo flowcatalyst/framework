@@ -2,7 +2,7 @@ package io.flowcatalyst.framework.mcp;
 
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.Request;
@@ -72,7 +72,7 @@ final class Rig implements AutoCloseable {
     }
   }
 
-  record Prepared(FwApp fw, Mcp.Declared mcp) {}
+  record Prepared(App fw, Mcp.Declared mcp) {}
 
   final Running<Http.Server> app;
   final Things.Handlers handlers;
@@ -96,8 +96,8 @@ final class Rig implements AutoCloseable {
     env.put("MCP_AUTHORIZATION_SERVER", "https://platform.example.com");
     env.put("TRACING_SAMPLE_RATIO", "1");
     env.putAll(o.env);
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "things",
             AppOptions.builder()
                 .configDirectory(dir)
@@ -111,7 +111,7 @@ final class Rig implements AutoCloseable {
     return new Prepared(fw, mcp);
   }
 
-  static FwApp declare(Path dir, Options o, CollectingExporter exporter) {
+  static App declare(Path dir, Options o, CollectingExporter exporter) {
     return prepare(dir, o, exporter).fw();
   }
 

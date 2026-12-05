@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-flags-and-settings
-description: Use when adding a value that changes how an application built on the FlowCatalyst framework behaves, and deciding where it belongs; the choices are a feature flag, kill switch or gradual rollout (Go `flags`, Java `framework-flags`), a per-client business setting (Go `clientsettings`, Java `framework-client-settings`), a configuration setting or an application secret (Go `config`, Java `framework-core`), or a client's credential (Go `secrets`, Java `framework-core`). Covers which one to use and the rules of each.
+description: Use when adding a value that changes how an application built on the FlowCatalyst framework behaves, and deciding where it belongs; the choices are a feature flag, kill switch or gradual rollout (Go `flags`, Java `framework-core` `Flags`), a per-client business setting (Go `clientsettings`, Java `framework-data` `ClientSettingsStore`), a configuration setting or an application secret (Go `config`, Java `framework-core`), or a client's credential (Go `secrets`, Java `framework-core`). Covers which one to use and the rules of each.
 ---
 
 # Flags, client settings, configuration and secrets
@@ -41,10 +41,10 @@ flags, and you do not add one.
 | Step | Go | Java |
 |---|---|---|
 | declare | `flags.Bool(key, default)`, `flags.Enum(key, default, allowed...)` | `BoolFlag.of(key, default)`, `EnumFlag.ofEnum(...)`, `EnumFlag.ofStrings(...)` |
-| register | `flags.Declare(app, flag.Definition(), ...)`, then `flags.Build` with `flags.WithDriver` | `FlagsModule.builder().flag(...).driver(...).build()` |
+| register | `flags.Declare(app, flag.Definition(), ...)`, then `flags.Build` with `flags.WithDriver` | `Flags.declare(app).flag(...)`, then `Flags.build(boot, decl, driver)` |
 | evaluate | `appFlags.Enabled(cx, flag)`, `flags.Variant(appFlags, cx, flag)` | `appFlags.enabled(ctx, flag)`, `appFlags.variant(ctx, flag)` |
 | evaluate with attributes | `flags.FromContext(cx).WithAttr(k, v)`, then `EvalBool` or `flags.EvalEnum` | `EvalContext.from(ctx).withAttr(k, v)`, then `evalBool` or `evalEnum` |
-| test | `flags.NewFakeFlags(defs...)`, change the fake, then `Refresh` | `FakeFlags` with `FlagsModule.memory(fake)`, then `refresh()` |
+| test | `flags.NewFakeFlags(defs...)`, change the fake, then `Refresh` | `FakeFlags` with `Flags.memory(fake)`, then `refresh()` |
 
 Two flags from the framework's tests, one for operators and one a client's administrator may switch:
 
@@ -75,9 +75,9 @@ flagHaulLink := flags.Bool("haul-link.auto-dispatch", false).
   (`flags.TracingCapture`, Java `Flags.TRACING_CAPTURE`), for operators only, and a second
   declaration is refused. Do not build another capture switch.
 - **Name the driver.** The platform driver (`flowcatalyst.PlatformFlags`, Java
-  `PlatformFlags.driver()`) for a service on FlowCatalyst, else `flagsdb.Driver` or
-  `flagsredis.Driver` (Java `DatabaseFlagStores.database()`, `RedisFlagStores.redis()`). The memory
-  driver is for tests: no replica shares it and it forgets every change at restart.
+  `PlatformFlags.driver(fc.client())`) for a service on FlowCatalyst, else `flagsdb.Driver` or
+  `flagsredis.Driver` (Java `DatabaseFlagStores.driver(db)`, `RedisFlagStores.driver(redis)`). The
+  memory driver is for tests: no replica shares it and it forgets every change at restart.
 - **Remove a `RELEASE` or `EXPERIMENT` flag once it is settled**, and do not remove an `ENUM`
   variant that is still stored: evaluation then falls back to the code default.
 
@@ -115,9 +115,9 @@ The plan then saves it with the event: `usecase.NewPlan(ev, u.Settings.Step(cx, 
 
 - **Declare each setting once, in the code that reads it**: Go `config.Declare` with
   `config.String`, `config.Duration` and the others, Java `Setting.string(key)` and the others given
-  to `app.declare`. Values are fixed at start-up; there is no hot reload.
-- **Claim your component** (Go `Declarer.ClaimComponent`, Java `app.claimComponent`), so a misspelt
-  key under it fails start-up instead of being ignored.
+  to `app.module(id).declare`. Values are fixed at start-up; there is no hot reload.
+- **Claim your component** (Go `Declarer.ClaimComponent`, Java `Declarer.claimComponent`), so a
+  misspelt key under it fails start-up instead of being ignored.
 - **No secret in the repository**: no password, token or key in code, configuration, tests or
   documents. A secret is a setting of type secret (Go `config.SecretValue`, Java `Setting.secret`)
   with no default, set by its environment variable. `config/secrets.local.yaml` is git-ignored and

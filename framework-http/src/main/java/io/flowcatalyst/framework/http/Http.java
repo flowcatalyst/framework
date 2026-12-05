@@ -5,7 +5,7 @@ import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Criticality;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Health;
 import io.flowcatalyst.framework.core.HealthReport;
 import io.flowcatalyst.framework.core.HealthResult;
@@ -57,7 +57,7 @@ public final class Http {
    * Declares the {@code http} component, all {@link HttpSettings}, and the {@code openapi} and
    * {@code routes} declaration-phase commands.
    */
-  public static Declared declare(FwApp app) {
+  public static Declared declare(App app) {
     Declarer d = app.module(ID);
     d.claimComponent("http");
     d.declare(HttpSettings.HOST);
@@ -180,7 +180,7 @@ public final class Http {
     return handle;
   }
 
-  /** Declaration-phase handle returned by {@link #declare(FwApp)}. */
+  /** Declaration-phase handle returned by {@link #declare(App)}. */
   public static final class Declared {
     private final Declarer declarer;
 

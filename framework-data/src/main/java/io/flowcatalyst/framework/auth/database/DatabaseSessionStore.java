@@ -4,7 +4,7 @@ import io.flowcatalyst.framework.auth.SessionHandles;
 import io.flowcatalyst.framework.auth.SessionStore;
 import io.flowcatalyst.framework.auth.SessionStoreException;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.LoopOptions;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.MigrationSet;
@@ -54,7 +54,7 @@ public final class DatabaseSessionStore implements SessionStore {
   }
 
   /** Declares the {@code fw_session} migration on an application for linear assembly. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     MigrationSet.contribute(app.module(ID), DatabaseSessionStore.class, "db/migration/auth");
   }
 

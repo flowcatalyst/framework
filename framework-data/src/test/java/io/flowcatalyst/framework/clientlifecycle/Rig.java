@@ -6,7 +6,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
@@ -158,8 +158,8 @@ final class Rig implements AutoCloseable {
     List<ClientId> statics = o.statics();
     AtomicReference<ClientLifecycleTestPlatform> connected = new AtomicReference<>();
 
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder()
                 .configDirectory(dir)

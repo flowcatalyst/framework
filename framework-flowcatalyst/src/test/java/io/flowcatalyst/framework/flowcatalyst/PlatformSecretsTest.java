@@ -7,7 +7,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.http.Routes;
@@ -53,7 +53,7 @@ class PlatformSecretsTest {
   Running<SecretResolver> starting(PlatformSecrets.Store store, Map<String, String> more) {
     Map<String, String> env = new java.util.HashMap<>(Receiving.env(platform));
     env.putAll(more);
-    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
     FlowCatalyst.declare(fw);
     SecretResolver.declare(fw);
     return fw.start(
@@ -250,8 +250,8 @@ class PlatformSecretsTest {
     Throwable t =
         catchThrowable(
             () -> {
-              FwApp fw =
-                  FwApp.create(
+              App fw =
+                  App.create(
                       "orders",
                       AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
               SecretResolver.declare(fw);

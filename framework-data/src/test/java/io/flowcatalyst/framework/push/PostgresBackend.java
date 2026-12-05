@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.push;
 
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.partitions.Partitions;
@@ -45,7 +45,7 @@ final class PostgresBackend implements LogBackend {
   }
 
   @Override
-  public void declare(FwApp app) {
+  public void declare(App app) {
     if (tables != null) {
       Partitions.declare(app);
     }

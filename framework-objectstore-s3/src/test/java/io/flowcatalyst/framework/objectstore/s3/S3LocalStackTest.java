@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.objectstore.s3;
 
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
 import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilityContract;
@@ -52,8 +52,8 @@ class S3LocalStackTest extends ObjectStoreCapabilityContract {
             .withPrefix("contract")
             .withMaxBytes(4096)
             .withMaxStreamBytes(REQUIRED_STREAM_LIMIT);
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "s3-localstack-test",
             AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     ObjectStores.declare(fw);

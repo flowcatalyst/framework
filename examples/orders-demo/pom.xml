@@ -52,6 +52,18 @@
       </resource>
     </resources>
     <plugins>
+      <plugin>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <annotationProcessorPaths combine.children="append">
+            <path>
+              <groupId>io.flowcatalyst.framework</groupId>
+              <artifactId>framework-errorprone</artifactId>
+              <version>${project.version}</version>
+            </path>
+          </annotationProcessorPaths>
+        </configuration>
+      </plugin>
       <!--
         Checked SQL: src/main/sql/**/*.sql is described against the migrated schema and the typed
         Java in src/main/java-generated is committed. add-source puts that directory on the

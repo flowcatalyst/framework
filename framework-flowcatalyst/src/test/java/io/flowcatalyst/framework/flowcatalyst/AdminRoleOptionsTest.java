@@ -7,7 +7,7 @@ import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.auth.PermissionMapper;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.http.Routes;
@@ -46,8 +46,8 @@ class AdminRoleOptionsTest {
   }
 
   Running<FlowCatalyst.Service> start(Consumer<FlowCatalyst.Builder> configure, Contributor... extra) {
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder().configDirectory(dir).environment(Contributor.env(platform)).build());
     var admin = Admin.declare(fw, APP).config();

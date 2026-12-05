@@ -7,7 +7,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Criticality;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.HealthReport;
 import io.flowcatalyst.framework.core.HealthResult;
 import io.flowcatalyst.framework.core.Problem;
@@ -49,8 +49,8 @@ class FlowCatalystModuleTest {
   }
 
   private Running<FlowCatalyst.Service> start(Map<String, String> env) {
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder().configDirectory(dir).environment(env).build());
     FlowCatalyst.declare(fw);

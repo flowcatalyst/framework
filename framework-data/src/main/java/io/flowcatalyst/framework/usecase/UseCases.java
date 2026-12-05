@@ -2,7 +2,7 @@ package io.flowcatalyst.framework.usecase;
 
 import com.google.errorprone.annotations.CheckReturnValue;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
@@ -91,7 +91,7 @@ public final class UseCases {
    * @param clock the wall-clock source
    */
   /** Declares the {@code outbox_messages} migration needed by {@link UseCases}. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     OutboxWriter.declare(app);
   }
 

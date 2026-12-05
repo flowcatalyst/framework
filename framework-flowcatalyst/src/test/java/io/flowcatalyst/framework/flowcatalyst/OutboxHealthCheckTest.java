@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Criticality;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.HealthReport;
 import io.flowcatalyst.framework.core.HealthResult;
 import io.flowcatalyst.framework.core.Problem;
@@ -82,8 +82,8 @@ class OutboxHealthCheckTest {
   }
 
   private Running<FlowCatalyst.Service> start(boolean withDatabase, boolean withOutbox, Map<String, String> env) {
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder().configDirectory(dir).environment(env).instantSource(() -> NOW).build());
     if (withDatabase) {

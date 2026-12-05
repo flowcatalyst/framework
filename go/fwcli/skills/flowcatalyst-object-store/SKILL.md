@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-object-store
-description: Use when storing, serving, uploading or downloading a file in an application built on the FlowCatalyst framework (Go `objectstore`, Java `framework-objectstore`), such as a photo, a document, a report, an export, an upload from a browser or a phone, a download link. Covers put and get, streaming, signed read and write URLs, multipart uploads, listing, keys per client, the drivers and the signing key, and what must never be done with a signed URL.
+description: Use when storing, serving, uploading or downloading a file in an application built on the FlowCatalyst framework (Go `objectstore`, Java `framework-core` `ObjectStores`), such as a photo, a document, a report, an export, an upload from a browser or a phone, a download link. Covers put and get, streaming, signed read and write URLs, multipart uploads, listing, keys per client, the drivers and the signing key, and what must never be done with a signed URL.
 ---
 
 # Storing and serving files
@@ -14,13 +14,14 @@ Full page: <https://docs.flowcatalyst.tech/framework/core/object-stores/>.
 
 Both languages have every operation below. In Java the capabilities are static methods of
 `ObjectStoreCapabilities` (`readUrl`, `writeUrl`, `open`, `write`, `list`, `startUpload`, `partUrl`,
-`writePart`, `completeUpload`, `abortUpload`), and the signed routes are `ObjectRoutesModule` in
-`framework-objectstore-routes`.
+`writePart`, `completeUpload`, `abortUpload`), and the signed routes are `ObjectRoutes.mount` in
+`framework-http`.
 
 ## Before you start
 
 1. Find the stores the application already builds (Go `objectstore.Build` with
-   `objectstore.WithStore`, Java `ObjectStoresModule.builder().store(...)`) and use one of them.
+   `objectstore.WithStore`, Java `ObjectStores.declare(app)` and `ObjectStores.builder(boot).store(...)`)
+   and use one of them.
 2. Decide the key from values your code controls: the client id, your own ids, a date. A key is 1 to
    512 characters, segments separated by one `/`, each of letters, digits, `.`, `-` and `_`.
 3. Store the key in the row that refers to the file, or derive it from that row's id. A store cannot
@@ -68,7 +69,7 @@ Pass `page.Next` (Java `page.next()`) as `After` to read on, and stop when it is
 | `memory` | `objectstore.Memory()` | `ObjectStoreFactories.memory()` | tests |
 
 S3 verifies its own signed URLs. `memory` and `folder` serve theirs from the application: mount
-`objectroutes.New(stores)` among the route tables (Java: add `new ObjectRoutesModule()`) and set
+`objectroutes.New(stores)` among the route tables (Java: `ObjectRoutes.mount(stores, routes)`) and set
 `object-stores.signed-urls.public-base-url`. `object-stores.signed-urls.key` is a secret, so it
 comes from the environment. Without it a process signs with a random key of its own, which is
 allowed only when `APP_ENV` is `local` or `test`; set it there too when several processes share one

@@ -2,7 +2,7 @@ package io.flowcatalyst.framework.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.LogCapture;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
@@ -129,7 +129,7 @@ class McpEndpointTest {
                 boot -> {
                   throw new IllegalStateException("must not boot");
                 });
-    assertThat(launch).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
+    assertThat(launch).isEqualTo(new App.LaunchResult.Ran<>(0));
     String printed = Files.readString(out, StandardCharsets.UTF_8);
     assertThat(printed).startsWith("{\n\t\"tools\": [\n").endsWith("}\n");
     JsonNode tools = Rig.JSON.readTree(printed).path("tools");

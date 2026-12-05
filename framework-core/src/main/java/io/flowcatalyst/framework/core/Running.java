@@ -13,7 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * A running application created by {@link FwApp#start}. Holds the typed services value returned by
+ * A running application created by {@link App#start}. Holds the typed services value returned by
  * the application's build function and coordinates graceful shutdown in reverse order on {@link
  * #close()}.
  *

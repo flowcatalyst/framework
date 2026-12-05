@@ -53,32 +53,32 @@ class ErgonomicsTest {
   @Test
   void builtInListAndConfigSchemaCommandsRunAtDeclarationPhase() {
     ByteArrayOutputStream listOut = new ByteArrayOutputStream();
-    FwApp listApp =
-        FwApp.create(
+    App listApp =
+        App.create(
             "orders",
             AppOptions.builder()
                 .environment(java.util.Map.of())
                 .output(new PrintStream(listOut, true, StandardCharsets.UTF_8))
                 .build());
     listApp.module("orders").declare(Setting.secret("orders.api-key").asRequired().describedAs("API key"));
-    FwApp.LaunchResult<?> listResult = listApp.launchAction(new String[] {"list"}, b -> {});
-    assertThat(listResult).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
+    App.LaunchResult<?> listResult = listApp.launchAction(new String[] {"list"}, b -> {});
+    assertThat(listResult).isEqualTo(new App.LaunchResult.Ran<>(0));
     assertThat(listOut.toString(StandardCharsets.UTF_8))
         .contains("serve")
         .contains("list")
         .contains("config-schema");
 
     ByteArrayOutputStream schemaOut = new ByteArrayOutputStream();
-    FwApp schemaApp =
-        FwApp.create(
+    App schemaApp =
+        App.create(
             "orders",
             AppOptions.builder()
                 .environment(java.util.Map.of())
                 .output(new PrintStream(schemaOut, true, StandardCharsets.UTF_8))
                 .build());
     schemaApp.module("orders").declare(Setting.secret("orders.api-key").asRequired().describedAs("API key"));
-    FwApp.LaunchResult<?> schemaResult = schemaApp.launchAction(new String[] {"config-schema"}, b -> {});
-    assertThat(schemaResult).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
+    App.LaunchResult<?> schemaResult = schemaApp.launchAction(new String[] {"config-schema"}, b -> {});
+    assertThat(schemaResult).isEqualTo(new App.LaunchResult.Ran<>(0));
     assertThat(schemaOut.toString(StandardCharsets.UTF_8))
         .contains("orders.api-key")
         .contains("ORDERS_API_KEY")

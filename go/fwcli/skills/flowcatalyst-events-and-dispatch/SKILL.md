@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-events-and-dispatch
-description: Use when an application built on the FlowCatalyst framework must tell another system that something happened, react to an event, queue work for after the commit, or do something later (Go `usecase` and `flowcatalyst`, Java `framework-usecase` and `framework-flowcatalyst`). Covers declaring an event type, a dispatch job in a plan, a receiver, a named dispatch endpoint for a subscriber or a process manager, acknowledging a delivery, idempotent handlers, syncing definitions to the platform, and durable timers.
+description: Use when an application built on the FlowCatalyst framework must tell another system that something happened, react to an event, queue work for after the commit, or do something later (Go `usecase` and `flowcatalyst`, Java `framework-data` and `framework-flowcatalyst`). Covers declaring an event type, a dispatch job in a plan, a receiver, a named dispatch endpoint for a subscriber or a process manager, acknowledging a delivery, idempotent handlers, syncing definitions to the platform, and durable timers.
 ---
 
 # Events, dispatch jobs and receivers
@@ -42,7 +42,7 @@ registered for its code, as an event reaches the handler registered for its type
 | Part | Go | Java |
 |---|---|---|
 | Event type | `event.MustType("orders:sales:order:placed")` | `new EventType("orders", "sales", "order", "placed")` |
-| Its definition | `d.Definitions(module).EventTypeOf(type, name, description)` | `Definitions.in(app).eventType(type, name, description)` |
+| Its definition | `d.Definitions(module).EventTypeOf(type, name, description)` | `Definitions.in(app.module(id)).eventType(type, name, description)` |
 | Job in a plan | `usecase.NewDispatchJob(code, targetURL, opts...)`, then `plan.Dispatch(job)` | `DispatchJob.builder(code, targetUrl)...build()`, then `plan.andDispatch(job)` |
 | Handler, default endpoint | `flowcatalyst.OnDispatch(fc.Receivers(), pattern, h)` | `receivers.onDispatch(pattern, h)` |
 | Handler, named endpoint | `flowcatalyst.OnDispatchNamed(fc.Receivers(), endpoint, pattern, h)` | `receivers.onDispatch(endpoint, pattern, h)` |
@@ -135,16 +135,16 @@ DispatchJob.builder("orders:sales:payment-reminder", reminders).scheduledFor(due
   delivery is worse than none.
 - **No in-process timer** (`time.AfterFunc`, a goroutine, a scheduled executor), **no loop over a
   due-date table, no workflow engine.** One is lost on a restart; the other is load needing a lock.
-- **Do not check a client's state in a handler.** With the client lifecycle (Go) the receiver holds
+- **Do not check a client's state in a handler.** With the client lifecycle the receiver holds
   a held client's deliveries before any handler runs; see the skill `flowcatalyst-client-lifecycle`.
-- In Go, register handlers before `fc.Routes()`; in Java, in the module's `boot`. Registration
-  closes at start-up, and a late one is an error.
+- In Go, register handlers before `fc.Routes()`; in Java, during build before start-up completes.
+  Registration closes at start-up, and a late one is an error.
 
 ## When you are done
 
 - A test delivers the job the use case wrote, twice, and asserts one effect. Go: `fakeplatform`
   (`JobFromOutbox`, `JobFromEvent`, `Deliver`). Java: `ReceiverTesting.deliver` with
-  `ReceiverTesting.Delivery.ofJob` or `ofEvent`, from the module's test-jar.
+  `ReceiverTesting.Delivery.ofJob` or `ofEvent`, in `framework-flowcatalyst`.
 - A test covers the handler's reject for data it can never process.
 - The event type, the subscription and its pool are in the application's definitions, and
   `app sync --dry-run` lists them.

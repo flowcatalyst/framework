@@ -4,7 +4,7 @@ import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.LoopOptions;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.MigrationSet;
@@ -73,7 +73,7 @@ public final class DatabaseIdempotencyStore implements IdempotencyStore {
       Middleware<Request, Response> middleware) {}
 
   /** Declares {@code idempotency.*} settings and the {@code fw_idempotency_keys} migration. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     Declarer d = app.module(ID);
     d.claimComponent("idempotency");
     d.declare(RETENTION);

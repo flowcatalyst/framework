@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
@@ -95,8 +95,8 @@ class DatabaseIdempotencyStoreTest extends IdempotencyStoreContract {
           wait: 3s
           in-flight-timeout: 1m
         """.formatted(pg.jdbcUrl(database), pg.username(), pg.password()));
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "app",
             AppOptions.builder()
                 .configDirectory(dir)

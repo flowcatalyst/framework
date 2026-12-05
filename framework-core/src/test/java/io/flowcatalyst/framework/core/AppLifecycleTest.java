@@ -45,21 +45,21 @@ class AppLifecycleTest {
     }
   }
 
-  private FwApp createApp() {
+  private App createApp() {
     return createApp(Map.of());
   }
 
-  private FwApp createApp(Map<String, String> env) {
-    return FwApp.create("demo", AppOptions.builder().configDirectory(dir).environment(env).build());
+  private App createApp(Map<String, String> env) {
+    return App.create("demo", AppOptions.builder().configDirectory(dir).environment(env).build());
   }
 
-  private static StartupException failure(FwApp app, FwApp.BuildAction build) {
+  private static StartupException failure(App app, App.BuildAction build) {
     Throwable t = org.assertj.core.api.Assertions.catchThrowable(() -> app.startAction(build));
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;
   }
 
-  private static StartupException failure(FwApp app) {
+  private static StartupException failure(App app) {
     return failure(app, b -> {});
   }
 
@@ -67,7 +67,7 @@ class AppLifecycleTest {
 
   @Test
   void declaresBuildsStartsServesInOrderAndRecordsModuleIds() {
-    FwApp app = createApp();
+    App app = createApp();
     app.module("a");
     app.module("b");
     try (Running<Gamma> running =
@@ -90,7 +90,7 @@ class AppLifecycleTest {
 
   @Test
   void builtInServicesAreAvailableOnBoot() {
-    FwApp app = createApp();
+    App app = createApp();
     app.module("m");
     try (Running<Boot> running = app.start(b -> b)) {
       Boot b = running.services();
@@ -108,7 +108,7 @@ class AppLifecycleTest {
 
   @Test
   void contributionsAreCollectedInDeclarationOrder() {
-    FwApp app = createApp();
+    App app = createApp();
     app.module("a").contribute(String.class, "from-a");
     app.module("b").contribute(String.class, "from-b");
     try (Running<Alpha> running =
@@ -120,7 +120,7 @@ class AppLifecycleTest {
   @Test
   void declaredSettingsAreReadAfterStartUp() throws IOException {
     Files.writeString(dir.resolve("application.yaml"), "my:\n  port: 8080\n");
-    FwApp app = createApp();
+    App app = createApp();
     Setting<Integer> port = app.module("m").declare(Setting.integer("my.port"));
     try (Running<?> running = app.startAction(b -> {})) {
       assertThat(running.config().get(port)).isEqualTo(8080);
@@ -129,7 +129,7 @@ class AppLifecycleTest {
 
   @Test
   void declarationMethodsAreRejectedAfterStart() {
-    FwApp app = createApp();
+    App app = createApp();
     Declarer d = app.module("m");
     try (Running<?> running = app.startAction(b -> {})) {
       assertThatIllegalStateException().isThrownBy(() -> app.module("x"));
@@ -143,7 +143,7 @@ class AppLifecycleTest {
 
   @Test
   void duplicateModuleIdFails() {
-    FwApp app = createApp();
+    App app = createApp();
     app.module("a");
     app.module("a");
     StartupException e = failure(app);
@@ -153,28 +153,28 @@ class AppLifecycleTest {
 
   @Test
   void moduleNamedCoreCollidesWithTheBuiltInModule() {
-    FwApp app = createApp();
+    App app = createApp();
     app.module("core");
     assertThat(failure(app).getMessage()).contains("duplicate module id");
   }
 
   @Test
   void invalidModuleIdFails() {
-    FwApp app = createApp();
+    App app = createApp();
     app.module("Bad_Id");
     assertThat(failure(app).getMessage()).contains("[a-z][a-z0-9-]*");
   }
 
   @Test
   void invalidAppNameFails() {
-    FwApp app = FwApp.create("Bad_App", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App app = App.create("Bad_App", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     assertThat(failure(app).getMessage()).contains("[a-z][a-z0-9-]*");
   }
 
   @Test
   void configErrorFailsBeforeBuildRuns() {
     AtomicInteger built = new AtomicInteger();
-    FwApp app = createApp();
+    App app = createApp();
     app.module("a").declare(Setting.string("a.needed").asRequired());
     StartupException e = failure(app, b -> built.incrementAndGet());
     assertThat(e.getMessage()).contains("module 'a'").contains("a.needed");
@@ -183,7 +183,7 @@ class AppLifecycleTest {
 
   @Test
   void duplicateSettingDeclarationFails() {
-    FwApp app = createApp();
+    App app = createApp();
     app.module("a").declare(Setting.string("x.y"));
     app.module("b").declare(Setting.string("x.y"));
     StartupException e = failure(app);
@@ -192,7 +192,7 @@ class AppLifecycleTest {
 
   @Test
   void settingsSharingAnEnvironmentVariableFailStartUpNamingBothModules() {
-    FwApp app = createApp();
+    App app = createApp();
     app.module("a").declare(Setting.string("x.y-z"));
     app.module("b").declare(Setting.string("x.y_z"));
     StartupException e = failure(app);
@@ -395,8 +395,8 @@ class AppLifecycleTest {
 
   @Test
   void shutdownHookIsInstalledOnRequestAndRemovedOnClose() {
-    FwApp app =
-        FwApp.create(
+    App app =
+        App.create(
             "hook-test",
             AppOptions.builder().configDirectory(dir).environment(Map.of()).shutdownHook(true).build());
     Running<?> running = app.startAction(b -> {});

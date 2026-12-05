@@ -8,7 +8,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
@@ -238,8 +238,8 @@ class AdminOperatorsOnlyTest {
 
   @Test
   void theAreaIsReadableByASectionModule() {
-    assertThat(Admin.declare(FwApp.create("acme"), APP, Admin.Option.OPERATORS_ONLY).operatorsOnly()).isTrue();
-    assertThat(Admin.declare(FwApp.create("acme"), APP).operatorsOnly()).isFalse();
+    assertThat(Admin.declare(App.create("acme"), APP, Admin.Option.OPERATORS_ONLY).operatorsOnly()).isTrue();
+    assertThat(Admin.declare(App.create("acme"), APP).operatorsOnly()).isFalse();
   }
 
   /** The section ids of a navigation answer. */

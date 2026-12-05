@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
@@ -60,7 +60,7 @@ class PlatformUsersAdminTest {
   Running<Routes> starting(Map<String, String> more) {
     Map<String, String> env = new java.util.HashMap<>(Receiving.env(platform));
     env.putAll(more);
-    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
     PlatformAdminTest.declareHttp(fw);
     var admin = Admin.declare(fw, APP);
     var users = PlatformAdmin.declareUsers(fw, APP);

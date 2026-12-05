@@ -6,7 +6,7 @@ import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.config.SettingStatus;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.LoopOptions;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
@@ -86,7 +86,7 @@ public final class ObjectStores implements AutoCloseable {
   }
 
   /** Declares the {@code object-stores} component and its settings on an application. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     Declarer d = app.module(ID);
     d.claimComponent("object-stores");
     d.declare(SIGNED_URLS_KEY);

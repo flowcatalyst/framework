@@ -7,7 +7,7 @@ import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import io.flowcatalyst.framework.conformance.Conformance;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.http.Json;
 import io.flowcatalyst.framework.http.Method;
 import io.flowcatalyst.framework.http.NoBody;
@@ -45,7 +45,7 @@ class AuthOpenApiTest {
 
   /** The document of an application with only auth declared: no configuration is read. */
   static String document(boolean bearer, boolean fieldWorkers) {
-    FwApp app = FwApp.create("flowcatalyst-auth", AppOptions.builder().environment(Map.of()).build());
+    App app = App.create("flowcatalyst-auth", AppOptions.builder().environment(Map.of()).build());
     OpenApi.info(app.module("app"), "flowcatalyst-auth", "1");
     Auth.declare(app, bearer, fieldWorkers);
     return switch (OpenApi.document(app.declarations())) {
@@ -96,7 +96,7 @@ class AuthOpenApiTest {
   static final Operation<NoBody, Pong> PING = Operation.get("/api/ping", Pong.class).id("ping").requiresContext().build();
 
   static JsonNode pingDocument(boolean bearer, boolean fieldWorkers) {
-    FwApp app = FwApp.create("flowcatalyst-auth", AppOptions.builder().environment(Map.of()).build());
+    App app = App.create("flowcatalyst-auth", AppOptions.builder().environment(Map.of()).build());
     OpenApi.info(app.module("app"), "flowcatalyst-auth", "1");
     OpenApi.declare(app.module("ping"), PING);
     Auth.declare(app, bearer, fieldWorkers);

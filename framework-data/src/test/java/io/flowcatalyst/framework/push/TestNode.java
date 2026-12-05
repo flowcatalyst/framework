@@ -10,7 +10,7 @@ import io.flowcatalyst.framework.context.CorrelationId;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
@@ -84,7 +84,7 @@ final class TestNode implements AutoCloseable {
       Map<String, String> env,
       @Nullable TestClock clock,
       Consumer<Pushes.Builder> push,
-      @Nullable Consumer<FwApp> extraDeclare,
+      @Nullable Consumer<App> extraDeclare,
       @Nullable ExtraBuild extraBuild,
       boolean useCases,
       LogBackend backend) {
@@ -109,7 +109,7 @@ final class TestNode implements AutoCloseable {
       return new Config(env, clock, p, extraDeclare, extraBuild, useCases, backend);
     }
 
-    Config withExtra(Consumer<FwApp> declare, ExtraBuild build) {
+    Config withExtra(Consumer<App> declare, ExtraBuild build) {
       return new Config(env, clock, push, declare, build, useCases, backend);
     }
 
@@ -210,8 +210,8 @@ final class TestNode implements AutoCloseable {
     env.putAll(config.backend().env());
     env.putAll(config.env());
     TestClock clock = config.clock() == null ? new TestClock(BEGIN) : config.clock();
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "test",
             AppOptions.builder()
                 .configDirectory(dir)

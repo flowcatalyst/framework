@@ -7,7 +7,7 @@ import io.flowcatalyst.framework.auth.SessionHandles;
 import io.flowcatalyst.framework.auth.SessionStore;
 import io.flowcatalyst.framework.auth.SessionStoreContract;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.redis.RedisConnection;
 import io.flowcatalyst.framework.redis.RedisConnections;
@@ -32,7 +32,7 @@ class RedisSessionStoreTest extends SessionStoreContract {
     redis = RedisFixture.start();
     Path dir = Files.createTempDirectory("auth-redis");
     Files.writeString(dir.resolve("application.yaml"), "redis:\n  instances:\n    main: { url: \"" + redis.url() + "\" }\n");
-    FwApp fw = FwApp.create("redis", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App fw = App.create("redis", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     RedisConnections.declare(fw);
     app = fw.start(RedisConnections::build);
     connection = app.services().defaultInstance();

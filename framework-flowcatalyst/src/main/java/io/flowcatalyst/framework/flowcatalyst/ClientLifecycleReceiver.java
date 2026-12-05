@@ -14,7 +14,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.longrun.Disposition;
@@ -60,7 +60,7 @@ public final class ClientLifecycleReceiver {
   }
 
   /** Declares the 14 client-lifecycle event types and announcement subscription for linear assembly. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     Declarer d = app.module(ID);
     for (String what : ClientEvent.NAMES) {
       d.contribute(

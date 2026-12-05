@@ -23,7 +23,7 @@ class LinearAppTest {
   @Test
   void declaresBuildsStartsServesAndClosesInReverseOrder() {
     List<String> events = new ArrayList<>();
-    FwApp app = FwApp.create("demo", AppOptions.builder().environment(Map.of("APP_ENV", "test")).build());
+    App app = App.create("demo", AppOptions.builder().environment(Map.of("APP_ENV", "test")).build());
     Declarer d = app.module("demo");
     d.claimComponent("demo");
     d.declare(GREETING);
@@ -50,8 +50,8 @@ class LinearAppTest {
 
   @Test
   void collectsMissingAndUnknownConfigErrorsInOneStartupException() {
-    FwApp app =
-        FwApp.create(
+    App app =
+        App.create(
             "demo",
             AppOptions.builder()
                 .environment(Map.of("APP_ENV", "test", "DEMO_TYPO", "oops"))
@@ -69,27 +69,27 @@ class LinearAppTest {
   void declarationCommandsRunWithoutConfigurationAndBootCommandsCloseAfterward() {
     ByteArrayOutputStream buf = new ByteArrayOutputStream();
     PrintStream out = new PrintStream(buf, true, StandardCharsets.UTF_8);
-    FwApp app = FwApp.create("demo", AppOptions.builder().output(out).environment(Map.of()).build());
+    App app = App.create("demo", AppOptions.builder().output(out).environment(Map.of()).build());
     Declarer d = app.module("demo");
     d.declare(REQUIRED);
 
-    FwApp.LaunchResult<?> list = app.launchAction(new String[] {"list"}, b -> {});
-    assertThat(list).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
+    App.LaunchResult<?> list = app.launchAction(new String[] {"list"}, b -> {});
+    assertThat(list).isEqualTo(new App.LaunchResult.Ran<>(0));
     assertThat(buf.toString(StandardCharsets.UTF_8))
         .contains("list")
         .contains("config-schema")
         .contains("serve");
 
     List<String> closed = new ArrayList<>();
-    FwApp app2 =
-        FwApp.create(
+    App app2 =
+        App.create(
             "demo",
             AppOptions.builder()
                 .output(out)
                 .environment(Map.of("APP_ENV", "test", "DEMO_API_KEY", "k"))
                 .build());
     app2.module("demo").declare(REQUIRED);
-    FwApp.LaunchResult<?> ran =
+    App.LaunchResult<?> ran =
         app2.launchAction(
             new String[] {"sync"},
             b -> {
@@ -109,7 +109,7 @@ class LinearAppTest {
                     }
                   });
             });
-    assertThat(ran).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
+    assertThat(ran).isEqualTo(new App.LaunchResult.Ran<>(0));
     assertThat(closed).containsExactly("db");
   }
 }

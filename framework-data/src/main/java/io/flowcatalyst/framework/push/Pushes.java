@@ -9,7 +9,7 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Criticality;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.LoopOptions;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
@@ -179,7 +179,7 @@ public final class Pushes {
   }
 
   /** Declares {@code push.*} settings and the {@code fw_push_outbox}/{@code fw_push_log} migrations. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     Declarer d = app.module(ID);
     d.claimComponent("push");
     d.declare(DRIVER);

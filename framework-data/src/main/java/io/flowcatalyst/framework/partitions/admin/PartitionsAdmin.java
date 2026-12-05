@@ -4,7 +4,7 @@ import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.admin.AdminApi.Page;
 import io.flowcatalyst.framework.admin.AdminSection;
 import io.flowcatalyst.framework.context.ApplicationCode;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.Outcome;
 import io.flowcatalyst.framework.http.Routes;
@@ -86,7 +86,7 @@ public final class PartitionsAdmin {
   }
 
   /** Declares the operators-only partitions admin section and its OpenAPI operations. */
-  public static Declared declare(FwApp app, ApplicationCode application) {
+  public static Declared declare(App app, ApplicationCode application) {
     PartitionsAdminApi.Operations ops =
         new PartitionsAdminApi.Operations(view(application), manage(application));
     AdminSection section = buildSection(application, ops);

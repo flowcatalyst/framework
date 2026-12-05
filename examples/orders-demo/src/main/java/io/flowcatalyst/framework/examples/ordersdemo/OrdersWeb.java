@@ -12,7 +12,7 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.examples.ordersdemo.Commands.AddLine;
@@ -134,7 +134,7 @@ public final class OrdersWeb {
       FlowCatalyst.Service flowCatalyst) {}
 
   private record Declared(
-      FwApp app,
+      App app,
       Mcp.Declared mcp,
       Admin.Declared admin,
       PlatformAdmin.EventTypesAndRoles eventTypesAndRoles,
@@ -159,7 +159,7 @@ public final class OrdersWeb {
    *
    * @return the declared application
    */
-  public static FwApp declare() {
+  public static App declare() {
     return declareAll(AppOptions.defaults()).app();
   }
 
@@ -170,13 +170,13 @@ public final class OrdersWeb {
    *
    * @return the declared application
    */
-  public static FwApp declareWithoutAdmin() {
-    FwApp app = FwApp.create("orders-demo");
+  public static App declareWithoutAdmin() {
+    App app = App.create("orders-demo");
     declareCoreWeb(app);
     return app;
   }
 
-  private static Mcp.Declared declareCoreWeb(FwApp app) {
+  private static Mcp.Declared declareCoreWeb(App app) {
     OrdersDemo.declare(app);
     Http.Declared http = Http.declare(app);
     DatabaseSessionStore.declare(app);
@@ -186,7 +186,7 @@ public final class OrdersWeb {
   }
 
   private static Declared declareAll(AppOptions options) {
-    FwApp app = FwApp.create("orders-demo", options);
+    App app = App.create("orders-demo", options);
     Mcp.Declared mcp = declareCoreWeb(app);
     // The admin area (M4d/M4e): the skeleton's navigation and about, the platform-projected
     // sections, configuration, and the demo's own orders overview, in navigation order.
@@ -389,8 +389,8 @@ public final class OrdersWeb {
   public static void main(String[] args) {
     Declared declared = declareAll(AppOptions.builder().shutdownHook(true).build());
     switch (declared.app().launch(args, boot -> build(boot, declared, auth -> auth))) {
-      case FwApp.LaunchResult.Ran<?> ran -> System.exit(ran.exitCode());
-      case FwApp.LaunchResult.Started<?> started -> {}
+      case App.LaunchResult.Ran<?> ran -> System.exit(ran.exitCode());
+      case App.LaunchResult.Started<?> started -> {}
     }
   }
 }

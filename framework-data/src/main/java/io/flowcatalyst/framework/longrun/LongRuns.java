@@ -10,7 +10,7 @@ import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.core.ErrorLog;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Ids;
 import io.flowcatalyst.framework.core.LoopOptions;
 import io.flowcatalyst.framework.core.Problem;
@@ -166,12 +166,12 @@ public final class LongRuns {
   }
 
   /** Declares {@code longrun.*} settings, {@code fw_long_runs} migration, and OpenAPI operations under {@code /api}. */
-  public static Declared declare(FwApp app) {
+  public static Declared declare(App app) {
     return declare(app, DEFAULT_BASE_PATH);
   }
 
   /** Declares {@code longrun.*} settings, {@code fw_long_runs} migration, and OpenAPI operations under {@code basePath}. */
-  public static Declared declare(FwApp app, String basePath) {
+  public static Declared declare(App app, String basePath) {
     String base = LITERAL_PATH.matcher(basePath).matches() ? basePath : DEFAULT_BASE_PATH;
     Operation<NoBody, RunView> getOp =
         Operation.get(base + "/long-runs/{id}", RunView.class)
@@ -221,7 +221,7 @@ public final class LongRuns {
     return new Declared(basePath, base, getOp, listOp, cancelOp);
   }
 
-  /** Declared long-run operations returned by {@link #declare(FwApp)}. */
+  /** Declared long-run operations returned by {@link #declare(App)}. */
   public static final class Declared {
     private final String rawBasePath;
     private final String base;

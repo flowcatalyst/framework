@@ -11,7 +11,7 @@ import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.LoopOptions;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
@@ -168,7 +168,7 @@ public final class TicketsWeb {
       Locks locks,
       FlowCatalyst.Service flowCatalyst) {}
 
-  private record Declared(FwApp app, Admin.Declared admin) {}
+  private record Declared(App app, Admin.Declared admin) {}
 
   private TicketsWeb() {}
 
@@ -186,12 +186,12 @@ public final class TicketsWeb {
    *
    * @return the declared application
    */
-  public static FwApp declare() {
+  public static App declare() {
     return declareAll(AppOptions.defaults()).app();
   }
 
   private static Declared declareAll(AppOptions options) {
-    FwApp app = FwApp.create("tickets-trial", options);
+    App app = App.create("tickets-trial", options);
     TicketsCore.declare(app);
     Http.Declared http = Http.declare(app);
     DatabaseSessionStore.declare(app);
@@ -485,8 +485,8 @@ public final class TicketsWeb {
   public static void main(String[] args) {
     Declared declared = declareAll(AppOptions.builder().shutdownHook(true).build());
     switch (declared.app().launch(args, boot -> build(boot, declared, auth -> auth, Tuning.defaults()))) {
-      case FwApp.LaunchResult.Ran<?> ran -> System.exit(ran.exitCode());
-      case FwApp.LaunchResult.Started<?> started -> {}
+      case App.LaunchResult.Ran<?> ran -> System.exit(ran.exitCode());
+      case App.LaunchResult.Started<?> started -> {}
     }
   }
 }

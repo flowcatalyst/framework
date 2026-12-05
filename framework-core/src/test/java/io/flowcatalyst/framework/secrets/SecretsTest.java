@@ -11,7 +11,7 @@ import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
@@ -42,9 +42,9 @@ class SecretsTest {
   final ClientId acme = new ClientId("acme");
   final ClientId globex = new ClientId("globex");
 
-  private FwApp createApp(Map<String, String> env) {
-    FwApp app =
-        FwApp.create("secrets-test", AppOptions.builder().configDirectory(dir).environment(env).build());
+  private App createApp(Map<String, String> env) {
+    App app =
+        App.create("secrets-test", AppOptions.builder().configDirectory(dir).environment(env).build());
     SecretResolver.declare(app);
     return app;
   }
@@ -443,7 +443,7 @@ class SecretsTest {
   @Test
   void aDeploymentSpecificDirectoryIsTheApplicationsOwnSetting() throws IOException {
     write("acme", "x", VALUE);
-    FwApp app = createApp(Map.of("DEMO_SECRETS_DIRECTORY", secrets.toString()));
+    App app = createApp(Map.of("DEMO_SECRETS_DIRECTORY", secrets.toString()));
     app.module("demo").declare(DIRECTORY);
     SecretResolver.BootFactory fromSetting =
         (name, boot) -> SecretStores.file(Path.of(boot.config().get(DIRECTORY))).create(name, boot);

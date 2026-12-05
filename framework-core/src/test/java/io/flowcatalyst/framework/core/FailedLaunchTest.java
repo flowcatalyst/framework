@@ -57,8 +57,8 @@ class FailedLaunchTest {
 
   private final Holder holder = new Holder();
 
-  private FwApp createApp() {
-    return FwApp.create("failed-launch", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+  private App createApp() {
+    return App.create("failed-launch", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
   }
 
   private interface Body {
@@ -81,8 +81,8 @@ class FailedLaunchTest {
 
   @Test
   void aCommandThatThrowsAnErrorExitsWithOneAndClosesTheServices() {
-    FwApp app = createApp();
-    FwApp.LaunchResult<?> result =
+    App app = createApp();
+    App.LaunchResult<?> result =
         app.launchAction(
             new String[] {"sync"},
             b -> {
@@ -95,13 +95,13 @@ class FailedLaunchTest {
                       }));
             });
 
-    assertThat(result).isEqualTo(new FwApp.LaunchResult.Ran<>(1));
+    assertThat(result).isEqualTo(new App.LaunchResult.Ran<>(1));
     assertThat(holder.loop.running()).isFalse();
   }
 
   @Test
   void aDeclarationCommandThatThrowsAnErrorExitsWithOne() {
-    FwApp app = createApp();
+    App app = createApp();
     app.module("m")
         .declarationCommand(
             new DeclarationCommand() {
@@ -116,12 +116,12 @@ class FailedLaunchTest {
               }
             });
 
-    assertThat(app.launchAction(new String[] {"decl"}, b -> {})).isEqualTo(new FwApp.LaunchResult.Ran<>(1));
+    assertThat(app.launchAction(new String[] {"decl"}, b -> {})).isEqualTo(new App.LaunchResult.Ran<>(1));
   }
 
   @Test
   void anErrorOutOfBuildClosesRegisteredResourcesAndPropagates() {
-    FwApp app = createApp();
+    App app = createApp();
     Throwable t =
         catchThrowable(
             () ->
@@ -138,7 +138,7 @@ class FailedLaunchTest {
 
   @Test
   void anErrorOutOfStartedClosesTheServicesAndPropagates() {
-    FwApp app = createApp();
+    App app = createApp();
     Throwable t =
         catchThrowable(
             () ->
@@ -158,7 +158,7 @@ class FailedLaunchTest {
 
   @Test
   void anErrorOutOfServeClosesTheServicesAndPropagates() {
-    FwApp app = createApp();
+    App app = createApp();
     Throwable t =
         catchThrowable(
             () ->

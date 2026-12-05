@@ -1,6 +1,6 @@
 package io.flowcatalyst.framework.flags.database;
 
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.MigrationSet;
 import io.flowcatalyst.framework.flags.Flags;
@@ -14,7 +14,7 @@ public final class DatabaseFlagStores {
   private DatabaseFlagStores() {}
 
   /** Declares the {@code flags} PostgreSQL migrations on an application for linear assembly. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     ClassLoader loader = DatabaseFlagStores.class.getClassLoader();
     if (loader == null) {
       throw new IllegalStateException("DatabaseFlagStores has no class loader");

@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import java.io.ByteArrayOutputStream;
@@ -31,9 +31,9 @@ class OpenApiCommandTest {
   }
 
   /** The fixture, an HTTP-like module claiming the command, and a module that would need a database. */
-  FwApp.LaunchResult<Void> run(Consumer<Declarer> fixture, String... args) {
-    FwApp app =
-        FwApp.create(
+  App.LaunchResult<Void> run(Consumer<Declarer> fixture, String... args) {
+    App app =
+        App.create(
             "fixture",
             AppOptions.builder()
                 .configDirectory(dir.resolve("no-config-here"))
@@ -54,7 +54,7 @@ class OpenApiCommandTest {
   void itPrintsTheDocumentWithNoConfigurationEnvironmentOrDatabase() {
     var launch = run(a -> OpenApiFixture.register(a, OpenApiFixture.ALL), "openapi");
 
-    assertThat(launch).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
+    assertThat(launch).isEqualTo(new App.LaunchResult.Ran<>(0));
     assertThat(out()).isEqualTo(OpenApiFixture.fixture());
   }
 
@@ -64,7 +64,7 @@ class OpenApiCommandTest {
 
     var launch = run(a -> OpenApiFixture.register(a, OpenApiFixture.ALL), "openapi", "--out", file.toString());
 
-    assertThat(launch).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
+    assertThat(launch).isEqualTo(new App.LaunchResult.Ran<>(0));
     assertThat(Files.readString(file)).isEqualTo(OpenApiFixture.fixture());
     assertThat(out()).isEqualTo("openapi: wrote " + file + "\n");
   }
@@ -77,7 +77,7 @@ class OpenApiCommandTest {
 
     var launch = run(a -> OpenApi.declare(a, bad, unnamed), "openapi");
 
-    assertThat(launch).isEqualTo(new FwApp.LaunchResult.Ran<>(1));
+    assertThat(launch).isEqualTo(new App.LaunchResult.Ran<>(1));
     assertThat(out().lines().toList())
         .startsWith("openapi: the document cannot be written (3 problems)")
         .contains(
@@ -89,7 +89,7 @@ class OpenApiCommandTest {
   void unknownArgumentsPrintTheUsage() {
     var launch = run(a -> OpenApiFixture.register(a, List.of()), "openapi", "--format", "yaml");
 
-    assertThat(launch).isEqualTo(new FwApp.LaunchResult.Ran<>(2));
+    assertThat(launch).isEqualTo(new App.LaunchResult.Ran<>(2));
     assertThat(out()).isEqualTo("usage: openapi [--out <file>]\n");
   }
 }

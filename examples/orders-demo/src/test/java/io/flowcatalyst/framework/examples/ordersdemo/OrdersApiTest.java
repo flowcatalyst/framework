@@ -6,7 +6,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.http.ContextResolver;
@@ -64,8 +64,8 @@ class OrdersApiTest {
   @BeforeEach
   void start() {
     pg.reset();
-    FwApp app =
-        FwApp.create(
+    App app =
+        App.create(
             "orders-demo",
             AppOptions.builder()
                 .configDirectory(Path.of("config"))

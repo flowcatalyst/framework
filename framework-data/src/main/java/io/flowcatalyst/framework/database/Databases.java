@@ -5,7 +5,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import io.flowcatalyst.framework.config.InstanceConfig;
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Instances;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Problem;
@@ -49,7 +49,7 @@ public final class Databases implements AutoCloseable {
   }
 
   /** Declares the {@code database} module on an application for linear assembly. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     app.module(ID);
   }
 

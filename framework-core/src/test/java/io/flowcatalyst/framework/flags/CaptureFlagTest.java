@@ -7,7 +7,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.ContextPlacement;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.flags.FlagDefinition.Governance;
 import io.flowcatalyst.framework.flags.FlagDefinition.Lifecycle;
@@ -52,8 +52,8 @@ final class CaptureFlagTest {
   void theCaptureFlagKeepsEveryTraceOfTheClientItIsOnFor() {
     CollectingExporter exporter = new CollectingExporter();
     FakeFlags fake = new FakeFlags(InstantSource.system());
-    FwApp app =
-        FwApp.create(
+    App app =
+        App.create(
             "capture-demo",
             AppOptions.builder()
                 .configDirectory(dir)
@@ -107,7 +107,7 @@ final class CaptureFlagTest {
     assertThat(def.reviewAfter()).as("no expiry").isNull();
     assertThatThrownBy(
             () ->
-                Flags.declare(FwApp.create("capture-own", AppOptions.builder().environment(Map.of()).build()))
+                Flags.declare(App.create("capture-own", AppOptions.builder().environment(Map.of()).build()))
                     .flag(BoolFlag.of("tracing-capture", true)))
         .as("an application declared tracing-capture itself")
         .isInstanceOf(IllegalArgumentException.class)

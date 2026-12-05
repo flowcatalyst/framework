@@ -8,7 +8,7 @@ import io.flowcatalyst.framework.admin.AdminSection;
 import io.flowcatalyst.framework.auth.PermissionMapper;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Mode;
@@ -63,7 +63,7 @@ class OperatorsOnlyGuardTest {
           .build();
 
   interface Extra {
-    void declare(FwApp app);
+    void declare(App app);
 
     default void mount(Routes routes) {}
   }
@@ -72,7 +72,7 @@ class OperatorsOnlyGuardTest {
   static Extra operatorsSection() {
     return new Extra() {
       @Override
-      public void declare(FwApp app) {
+      public void declare(App app) {
         Admin.section(
             app.module("partitions-stand-in"),
             AdminSection.of("partitions", "Partitions", "/admin/partitions", PARTITIONS_VIEW).operatorsOnly().serving(RUN));
@@ -106,7 +106,7 @@ class OperatorsOnlyGuardTest {
       Map<String, String> more, Consumer<FlowCatalyst.Builder> configure, Extra... extra) {
     Map<String, String> env = new HashMap<>(Contributor.env(platform));
     env.putAll(more);
-    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
     var admin = Admin.declare(fw, APP).config();
     for (Extra e : extra) {
       e.declare(fw);
@@ -359,8 +359,8 @@ class OperatorsOnlyGuardTest {
 
   /** The area: only the framework's own about section, so console:view is an operators-only permission. */
   Running<FlowCatalyst.Service> startArea(Consumer<FlowCatalyst.Builder> configure, Extra... extra) {
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder().configDirectory(dir).environment(Contributor.env(platform)).build());
     var admin = Admin.declare(fw, APP, Admin.Option.OPERATORS_ONLY);

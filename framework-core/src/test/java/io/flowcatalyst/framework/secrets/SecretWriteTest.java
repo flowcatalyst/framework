@@ -8,7 +8,7 @@ import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.LogCapture;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
@@ -32,8 +32,8 @@ class SecretWriteTest {
   final ClientId globex = new ClientId("globex");
 
   private Running<SecretResolver> start(Function<Boot, SecretResolver> build, Map<String, String> env) {
-    FwApp app =
-        FwApp.create("secret-write", AppOptions.builder().configDirectory(dir).environment(env).build());
+    App app =
+        App.create("secret-write", AppOptions.builder().configDirectory(dir).environment(env).build());
     SecretResolver.declare(app);
     return app.start(build::apply);
   }
@@ -102,9 +102,9 @@ class SecretWriteTest {
             .environment(Map.of("APP_ENV", "test"))
             .monotonicClock(nanos::get)
             .build();
-    FwApp hereApp = FwApp.create("here", opts);
+    App hereApp = App.create("here", opts);
     SecretResolver.declare(hereApp);
-    FwApp thereApp = FwApp.create("there", opts);
+    App thereApp = App.create("there", opts);
     SecretResolver.declare(thereApp);
     try (Running<SecretResolver> here =
             hereApp.start(b -> SecretResolver.builder(b).store("keys", cached).build());

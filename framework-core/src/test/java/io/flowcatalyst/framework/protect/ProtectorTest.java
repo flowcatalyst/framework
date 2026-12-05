@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.LogCapture;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
@@ -620,8 +620,8 @@ class ProtectorTest {
   @Test
   void anApplicationTestsItsProtectedFieldsWithTheMemoryStores() {
     MemorySecretStore keys = new MemorySecretStore();
-    FwApp app =
-        FwApp.create(
+    App app =
+        App.create(
             "app-protect",
             AppOptions.builder().configDirectory(dir).environment(Map.of("APP_ENV", "test")).build());
     SecretResolver.declare(app);

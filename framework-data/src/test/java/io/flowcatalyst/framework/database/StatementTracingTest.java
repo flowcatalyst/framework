@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.zaxxer.hikari.HikariDataSource;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
 import io.flowcatalyst.framework.trace.Attr;
@@ -87,8 +87,8 @@ class StatementTracingTest {
   }
 
   private Running<Databases> start(Map<String, String> env) {
-    FwApp app =
-        FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(env).build());
+    App app =
+        App.create("app", AppOptions.builder().configDirectory(dir).environment(env).build());
     Databases.declare(app);
     return app.start(Databases::build);
   }
@@ -287,8 +287,8 @@ class StatementTracingTest {
   @Test
   void statementSpansCanBeTurnedOffAndTheTimingsStay() throws Exception {
     CollectingExporter exporter = new CollectingExporter();
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "db-demo",
             AppOptions.builder()
                 .configDirectory(dir)
@@ -320,8 +320,8 @@ class StatementTracingTest {
   @Test
   void theApplicationsTracerExportsAStatementBeneathItsRoot() throws Exception {
     CollectingExporter exporter = new CollectingExporter();
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "db-demo",
             AppOptions.builder()
                 .configDirectory(dir)

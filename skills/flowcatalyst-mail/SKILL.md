@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-mail
-description: Use when an application built on the FlowCatalyst framework must send an e-mail (a notification, an invoice notice, a sign-in code) or react to whether one was delivered, bounced or dropped (Go `mail`, Java `framework-mail`). Covers declaring message types, building a message and sending it from a use case or a receiver, outcomes on a named dispatch endpoint, the log driver, tests with mailtest, and what never to add (an SMTP client, a provider SDK or credential, attachments, a signed URL in a body).
+description: Use when an application built on the FlowCatalyst framework must send an e-mail (a notification, an invoice notice, a sign-in code) or react to whether one was delivered, bounced or dropped (Go `mail`, Java `framework-data` `Mails`). Covers declaring message types, building a message and sending it from a use case or a receiver, outcomes on a named dispatch endpoint, the log driver, tests with mailtest, and what never to add (an SMTP client, a provider SDK or credential, attachments, a signed URL in a body).
 ---
 
 # Sending mail
@@ -12,14 +12,14 @@ list, pausing and the sender identities are the platform's. Outcomes (sent, deli
 complained, dropped) come back as platform events.
 
 **Nothing is sent yet.** The framework's half is built in Go (package `mail`, test kit
-`mail/mailtest`) and Java (`framework-mail`; `PlatformMail` and `MailOutcomes` in
+`mail/mailtest`) and Java (`framework-data` for `Mails`; `PlatformMail` and `MailOutcomes` in
 `framework-flowcatalyst`); the platform's half is not built. Until it is, a `MAIL` row waits in the
 outbox, `sync` reports the category `MAIL_TYPES` as failed, and no outcome arrives. There is no docs
 page. Write the code to this shape now; locally the `log` driver prints each mail.
 
 ## Before you start
 
-1. Find where the types are declared (Go `mail.Declare`, Java `MailModule.builder()`). A new type is
+1. Find where the types are declared (Go `mail.Declare`, Java `Mails.declare`). A new type is
    one more argument there; a type that was not declared cannot be sent.
 2. Choose the code `{application}:{subdomain}:{aggregate}:{message}`, the first segment the
    application's code on the platform, and a name and description for the operator's pages.
@@ -31,11 +31,11 @@ page. Write the code to this shape now; locally the `log` driver prints each mai
 | Part | Go | Java |
 |---|---|---|
 | Type | package-level `mail.NewType(code, name, description, mail.RepeatWindow(d))` | a constant `MailType.of(code, name, description).withRepeatWindow(d)` |
-| Declaration and build | `mail.Declare(app, types...)`; `declared.Build(ctx, b, outbox, db)` | `MailModule.builder().type(t)...build()` after `DatabaseModule`, `OutboxModule`, `UseCaseModule` |
-| Sync of the types | `flowcatalyst.WithMail(declared)` on `flowcatalyst.Build` | `.sync(PlatformMail.sync())` on the builder |
+| Declaration and build | `mail.Declare(app, types...)`; `declared.Build(ctx, b, outbox, db)` | `Mails.declare(app, types, PlatformMail.sync())`; `Mails.build(boot, decl, db, outbox)` |
+| Sync of the types | `flowcatalyst.WithMail(declared)` on `flowcatalyst.Build` | `PlatformMail.sync()` passed to `Mails.declare` |
 | Message | `mail.New(type, mail.To(...), ...)` | `Mail.builder(type).to(...)...build()` |
 | In a use case | `mails.Mail(cx, m)`, the step in the plan | `plan.andStep(mails.mail(cx, m))` |
-| Outcomes | `flowcatalyst.OnMailOutcomes(fc, flowcatalyst.MailOutcomesEndpoint, handler)` before `fc.Routes()` | the module `MailOutcomes.module(MailOutcomes.ENDPOINT, handler)` after `FlowCatalystModule` |
+| Outcomes | `flowcatalyst.OnMailOutcomes(fc, flowcatalyst.MailOutcomesEndpoint, handler)` before `fc.Routes()` | `MailOutcomes.declare(fcDecl.declarer(), MailOutcomes.ENDPOINT)` and `fc.serveMailOutcomes(MailOutcomes.ENDPOINT, handler)` |
 | A refused message | `*mail.InvalidMessageError` | `InvalidMessageException`, `reason()` |
 | Test kit | `mailtest.Written(ctx, db)`; `fakeplatform.MailOutcomeJob` | `WrittenMail.read(dataSource)`; `ReceiverTesting.Delivery.ofMailOutcome` |
 

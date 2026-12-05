@@ -44,7 +44,7 @@ public final class PlatformResources {
   }
 
   /**
-   * The sync for {@link Mcp#declare(io.flowcatalyst.framework.core.FwApp, ApplicationCode, Mcp.Sync)}.
+   * The sync for {@link Mcp#declare(io.flowcatalyst.framework.core.App, ApplicationCode, Mcp.Sync)}.
    *
    * @return the sync
    */

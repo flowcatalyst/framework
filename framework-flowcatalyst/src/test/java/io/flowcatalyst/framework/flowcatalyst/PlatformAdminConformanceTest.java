@@ -3,7 +3,7 @@ package io.flowcatalyst.framework.flowcatalyst;
 import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.conformance.Conformance;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
@@ -108,7 +108,7 @@ class PlatformAdminConformanceTest {
     try (FakePlatform platform = FakePlatform.start()) {
       platformAnswers.forEach((path, body) -> platform.respondGet(path, 200, body.toString()));
       Map<String, String> env = new java.util.HashMap<>(Receiving.env(platform));
-      FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+      App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
       PlatformAdminTest.declareHttp(fw);
       var admin = Admin.declare(fw, PlatformAdminTest.APP);
       var pa = PlatformAdmin.declareEventTypesAndRoles(fw, PlatformAdminTest.APP);

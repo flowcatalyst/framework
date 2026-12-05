@@ -2,7 +2,7 @@ package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.longrun.Delivery;
@@ -51,7 +51,7 @@ public final class LongRunReceiver {
   private LongRunReceiver() {}
 
   /** Declares the {@code {app}:long-run:run:ended} platform event type for linear assembly. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     app.module(ID)
         .contribute(
             ApplicationEventType.class,

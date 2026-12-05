@@ -8,7 +8,7 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Ids;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
@@ -137,7 +137,7 @@ public final class DocumentLinks {
   }
 
   /** Declares {@code document-links.*} settings and the {@code fw_document_links} migration. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     Declarer d = app.module(ID);
     d.claimComponent(ID);
     d.declare(PUBLIC_BASE_URL);

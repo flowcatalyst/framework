@@ -6,7 +6,7 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.HttpException;
@@ -71,13 +71,13 @@ final class AdminFixture {
   }
 
   static final class Setup {
-    private final FwApp app;
+    private final App app;
     private final Admin.Declared admin;
     private final List<AdminSection> extraSections = new ArrayList<>();
 
     private Setup(Map<String, String> environment, Admin.Option... options) {
       this.app =
-          FwApp.create(
+          App.create(
               "acme",
               AppOptions.builder()
                   .configDirectory(Path.of("no-such-config"))
@@ -112,7 +112,7 @@ final class AdminFixture {
       return this;
     }
 
-    FwApp app() {
+    App app() {
       return app;
     }
 

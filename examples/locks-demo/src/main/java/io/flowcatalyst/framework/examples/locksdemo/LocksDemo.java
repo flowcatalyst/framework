@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.examples.locksdemo;
 
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.HealthReport;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Databases;
@@ -27,7 +27,7 @@ public final class LocksDemo {
 
   /** Declares and starts the locks demo with the given options. */
   public static Running<Locks> start(AppOptions options) {
-    FwApp app = FwApp.create("locks-demo", options);
+    App app = App.create("locks-demo", options);
     Databases.declare(app);
     RedisConnections.declare(app);
     Locks.declare(app);

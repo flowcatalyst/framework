@@ -1,15 +1,15 @@
 ---
 name: flowcatalyst-testing
-description: Use when writing or fixing tests in an application built on the FlowCatalyst framework (Go `fwtest`, `usecase/usecasetest`, `flowcatalyst/fakeplatform`, `auth/authtest`, `longrun/longruntest`, `clientlifecycle/clientlifecycletest`; Java `TestClient` in `framework-http` and the test-jars of `framework-database`, `framework-redis`, `framework-flowcatalyst` and `framework-auth`, `LongRunTestPlatform` in `framework-longrun`, `MeteringTestPlatform` in `framework-metering`, `WrittenMail` in `framework-mail`), to decide which test kit to use, what a test of a use case, an HTTP operation or a dispatch handler must assert, fixing the clock and the ids, and what a test must never do.
+description: Use when writing or fixing tests in an application built on the FlowCatalyst framework (Go `fwtest`, `usecase/usecasetest`, `flowcatalyst/fakeplatform`, `auth/authtest`, `longrun/longruntest`, `clientlifecycle/clientlifecycletest`; Java `framework-testing`, `TestClient` and `AuthTesting` in `framework-http`, `ReceiverTesting` in `framework-flowcatalyst`, `OutboxTesting`, `LongRunTestPlatform`, `MeteringTestPlatform`, `WrittenMail` and `ClientLifecycleTestPlatform` in `framework-data`), to decide which test kit to use, what a test of a use case, an HTTP operation or a dispatch handler must assert, fixing the clock and the ids, and what a test must never do.
 ---
 
 # Testing an application
 
 Tests run against **real PostgreSQL and Redis**, never a mock database. The version check, the
 client filter, the rollback and the outbox row are the database's own behaviour, and a mock only
-answers what its author expected. Go starts one embedded PostgreSQL per test binary and clones a
-fresh database for each test, without Docker. Java starts a Testcontainers container per test class
-and needs Docker.
+answers what its author expected. Both Go and Java start an embedded PostgreSQL per test process
+without Docker, and Java also uses a local `redis-server` binary for Redis (falling back to
+Testcontainers only if absent).
 
 Full page: <https://docs.flowcatalyst.tech/framework/testing/testing/>.
 Receivers and signed deliveries: <https://docs.flowcatalyst.tech/framework/flowcatalyst/receivers/>.
@@ -60,7 +60,7 @@ func open(t *testing.T) *database.DB {
 | A dispatch handler or a scheduled job | a signed delivery, built from the outbox row your use case wrote | the handler's answer; that a second delivery of the same job does not repeat its effect; a reject for data it can never process |
 | A repository (Go) | `usecasetest.Repository(t, usecasetest.Harness{...})` | the contract's subtests pass |
 | A long run | Go `longruntest.New(runs, db, clock)`, then `Run(ctx)`; Java `LongRunTestPlatform.of(runs, clock)`, then `run()` | the run's end state and what its steps wrote |
-| A client lifecycle hook (Go only) | `clientlifecycletest.New(registry, runs, db, clock, application)`; `Serve`, `Suspend`, `Offboard`, then `Announce(ctx)` and `Run(ctx)` | the client's state; the hook's rows; after a purge, no rows, no objects and one proof; see the skill `flowcatalyst-client-lifecycle` |
+| A client lifecycle hook | Go `clientlifecycletest.New(...)`, Java `ClientLifecycleTestPlatform.of(...)`; `Serve`, `Suspend`, `Offboard`, then `Announce` and `Run` | the client's state; the hook's rows; after a purge, no rows, no objects and one proof; see the skill `flowcatalyst-client-lifecycle` |
 | A page of the SPA | a few journeys with the browser kit, which is used from a checkout of the framework | the journey; a clean content security policy; axe |
 
 A rejection that writes nothing, from the Java orders example:
@@ -83,16 +83,16 @@ void aRejectedCommandWritesNothing() {
 
 | You need | Go | Java |
 |---|---|---|
-| PostgreSQL | `fwtest.NewDatabase(t)` | `PostgresFixture` (test-jar of `framework-database`): `start()`, `reset()`, `query(sql)` |
-| Redis | `fwtest.NewRedis(t)`: the URL and a key prefix of the test's own | `RedisFixture` (test-jar of `framework-redis`) |
-| A clock the test moves | `fwtest.NewClock(start)`: `Set`, `Advance` | `builder.instantSource(...)`, `builder.monotonicClock(...)` |
-| The application, wired as in production | `fw.WithEnvironment(map)`, `fw.WithConfigDir(dir)`, `fw.WithClock(clock)` | `builder.environment(map)`, `builder.configDirectory(path)` |
-| HTTP without a port | `fwtest.NewClient(handler)` (`As`, `WithBearer`, `AssertOK`, `AssertError`) or `httpfw.Compile` | `TestClient`, `TestResponse` (main jar of `framework-http`) |
-| Outbox and audit rows | `usecasetest.AssertEmitted`, `usecasetest.OutboxEvents`, `usecasetest.AuditLogs` | `OutboxTesting.assertEmitted`, `eventsOf`, `auditLogs` (`framework-usecase`) |
-| A signed-in caller | `authtest.Start(clock)`; the auth module's `Testing()`, then `Cookie(ctx, auth.User(...))` | `AuthTesting.of(app).cookie(principal)`; `TestOidcProvider` (test-jar of `framework-auth`) |
-| The platform | `fakeplatform.Start()`; `JobFromOutbox`, `JobFromEvent`, `Deliver`, `DeliverTo`, `Fire` | `FakePlatform`, `ReceiverTesting` (test-jar of `framework-flowcatalyst`) |
-| Usage and quota checks (skill `flowcatalyst-metering`) | `meteringtest.New(app)` for the check, `meteringtest.Recorded(ctx, db)` for the rows | `MeteringTestPlatform` (main jar of `framework-metering`): `factory()` for the check, `recorded(dataSource)` for the rows |
-| Mail (skill `flowcatalyst-mail`) | `mailtest.Written(ctx, db)`, with `mail.driver=platform` | `WrittenMail.read(dataSource)` (main jar of `framework-mail`), with `mail.driver=platform` |
+| PostgreSQL | `fwtest.NewDatabase(t)` | `PostgresFixture` (`framework-testing`): `start()`, `reset()`, `query(sql)` |
+| Redis | `fwtest.NewRedis(t)`: the URL and a key prefix of the test's own | `RedisFixture` (`framework-testing`) |
+| A clock the test moves | `fwtest.NewClock(start)`: `Set`, `Advance` | `AppOptions.builder().instantSource(...).monotonicClock(...)` |
+| The application, wired as in production | `fw.WithEnvironment(map)`, `fw.WithConfigDir(dir)`, `fw.WithClock(clock)` | `AppOptions.builder().environment(map).configDirectory(path)` |
+| HTTP without a port | `fwtest.NewClient(handler)` (`As`, `WithBearer`, `AssertOK`, `AssertError`) or `httpfw.Compile` | `TestClient`, `TestResponse` (`framework-http`) |
+| Outbox and audit rows | `usecasetest.AssertEmitted`, `usecasetest.OutboxEvents`, `usecasetest.AuditLogs` | `OutboxTesting.assertEmitted`, `eventsOf`, `auditLogs` (`framework-data`) |
+| A signed-in caller | `authtest.Start(clock)`; the auth module's `Testing()`, then `Cookie(ctx, auth.User(...))` | `AuthTesting.of(auth).cookie(principal)` (`framework-http`); `TestOidcProvider` (`framework-testing`) |
+| The platform | `fakeplatform.Start()`; `JobFromOutbox`, `JobFromEvent`, `Deliver`, `DeliverTo`, `Fire` | `FakePlatform` (`framework-testing`), `ReceiverTesting` (`framework-flowcatalyst`) |
+| Usage and quota checks (skill `flowcatalyst-metering`) | `meteringtest.New(app)` for the check, `meteringtest.Recorded(ctx, db)` for the rows | `MeteringTestPlatform` (`framework-data`): pass to `.platform(...)`, `recorded(dataSource)` for the rows |
+| Mail (skill `flowcatalyst-mail`) | `mailtest.Written(ctx, db)`, with `mail.driver=platform` | `WrittenMail.read(dataSource)` (`framework-data`), with `mail.driver=platform` |
 | The OpenAPI document | `fwtest.OpenAPI(t, web)` | `OpenApiTesting.assertCommitted`, `assertBuilds` |
 
 The contract suites (Go `locks/lockstest`, `objectstore/objectstoretest`, `auth/storetest`; Java
@@ -131,11 +131,10 @@ driver. Application code that takes a lock uses the memory lock store in its tes
   guard refuses it otherwise, and the test would be testing the guard.
 - **Sign a caller in through the kit, never through a back door in the application.** The test
   helpers are refused unless `APP_ENV` is `test`, so they cannot reach a deployed service.
-- **Replace a collaborator by passing a fake to the constructor**, so that everything else stays
-  wired as in production. In Java `AppBuilder.override(type, instance)` is for an object built deep
-  inside a module, and only when `APP_ENV` is `test`.
-- **Drive the client lifecycle with `clientlifecycletest`, not by writing `fw_clients` rows**: the
-  hooks and the gate are what the test is for.
+- **Replace a collaborator by passing a fake to the constructor or builder during build**, so that
+  everything else stays wired as in production.
+- **Drive the client lifecycle with `clientlifecycletest` (Java `ClientLifecycleTestPlatform`),
+  not by writing `fw_clients` rows**: the hooks and the gate are what the test is for.
 - **Drive a long run with `longruntest` (Java `LongRunTestPlatform`), never together with the local driver.** The local
   driver delivers one job at a time and says nothing about timing or order.
 - **Keep business rules out of HTTP and browser tests.** They are slower there and fail for reasons

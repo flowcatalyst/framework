@@ -8,7 +8,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import java.io.IOException;
@@ -29,8 +29,8 @@ class LocksTest {
     Files.writeString(dir.resolve("application.yaml"), text);
   }
 
-  private FwApp createApp(Map<String, String> env) {
-    FwApp app = FwApp.create("locks-test", AppOptions.builder().configDirectory(dir).environment(env).build());
+  private App createApp(Map<String, String> env) {
+    App app = App.create("locks-test", AppOptions.builder().configDirectory(dir).environment(env).build());
     Locks.declare(app);
     return app;
   }
@@ -141,7 +141,7 @@ class LocksTest {
 
   @Test
   void anApplicationCanConfigureLocksFromItsOwnSettings() {
-    FwApp app = createApp(Map.of());
+    App app = createApp(Map.of());
     app.module("demo").declare(SHARED);
     try (Running<Locks> running =
         app.start(

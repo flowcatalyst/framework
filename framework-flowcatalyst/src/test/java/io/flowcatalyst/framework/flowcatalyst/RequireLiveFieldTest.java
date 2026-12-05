@@ -13,7 +13,7 @@ import io.flowcatalyst.framework.auth.TestFieldDevice;
 import io.flowcatalyst.framework.auth.TestOidcProvider;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.Response;
@@ -84,8 +84,8 @@ class RequireLiveFieldTest {
     env.put("AUTH_CLIENT_ID", "app-client");
     env.put("AUTH_PUBLIC_BASE_URL", ORIGIN);
     env.put("AUTH_COOKIE_KEYS", CookieKeys.generate("k1"));
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder().configDirectory(dir).environment(env).instantSource(clock).build());
     Auth.declare(fw, true, true);

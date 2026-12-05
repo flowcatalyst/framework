@@ -8,7 +8,7 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.Database;
@@ -306,7 +306,7 @@ final class Rig implements AutoCloseable {
       @Nullable UseCases useCases,
       @Nullable Events events) {}
 
-  record DeclaredApp(FwApp fw, LongRuns.Declared longRuns) {}
+  record DeclaredApp(App fw, LongRuns.Declared longRuns) {}
 
   final String database;
   final TestClock clock;
@@ -375,8 +375,8 @@ final class Rig implements AutoCloseable {
     env.put("LONGRUN_REPAIR_INTERVAL", "0s");
     env.putAll(o.env());
 
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder()
                 .configDirectory(dir)

@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Background;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.LoopGate;
 import io.flowcatalyst.framework.core.LoopOptions;
 import io.flowcatalyst.framework.core.Running;
@@ -101,8 +101,8 @@ class LockGateTest {
     AtomicInteger concurrent = new AtomicInteger();
     AtomicInteger maxConcurrent = new AtomicInteger();
     List<String> who = Collections.synchronizedList(new ArrayList<>());
-    FwApp app =
-        FwApp.create("lock-gate", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App app =
+        App.create("lock-gate", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     Locks.declare(app);
     try (Running<?> running =
         app.startAction(

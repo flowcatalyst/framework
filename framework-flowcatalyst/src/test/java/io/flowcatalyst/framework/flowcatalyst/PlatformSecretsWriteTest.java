@@ -8,7 +8,7 @@ import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.LogCapture;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Routes;
@@ -70,8 +70,8 @@ class PlatformSecretsWriteTest {
   }
 
   SecretResolver secrets() {
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
     FlowCatalyst.declare(fw);
@@ -214,8 +214,8 @@ class PlatformSecretsWriteTest {
     Map<String, String> env = new HashMap<>(Receiving.env(platform));
     String number = "8001015009087";
     try (LogCapture logs = LogCapture.start()) {
-      FwApp fw =
-          FwApp.create(
+      App fw =
+          App.create(
               "orders",
               AppOptions.builder().configDirectory(dir).environment(env).instantSource(() -> now).build());
       FlowCatalyst.declare(fw);

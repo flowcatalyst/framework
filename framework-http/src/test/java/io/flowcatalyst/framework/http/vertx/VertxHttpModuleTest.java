@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Criticality;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
@@ -127,7 +127,7 @@ class VertxHttpModuleTest {
 
   @Test
   void moduleOrderIsIrrelevantTheVertxModuleMayComeFirst() throws Exception {
-    FwApp fw = FwApp.create("test", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
+    App fw = App.create("test", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
     Http.declare(fw);
     try (var app =
         fw.start(

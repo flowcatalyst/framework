@@ -9,7 +9,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.RouteOptions;
@@ -76,7 +76,7 @@ public final class OrdersJteDemo {
   /** Declares and starts the server-rendered demo. */
   public static Running<Services> start(AppOptions options) {
     UiAssets assets = UiAssets.load();
-    FwApp app = FwApp.create("orders-demo-jte", options);
+    App app = App.create("orders-demo-jte", options);
     Http.declare(app);
     Admin.Declared admin = Admin.declare(app, APPLICATION).config().section(ORDERS_ADMIN_SECTION);
 
@@ -125,7 +125,7 @@ public final class OrdersJteDemo {
   /** Serves the pages or runs a CLI command. */
   public static void main(String[] args) {
     UiAssets assets = UiAssets.load();
-    FwApp app = FwApp.create("orders-demo-jte", AppOptions.builder().shutdownHook(true).build());
+    App app = App.create("orders-demo-jte", AppOptions.builder().shutdownHook(true).build());
     Http.declare(app);
     Admin.Declared admin = Admin.declare(app, APPLICATION).config().section(ORDERS_ADMIN_SECTION);
     switch (app.launch(
@@ -154,8 +154,8 @@ public final class OrdersJteDemo {
               RouteOptions.requiresContext());
           return new Services(http, store);
         })) {
-      case FwApp.LaunchResult.Ran<?> ran -> System.exit(ran.exitCode());
-      case FwApp.LaunchResult.Started<?> started -> {}
+      case App.LaunchResult.Ran<?> ran -> System.exit(ran.exitCode());
+      case App.LaunchResult.Started<?> started -> {}
     }
   }
 }

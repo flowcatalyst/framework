@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.locks.AcquireResult;
@@ -56,7 +56,7 @@ class RedisLockStoresTest {
             two: { url: "redis://%s:%d/3" }
         """
             .formatted(redis.url(), redis.host(), redis.port()));
-    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App fw = App.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     RedisConnections.declare(fw);
     Locks.declare(fw);
     return fw.start(

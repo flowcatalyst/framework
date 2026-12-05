@@ -6,20 +6,20 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Declares the settings, component claims, contributions (such as migrations) and declaration-phase
- * CLI commands of one capability or domain module. Obtained from {@link FwApp#module(String)}.
+ * CLI commands of one capability or domain module. Obtained from {@link App#module(String)}.
  */
 public final class Declarer {
 
-  private final FwApp app;
+  private final App app;
   private final String moduleId;
 
-  Declarer(FwApp app, String moduleId) {
+  Declarer(App app, String moduleId) {
     this.app = app;
     this.moduleId = moduleId;
   }
 
   /** The application being declared. */
-  public FwApp app() {
+  public App app() {
     return app;
   }
 

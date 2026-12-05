@@ -20,8 +20,8 @@ import java.util.regex.Pattern;
 
 /**
  * Compile-time guardrail (Go {@code fwvet/mustliteral} equivalent): validates compile-time string
- * literals passed to {@code ApplicationCode}, {@code Setting.*}, {@code FwApp.create}/{@code
- * module}, and {@code Module.of/onBoot/builder} against their exact format rules.
+ * literals passed to {@code ApplicationCode}, {@code Setting.*}, and {@code App.create}/{@code
+ * App.module} against their exact format rules.
  */
 @BugPattern(
     summary = "Framework identifier or setting key literal violates its format contract",
@@ -37,11 +37,6 @@ public final class ConstantIdentifier extends BugChecker
 
   private static final Matcher<ExpressionTree> SLUG_CALL =
       com.google.errorprone.matchers.Matchers.anyOf(
-          staticMethod()
-              .onClass("io.flowcatalyst.framework.core.Module")
-              .namedAnyOf("of", "onBoot", "builder"),
-          staticMethod().onClass("io.flowcatalyst.framework.core.FwApp").named("create"),
-          instanceMethod().onExactClass("io.flowcatalyst.framework.core.FwApp").named("module"),
           staticMethod().onClass("io.flowcatalyst.framework.core.App").named("create"),
           instanceMethod().onExactClass("io.flowcatalyst.framework.core.App").named("module"));
 

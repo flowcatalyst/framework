@@ -6,7 +6,7 @@ import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.HttpErrors;
 import io.flowcatalyst.framework.http.Request;
@@ -68,12 +68,12 @@ public final class Auth {
   private Auth() {}
 
   /** Declares auth settings, operations, and {@code session} + {@code bearer} OpenAPI schemes. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     declare(app, true, false);
   }
 
   /** Declares auth settings, operations, and OpenAPI security schemes. */
-  public static void declare(FwApp app, boolean bearer, boolean fieldWorkers) {
+  public static void declare(App app, boolean bearer, boolean fieldWorkers) {
     Declarer d = app.module(ID);
     d.claimComponent("auth");
     d.declare(ISSUER);

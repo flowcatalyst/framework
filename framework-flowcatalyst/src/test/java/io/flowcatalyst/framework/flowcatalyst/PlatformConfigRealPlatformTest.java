@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.secrets.SecretRef;
@@ -54,7 +54,7 @@ class PlatformConfigRealPlatformTest {
     env.put("FLOWCATALYST_RECEIVERS_SIGNING_SECRET", "real-platform-test-signing-secret");
 
     record Rig(PlatformClient platform, SecretResolver resolver) {}
-    FwApp fw = FwApp.create("real-platform-test", AppOptions.builder().configDirectory(dir).environment(env).build());
+    App fw = App.create("real-platform-test", AppOptions.builder().configDirectory(dir).environment(env).build());
     FlowCatalyst.declare(fw);
     SecretResolver.declare(fw);
     try (Running<Rig> app =

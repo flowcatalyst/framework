@@ -5,7 +5,7 @@ import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.locks.LockKey;
@@ -651,7 +651,7 @@ public final class Protector {
   private static final int MAX_LOCK_NAME = 200;
 
   /** Declares the {@code protect} component on an application. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     app.module(ID).claimComponent(ID);
   }
 

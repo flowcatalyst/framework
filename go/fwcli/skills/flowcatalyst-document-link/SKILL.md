@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-document-link
-description: Use when a mail (or another message) of an application built on the FlowCatalyst framework must give its reader a document without a sign-in, such as an invoice sent to a customer who has no account (Go `doclinks`, Java `framework-document-links`). Covers making the link in the use case that sends the mail, the one route and its rate limit, expiry, use limits and revocation, the client prefix and the client gate, tests with doclinkstest or DocumentLinksTesting, and what never to do (a token table of your own, a signed URL in a body, the link in a log or an event).
+description: Use when a mail (or another message) of an application built on the FlowCatalyst framework must give its reader a document without a sign-in, such as an invoice sent to a customer who has no account (Go `doclinks`, Java `framework-data` `DocumentLinks`). Covers making the link in the use case that sends the mail, the one route and its rate limit, expiry, use limits and revocation, the client prefix and the client gate, tests with doclinkstest or DocumentLinksTesting, and what never to do (a token table of your own, a signed URL in a body, the link in a log or an event).
 ---
 
 # Giving a document by a link
@@ -11,9 +11,8 @@ link with a `303` to an object-store read URL made for that request and valid on
 other link with one and the same `404` page. The contract is `docs/contracts/document-links.md`.
 
 Both languages: Go package `doclinks` (test kit `doclinks/doclinkstest`), Java module
-`framework-document-links` (package `io.flowcatalyst.framework.doclinks`, test kit
-`DocumentLinksTesting` in the main jar). There is no docs page, as for mail: nothing is sent until
-the platform sends mail.
+`framework-data` (package `io.flowcatalyst.framework.doclinks`, test kit `DocumentLinksTesting`).
+There is no docs page, as for mail: nothing is sent until the platform sends mail.
 
 ## Before you start
 
@@ -36,11 +35,13 @@ handler, err := httpfw.Compile([]*httpfw.Routes{api, objectroutes.New(stores), l
 ```
 
 ```java
-.module(PartitionsModule.builder().table(DocumentLinksModule.table()).build())
-.module(DocumentLinksModule.builder()
+DocumentLinks.declare(app); // during declare
+// during build:
+Partitions parts = Partitions.builder(boot, dbs).table(DocumentLinks.table()).build();
+DocumentLinks links = DocumentLinks.builder(boot, db, parts, stores)
     .limit(RateLimit.by(limiter, KeyResolvers.clientAddress()).build())
-    .clientGate(lookup -> lookup.get(ClientRegistry.class)::onlyActive) // with the client lifecycle
-    .build())                                  // the module mounts its route; get DocumentLinks with app.get
+    .clientGate(registry::onlyActive) // with the client lifecycle
+    .mount(routes);
 ```
 
 | Setting or code | Meaning |
@@ -147,6 +148,6 @@ error. A revoked link gets the one answer at once.
 - A test moves the injected clock past the expiry (never waits) and shows `doclinkstest.Refused`
   (Java `DocumentLinksTesting.isRefused`).
 - A revoking use case is tested: the old link is refused, a link made after it in the plan works.
-- `partitions.WithTable(doclinks.Table())` (Java `DocumentLinksModule.table()`) is given, or the
+- `partitions.WithTable(doclinks.Table())` (Java `DocumentLinks.table()`) is given, or the
   module refuses to start.
 - The mail's bodies carry `link.URL()`; nothing else in the change does.

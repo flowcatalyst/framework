@@ -39,11 +39,11 @@ class CommandTest {
     };
   }
 
-  private FwApp createApp() {
-    return FwApp.create("cmd-test", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+  private App createApp() {
+    return App.create("cmd-test", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
   }
 
-  private FwApp.BuildFunction<Greeter> buildWith(String cmdName, Body body) {
+  private App.BuildFunction<Greeter> buildWith(String cmdName, Body body) {
     return b -> {
       Greeter greeter = new Greeter("hello");
       b.onStarted("m", () -> log.add("started m"));
@@ -56,8 +56,8 @@ class CommandTest {
 
   @Test
   void aClaimedCommandRunsWithBuiltServicesBeforeAnyStartedOrServeAndClosesAfterward() {
-    FwApp app = createApp();
-    FwApp.LaunchResult<Greeter> result =
+    App app = createApp();
+    App.LaunchResult<Greeter> result =
         app.launch(
             new String[] {"sync", "--dry-run", "x"},
             buildWith(
@@ -67,46 +67,46 @@ class CommandTest {
                   return 7;
                 }));
 
-    assertThat(result).isEqualTo(new FwApp.LaunchResult.Ran<>(7));
+    assertThat(result).isEqualTo(new App.LaunchResult.Ran<>(7));
     assertThat(log).containsExactly("run sync [--dry-run, x]", "shutdown m");
   }
 
   @Test
   void serveArgumentStartsNormally() {
-    FwApp app = createApp();
-    FwApp.LaunchResult<Greeter> result =
+    App app = createApp();
+    App.LaunchResult<Greeter> result =
         app.launch(new String[] {"serve"}, buildWith("sync", (g, args) -> 0));
 
-    assertThat(result).isInstanceOf(FwApp.LaunchResult.Started.class);
+    assertThat(result).isInstanceOf(App.LaunchResult.Started.class);
     assertThat(log).containsExactly("started m", "serve m");
-    ((FwApp.LaunchResult.Started<Greeter>) result).running().close();
+    ((App.LaunchResult.Started<Greeter>) result).running().close();
     assertThat(log).contains("shutdown m");
   }
 
   @Test
   void unknownCommandExitsWithTwoAndClosesResources() {
-    FwApp app = createApp();
-    FwApp.LaunchResult<Greeter> result =
+    App app = createApp();
+    App.LaunchResult<Greeter> result =
         app.launch(new String[] {"unknown-cmd"}, buildWith("sync", (g, args) -> 0));
 
-    assertThat(result).isEqualTo(new FwApp.LaunchResult.Ran<>(2));
+    assertThat(result).isEqualTo(new App.LaunchResult.Ran<>(2));
     assertThat(log).containsExactly("shutdown m");
   }
 
   @Test
   void noArgumentsStartsNormally() {
-    FwApp app = createApp();
-    FwApp.LaunchResult<Greeter> result =
+    App app = createApp();
+    App.LaunchResult<Greeter> result =
         app.launch(new String[0], buildWith("sync", (g, args) -> 0));
 
-    assertThat(result).isInstanceOf(FwApp.LaunchResult.Started.class);
-    ((FwApp.LaunchResult.Started<Greeter>) result).running().close();
+    assertThat(result).isInstanceOf(App.LaunchResult.Started.class);
+    ((App.LaunchResult.Started<Greeter>) result).running().close();
   }
 
   @Test
   void aCommandThatThrowsExitsWithOne() {
-    FwApp app = createApp();
-    FwApp.LaunchResult<Greeter> result =
+    App app = createApp();
+    App.LaunchResult<Greeter> result =
         app.launch(
             new String[] {"sync"},
             buildWith(
@@ -115,13 +115,13 @@ class CommandTest {
                   throw new IllegalStateException("boom");
                 }));
 
-    assertThat(result).isEqualTo(new FwApp.LaunchResult.Ran<>(1));
+    assertThat(result).isEqualTo(new App.LaunchResult.Ran<>(1));
     assertThat(log).contains("shutdown m");
   }
 
   @Test
   void twoModulesClaimingOneNameFailStartUpNamingBoth() {
-    FwApp app = createApp();
+    App app = createApp();
     app.module("a").command("sync", "first");
     app.module("b").command("sync", "second");
     Throwable t = catchThrowable(() -> app.launchAction(new String[] {"sync"}, b -> {}));
@@ -133,7 +133,7 @@ class CommandTest {
 
   @Test
   void twoBootCommandsWithTheSameNameFailStartUp() {
-    FwApp app = createApp();
+    App app = createApp();
     Throwable t =
         catchThrowable(
             () ->
@@ -151,7 +151,7 @@ class CommandTest {
 
   @Test
   void aBadCommandNameFailsStartUp() {
-    FwApp app = createApp();
+    App app = createApp();
     app.module("a").command("Sync Now", "bad");
     Throwable t = catchThrowable(() -> app.launchAction(new String[0], b -> {}));
 
@@ -161,7 +161,7 @@ class CommandTest {
 
   @Test
   void startStillWorksWithoutLaunch() {
-    FwApp app = createApp();
+    App app = createApp();
     try (Running<Greeter> running = app.start(buildWith("sync", (g, a) -> 0))) {
       assertThat(log).containsExactly("started m", "serve m");
       assertThat(running.services()).isNotNull();

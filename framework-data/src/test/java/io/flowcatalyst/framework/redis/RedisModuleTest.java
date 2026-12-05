@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.HealthResult;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
@@ -47,8 +47,8 @@ class RedisModuleTest {
   }
 
   private Running<RedisConnections> start(Map<String, String> env) {
-    FwApp app =
-        FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(env).build());
+    App app =
+        App.create("app", AppOptions.builder().configDirectory(dir).environment(env).build());
     RedisConnections.declare(app);
     return app.start(RedisConnections::build);
   }

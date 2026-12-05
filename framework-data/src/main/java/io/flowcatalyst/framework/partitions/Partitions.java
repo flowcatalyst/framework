@@ -2,7 +2,7 @@ package io.flowcatalyst.framework.partitions;
 
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.HealthCheck;
 import io.flowcatalyst.framework.core.LoopOptions;
 import io.flowcatalyst.framework.core.Problem;
@@ -61,7 +61,7 @@ public final class Partitions {
   static final Duration FIRST_PASS_DELAY = Duration.ofMinutes(1);
 
   /** Declares the {@code fw_partition_archives} / {@code fw_partition_passes} migration set. */
-  public static void declare(FwApp app) {
+  public static void declare(App app) {
     MigrationSet.contribute(app.module(ID), Partitions.class, "db/migration/partitions");
   }
 

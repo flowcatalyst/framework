@@ -38,19 +38,21 @@ final class ClasspathFiles {
         throw new IOException("bad classpath URL " + url, e);
       }
       if (uri.getScheme().equals("jar")) {
-        FileSystem fs = null;
-        boolean created = false;
-        try {
+        synchronized (ClasspathFiles.class) {
+          FileSystem fs = null;
+          boolean created = false;
           try {
-            fs = FileSystems.newFileSystem(uri, Map.of());
-            created = true;
-          } catch (FileSystemAlreadyExistsException e) {
-            fs = FileSystems.getFileSystem(uri);
-          }
-          readDirectory(fs.provider().getPath(uri), out);
-        } finally {
-          if (created && fs != null) {
-            fs.close();
+            try {
+              fs = FileSystems.newFileSystem(uri, Map.of());
+              created = true;
+            } catch (FileSystemAlreadyExistsException e) {
+              fs = FileSystems.getFileSystem(uri);
+            }
+            readDirectory(fs.provider().getPath(uri), out);
+          } finally {
+            if (created && fs != null) {
+              fs.close();
+            }
           }
         }
       } else {

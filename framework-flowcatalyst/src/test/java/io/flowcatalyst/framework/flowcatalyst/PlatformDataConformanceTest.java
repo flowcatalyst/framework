@@ -3,7 +3,7 @@ package io.flowcatalyst.framework.flowcatalyst;
 import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.conformance.Conformance;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Method;
 import io.flowcatalyst.framework.http.Routes;
@@ -186,7 +186,7 @@ class PlatformDataConformanceTest {
     List<Map<String, Object>> out = new ArrayList<>();
     try (FakePlatform fake = FakePlatform.start()) {
       Map<String, String> env = new java.util.HashMap<>(Receiving.env(fake));
-      FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+      App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
       PlatformAdminTest.declareHttp(fw);
       var admin = Admin.declare(fw, PlatformUsersAdminTest.APP);
       PlatformAdmin.Users usersSection =

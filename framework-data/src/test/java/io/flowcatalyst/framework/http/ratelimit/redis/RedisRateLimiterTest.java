@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.ratelimit.Decision;
 import io.flowcatalyst.framework.http.ratelimit.RateLimitPolicy;
@@ -56,7 +56,7 @@ class RedisRateLimiterTest {
             default: { url: "%s" }
         """
             .formatted(fixture.url()));
-    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App fw = App.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     RedisConnections.declare(fw);
     return fw.start(RedisConnections::build);
   }

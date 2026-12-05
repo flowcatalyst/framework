@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.push;
 
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.partitions.Partitions;
 import io.flowcatalyst.framework.push.redis.RedisPushLog;
@@ -61,7 +61,7 @@ final class RedisBackend implements LogBackend {
   }
 
   @Override
-  public void declare(FwApp app) {
+  public void declare(App app) {
     RedisConnections.declare(app);
   }
 

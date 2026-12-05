@@ -22,11 +22,11 @@ class KeyRulesTest {
 
   @TempDir Path dir;
 
-  private FwApp createApp(Map<String, String> env) {
-    return FwApp.create("key-rules", AppOptions.builder().configDirectory(dir).environment(env).build());
+  private App createApp(Map<String, String> env) {
+    return App.create("key-rules", AppOptions.builder().configDirectory(dir).environment(env).build());
   }
 
-  private FwApp createApp() {
+  private App createApp() {
     return createApp(Map.of());
   }
 
@@ -34,7 +34,7 @@ class KeyRulesTest {
     Files.writeString(dir.resolve(name), yaml);
   }
 
-  private static StartupException failure(FwApp app) {
+  private static StartupException failure(App app) {
     Throwable t = catchThrowable(() -> app.startAction(b -> {}));
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;
@@ -116,7 +116,7 @@ class KeyRulesTest {
   void aKeyDeclaredByACapabilityIsNeverARemovedKey() throws IOException {
     Setting<Integer> own = Setting.integer("locks.default");
     file("application.yaml", "locks:\n  default: 3\n");
-    FwApp app = createApp();
+    App app = createApp();
     app.module("mine").declare(own);
     try (Running<?> running = app.startAction(b -> {})) {
       assertThat(running.config().get(own)).isEqualTo(3);
@@ -127,7 +127,7 @@ class KeyRulesTest {
   void anEmptySectionAboveDeclaredKeysIsNotReported() throws IOException {
     Setting<String> own = Setting.string("mail.name");
     file("application.yaml", "app:\nmail:\n");
-    FwApp app = createApp();
+    App app = createApp();
     Declarer d = app.module("mine");
     d.declare(own);
     d.claimComponent("mail");
@@ -151,7 +151,7 @@ class KeyRulesTest {
   void aDeclarerClaimsAComponentAndItsDeclaredKeysAreListed() throws IOException {
     Setting<String> host = Setting.string("mail.host");
     file("application.yaml", "mail:\n  host: smtp\n  hots: smtp\n");
-    FwApp app = createApp();
+    App app = createApp();
     Declarer mail = app.module("mail");
     mail.declare(host);
     mail.claimComponent("mail");
@@ -165,7 +165,7 @@ class KeyRulesTest {
 
   @Test
   void twoDeclarersClaimingOneComponentFailStartUp() {
-    FwApp app = createApp();
+    App app = createApp();
     app.module("a").claimComponent("mail");
     app.module("b").claimComponent("mail");
     StartupException e = failure(app);
@@ -177,12 +177,12 @@ class KeyRulesTest {
 
   @Test
   void claimingTheCoreComponentFailsAndBadNamesAreRefused() {
-    FwApp app1 = createApp();
+    App app1 = createApp();
     app1.module("a").claimComponent("app");
     StartupException e = failure(app1);
     assertThat(e.getMessage()).contains("already claimed by module 'core'");
 
-    FwApp app2 = createApp();
+    App app2 = createApp();
     app2.module("a").claimComponent("Mail.x");
     StartupException bad = failure(app2);
     assertThat(bad.getMessage()).contains("component");
@@ -190,7 +190,7 @@ class KeyRulesTest {
 
   @Test
   void claimComponentIsOnlyForTheDeclarePhase() {
-    FwApp app = createApp();
+    App app = createApp();
     Declarer d = app.module("mail");
     try (Running<?> running = app.startAction(b -> {})) {
       assertThatIllegalStateException().isThrownBy(() -> d.claimComponent("mail"));

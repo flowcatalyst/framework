@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.push;
 
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
@@ -46,8 +46,8 @@ final class LogParts implements AutoCloseable {
           """
               .formatted(pg.jdbcUrl(), pg.username(), pg.password()),
           StandardCharsets.UTF_8);
-      FwApp fw =
-          FwApp.create(
+      App fw =
+          App.create(
               "push-log-parts",
               AppOptions.builder()
                   .configDirectory(dir)

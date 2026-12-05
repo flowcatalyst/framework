@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
@@ -34,8 +34,8 @@ class DefinitionCatalogTest {
   }
 
   private Running<FlowCatalyst.Service> start(Map<String, String> env, Contributor... contributors) {
-    FwApp fw =
-        FwApp.create(
+    App fw =
+        App.create(
             "orders",
             AppOptions.builder().configDirectory(dir).environment(env).build());
     FlowCatalyst.declare(fw);
@@ -173,7 +173,7 @@ class DefinitionCatalogTest {
 
   @Test
   void definitionsAfterSealingAreRejected() {
-    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     Declarer sales = fw.module("sales");
     fw.declarations();
     org.assertj.core.api.Assertions.assertThatIllegalStateException()

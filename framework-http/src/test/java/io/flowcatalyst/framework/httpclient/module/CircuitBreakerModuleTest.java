@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sun.net.httpserver.HttpServer;
 import io.flowcatalyst.framework.core.AppOptions;
-import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.HealthReport;
 import io.flowcatalyst.framework.core.HealthResult;
 import io.flowcatalyst.framework.core.Running;
@@ -84,7 +84,7 @@ class CircuitBreakerModuleTest {
 
   Running<Services> app(Consumer<ServiceClients.Builder> customise, String yaml) throws IOException {
     Files.writeString(dir.resolve("application.yaml"), yaml);
-    FwApp fw = FwApp.create("test", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    App fw = App.create("test", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
     ServiceClients.declare(fw);
     return fw.start(
         boot -> {
