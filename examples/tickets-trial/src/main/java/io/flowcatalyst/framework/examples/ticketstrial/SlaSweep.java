@@ -20,7 +20,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The scheduled job {@link TicketsDefinitionsModule#SLA_SWEEP}: finds the clients that have tickets
+ * The scheduled job {@link TicketsWeb#SLA_SWEEP}: finds the clients that have tickets
  * that ran out of time, then, one client at a time with that client's own context ({@link
  * PerClient#each}), flags each ticket with the {@code flag-sla-breach} use case as the application's
  * service principal. The framework holds the overlap lock

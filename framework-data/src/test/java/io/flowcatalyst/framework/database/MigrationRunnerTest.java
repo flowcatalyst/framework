@@ -3,9 +3,8 @@ package io.flowcatalyst.framework.database;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.StartupException;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -15,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,23 +66,37 @@ class MigrationRunnerTest {
             .formatted(defaultName, pg.jdbcUrl(), pg.username(), pg.password(), extra));
   }
 
-  private AppBuilder builder(Module... modules) {
-    AppBuilder b =
-        App.builder().configDirectory(configDir).environment(Map.of()).module(new DatabaseModule());
-    for (Module m : modules) {
-      b.module(m);
+  private FwApp buildApp(List<Consumer<FwApp>> contributors) {
+    FwApp app =
+        FwApp.create(
+            "app", AppOptions.builder().configDirectory(configDir).environment(Map.of()).build());
+    Databases.declare(app);
+    for (Consumer<FwApp> c : contributors) {
+      c.accept(app);
     }
-    return b;
+    return app;
   }
 
-  private StartupException failure(Module... modules) {
-    Throwable t = catchThrowable(() -> builder(modules).start().close());
+  private StartupException failure(TestMigrations... modules) {
+    List<Consumer<FwApp>> list = new ArrayList<>();
+    for (TestMigrations m : modules) {
+      list.add(m::declare);
+    }
+    return failureWith(list);
+  }
+
+  private StartupException failureWith(List<Consumer<FwApp>> contributors) {
+    Throwable t = catchThrowable(() -> buildApp(contributors).start(Databases::build).close());
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;
   }
 
-  private void startAndClose(Module... modules) {
-    builder(modules).start().close();
+  private void startAndClose(TestMigrations... modules) {
+    List<Consumer<FwApp>> list = new ArrayList<>();
+    for (TestMigrations m : modules) {
+      list.add(m::declare);
+    }
+    buildApp(list).start(Databases::build).close();
   }
 
   private List<String> history() {
@@ -338,21 +352,15 @@ class MigrationRunnerTest {
 
   @Test
   void aMissingLocationFails() throws IOException {
-    Module broken =
-        new Module() {
-          @Override
-          public String id() {
-            return "broken";
-          }
-
-          @Override
-          public void register(AppBuilder app) {
-            app.contribute(
-                MigrationSet.class,
-                new MigrationSet("broken", getClass().getClassLoader(), "does/not/exist"));
-          }
-        };
-    assertThat(failure(broken).getMessage()).contains("module 'broken'").contains("does/not/exist");
+    Consumer<FwApp> broken =
+        app ->
+            app.module("broken")
+                .contribute(
+                    MigrationSet.class,
+                    new MigrationSet("broken", getClass().getClassLoader(), "does/not/exist"));
+    assertThat(failureWith(List.of(broken)).getMessage())
+        .contains("module 'broken'")
+        .contains("does/not/exist");
   }
 
   @Test
@@ -365,24 +373,13 @@ class MigrationRunnerTest {
       z.write("CREATE TABLE from_jar(id int);".getBytes(java.nio.charset.StandardCharsets.UTF_8));
       z.closeEntry();
     }
-    Module m =
-        new Module() {
-          @Override
-          public String id() {
-            return "jarmod";
-          }
-
-          @Override
-          public void register(AppBuilder app) throws Exception {
-            app.contribute(
-                MigrationSet.class,
-                new MigrationSet(
-                    "jarmod",
-                    new java.net.URLClassLoader(new java.net.URL[] {jar.toUri().toURL()}, null),
-                    "db/migration"));
-          }
-        };
-    startAndClose(m);
+    java.net.URLClassLoader loader =
+        new java.net.URLClassLoader(new java.net.URL[] {jar.toUri().toURL()}, null);
+    Consumer<FwApp> m =
+        app ->
+            app.module("jarmod")
+                .contribute(MigrationSet.class, new MigrationSet("jarmod", loader, "db/migration"));
+    buildApp(List.of(m)).start(Databases::build).close();
     assertThat(tableExists("from_jar")).isTrue();
   }
 }

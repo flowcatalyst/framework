@@ -2,10 +2,10 @@ package io.flowcatalyst.framework.flowcatalyst;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.admin.AdminModule;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.http.ContextResolver;
+import io.flowcatalyst.framework.admin.Admin;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
@@ -29,7 +29,7 @@ class PlatformActivityAdminTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Routes> app;
   TestClient client;
 
   @BeforeEach
@@ -45,15 +45,25 @@ class PlatformActivityAdminTest {
     platform.respondGet("/api/dispatch-jobs/dj_x", 200, job("dj_x", "ev_1", "billing:x:y:z", "PENDING"));
     platform.respondGet("/api/dispatch-jobs/dj_x/attempts", 200, attempts());
     app = starting(Map.of());
-    client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
+    client = TestClient.of(app.services(), PlatformAdminTest.permsResolver());
   }
 
-  App starting(Map<String, String> more) {
+  Running<Routes> starting(Map<String, String> more) {
     Map<String, String> env = new java.util.HashMap<>(Receiving.env(platform));
     env.putAll(more);
-    AppBuilder b = App.builder().configDirectory(dir).environment(env);
-    b.module(PlatformAdminTest.http()).module(AdminModule.of(PlatformUsersAdminTest.APP)).module(PlatformActivityAdminModule.of(PlatformUsersAdminTest.APP)).module(new FlowCatalystModule());
-    return b.start();
+    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+    PlatformAdminTest.declareHttp(fw);
+    var admin = Admin.declare(fw, PlatformUsersAdminTest.APP);
+    var activity = PlatformAdmin.declareActivity(fw, PlatformUsersAdminTest.APP);
+    FlowCatalyst.declare(fw);
+    return fw.start(
+        b -> {
+          Routes routes = PlatformAdminTest.buildRoutes(b);
+          admin.mount(b, routes);
+          FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+          activity.mount(routes, fc.client());
+          return routes;
+        });
   }
 
   @AfterEach

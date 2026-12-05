@@ -119,7 +119,7 @@ class SecurityHardeningTest {
   void theCallbackClearsTheBindingCookieWhenTheStoreFails() {
     MutableClock clock = new MutableClock(Instant.parse("2026-10-18T08:00:00Z"));
     SessionStore store = new BrokenTake(MemorySessionStore.create(clock));
-    t = AuthApp.start(dir, b -> b.sessions(lookup -> store), Map.of());
+    t = AuthApp.start(dir, b -> b.sessions(store), Map.of());
     Browser b = t.browser();
     String callback = b.startSignIn("/");
     assertThat(b.jar.keySet()).anyMatch(k -> k.startsWith("__Host-fw_login_"));

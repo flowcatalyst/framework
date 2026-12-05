@@ -1,12 +1,7 @@
 package io.flowcatalyst.framework.admin;
 
-import static io.flowcatalyst.framework.admin.AdminFixture.APP;
-
 import io.flowcatalyst.framework.conformance.Conformance;
 import io.flowcatalyst.framework.config.Setting;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.http.TestResponse;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -138,22 +133,12 @@ class AdminConfigConformanceTest {
     }
     vector.put("declare", declare);
 
-    Module settings =
-        new Module() {
-          @Override
-          public String id() {
-            return "demo";
-          }
-
-          @Override
-          public void register(AppBuilder app) {
-            for (Decl d : DECLARE) {
-              app.declare(setting(d));
-            }
-          }
-        };
     List<Map<String, Object>> cases = new ArrayList<>();
-    try (App app = AdminFixture.builder(ENVIRONMENT, AdminConfigModule.of(APP), settings).start()) {
+    try (var app =
+        AdminFixture.setup(ENVIRONMENT)
+            .config()
+            .declare("demo", d -> DECLARE.forEach(decl -> d.declare(setting(decl))))
+            .start()) {
       for (Case c : CASES) {
         TestResponse r = AdminFixture.client(app).get(c.path()).header("X-Perms", String.join(",", c.held())).send();
         Map<String, Object> entry = new LinkedHashMap<>();

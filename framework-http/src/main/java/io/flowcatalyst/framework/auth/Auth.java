@@ -82,6 +82,9 @@ public final class Auth {
     private final @Nullable Middleware<Request, Response> rateLimit;
     private final boolean rateLimited;
     private final boolean provideResolver;
+    private final InstantSource clock;
+    private final String issuer;
+    private final String environment;
 
     private Service(
         PlatformTokens tokens,
@@ -92,7 +95,10 @@ public final class Auth {
         LoginFailureHandler loginFailure,
         @Nullable Middleware<Request, Response> rateLimit,
         boolean rateLimited,
-        boolean provideResolver) {
+        boolean provideResolver,
+        InstantSource clock,
+        String issuer,
+        String environment) {
       this.tokens = tokens;
       this.sessions = sessions;
       this.resolver = resolver;
@@ -102,6 +108,30 @@ public final class Auth {
       this.rateLimit = rateLimit;
       this.rateLimited = rateLimited;
       this.provideResolver = provideResolver;
+      this.clock = clock;
+      this.issuer = issuer;
+      this.environment = environment;
+    }
+
+    InstantSource clock() {
+      return clock;
+    }
+
+    String issuer() {
+      return issuer;
+    }
+
+    String environment() {
+      return environment;
+    }
+
+    AuthContextResolver.FieldAuth requireField() {
+      AuthContextResolver.FieldAuth f = field;
+      if (f == null) {
+        throw new IllegalStateException(
+            "field workers are not enabled: Auth.builder(boot).fieldWorkers(...)");
+      }
+      return f;
     }
 
     public PlatformTokens tokens() {
@@ -376,7 +406,18 @@ public final class Auth {
             "session store keeps nothing on the server: logout cannot revoke a copied session cookie");
       }
       return new Service(
-          tokens, sessions, resolver, routes, fieldAuth, loginFailure, rateLimit, rateLimited, provideResolver);
+          tokens,
+          sessions,
+          resolver,
+          routes,
+          fieldAuth,
+          loginFailure,
+          rateLimit,
+          rateLimited,
+          provideResolver,
+          clock,
+          Platform.normalise(issuer),
+          config.environment());
     }
 
     private AuthContextResolver.@Nullable FieldAuth buildFieldAuth(

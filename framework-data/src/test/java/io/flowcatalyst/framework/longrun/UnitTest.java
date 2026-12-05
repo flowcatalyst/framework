@@ -66,7 +66,7 @@ class UnitTest {
   void theMigrationIsTheGoBuildsByteForByte() throws Exception {
     Path go = Conformance.root().getParent().resolve("go/longrun/migrations");
     String file = "V0001__create_long_runs.sql";
-    try (InputStream in = LongRunModule.class.getResourceAsStream("/db/migration/longrun/" + file)) {
+    try (InputStream in = LongRuns.class.getResourceAsStream("/db/migration/longrun/" + file)) {
       assertThat(in).isNotNull();
       assertThat(in.readAllBytes()).isEqualTo(Files.readAllBytes(go.resolve(file)));
     }

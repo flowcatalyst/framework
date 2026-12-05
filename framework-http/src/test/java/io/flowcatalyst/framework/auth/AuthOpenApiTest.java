@@ -6,10 +6,8 @@ import com.networknt.schema.SchemaLocation;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import io.flowcatalyst.framework.conformance.Conformance;
-import io.flowcatalyst.framework.context.ApplicationCode;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.http.Json;
 import io.flowcatalyst.framework.http.Method;
 import io.flowcatalyst.framework.http.NoBody;
@@ -21,7 +19,6 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -46,25 +43,11 @@ class AuthOpenApiTest {
     }
   }
 
-  static Module info() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "app";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        OpenApi.info(app, "flowcatalyst-auth", "1");
-      }
-    };
-  }
-
-  /** The document of an application with only this module: no configuration is read. */
-  static String document(Consumer<AuthModule.Builder> customise) {
-    AuthModule.Builder b = AuthModule.builder();
-    customise.accept(b);
-    AppBuilder app = App.builder().environment(Map.of()).module(info()).module(b.build());
+  /** The document of an application with only auth declared: no configuration is read. */
+  static String document(boolean bearer, boolean fieldWorkers) {
+    FwApp app = FwApp.create("flowcatalyst-auth", AppOptions.builder().environment(Map.of()).build());
+    OpenApi.info(app.module("app"), "flowcatalyst-auth", "1");
+    Auth.declare(app, bearer, fieldWorkers);
     return switch (OpenApi.document(app.declarations())) {
       case OpenApiDocument.Written w -> w.json();
       case OpenApiDocument.Refused r -> throw new AssertionError(String.join("\n", r.problems()));
@@ -73,7 +56,7 @@ class AuthOpenApiTest {
 
   @Test
   void theTwoOperationsAndTheirFixedComponentsAreTheConformanceVector() {
-    String json = document(b -> {});
+    String json = document(true, false);
     Conformance.check("openapi/auth.json", json);
 
     JsonNode doc = Json.mapper().readTree(json);
@@ -108,29 +91,15 @@ class AuthOpenApiTest {
                 + "\"bearer\":{\"type\":\"http\",\"scheme\":\"bearer\",\"bearerFormat\":\"JWT\"}}");
   }
 
-  /** A module that declares one operation that requires a context. */
-  static Module ping() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "ping";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        OpenApi.declare(app, PING);
-      }
-    };
-  }
-
   record Pong(boolean ok) {}
 
   static final Operation<NoBody, Pong> PING = Operation.get("/api/ping", Pong.class).id("ping").requiresContext().build();
 
-  static JsonNode pingDocument(Consumer<AuthModule.Builder> customise) {
-    AuthModule.Builder b = AuthModule.builder();
-    customise.accept(b);
-    AppBuilder app = App.builder().environment(Map.of()).module(info()).module(ping()).module(b.build());
+  static JsonNode pingDocument(boolean bearer, boolean fieldWorkers) {
+    FwApp app = FwApp.create("flowcatalyst-auth", AppOptions.builder().environment(Map.of()).build());
+    OpenApi.info(app.module("app"), "flowcatalyst-auth", "1");
+    OpenApi.declare(app.module("ping"), PING);
+    Auth.declare(app, bearer, fieldWorkers);
     return switch (OpenApi.document(app.declarations())) {
       case OpenApiDocument.Written w -> Json.mapper().readTree(w.json());
       case OpenApiDocument.Refused r -> throw new AssertionError(String.join("\n", r.problems()));
@@ -139,7 +108,7 @@ class AuthOpenApiTest {
 
   @Test
   void withFieldWorkersTheDpopSchemeIsContributedAndOperationsListItLast() {
-    JsonNode doc = pingDocument(b -> b.application(new ApplicationCode("orders")).fieldWorkers(FieldOptions.builder().build()));
+    JsonNode doc = pingDocument(true, true);
 
     assertThat(doc.path("components").path("securitySchemes").path("dpop").toString())
         .isEqualTo(
@@ -153,7 +122,7 @@ class AuthOpenApiTest {
 
   @Test
   void withoutFieldWorkersThereIsNoDpopScheme() {
-    JsonNode doc = pingDocument(b -> {});
+    JsonNode doc = pingDocument(true, false);
 
     assertThat(doc.path("components").path("securitySchemes").propertyNames()).containsExactly("session", "bearer");
     assertThat(doc.path("paths").path("/api/ping").path("get").path("security").toString())
@@ -162,7 +131,7 @@ class AuthOpenApiTest {
 
   @Test
   void withoutBearerTokensOnlyTheSessionSchemeIsContributed() {
-    JsonNode doc = Json.mapper().readTree(document(b -> b.bearerTokens(false)));
+    JsonNode doc = Json.mapper().readTree(document(false, false));
 
     assertThat(doc.path("components").path("securitySchemes").propertyNames()).containsExactly("session");
   }
@@ -197,7 +166,7 @@ class AuthOpenApiTest {
   // ---- the real answers against the emitted schemas -----------------------------------------------
 
   static void assertValid(String component, String body) {
-    String doc = document(b -> {});
+    String doc = document(true, false);
     var schema =
         SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12, b -> b.schemas(Map.of("https://auth.test/openapi.json", doc)))
             .getSchema(SchemaLocation.of("https://auth.test/openapi.json#/components/schemas/" + component));

@@ -6,8 +6,8 @@ import java.util.List;
 
 /**
  * An exporter that keeps what it is given, for tests of a whole application ({@code
- * App.builder().traceExporter(...)}). Spans arrive when the queue sends: at the latest when the
- * application closes. Published in the test-jar.
+ * AppOptions.builder().traceExporter(...)}). Spans arrive when the queue sends: at the latest when
+ * the application closes. Published in the test-jar.
  */
 public final class CollectingExporter implements Exporter {
 

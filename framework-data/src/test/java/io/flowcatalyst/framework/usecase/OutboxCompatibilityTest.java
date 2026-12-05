@@ -6,10 +6,10 @@ import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.DatabaseModule;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.sdk.outbox.CreateAuditLogDto;
@@ -61,9 +61,12 @@ class OutboxCompatibilityTest {
 
   @TempDir Path dir;
 
+  record Services(Database db, OutboxWriter writer) {}
+
   final ObjectMapper json = Json.newMapper();
-  App app;
+  Running<Services> app;
   Database db;
+  OutboxWriter writer;
 
   @BeforeAll
   static void startPostgres() {
@@ -86,15 +89,21 @@ class OutboxCompatibilityTest {
             main: { url: %s, username: %s, password: %s }
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    FwApp fw =
+        FwApp.create(
+            "app",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of())
+                .instantSource(() -> NOW)
+                .build());
+    Databases.declare(fw);
+    OutboxWriter.declare(fw);
     app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .instantSource(() -> NOW)
-            .module(new DatabaseModule())
-            .module(new OutboxModule())
-            .start();
-    db = app.get(Databases.class).defaultInstance();
+        fw.start(
+            b -> new Services(Databases.build(b).defaultInstance(), OutboxWriter.create(b)));
+    db = app.services().db();
+    writer = app.services().writer();
   }
 
   @AfterEach
@@ -154,7 +163,7 @@ class OutboxCompatibilityTest {
             .withApplication(new ApplicationCode("shop"))
             .withCausationId("evt_cause")
             .withExecutionId("job_7");
-    Events events = new Events(() -> NOW, app.get(Ids.class));
+    Events events = new Events(() -> NOW, app.ids());
     Placed event =
         new Placed(
             events.metadata(context, PLACED, new ThingId("ord_1")),
@@ -166,7 +175,6 @@ class OutboxCompatibilityTest {
             null);
 
     // Ours.
-    OutboxWriter writer = app.get(OutboxWriter.class);
     try (Connection c = db.dataSource().getConnection()) {
       writer.writeEvents(new Tx(c), context, List.of(event));
     }
@@ -234,7 +242,6 @@ class OutboxCompatibilityTest {
             "shop",
             new ClientId("acme"));
 
-    OutboxWriter writer = app.get(OutboxWriter.class);
     try (Connection c = db.dataSource().getConnection()) {
       writer.writeAudit(new Tx(c), entry);
     }
@@ -276,7 +283,7 @@ class OutboxCompatibilityTest {
         new AuditEntry(
             "Order", "ord_1", "place-order", null, null, NOW, "shop:sales", "corr-1", null, new ClientId("acme"));
     try (Connection c = db.dataSource().getConnection()) {
-      app.get(OutboxWriter.class).writeAudit(new Tx(c), entry);
+      writer.writeAudit(new Tx(c), entry);
     }
     CreateAuditLogDto dto =
         CreateAuditLogDto.create("Order", "ord_1", "place-order")
@@ -297,7 +304,7 @@ class OutboxCompatibilityTest {
   @Test
   void anEventWithoutOptionalMetadataOmitsThoseFieldsLikeTheSdk() throws Exception {
     Context context = Context.of(new ClientId("acme"));
-    Events events = new Events(() -> NOW, app.get(Ids.class));
+    Events events = new Events(() -> NOW, app.ids());
     Placed event =
         new Placed(
             events.metadata(context, PLACED, new ThingId("ord_2")),
@@ -308,7 +315,7 @@ class OutboxCompatibilityTest {
             0,
             null);
     try (Connection c = db.dataSource().getConnection()) {
-      app.get(OutboxWriter.class).writeEvents(new Tx(c), context, List.of(event));
+      writer.writeEvents(new Tx(c), context, List.of(event));
     }
     EventMetadata m = event.metadata();
     @SuppressWarnings("unchecked")

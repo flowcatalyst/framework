@@ -5,15 +5,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.config.Setting;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
 import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilities;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
 import io.flowcatalyst.framework.objectstore.ObjectStoreUnsupportedException;
-import io.flowcatalyst.framework.objectstore.ObjectStores;
 import io.flowcatalyst.framework.objectstore.Part;
 import io.flowcatalyst.framework.objectstore.PartUrlOptions;
 import io.flowcatalyst.framework.objectstore.ReadUrlOptions;
@@ -61,7 +58,7 @@ class ObjectRoutesModuleTest {
     }
   }
 
-  private static HttpResponse<byte[]> send(App app, String method, String url, HttpRequest.BodyPublisher body, String... headers) {
+  private static HttpResponse<byte[]> send(Running<RoutedStores.Services> app, String method, String url, HttpRequest.BodyPublisher body, String... headers) {
     HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(RoutedStores.local(app, url))).method(method, body);
     for (int i = 0; i < headers.length; i += 2) {
       b.header(headers[i], headers[i + 1]);
@@ -76,7 +73,7 @@ class ObjectRoutesModuleTest {
     }
   }
 
-  private static HttpResponse<byte[]> get(App app, String url, String... headers) {
+  private static HttpResponse<byte[]> get(Running<RoutedStores.Services> app, String url, String... headers) {
     return send(app, "GET", url, HttpRequest.BodyPublishers.noBody(), headers);
   }
 
@@ -84,14 +81,14 @@ class ObjectRoutesModuleTest {
     return new String(r.body(), StandardCharsets.UTF_8);
   }
 
-  private App memory(Map<String, String> env) {
+  private Running<RoutedStores.Services> memory(Map<String, String> env) {
     return RoutedStores.start(config, "mem", ObjectStoreFactories.memory().withMaxStreamBytes(1024), env);
   }
 
   @Test
   void aReadAnswersTheBytesWithTheProtectiveHeadersAndHeadWithoutThem() {
-    try (App app = memory(RoutedStores.env())) {
-      ObjectStore s = app.get(ObjectStores.class).get("mem");
+    try (var app = memory(RoutedStores.env())) {
+      ObjectStore s = app.services().stores().get("mem");
       s.put("pages/x.html", "<script>alert(1)</script>".getBytes(StandardCharsets.UTF_8), "text/html");
       SignedUrl u = ObjectStoreCapabilities.readUrl(s, "pages/x.html", ReadUrlOptions.defaults());
       assertThat(u.url()).startsWith(RoutedStores.PUBLIC + "/object-stores/mem?v=1&key=pages%2Fx.html&exp=");
@@ -115,8 +112,8 @@ class ObjectRoutesModuleTest {
   @Test
   void aChangedOrExpiredUrlIsRefusedWithoutSayingWhichPartIsWrong() {
     Clock clock = new Clock();
-    try (App app = RoutedStores.start(config, "mem", ObjectStoreFactories.memory(), RoutedStores.env(), clock)) {
-      ObjectStore s = app.get(ObjectStores.class).get("mem");
+    try (var app = RoutedStores.start(config, "mem", ObjectStoreFactories.memory(), RoutedStores.env(), clock)) {
+      ObjectStore s = app.services().stores().get("mem");
       s.put("k", new byte[] {1});
       SignedUrl u = ObjectStoreCapabilities.readUrl(s, "k", ReadUrlOptions.defaults());
       // parameters the contract does not name are ignored
@@ -132,21 +129,21 @@ class ObjectRoutesModuleTest {
           }) {
         HttpResponse<byte[]> r = get(app, bad);
         assertThat(r.statusCode()).as(bad).isEqualTo(403);
-        assertThat(text(r)).contains(ObjectRoutesModule.CODE_INVALID).doesNotContain("signature").doesNotContain("kid");
+        assertThat(text(r)).contains(ObjectRoutes.CODE_INVALID).doesNotContain("signature").doesNotContain("kid");
       }
       clock.now.set(clock.now.get().plus(Duration.ofMinutes(15)));
       HttpResponse<byte[]> expired = get(app, u.url());
       assertThat(expired.statusCode()).isEqualTo(403);
-      assertThat(text(expired)).contains(ObjectRoutesModule.CODE_EXPIRED);
+      assertThat(text(expired)).contains(ObjectRoutes.CODE_EXPIRED);
       // only a URL the application signed is told it has expired
-      assertThat(text(get(app, u.url().replace("&sig=", "&sig=A")))).contains(ObjectRoutesModule.CODE_INVALID);
+      assertThat(text(get(app, u.url().replace("&sig=", "&sig=A")))).contains(ObjectRoutes.CODE_INVALID);
     }
   }
 
   @Test
   void aWriteNeedsTheSignedLengthAndTypeAndTheRouteLimitIsTheStreamLimit() {
-    try (App app = memory(RoutedStores.env())) {
-      ObjectStore s = app.get(ObjectStores.class).get("mem");
+    try (var app = memory(RoutedStores.env())) {
+      ObjectStore s = app.services().stores().get("mem");
       SignedUrl u = ObjectStoreCapabilities.writeUrl(s, "up/a.txt", WriteUrlOptions.of("text/plain; charset=utf-8", 5));
       byte[] five = "hello".getBytes(StandardCharsets.UTF_8);
       HttpResponse<byte[]> chunked =
@@ -170,8 +167,8 @@ class ObjectRoutesModuleTest {
 
   @Test
   void aPartAnswersItsTagAndAPartOfAnUnknownUploadIs404() {
-    try (App app = memory(RoutedStores.env())) {
-      ObjectStore s = app.get(ObjectStores.class).get("mem");
+    try (var app = memory(RoutedStores.env())) {
+      ObjectStore s = app.services().stores().get("mem");
       Upload up = ObjectStoreCapabilities.startUpload(s, "big.bin", null);
       SignedUrl u = ((UploadResult.Done<SignedUrl>) ObjectStoreCapabilities.partUrl(s, up, 1, PartUrlOptions.of(3))).value();
       assertThat(u.headers()).isEmpty();
@@ -189,47 +186,41 @@ class ObjectRoutesModuleTest {
   void aConfiguredKeyIsSharedAndRotatedByPuttingTheNewOneFirst() {
     ObjectStoreFactories.FolderStore files = ObjectStoreFactories.folder(folder);
     String old;
-    try (App app = RoutedStores.start(config, "f", files, RoutedStores.env("OBJECT_STORES_SIGNED_URLS_KEY", KEY_A))) {
-      ObjectStore s = app.get(ObjectStores.class).get("f");
+    try (var app = RoutedStores.start(config, "f", files, RoutedStores.env("OBJECT_STORES_SIGNED_URLS_KEY", KEY_A))) {
+      ObjectStore s = app.services().stores().get("f");
       s.put("doc", new byte[] {9});
       old = ObjectStoreCapabilities.readUrl(s, "doc", ReadUrlOptions.defaults()).url();
       assertThat(old).contains("&kid=a&");
     }
-    try (App app = RoutedStores.start(config, "f", files, RoutedStores.env("OBJECT_STORES_SIGNED_URLS_KEY", KEY_B + "," + KEY_A))) {
+    try (var app = RoutedStores.start(config, "f", files, RoutedStores.env("OBJECT_STORES_SIGNED_URLS_KEY", KEY_B + "," + KEY_A))) {
       assertThat(get(app, old).statusCode()).as("a URL signed with the previous key").isEqualTo(200);
-      String fresh = ObjectStoreCapabilities.readUrl(app.get(ObjectStores.class).get("f"), "doc", ReadUrlOptions.defaults()).url();
+      String fresh = ObjectStoreCapabilities.readUrl(app.services().stores().get("f"), "doc", ReadUrlOptions.defaults()).url();
       assertThat(fresh).contains("&kid=b&");
     }
-    try (App app = RoutedStores.start(config, "f", files, RoutedStores.env("OBJECT_STORES_SIGNED_URLS_KEY", KEY_B))) {
+    try (var app = RoutedStores.start(config, "f", files, RoutedStores.env("OBJECT_STORES_SIGNED_URLS_KEY", KEY_B))) {
       assertThat(get(app, old).statusCode()).as("the previous key removed").isEqualTo(403);
     }
   }
 
   @Test
   void withoutAPublicBaseUrlTheDriversAnswerUnsupportedAndAuthsIsTheDefault() {
-    try (App app = memory(RoutedStores.env("OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL", null))) {
-      ObjectStore s = app.get(ObjectStores.class).get("mem");
+    try (var app = memory(RoutedStores.env("OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL", null))) {
+      ObjectStore s = app.services().stores().get("mem");
       assertThatThrownBy(() -> ObjectStoreCapabilities.readUrl(s, "k", ReadUrlOptions.defaults()))
           .isInstanceOf(ObjectStoreUnsupportedException.class)
           .hasMessageContaining("object-stores.signed-urls.public-base-url");
     }
     // a stand-in for the auth module's setting
-    Module auth =
-        new Module() {
-          @Override
-          public String id() {
-            return "auth-stand-in";
-          }
-
-          @Override
-          public void register(AppBuilder app) {
-            app.declare(Setting.string("auth.public-base-url").describedAs("test"));
-          }
-        };
     Map<String, String> env =
         RoutedStores.env("OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL", null, "AUTH_PUBLIC_BASE_URL", "https://app.example.test/");
-    try (App app = RoutedStores.start(config, "mem", ObjectStoreFactories.memory(), env, auth)) {
-      String url = ObjectStoreCapabilities.readUrl(app.get(ObjectStores.class).get("mem"), "k", ReadUrlOptions.defaults()).url();
+    try (var app =
+        RoutedStores.start(
+            config,
+            "mem",
+            ObjectStoreFactories.memory(),
+            env,
+            fw -> fw.module("auth-stand-in").declare(Setting.string("auth.public-base-url").describedAs("test")))) {
+      String url = ObjectStoreCapabilities.readUrl(app.services().stores().get("mem"), "k", ReadUrlOptions.defaults()).url();
       assertThat(url).startsWith("https://app.example.test/object-stores/mem?v=1&");
     }
   }
@@ -242,15 +233,15 @@ class ObjectRoutesModuleTest {
                 memory(RoutedStores.env("APP_ENV", "prod", "OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL", "https://app.example.test")).close());
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(t.getMessage()).contains("object-stores.signed-urls.key").contains("required");
-    try (App app =
+    try (var app =
         memory(
             RoutedStores.env(
                 "APP_ENV", "prod", "OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL", "https://app.example.test", "OBJECT_STORES_SIGNED_URLS_KEY", KEY_A))) {
-      assertThat(app.get(ObjectStores.class).signedPath()).isEqualTo("/object-stores");
+      assertThat(app.services().stores().signedPath()).isEqualTo("/object-stores");
     }
     // without a public base URL a process that is not local may keep its own key: it signs nothing
-    try (App app = memory(RoutedStores.env("APP_ENV", "prod", "OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL", null))) {
-      assertThat(app.get(ObjectStores.class).get("mem")).isNotNull();
+    try (var app = memory(RoutedStores.env("APP_ENV", "prod", "OBJECT_STORES_SIGNED_URLS_PUBLIC_BASE_URL", null))) {
+      assertThat(app.services().stores().get("mem")).isNotNull();
     }
     for (String[] bad :
         new String[][] {
@@ -271,8 +262,8 @@ class ObjectRoutesModuleTest {
 
   @Test
   void anotherPathServesTheRoutesThere() {
-    try (App app = memory(RoutedStores.env("OBJECT_STORES_SIGNED_URLS_PATH", "/files/signed"))) {
-      ObjectStore s = app.get(ObjectStores.class).get("mem");
+    try (var app = memory(RoutedStores.env("OBJECT_STORES_SIGNED_URLS_PATH", "/files/signed"))) {
+      ObjectStore s = app.services().stores().get("mem");
       s.put("k", new byte[] {4});
       SignedUrl u = ObjectStoreCapabilities.readUrl(s, "k", ReadUrlOptions.defaults());
       assertThat(u.url()).startsWith(RoutedStores.PUBLIC + "/files/signed/mem?");
@@ -300,10 +291,10 @@ class ObjectRoutesModuleTest {
           @Override
           public void delete(String key) {}
         };
-    try (App app = RoutedStores.start(config, "plain", (n, l) -> plain, RoutedStores.env())) {
+    try (var app = RoutedStores.start(config, "plain", (n, b) -> plain, RoutedStores.env())) {
       HttpResponse<byte[]> r = get(app, RoutedStores.PUBLIC + "/object-stores/plain?v=1&key=k&exp=9999999999&kid=process&sig=AAAA");
       assertThat(r.statusCode()).isEqualTo(403);
-      assertThat(app.get(ObjectStores.class).maxSignedBody()).isZero();
+      assertThat(app.services().stores().maxSignedBody()).isZero();
       assertThatThrownBy(() -> ObjectStoreCapabilities.readUrl(plain, "k", ReadUrlOptions.defaults())).isInstanceOf(ObjectStoreUnsupportedException.class);
     }
   }

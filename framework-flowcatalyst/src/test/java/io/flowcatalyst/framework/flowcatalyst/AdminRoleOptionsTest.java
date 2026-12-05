@@ -3,14 +3,14 @@ package io.flowcatalyst.framework.flowcatalyst;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import io.flowcatalyst.framework.admin.AdminConfigModule;
-import io.flowcatalyst.framework.admin.AdminModule;
+import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.auth.PermissionMapper;
 import io.flowcatalyst.framework.context.ApplicationCode;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.http.Routes;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -45,22 +45,30 @@ class AdminRoleOptionsTest {
     platform.close();
   }
 
-  App start(FlowCatalystModule fc, Module... extra) {
-    AppBuilder b =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Contributor.env(platform))
-            .module(PlatformAdminTest.http())
-            .module(AdminModule.of(APP))
-            .module(AdminConfigModule.of(APP))
-            .module(PlatformAdminModule.of(APP));
-    for (Module m : extra) {
-      b.module(m);
+  Running<FlowCatalyst.Service> start(Consumer<FlowCatalyst.Builder> configure, Contributor... extra) {
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder().configDirectory(dir).environment(Contributor.env(platform)).build());
+    var admin = Admin.declare(fw, APP).config();
+    var pa = PlatformAdmin.declareEventTypesAndRoles(fw, APP);
+    for (Contributor c : extra) {
+      c.declare(fw);
     }
-    return b.module(fc).start();
+    FlowCatalyst.declare(fw);
+    return fw.start(
+        b -> {
+          Routes routes = new Routes();
+          admin.mount(b, routes);
+          FlowCatalyst.Builder fb = FlowCatalyst.builder(b).routes(routes);
+          configure.accept(fb);
+          FlowCatalyst.Service fc = fb.build();
+          pa.mount(routes, fc.client());
+          return fc;
+        });
   }
 
-  static Module define(Consumer<Definitions> contribute) {
+  static Contributor define(Consumer<Definitions> contribute) {
     return Contributor.of("own", contribute);
   }
 
@@ -76,8 +84,8 @@ class AdminRoleOptionsTest {
 
   @Test
   void theSuggestedRoleCanBeNamed() {
-    try (App app = start(new FlowCatalystModule().adminRoleName("platform-operator"))) {
-      DefinitionCatalog catalog = app.get(DefinitionCatalog.class);
+    try (Running<FlowCatalyst.Service> app = start(fc -> fc.adminRoleName("platform-operator"))) {
+      DefinitionCatalog catalog = app.services().catalog();
 
       assertThat(catalog.roles()).hasSize(1);
       Definition.Role role = catalog.roles().get(0);
@@ -93,17 +101,17 @@ class AdminRoleOptionsTest {
 
   @Test
   void theDisplayNameIsDerivedOrSet() {
-    record Case(String name, FlowCatalystModule module, String want) {}
+    record Case(String name, Consumer<FlowCatalyst.Builder> configure, String want) {}
     List<Case> cases =
         List.of(
-            new Case("on the default name", new FlowCatalystModule().adminRoleDisplayName("Console owner"), "Console owner"),
-            new Case("on a chosen name", new FlowCatalystModule().adminRoleName("platform-operator").adminRoleDisplayName("Operator"), "Operator"),
-            new Case("the default name is unchanged", new FlowCatalystModule(), "Administrator"),
-            new Case("the derived name of a plain word", new FlowCatalystModule().adminRoleName("support"), "Support"),
-            new Case("a chosen name admin keeps Administrator", new FlowCatalystModule().adminRoleName("admin"), "Administrator"));
+            new Case("on the default name", fc -> fc.adminRoleDisplayName("Console owner"), "Console owner"),
+            new Case("on a chosen name", fc -> fc.adminRoleName("platform-operator").adminRoleDisplayName("Operator"), "Operator"),
+            new Case("the default name is unchanged", fc -> {}, "Administrator"),
+            new Case("the derived name of a plain word", fc -> fc.adminRoleName("support"), "Support"),
+            new Case("a chosen name admin keeps Administrator", fc -> fc.adminRoleName("admin"), "Administrator"));
     for (Case c : cases) {
-      try (App app = start(c.module())) {
-        List<Definition.Role> roles = app.get(DefinitionCatalog.class).roles();
+      try (Running<FlowCatalyst.Service> app = start(c.configure())) {
+        List<Definition.Role> roles = app.services().catalog().roles();
         assertThat(roles).as(c.name()).hasSize(1);
         assertThat(roles.get(0).displayName()).as(c.name()).isEqualTo(c.want());
       }
@@ -112,29 +120,29 @@ class AdminRoleOptionsTest {
 
   @Test
   void anApplicationRoleOfTheChosenNameIsKeptAndNothingIsAdded() {
-    try (App app =
+    try (Running<FlowCatalyst.Service> app =
         start(
-            new FlowCatalystModule().adminRoleName("platform-operator"),
+            fc -> fc.adminRoleName("platform-operator"),
             define(d -> d.permission("orders:admin:console:view", "Open the admin").role("platform-operator", "orders:admin:console:view")))) {
-      DefinitionCatalog catalog = app.get(DefinitionCatalog.class);
+      DefinitionCatalog catalog = app.services().catalog();
 
       assertThat(catalog.roles()).hasSize(1);
       assertThat(catalog.roles().get(0).permissions()).containsExactly("orders:admin:console:view");
       assertThat(catalog.permissions()).hasSize(1);
     }
     // a role named admin, which is not the chosen name, does not stop the suggested role
-    try (App app =
+    try (Running<FlowCatalyst.Service> app =
         start(
-            new FlowCatalystModule().adminRoleName("platform-operator"),
+            fc -> fc.adminRoleName("platform-operator"),
             define(d -> d.permission("orders:admin:console:view", "Open the admin").role("admin", "orders:admin:console:view")))) {
-      assertThat(roleNames(app.get(DefinitionCatalog.class))).containsExactly("admin", "platform-operator");
+      assertThat(roleNames(app.services().catalog())).containsExactly("admin", "platform-operator");
     }
   }
 
   @Test
   void anEmptyOrMalformedRoleNameIsAStartUpProblemAndNeverFallsBackToAdmin() {
     for (String name : new String[] {"", "orders:admin", "platform operator", "Operator"}) {
-      assertThatThrownBy(() -> start(new FlowCatalystModule().adminRoleName(name)))
+      assertThatThrownBy(() -> start(fc -> fc.adminRoleName(name)))
           .as("'%s'", name)
           .isInstanceOf(StartupException.class)
           .hasMessageContaining("role name must");
@@ -145,30 +153,31 @@ class AdminRoleOptionsTest {
 
   @Test
   void withoutAdminRoleAddsThePermissionsAndNoRole() {
-    try (App app = start(new FlowCatalystModule().withoutAdminRole())) {
-      DefinitionCatalog catalog = app.get(DefinitionCatalog.class);
+    try (Running<FlowCatalyst.Service> app = start(FlowCatalyst.Builder::withoutAdminRole)) {
+      DefinitionCatalog catalog = app.services().catalog();
 
       assertThat(catalog.roles()).isEmpty();
       assertThat(permissionCodes(catalog)).containsExactlyElementsOf(ADMIN_PERMISSIONS);
       assertThat(catalog.permissions()).allSatisfy(p -> assertThat(p.description()).isNotBlank());
     }
     // a permission the application declared itself is not declared twice, and its own admin role is kept
-    try (App app =
+    try (Running<FlowCatalyst.Service> app =
         start(
-            new FlowCatalystModule().withoutAdminRole(),
+            FlowCatalyst.Builder::withoutAdminRole,
             define(d -> d.permission("orders:admin:console:view", "Open the admin").role("admin", "orders:admin:console:view")))) {
-      assertThat(permissionCodes(app.get(DefinitionCatalog.class))).containsExactlyInAnyOrderElementsOf(ADMIN_PERMISSIONS);
-      assertThat(roleNames(app.get(DefinitionCatalog.class))).containsExactly("admin");
+      assertThat(permissionCodes(app.services().catalog())).containsExactlyInAnyOrderElementsOf(ADMIN_PERMISSIONS);
+      assertThat(roleNames(app.services().catalog())).containsExactly("admin");
     }
   }
 
   @Test
   void decliningTheRoleAndNamingItIsAStartUpProblem() {
-    for (FlowCatalystModule fc :
+    List<Consumer<FlowCatalyst.Builder>> configs =
         List.of(
-            new FlowCatalystModule().withoutAdminRole().adminRoleName("platform-operator"),
-            new FlowCatalystModule().adminRoleDisplayName("Operator").withoutAdminRole())) {
-      assertThatThrownBy(() -> start(fc)).isInstanceOf(StartupException.class).hasMessageContaining("have no effect");
+            fc -> fc.withoutAdminRole().adminRoleName("platform-operator"),
+            fc -> fc.adminRoleDisplayName("Operator").withoutAdminRole());
+    for (Consumer<FlowCatalyst.Builder> cfg : configs) {
+      assertThatThrownBy(() -> start(cfg)).isInstanceOf(StartupException.class).hasMessageContaining("have no effect");
     }
   }
 
@@ -196,16 +205,19 @@ class AdminRoleOptionsTest {
             new Case("a role that gets it from the mapping", operator, mapping(Map.of("orders:operator", Set.of("orders:admin:console:view"))), false),
             new Case("a role that gets it through a wildcard in the mapping", operator, mapping(Map.of("orders:operator", Set.of("orders:admin:*:*"))), false));
     for (Case c : cases) {
-      FlowCatalystModule fc = c.mapping() == null ? new FlowCatalystModule().withoutAdminRole() : new FlowCatalystModule().withoutAdminRole().withPermissionMapping(c.mapping());
+      Consumer<FlowCatalyst.Builder> cfg =
+          c.mapping() == null
+              ? FlowCatalyst.Builder::withoutAdminRole
+              : fc -> fc.withoutAdminRole().permissionMapping(c.mapping());
       try (LogCapture logs = LogCapture.start();
-          App app = start(fc, define(c.define()))) {
+          Running<FlowCatalyst.Service> app = start(cfg, define(c.define()))) {
         String text = logs.text();
         int count = text.split(java.util.regex.Pattern.quote(NO_CONSOLE_VIEW_WARNING), -1).length - 1;
         assertThat(count).as("%s: warning logged %d times", c.name(), count).isEqualTo(c.warn() ? 1 : 0);
         if (c.warn()) {
           assertThat(text.lines().filter(l -> l.contains(NO_CONSOLE_VIEW_WARNING)).findFirst().orElseThrow()).as(c.name()).contains("WARN");
           // a warning, not a failure: the application started
-          assertThat(app.get(DefinitionCatalog.class).roles()).isNotNull();
+          assertThat(app.services().catalog().roles()).isNotNull();
         }
       }
     }
@@ -213,11 +225,13 @@ class AdminRoleOptionsTest {
 
   @Test
   void theSuggestedRoleOrNoOptionNeverWarns() {
-    for (FlowCatalystModule fc : List.of(new FlowCatalystModule(), new FlowCatalystModule().adminRoleName("platform-operator"))) {
+    List<Consumer<FlowCatalyst.Builder>> configs =
+        List.of(fc -> {}, fc -> fc.adminRoleName("platform-operator"));
+    for (Consumer<FlowCatalyst.Builder> cfg : configs) {
       try (LogCapture logs = LogCapture.start();
-          App app = start(fc)) {
+          Running<FlowCatalyst.Service> app = start(cfg)) {
         assertThat(logs.text()).doesNotContain(NO_CONSOLE_VIEW_WARNING);
-        assertThat(app.get(DefinitionCatalog.class).roles()).hasSize(1);
+        assertThat(app.services().catalog().roles()).hasSize(1);
       }
     }
   }

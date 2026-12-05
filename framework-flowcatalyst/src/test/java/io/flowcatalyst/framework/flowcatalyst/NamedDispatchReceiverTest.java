@@ -7,8 +7,7 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.sign;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.http.Routes;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import java.nio.file.Path;
@@ -33,7 +32,7 @@ class NamedDispatchReceiverTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Receiving.Rig> app;
 
   @BeforeEach
   void setUp() {
@@ -57,49 +56,48 @@ class NamedDispatchReceiverTest {
             dir,
             Receiving.env(platform),
             () -> NOW,
-            Receiving.handlers(
-                r -> {
-                  assertThatIllegalArgumentException()
-                      .isThrownBy(() -> r.onDispatch("BadName", TYPE, (ctx, d) -> DispatchResult.ack()));
-                  assertThatIllegalArgumentException()
-                      .isThrownBy(() -> r.onDispatch("a/b", TYPE, (ctx, d) -> DispatchResult.ack()));
-                  assertThatIllegalArgumentException()
-                      .isThrownBy(() -> r.onDispatch("", TYPE, (ctx, d) -> DispatchResult.ack()));
+            r -> {
+              assertThatIllegalArgumentException()
+                  .isThrownBy(() -> r.onDispatch("BadName", TYPE, (ctx, d) -> DispatchResult.ack()));
+              assertThatIllegalArgumentException()
+                  .isThrownBy(() -> r.onDispatch("a/b", TYPE, (ctx, d) -> DispatchResult.ack()));
+              assertThatIllegalArgumentException()
+                  .isThrownBy(() -> r.onDispatch("", TYPE, (ctx, d) -> DispatchResult.ack()));
 
-                  r.onDispatch(
-                      TYPE,
-                      (ctx, d) -> {
-                        received.add("default:" + d.jobId());
-                        return DispatchResult.ack();
-                      });
-                  r.onDispatch(
-                      "notices",
-                      TYPE,
-                      (ctx, d) -> {
-                        received.add("notices:" + d.jobId());
-                        return DispatchResult.ack();
-                      });
-                  r.onDispatch(
-                      "registers",
-                      "orders:billing:*",
-                      (ctx, d) -> {
-                        received.add("registers:" + d.jobId());
-                        return DispatchResult.defer();
-                      });
-                  r.onDispatch(
-                      "haul-link",
-                      TYPE,
-                      (ctx, d) -> {
-                        received.add("haul-link:" + d.jobId());
-                        return DispatchResult.ack();
-                      });
+              r.onDispatch(
+                  TYPE,
+                  (ctx, d) -> {
+                    received.add("default:" + d.jobId());
+                    return DispatchResult.ack();
+                  });
+              r.onDispatch(
+                  "notices",
+                  TYPE,
+                  (ctx, d) -> {
+                    received.add("notices:" + d.jobId());
+                    return DispatchResult.ack();
+                  });
+              r.onDispatch(
+                  "registers",
+                  "orders:billing:*",
+                  (ctx, d) -> {
+                    received.add("registers:" + d.jobId());
+                    return DispatchResult.defer();
+                  });
+              r.onDispatch(
+                  "haul-link",
+                  TYPE,
+                  (ctx, d) -> {
+                    received.add("haul-link:" + d.jobId());
+                    return DispatchResult.ack();
+                  });
 
-                  // Duplicate on the same endpoint is still rejected.
-                  assertThatIllegalArgumentException()
-                      .isThrownBy(() -> r.onDispatch("notices", TYPE, (ctx, d) -> DispatchResult.ack()));
-                }));
+              // Duplicate on the same endpoint is still rejected.
+              assertThatIllegalArgumentException()
+                  .isThrownBy(() -> r.onDispatch("notices", TYPE, (ctx, d) -> DispatchResult.ack()));
+            });
 
-    TestClient client = TestClient.of(app.get(Routes.class));
+    TestClient client = Receiving.client(app);
 
     assertThat(post(client, "/fc/dispatch", "dj_default").status()).isEqualTo(200);
     assertThat(post(client, "/fc/dispatch/notices", "dj_notices").status()).isEqualTo(200);
@@ -127,9 +125,9 @@ class NamedDispatchReceiverTest {
             dir,
             Receiving.env(platform),
             () -> NOW,
-            Receiving.handlers(r -> r.onDispatch("pm", TYPE, (ctx, d) -> DispatchResult.ack())));
+            r -> r.onDispatch("pm", TYPE, (ctx, d) -> DispatchResult.ack()));
 
-    TestClient client = TestClient.of(app.get(Routes.class));
+    TestClient client = Receiving.client(app);
     assertThat(client.post("/fc/dispatch").body("{}").send().status()).isEqualTo(404);
     assertThat(client.post("/fc/dispatch/pm").body("{}").send().status()).isEqualTo(401);
     assertThat(post(client, "/fc/dispatch/pm", "dj_pm").status()).isEqualTo(200);

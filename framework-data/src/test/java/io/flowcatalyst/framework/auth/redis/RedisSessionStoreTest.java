@@ -6,11 +6,12 @@ import io.flowcatalyst.framework.auth.MutableClock;
 import io.flowcatalyst.framework.auth.SessionHandles;
 import io.flowcatalyst.framework.auth.SessionStore;
 import io.flowcatalyst.framework.auth.SessionStoreContract;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.redis.RedisConnection;
 import io.flowcatalyst.framework.redis.RedisConnections;
 import io.flowcatalyst.framework.redis.RedisFixture;
-import io.flowcatalyst.framework.redis.RedisModule;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -23,7 +24,7 @@ import org.junit.jupiter.api.Test;
 class RedisSessionStoreTest extends SessionStoreContract {
 
   static RedisFixture redis;
-  static App app;
+  static Running<RedisConnections> app;
   static RedisConnection connection;
 
   @BeforeAll
@@ -31,8 +32,10 @@ class RedisSessionStoreTest extends SessionStoreContract {
     redis = RedisFixture.start();
     Path dir = Files.createTempDirectory("auth-redis");
     Files.writeString(dir.resolve("application.yaml"), "redis:\n  instances:\n    main: { url: \"" + redis.url() + "\" }\n");
-    app = App.builder().configDirectory(dir).environment(Map.of()).module(new RedisModule()).start();
-    connection = app.get(RedisConnections.class).defaultInstance();
+    FwApp fw = FwApp.create("redis", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    RedisConnections.declare(fw);
+    app = fw.start(RedisConnections::build);
+    connection = app.services().defaultInstance();
   }
 
   @AfterAll

@@ -2,7 +2,6 @@ package io.flowcatalyst.framework.partitions.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.admin.AdminRegistry;
 import io.flowcatalyst.framework.admin.AdminSection;
 import io.flowcatalyst.framework.conformance.Conformance;
 import io.flowcatalyst.framework.http.Operation;
@@ -41,7 +40,7 @@ class PartitionsAdminOperatorsTest extends PartitionsAdminTestBase {
   @Test
   void theTableCoversEveryOperationOfTheSection() throws IOException {
     Rig rig = start(false);
-    AdminSection section = rig.app().get(AdminRegistry.class).sections().stream().filter(s -> s.id().equals("partitions")).findFirst().orElseThrow();
+    AdminSection section = rig.app().services().admin().sections().stream().filter(s -> s.id().equals("partitions")).findFirst().orElseThrow();
     assertThat(section.forOperators()).isTrue();
     assertThat(section.path()).isEqualTo("/admin/partitions");
     assertThat(section.permission()).isEqualTo("acme:admin:partitions:view");
@@ -131,7 +130,7 @@ class PartitionsAdminOperatorsTest extends PartitionsAdminTestBase {
   @Test
   void theOpenApiDocumentMarksTheOperationsOperatorsOnly() throws IOException {
     String json =
-        switch (OpenApi.document(builder(false, newLocks()).declarations())) {
+        switch (OpenApi.document(declareApp(false).fw().declarations())) {
           case OpenApiDocument.Written w -> w.json();
           case OpenApiDocument.Refused r -> throw new AssertionError(r.problems());
         };
@@ -176,7 +175,7 @@ class PartitionsAdminOperatorsTest extends PartitionsAdminTestBase {
     JsonNode ops = vector.get("operations");
     assertThat(ops).hasSize(OPERATIONS.size());
     Rig rig = start(false);
-    AdminSection section = rig.app().get(AdminRegistry.class).sections().stream().filter(s -> s.id().equals("partitions")).findFirst().orElseThrow();
+    AdminSection section = rig.app().services().admin().sections().stream().filter(s -> s.id().equals("partitions")).findFirst().orElseThrow();
     for (JsonNode vo : ops) {
       Operation<?, ?> found = section.operations().stream().filter(o -> vo.get("id").asString().equals(o.id())).findFirst().orElseThrow();
       assertThat(found.method().name()).isEqualTo(vo.get("method").asString());

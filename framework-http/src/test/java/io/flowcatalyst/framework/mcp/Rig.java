@@ -1,12 +1,12 @@
 package io.flowcatalyst.framework.mcp;
 
 import io.flowcatalyst.framework.context.ApplicationCode;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.Request;
 import io.flowcatalyst.framework.http.Response;
-import io.flowcatalyst.framework.http.vertx.HttpServer;
-import io.flowcatalyst.framework.http.vertx.VertxHttpModule;
 import io.flowcatalyst.framework.pipeline.Middleware;
 import io.flowcatalyst.framework.trace.CollectingExporter;
 import java.io.IOException;
@@ -72,19 +72,21 @@ final class Rig implements AutoCloseable {
     }
   }
 
-  final App app;
+  record Prepared(FwApp fw, Mcp.Declared mcp) {}
+
+  final Running<Http.Server> app;
   final Things.Handlers handlers;
   final CollectingExporter exporter;
   private boolean closed;
 
-  private Rig(App app, Things.Handlers handlers, CollectingExporter exporter) {
+  private Rig(Running<Http.Server> app, Things.Handlers handlers, CollectingExporter exporter) {
     this.app = app;
     this.handlers = handlers;
     this.exporter = exporter;
   }
 
-  /** The builder of the application, not started. */
-  static AppBuilder builder(Path dir, Options o, Things.Handlers handlers, CollectingExporter exporter) {
+  /** The declared application, not started. */
+  static Prepared prepare(Path dir, Options o, CollectingExporter exporter) {
     Map<String, String> env = new HashMap<>();
     env.put("APP_ENV", "test");
     env.put("HTTP_HOST", "127.0.0.1");
@@ -94,28 +96,48 @@ final class Rig implements AutoCloseable {
     env.put("MCP_AUTHORIZATION_SERVER", "https://platform.example.com");
     env.put("TRACING_SAMPLE_RATIO", "1");
     env.putAll(o.env);
-    McpModule.Builder mcp =
-        McpModule.builder(new ApplicationCode("things"))
-            .tools((o.tools == null ? Things.goodTools() : o.tools).toArray(McpTool[]::new))
-            .instructions("Things is a list of things.")
-            .version("1.2.3");
-    Middleware<Request, Response> limit = o.limit;
-    if (limit != null) {
-      mcp.limit(limit);
-    }
-    return App.builder()
-        .configDirectory(dir)
-        .environment(env)
-        .traceExporter(exporter)
-        .module(Things.module(handlers, o.listLimit, o.odd))
-        .module(new VertxHttpModule())
-        .module(mcp.build());
+    FwApp fw =
+        FwApp.create(
+            "things",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(env)
+                .traceExporter(exporter)
+                .build());
+    Things.declare(fw, o.odd);
+    Http.declare(fw);
+    Mcp.Declared mcp =
+        Mcp.declare(fw, new ApplicationCode("things"), o.tools == null ? Things.goodTools() : o.tools);
+    return new Prepared(fw, mcp);
+  }
+
+  static FwApp declare(Path dir, Options o, CollectingExporter exporter) {
+    return prepare(dir, o, exporter).fw();
   }
 
   static Rig start(Path dir, Options o) {
     Things.Handlers handlers = new Things.Handlers(o.big);
     CollectingExporter exporter = new CollectingExporter();
-    return new Rig(builder(dir, o, handlers, exporter).start(), handlers, exporter);
+    Prepared p = prepare(dir, o, exporter);
+    Running<Http.Server> running =
+        p.fw()
+            .start(
+                boot -> {
+                  Http.Server http = Http.build(boot);
+                  http.contextResolver(Things.RESOLVER);
+                  handlers.bind(http.routes().forModule("things"), o.listLimit, o.odd);
+                  Mcp.Builder mcp =
+                      Mcp.builder(boot, p.mcp())
+                          .instructions("Things is a list of things.")
+                          .version("1.2.3");
+                  Middleware<Request, Response> limit = o.limit;
+                  if (limit != null) {
+                    mcp.limit(limit);
+                  }
+                  mcp.mount(http.routes());
+                  return http;
+                });
+    return new Rig(running, handlers, exporter);
   }
 
   /** Shuts the application down, once: what is left in the export queue is sent. */
@@ -162,7 +184,7 @@ final class Rig implements AutoCloseable {
 
   Answer send(String method, String path, @Nullable String token, String body, String... headers) {
     HttpRequest.Builder b =
-        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.get(HttpServer.class).port() + path))
+        HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.services().port() + path))
             .timeout(Duration.ofSeconds(20))
             .method(method, body.isEmpty() ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
     if (!body.isEmpty()) {

@@ -6,19 +6,21 @@ import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
+import io.flowcatalyst.framework.http.HttpSettings;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
-import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.locks.LockStore;
 import io.flowcatalyst.framework.locks.database.DatabaseLockStores;
-import io.flowcatalyst.framework.locks.database.LocksDatabaseModule;
 import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
-import io.flowcatalyst.framework.partitions.PartitionsModule;
-import io.flowcatalyst.framework.push.PushModule;
+import io.flowcatalyst.framework.partitions.Partitions;
 import io.flowcatalyst.framework.push.Pushes;
 import io.flowcatalyst.framework.ui.kit.Markup;
 import io.flowcatalyst.framework.usecase.Push;
@@ -78,18 +80,20 @@ class PushLiveTest {
    * is delivered and rendered, never left for the next push. Before the watch could say it was
    * open, no stream was open at the first render.
    */
+  record Rig(Pushes pushes, Routes routes) {}
+
   @Test
   @Timeout(value = 60, unit = TimeUnit.SECONDS)
   void theFirstRenderWaitsUntilTheWatchIsOpen() throws Exception {
     try (PostgresFixture pg = PostgresFixture.start();
-        App app = startApp(pg)) {
-      Pushes pushes = app.get(Pushes.class);
-      Metrics metrics = app.get(Metrics.class);
+        Running<Rig> app = startApp(pg)) {
+      Pushes pushes = app.services().pushes();
+      Metrics metrics = app.metrics();
       Context acme = Context.of(new ClientId("acme")).withPrincipal(new PrincipalId("usr_1"));
       Views views = Views.builder(UiAssets.load()).build();
       AtomicInteger renders = new AtomicInteger();
       AtomicReference<Double> openAtFirst = new AtomicReference<>(-1.0);
-      Routes routes = app.get(Routes.class);
+      Routes routes = app.services().routes();
       routes.get(
           "/live",
           req ->
@@ -123,7 +127,7 @@ class PushLiveTest {
     }
   }
 
-  private App startApp(PostgresFixture pg) throws Exception {
+  private Running<Rig> startApp(PostgresFixture pg) throws Exception {
     String name = "ui_push_live";
     pg.createDatabase(name);
     Files.writeString(
@@ -146,19 +150,35 @@ class PushLiveTest {
     env.put("PUSH_TICKET_KEY", "test:" + Base64.getUrlEncoder().withoutPadding().encodeToString(seed));
     env.put("PUSH_STREAM_SECRET", Base64.getUrlEncoder().withoutPadding().encodeToString(secret));
     env.put("PUSH_RELAY_INTERVAL", "50ms");
-    return App.builder()
-        .name("orders")
-        .configDirectory(dir)
-        .environment(env)
-        .instantSource(InstantSource.system())
-        .shutdownHook(false)
-        .module(LongRunViewsTest.routesModule())
-        .module(new DatabaseModule())
-        .module(PartitionsModule.builder().table(PushModule.logTable()).build())
-        .module(LocksModule.builder().store("main", DatabaseLockStores.database()).build())
-        .module(new LocksDatabaseModule())
-        .module(PushModule.builder().application(new ApplicationCode("orders")).topic("orders:board:{id}", "orders:board:view").build())
-        .start();
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(env)
+                .instantSource(InstantSource.system())
+                .shutdownHook(false)
+                .build());
+    fw.module("http").declare(HttpSettings.SSE_HEARTBEAT);
+    Databases.declare(fw);
+    Partitions.declare(fw);
+    DatabaseLockStores.declare(fw);
+    Pushes.declare(fw);
+    return fw.start(
+        b -> {
+          Routes routes = new Routes();
+          Databases dbs = Databases.build(b);
+          Database db = dbs.defaultInstance();
+          LockStore lockStore = DatabaseLockStores.store(db, b);
+          Partitions partitions = Partitions.builder(b, dbs).table(Pushes.logTable()).build();
+          Pushes pushes =
+              Pushes.builder(b, db, lockStore)
+                  .application(new ApplicationCode("orders"))
+                  .partitions(partitions)
+                  .topic("orders:board:{id}", "orders:board:view")
+                  .mount(routes, null);
+          return new Rig(pushes, routes);
+        });
   }
 
   private static double gauge(Metrics metrics, String name) {

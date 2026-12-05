@@ -10,9 +10,13 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
+import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import io.flowcatalyst.framework.usecase.AggregateId;
@@ -22,11 +26,9 @@ import io.flowcatalyst.framework.usecase.DomainEvent;
 import io.flowcatalyst.framework.usecase.EventMetadata;
 import io.flowcatalyst.framework.usecase.EventType;
 import io.flowcatalyst.framework.usecase.Events;
-import io.flowcatalyst.framework.usecase.OutboxModule;
 import io.flowcatalyst.framework.usecase.Plan;
 import io.flowcatalyst.framework.usecase.UseCase;
 import io.flowcatalyst.framework.usecase.UseCaseError;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
 import io.flowcatalyst.framework.usecase.UseCases;
 import java.io.IOException;
@@ -65,12 +67,14 @@ class ReceiverOutboxTest {
 
   record InvoiceSent(EventMetadata metadata, String invoiceId) implements DomainEvent {}
 
+  record Rig(Routes routes, UseCases useCases, Events events) {}
+
   static PostgresFixture pg;
 
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Rig> app;
 
   @BeforeAll
   static void startPostgres() {
@@ -120,19 +124,36 @@ class ReceiverOutboxTest {
   }
 
   private void start(java.util.function.Consumer<Receivers> registrar) {
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Receiving.env(platform))
+                .instantSource(() -> NOW)
+                .build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
+    FlowCatalyst.declare(fw);
     app =
-        Receiving.start(
-            dir,
-            Receiving.env(platform),
-            () -> NOW,
-            new DatabaseModule(),
-            new OutboxModule(),
-            new UseCaseModule(),
-            Receiving.handlers(registrar));
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              Database db = Databases.build(b).defaultInstance();
+              UseCases useCases = UseCases.build(b, db);
+              Events events = Events.create(b);
+              FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).database(db).build();
+              registrar.accept(fc.receivers());
+              return new Rig(routes, useCases, events);
+            });
+  }
+
+  private TestClient client() {
+    return TestClient.of(app.services().routes());
   }
 
   private UseCaseResult<InvoiceSent> run(Context ctx, String invoiceId) {
-    return app.get(UseCases.class).run(sendInvoice(app.get(Events.class)), ctx, new SendInvoice(invoiceId));
+    return app.services().useCases().run(sendInvoice(app.services().events()), ctx, new SendInvoice(invoiceId));
   }
 
   private static JsonNode row(String type) {
@@ -159,7 +180,7 @@ class ReceiverOutboxTest {
                   return DispatchResult.ack();
                 }));
     String body = "{\"id\":\"" + JOB + "\",\"type\":\"" + TYPE + "\",\"attemptNumber\":1,\"correlationId\":\"corr-7\"}";
-    TestClient client = Receiving.client(app);
+    TestClient client = client();
     TestResponse r =
         client
             .post("/fc/dispatch")
@@ -211,7 +232,7 @@ class ReceiverOutboxTest {
         "firedAt":"2026-10-09T12:00:00Z","triggerKind":"CRON","correlationId":"corr-8",\
         "tracksCompletion":true,"concurrent":true}""";
     TestResponse r =
-        Receiving.client(app)
+        client()
             .post("/fc/scheduled-jobs")
             .header("X-FlowCatalyst-Signature", sign(SECRET, TS, body))
             .header("X-FlowCatalyst-Timestamp", TS)
@@ -267,13 +288,13 @@ class ReceiverOutboxTest {
                 }));
     Context caller =
         Context.of(made).withPrincipal(new PrincipalId("prn_0HUMANUSER001"), PrincipalKind.USER);
-    assertThat(app.get(UseCases.class).run(requestExport(app.get(Events.class)), caller, new RequestExport("51")))
+    assertThat(app.services().useCases().run(requestExport(app.services().events()), caller, new RequestExport("51")))
         .isInstanceOf(UseCaseResult.Committed.class);
 
     String item = pg.query("SELECT payload FROM outbox_messages WHERE type = 'DISPATCH_JOB'");
     pg.execute("DELETE FROM outbox_messages");
     TestResponse r =
-        ReceiverTesting.deliver(Receiving.client(app), SECRET, NOW, ReceiverTesting.Delivery.ofJob(item));
+        ReceiverTesting.deliver(client(), SECRET, NOW, ReceiverTesting.Delivery.ofJob(item));
     assertThat(r.status()).isEqualTo(200);
     assertThat(ran.get()).isInstanceOf(UseCaseResult.Committed.class);
     return received.get();
@@ -310,7 +331,7 @@ class ReceiverOutboxTest {
                 }));
     String body = "{\"id\":\"" + JOB + "\",\"type\":\"" + TYPE + "\",\"attemptNumber\":1}";
     TestResponse r =
-        Receiving.client(app)
+        client()
             .post("/fc/dispatch")
             .header("X-Dispatch-Job-Id", JOB)
             .header("X-Event-Type", TYPE)

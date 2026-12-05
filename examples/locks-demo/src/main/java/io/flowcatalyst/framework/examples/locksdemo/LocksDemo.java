@@ -1,64 +1,55 @@
 package io.flowcatalyst.framework.examples.locksdemo;
 
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.HealthReport;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.locks.LockKey;
 import io.flowcatalyst.framework.locks.LockStore;
-import io.flowcatalyst.framework.locks.LockStores;
 import io.flowcatalyst.framework.locks.Locks;
-import io.flowcatalyst.framework.locks.LocksModule;
 import io.flowcatalyst.framework.locks.WithLockResult;
 import io.flowcatalyst.framework.locks.database.DatabaseLockStores;
-import io.flowcatalyst.framework.locks.database.LocksDatabaseModule;
 import io.flowcatalyst.framework.locks.redis.RedisLockStores;
-import io.flowcatalyst.framework.redis.RedisModule;
+import io.flowcatalyst.framework.redis.RedisConnections;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Starts an application with a database, a Redis and a memory lock store, then takes a lock on
- * every one. Run it with a PostgreSQL and a Redis reachable at the addresses in
- * {@code config/application.yaml}.
+ * every one. Run it with a PostgreSQL and a Redis reachable at the addresses in {@code
+ * config/application.yaml}.
  */
 public final class LocksDemo {
 
   private LocksDemo() {}
 
-  /**
-   * The application: every module the three lock drivers need, listed in code.
-   *
-   * @return a builder with the modules added
-   */
-  public static AppBuilder builder() {
-    return App.builder()
-        // the database and Redis instances, pools included, are configuration
-        .module(new DatabaseModule())
-        .module(new RedisModule())
-        // lock stores can be many, so they are code: one per driver, the driver chosen here
-        .module(
-            LocksModule.builder()
-                .store("main", DatabaseLockStores.database())
-                .store("shared", RedisLockStores.redis("default", "fw:lock:"))
-                .store("local", LockStores.memory())
-                .defaultStore("main")
-                .build())
-        // the fw_lock migration the database store needs
-        .module(new LocksDatabaseModule());
+  /** Declares and starts the locks demo with the given options. */
+  public static Running<Locks> start(AppOptions options) {
+    FwApp app = FwApp.create("locks-demo", options);
+    Databases.declare(app);
+    RedisConnections.declare(app);
+    Locks.declare(app);
+    DatabaseLockStores.declare(app);
+
+    return app.start(
+        b -> {
+          Databases dbs = Databases.build(b);
+          RedisConnections redis = RedisConnections.build(b);
+          return Locks.builder()
+              .store("main", DatabaseLockStores.store(dbs.defaultInstance(), b))
+              .store("shared", RedisLockStores.store(redis.get("default"), "fw:lock:", b))
+              .store("local", Locks.memory(b))
+              .defaultStore("main")
+              .build();
+        });
   }
 
-  /**
-   * Takes a lock on every configured instance and reports what happened.
-   *
-   * @param app a running application
-   * @return one line per instance, then the health summary
-   * @throws InterruptedException when interrupted while waiting for a lock
-   */
-  public static List<String> run(App app) throws InterruptedException {
+  /** Takes a lock on every configured instance and reports what happened. */
+  public static List<String> run(Running<Locks> app) throws InterruptedException {
     List<String> report = new ArrayList<>();
-    Locks locks = app.get(Locks.class);
+    Locks locks = app.services();
     for (String name : locks.names()) {
       LockStore store = locks.get(name);
       WithLockResult<String> result =
@@ -80,14 +71,9 @@ public final class LocksDemo {
     return report;
   }
 
-  /**
-   * Starts, runs once and shuts down.
-   *
-   * @param args ignored
-   * @throws InterruptedException when interrupted
-   */
+  /** Starts, runs once and shuts down. */
   public static void main(String[] args) throws InterruptedException {
-    try (App app = builder().shutdownHook(true).start()) {
+    try (Running<Locks> app = start(AppOptions.builder().shutdownHook(true).build())) {
       run(app).forEach(System.out::println);
     }
   }

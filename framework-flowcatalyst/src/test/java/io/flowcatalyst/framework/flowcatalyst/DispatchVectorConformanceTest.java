@@ -7,7 +7,7 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.sign;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.conformance.JsonVectors;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
@@ -361,7 +361,7 @@ class DispatchVectorConformanceTest {
     List<Seen> seen = new CopyOnWriteArrayList<>();
     try (FakePlatform platform = FakePlatform.start()) {
       TestClient client;
-      App app = null;
+      Running<Receiving.Rig> app = null;
       try {
         if (c.ready()) {
           app =
@@ -369,7 +369,7 @@ class DispatchVectorConformanceTest {
                   dir,
                   Receiving.env(platform, "FLOWCATALYST_RECEIVERS_DISPATCH_TIMEOUT", "200ms"),
                   () -> NOW,
-                  Receiving.handlers(r -> register(r, c, seen)));
+                  r -> register(r, c, seen));
           client = Receiving.client(app);
         } else {
           Receivers receivers = new Receivers();

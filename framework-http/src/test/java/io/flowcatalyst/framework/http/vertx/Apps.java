@@ -1,33 +1,21 @@
 package io.flowcatalyst.framework.http.vertx;
 
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.Routes;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /** Starts applications with a real server on port 0. */
 final class Apps {
 
   private Apps() {}
-
-  /** A module that registers routes in boot. */
-  static Module routes(String id, Consumer<Routes> registrar) {
-    return new Module() {
-      @Override
-      public String id() {
-        return id;
-      }
-
-      @Override
-      public void boot(App app) {
-        registrar.accept(app.get(Routes.class).forModule(id));
-      }
-    };
-  }
 
   static Map<String, String> env(String... kv) {
     Map<String, String> env = new HashMap<>();
@@ -39,17 +27,27 @@ final class Apps {
     return env;
   }
 
-  static App start(Path dir, Map<String, String> env, Consumer<Routes> registrar, Module... more) {
-    AppBuilder b = App.builder().configDirectory(dir).environment(env);
-    b.module(routes("test", registrar));
-    for (Module m : more) {
-      b.module(m);
-    }
-    b.module(new VertxHttpModule());
-    return b.start();
+  static Running<Http.Server> start(Path dir, Map<String, String> env, Consumer<Routes> registrar) {
+    return start(dir, env, registrar, (boot, http) -> {});
   }
 
-  static String url(App app, String path) {
-    return "http://127.0.0.1:" + app.get(HttpServer.class).port() + path;
+  static Running<Http.Server> start(
+      Path dir,
+      Map<String, String> env,
+      Consumer<Routes> registrar,
+      BiConsumer<Boot, Http.Server> extra) {
+    FwApp app = FwApp.create("test", AppOptions.builder().configDirectory(dir).environment(env).build());
+    Http.declare(app);
+    return app.start(
+        boot -> {
+          Http.Server http = Http.build(boot);
+          registrar.accept(http.routes().forModule("test"));
+          extra.accept(boot, http);
+          return http;
+        });
+  }
+
+  static String url(Running<Http.Server> app, String path) {
+    return "http://127.0.0.1:" + app.services().port() + path;
   }
 }

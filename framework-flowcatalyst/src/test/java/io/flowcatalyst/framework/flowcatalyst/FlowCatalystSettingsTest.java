@@ -4,8 +4,8 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -37,7 +37,7 @@ class FlowCatalystSettingsTest {
     platform.close();
   }
 
-  private App start(String... env) {
+  private Running<Receiving.Rig> start(String... env) {
     return Receiving.start(dir, Receiving.env(platform, env), () -> NOW);
   }
 
@@ -49,7 +49,7 @@ class FlowCatalystSettingsTest {
 
   @Test
   void theDefaults() {
-    try (App app = start()) {
+    try (Running<Receiving.Rig> app = start()) {
       var c = app.config();
       assertThat(c.get(FlowCatalystModule.ENABLED)).isTrue();
       assertThat(c.get(FlowCatalystModule.TIMEOUT)).isEqualTo(Duration.ofSeconds(30));
@@ -88,7 +88,7 @@ class FlowCatalystSettingsTest {
             once-retention: 7d
             once-purge-interval: 30m
         """);
-    try (App app = start()) {
+    try (Running<Receiving.Rig> app = start()) {
       assertThat(app.config().get(FlowCatalystModule.TIMEOUT)).isEqualTo(Duration.ofSeconds(10));
       assertThat(app.config().get(FlowCatalystModule.RECEIVERS_PATH)).isEqualTo("/hooks/flowcatalyst");
       assertThat(app.config().get(FlowCatalystModule.RECEIVERS_ONCE_RETENTION)).isEqualTo(Duration.ofDays(7));
@@ -97,7 +97,7 @@ class FlowCatalystSettingsTest {
 
   @Test
   void theEnvironmentVariablesAreTheOldNames() {
-    try (App app =
+    try (Running<Receiving.Rig> app =
         start(
             "FLOWCATALYST_TIMEOUT", "3s",
             "FLOWCATALYST_OUTBOX_STALE_AFTER", "1m",
@@ -162,7 +162,7 @@ class FlowCatalystSettingsTest {
   @Test
   void receiversOffInAFileMountsNothing() throws IOException {
     Files.writeString(dir.resolve("application.yaml"), "flowcatalyst:\n  receivers:\n    enabled: false\n");
-    try (App app = start()) {
+    try (Running<Receiving.Rig> app = start()) {
       assertThat(Receiving.client(app).post("/fc/dispatch").body("{}").send().status()).isEqualTo(404);
     }
   }

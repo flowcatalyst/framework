@@ -32,6 +32,7 @@ public final class Running<T extends @Nullable Object> implements AutoCloseable 
   private final Ids ids;
   private final Background background;
   private final Duration drain;
+  private final List<String> moduleIds;
   private final List<Boot.NamedAction> stopServingActions;
   private final List<Boot.NamedAction> shutdownActions;
   private final ReentrantLock closeLock = new ReentrantLock();
@@ -48,6 +49,7 @@ public final class Running<T extends @Nullable Object> implements AutoCloseable 
     this.ids = boot.ids();
     this.background = boot.background();
     this.drain = boot.shutdownDrain();
+    this.moduleIds = boot.declarations().moduleIds();
     this.stopServingActions = boot.stopServingActions();
     this.shutdownActions = boot.shutdownActions();
   }
@@ -60,6 +62,11 @@ public final class Running<T extends @Nullable Object> implements AutoCloseable 
   /** The application name. */
   public String name() {
     return name;
+  }
+
+  /** The declared module ids, in declaration order. */
+  public List<String> moduleIds() {
+    return moduleIds;
   }
 
   /** The resolved configuration. */

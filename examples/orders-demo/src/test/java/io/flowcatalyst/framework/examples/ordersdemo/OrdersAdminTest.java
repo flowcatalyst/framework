@@ -3,12 +3,14 @@ package io.flowcatalyst.framework.examples.ordersdemo;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.auth.AuthTesting;
+import io.flowcatalyst.framework.auth.Principal;
 import io.flowcatalyst.framework.auth.TestOidcProvider;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.PostgresFixture;
+import io.flowcatalyst.framework.flowcatalyst.DefinitionSync;
 import io.flowcatalyst.framework.flowcatalyst.FakePlatform;
-import io.flowcatalyst.framework.http.ContextResolver;
-import io.flowcatalyst.framework.http.Routes;
+import io.flowcatalyst.framework.flowcatalyst.SyncReport;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import java.nio.file.Path;
@@ -35,9 +37,8 @@ class OrdersAdminTest {
   static TestOidcProvider provider;
   static FakePlatform platform;
 
-  App app;
+  Running<OrdersWeb.Services> running;
   TestClient client;
-  AuthTesting auth;
 
   @BeforeAll
   static void startServices() {
@@ -69,22 +70,25 @@ class OrdersAdminTest {
             "AUTH_ISSUER", provider.issuer().toString(),
             "AUTH_CLIENT_ID", "orders-web",
             "AUTH_PUBLIC_BASE_URL", "http://127.0.0.1:4400"));
-    app = OrdersWeb.builder().configDirectory(Path.of("config")).environment(env).start();
-    client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
-    auth = AuthTesting.of(app);
+    running = OrdersWeb.start(AppOptions.builder().configDirectory(Path.of("config")).environment(env).build());
+    client = running.services().http().testClient();
   }
 
   @AfterEach
   void stop() {
-    app.close();
+    running.close();
+  }
+
+  String cookie(Principal principal) {
+    return DemoPlatform.sessionCookie(running.services().sessions(), principal);
   }
 
   String admin() {
-    return auth.cookie(AuthTesting.user("prn_admin", "orders-demo:admin"));
+    return cookie(AuthTesting.user("prn_admin", "orders-demo:admin"));
   }
 
   String clerk() {
-    return auth.cookie(AuthTesting.user("prn_clerk", "orders-demo:clerk"));
+    return cookie(AuthTesting.user("prn_clerk", "orders-demo:clerk"));
   }
 
   TestResponse get(String path, String cookie) {
@@ -207,7 +211,7 @@ class OrdersAdminTest {
 
   @Test
   void anAuditorReadsUsersAndActivityAndCannotChangeAnything() {
-    String auditor = auth.cookie(AuthTesting.user("prn_auditor", "orders-demo:auditor"));
+    String auditor = cookie(AuthTesting.user("prn_auditor", "orders-demo:auditor"));
     assertThat(ids(get("/api/admin/navigation", auditor))).containsExactly("about", "users", "activity");
     assertThat(get("/api/admin/users", auditor).status()).isEqualTo(200);
     assertThat(get("/api/admin/invitations", auditor).status()).isEqualTo(200);
@@ -256,12 +260,10 @@ class OrdersAdminTest {
 
   @Test
   void theAdminRoleAndItsPermissionsAreInTheDefinitionSync() {
-    io.flowcatalyst.framework.flowcatalyst.DefinitionSync sync =
-        app.get(io.flowcatalyst.framework.flowcatalyst.DefinitionSync.class);
-    io.flowcatalyst.framework.flowcatalyst.SyncReport report =
-        sync.run(io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Mode.DRY_RUN);
-    assertThat(report.of(io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Category.ROLES).codes()).containsExactly("admin");
-    assertThat(app.get(io.flowcatalyst.framework.flowcatalyst.DefinitionCatalog.class).roles().get(0).permissions())
+    DefinitionSync sync = running.services().flowCatalyst().sync();
+    SyncReport report = sync.run(DefinitionSync.Mode.DRY_RUN);
+    assertThat(report.of(DefinitionSync.Category.ROLES).codes()).containsExactly("admin");
+    assertThat(running.services().flowCatalyst().catalog().roles().get(0).permissions())
         .containsExactly(
             "orders-demo:admin:activity:view",
             "orders-demo:admin:config:view",
@@ -291,7 +293,7 @@ class OrdersAdminTest {
 
   @Test
   void aUserWithBothRolesHasBothAreas() {
-    String both = auth.cookie(AuthTesting.user("prn_both", "orders-demo:admin", "orders-demo:clerk"));
+    String both = cookie(AuthTesting.user("prn_both", "orders-demo:admin", "orders-demo:clerk"));
 
     assertThat(get("/api/admin/navigation", both).status()).isEqualTo(200);
     assertThat(get("/api/orders", both).status()).isEqualTo(200);
@@ -299,7 +301,7 @@ class OrdersAdminTest {
 
   @Test
   void aViewerRoleAloneGrantsNothingAdmin() {
-    String viewer = auth.cookie(AuthTesting.user("prn_viewer", "orders-demo:viewer"));
+    String viewer = cookie(AuthTesting.user("prn_viewer", "orders-demo:viewer"));
 
     assertThat(get("/api/admin/navigation", viewer).status()).isEqualTo(403);
   }

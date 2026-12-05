@@ -40,8 +40,8 @@ class LockConformanceTest {
             ds,
             List.of(
                 new MigrationSet(
-                    LocksDatabaseModule.ID, LockConformanceTest.class.getClassLoader(), "db/migration/locks")));
-        Conformance.check("migrations/locks-database.json", history(ds, LocksDatabaseModule.ID));
+                    "locks-database", LockConformanceTest.class.getClassLoader(), "db/migration/locks")));
+        Conformance.check("migrations/locks-database.json", history(ds, "locks-database"));
       }
     }
   }

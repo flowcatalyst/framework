@@ -3,7 +3,8 @@ package io.flowcatalyst.framework.database;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.StartupException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -26,13 +27,14 @@ class LoginTimeoutTest {
             + pool + " }\n");
     Throwable t =
         catchThrowable(
-            () ->
-                App.builder()
-                    .configDirectory(dir)
-                    .environment(env)
-                    .module(new DatabaseModule())
-                    .start()
-                    .close());
+            () -> {
+              FwApp app =
+                  FwApp.create(
+                      "app",
+                      AppOptions.builder().configDirectory(dir).environment(env).build());
+              Databases.declare(app);
+              app.start(Databases::build).close();
+            });
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;
   }

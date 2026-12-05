@@ -3,7 +3,6 @@ package io.flowcatalyst.framework.flowcatalyst;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.auth.Auth;
-import io.flowcatalyst.framework.auth.AuthModule;
 import io.flowcatalyst.framework.auth.Authenticated;
 import io.flowcatalyst.framework.auth.CookieKeys;
 import io.flowcatalyst.framework.auth.FieldOptions;
@@ -13,9 +12,9 @@ import io.flowcatalyst.framework.auth.MutableClock;
 import io.flowcatalyst.framework.auth.TestFieldDevice;
 import io.flowcatalyst.framework.auth.TestOidcProvider;
 import io.flowcatalyst.framework.context.ApplicationCode;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.RouteOptions;
@@ -49,11 +48,13 @@ class RequireLiveFieldTest {
 
   @TempDir Path dir;
 
+  record Rig(PlatformClient platformClient, Routes routes, ContextResolver resolver) {}
+
   MutableClock clock;
   FakePlatform platform;
   TestOidcProvider provider;
   TestFieldDevice device;
-  App app;
+  Running<Rig> app;
   TestClient client;
 
   @BeforeEach
@@ -83,35 +84,38 @@ class RequireLiveFieldTest {
     env.put("AUTH_CLIENT_ID", "app-client");
     env.put("AUTH_PUBLIC_BASE_URL", ORIGIN);
     env.put("AUTH_COOKIE_KEYS", CookieKeys.generate("k1"));
-    Module gate =
-        new Module() {
-          @Override
-          public String id() {
-            return "gate";
-          }
-
-          @Override
-          public void boot(App a) {
-            Routes routes = a.get(Routes.class).forModule(id());
-            routes.get("/api/gate", request -> Response.ok(Map.of("opened", true)), RouteOptions.requiresContext().with(RequireLiveField.of(a, maxAge)));
-            routes.get(
-                "/api/gate-field-only",
-                request -> Response.ok(Map.of("opened", true)),
-                RouteOptions.requiresContext().with(Auth.requireSource(Authenticated.Source.FIELD)).with(RequireLiveField.of(a, maxAge)));
-          }
-        };
-    AppBuilder b = App.builder().configDirectory(dir).environment(env).instantSource(clock);
-    b.module(Receiving.routes())
-        .module(
-            AuthModule.builder()
-                .sessions(lookup -> MemorySessionStore.create(clock))
-                .application(new ApplicationCode("orders"))
-                .fieldWorkers(FieldOptions.builder().permissions(FieldPermissions.all("orders:gate:open")).build())
-                .build())
-        .module(gate)
-        .module(new FlowCatalystModule());
-    app = b.start();
-    client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder().configDirectory(dir).environment(env).instantSource(clock).build());
+    Auth.declare(fw, true, true);
+    FlowCatalyst.declare(fw);
+    app =
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              Auth.Service auth =
+                  Auth.builder(b)
+                      .sessions(MemorySessionStore.create(clock))
+                      .application(new ApplicationCode("orders"))
+                      .fieldWorkers(FieldOptions.builder().permissions(FieldPermissions.all("orders:gate:open")).build())
+                      .build()
+                      .mount(routes);
+              FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+              Routes gateRoutes = routes.forModule("gate");
+              gateRoutes.get(
+                  "/api/gate",
+                  request -> Response.ok(Map.of("opened", true)),
+                  RouteOptions.requiresContext().with(RequireLiveField.create(fc.client(), maxAge, b.clock())));
+              gateRoutes.get(
+                  "/api/gate-field-only",
+                  request -> Response.ok(Map.of("opened", true)),
+                  RouteOptions.requiresContext()
+                      .with(Auth.requireSource(Authenticated.Source.FIELD))
+                      .with(RequireLiveField.create(fc.client(), maxAge, b.clock())));
+              return new Rig(fc.client(), routes, auth.resolver());
+            });
+    client = TestClient.of(app.services().routes(), app.services().resolver());
   }
 
   private TestResponse gate(String path, Map<String, Object> claims) {
@@ -231,6 +235,8 @@ class RequireLiveFieldTest {
   @Test
   void aNegativeMaxAgeIsRefused() {
     start(Duration.ZERO);
-    org.assertj.core.api.Assertions.assertThatThrownBy(() -> RequireLiveField.of(app, Duration.ofSeconds(-1))).isInstanceOf(IllegalArgumentException.class);
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> RequireLiveField.create(app.services().platformClient(), Duration.ofSeconds(-1), clock))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 }

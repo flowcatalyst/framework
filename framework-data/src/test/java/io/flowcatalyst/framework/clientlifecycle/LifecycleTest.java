@@ -156,7 +156,7 @@ class LifecycleTest {
       }
       // a document link of the client's and one of another client (fw_document_links joins the
       // framework's tables the purge deletes, document-links contract section 9)
-      Ids ids = r.app.get(Ids.class);
+      Ids ids = r.app.ids();
       for (String c : List.of("acme", "beta")) {
         r.execute(
             "INSERT INTO fw_document_links (id, client_id, token_hash, store, object_key, reference, created_at, expires_at, correlation_id)"

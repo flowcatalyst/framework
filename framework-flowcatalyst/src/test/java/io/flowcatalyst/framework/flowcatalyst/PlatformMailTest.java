@@ -5,15 +5,18 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.SECRET;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.flowcatalyst.CategoryResult.Outcome;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Category;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Mode;
+import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
-import io.flowcatalyst.framework.mail.MailModule;
 import io.flowcatalyst.framework.mail.MailType;
+import io.flowcatalyst.framework.mail.Mails;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -39,7 +42,7 @@ class PlatformMailTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Receiving.Rig> app;
   final List<String> handled = new CopyOnWriteArrayList<>();
 
   @BeforeEach
@@ -56,25 +59,49 @@ class PlatformMailTest {
     platform.close();
   }
 
-  static MailModule mail(MailType... types) {
-    MailModule.Builder b = MailModule.builder().sync(PlatformMail.sync());
-    for (MailType t : types) {
-      b.type(t);
+  Running<Receiving.Rig> startWithTypes(Map<String, String> env, MailType... types) {
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder().configDirectory(dir).environment(env).instantSource(() -> NOW).build());
+    FlowCatalyst.Declared fcDecl = FlowCatalyst.declare(fw);
+    Mails.Declared md = Mails.declare(fw, types);
+    PlatformMail.declare(fcDecl.declarer(), md.types());
+    app =
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+              Mails.build(b, md, null, null);
+              return new Receiving.Rig(fc, routes, null, null);
+            });
+    return app;
+  }
+
+  Running<Receiving.Rig> startWithOutcomes(Map<String, String> env, String... endpoints) {
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder().configDirectory(dir).environment(env).instantSource(() -> NOW).build());
+    FlowCatalyst.Declared fcDecl = FlowCatalyst.declare(fw);
+    for (String endpoint : endpoints) {
+      MailOutcomes.declare(fcDecl.declarer(), endpoint);
     }
-    return b.build();
-  }
-
-  MailOutcomes outcomes(String endpoint) {
-    return MailOutcomes.module(
-        endpoint,
-        (cx, delivery, outcome) -> {
-          handled.add(endpoint + "|" + cx.client().value() + "|" + delivery.jobId() + "|" + outcome);
-          return DispatchResult.ack();
-        });
-  }
-
-  App app(Map<String, String> env, io.flowcatalyst.framework.core.Module... modules) {
-    app = Receiving.start(dir, env, () -> NOW, modules);
+    app =
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+              for (String endpoint : endpoints) {
+                fc.serveMailOutcomes(
+                    endpoint,
+                    (cx, delivery, outcome) -> {
+                      handled.add(endpoint + "|" + cx.client().value() + "|" + delivery.jobId() + "|" + outcome);
+                      return DispatchResult.ack();
+                    });
+              }
+              return new Receiving.Rig(fc, routes, null, null);
+            });
     return app;
   }
 
@@ -92,8 +119,8 @@ class PlatformMailTest {
 
   @Test
   void theTypesAreSyncedAfterTheEventTypes() {
-    app(env(), mail(INVOICE_ISSUED, SIGN_IN));
-    SyncReport report = app.get(DefinitionSync.class).run(Mode.APPLY);
+    startWithTypes(env(), INVOICE_ISSUED, SIGN_IN);
+    SyncReport report = app.services().sync().run(Mode.APPLY);
     CategoryResult mail = report.of(Category.MAIL_TYPES);
     assertThat(mail.outcome()).isEqualTo(Outcome.SYNCED);
     assertThat(mail.sent()).isEqualTo(2);
@@ -112,13 +139,13 @@ class PlatformMailTest {
 
   @Test
   void aDryRunSendsNothingAndNoTypeSendsNothing() {
-    app(env(), mail(INVOICE_ISSUED));
-    SyncReport report = app.get(DefinitionSync.class).run(Mode.DRY_RUN);
+    startWithTypes(env(), INVOICE_ISSUED);
+    SyncReport report = app.services().sync().run(Mode.DRY_RUN);
     assertThat(report.of(Category.MAIL_TYPES).outcome()).isEqualTo(Outcome.WOULD_SYNC);
     assertThat(platform.syncRequests()).isEmpty();
     app.close();
-    app(env(), mail());
-    SyncReport none = app.get(DefinitionSync.class).run(Mode.APPLY);
+    startWithTypes(env());
+    SyncReport none = app.services().sync().run(Mode.APPLY);
     assertThat(none.categories()).extracting(CategoryResult::category).doesNotContain(Category.MAIL_TYPES);
     assertThat(platform.syncRequests()).noneMatch(r -> r.isSyncOf("mail-types"));
   }
@@ -126,8 +153,8 @@ class PlatformMailTest {
   @Test
   void aPlatformWithoutTheRouteFailsTheCategoryAndSyncsTheOthers() {
     platform.respond("mail-types", 404, "{\"error\":\"not found\"}");
-    app(env(), mail(INVOICE_ISSUED));
-    Throwable thrown = catchThrowable(() -> app.get(DefinitionSync.class).run(Mode.APPLY));
+    startWithTypes(env(), INVOICE_ISSUED);
+    Throwable thrown = catchThrowable(() -> app.services().sync().run(Mode.APPLY));
     assertThat(thrown).isInstanceOf(SyncException.class);
     SyncReport report = ((SyncException) thrown).report();
     assertThat(report.of(Category.MAIL_TYPES).outcome()).isEqualTo(Outcome.FAILED);
@@ -136,7 +163,7 @@ class PlatformMailTest {
 
   @Test
   void aTypeOfAnotherApplicationIsAStartUpProblem() {
-    Throwable thrown = catchThrowable(() -> app(env(), mail(MailType.of("shop:billing:invoice:issued", "Issued", ""))));
+    Throwable thrown = catchThrowable(() -> startWithTypes(env(), MailType.of("shop:billing:invoice:issued", "Issued", "")));
     assertThat(thrown).isInstanceOf(StartupException.class).hasMessageContaining("mail type code must start with the application 'orders'");
   }
 
@@ -144,8 +171,8 @@ class PlatformMailTest {
 
   @Test
   void theOutcomesEndpointDeclaresItsSubscription() {
-    app(env(), outcomes(MailOutcomes.ENDPOINT), outcomes("billing.mail"));
-    List<Definition.Subscription> subs = app.get(DefinitionCatalog.class).subscriptions();
+    startWithOutcomes(env(), MailOutcomes.ENDPOINT, "billing.mail");
+    List<Definition.Subscription> subs = app.services().catalog().subscriptions();
     Definition.Subscription s = subs.stream().filter(x -> x.code().equals("mail-outcomes")).findFirst().orElseThrow();
     assertThat(s.target()).isEqualTo("/fc/dispatch/mail-outcomes");
     assertThat(s.eventTypes()).containsExactlyElementsOf(MailOutcome.EVENT_TYPES);
@@ -155,7 +182,7 @@ class PlatformMailTest {
 
   @Test
   void eachOutcomeIsDecodedAndHandledInTheMailsClient() {
-    app(env(), outcomes(MailOutcomes.ENDPOINT));
+    startWithOutcomes(env(), MailOutcomes.ENDPOINT);
     TestClient client = Receiving.client(app);
     MailOutcome.Delivery d = new MailOutcome.Delivery("0ABCDEFGHJKM1", INVOICE_ISSUED.code(), "invoice:inv_1", "acme", "zoe@example.com");
     List<MailOutcome> all =
@@ -182,7 +209,7 @@ class PlatformMailTest {
 
   @Test
   void anUnknownOutcomeIsAcknowledgedAndDataThatDoesNotDecodeIsRejected() {
-    app(env(), outcomes(MailOutcomes.ENDPOINT));
+    startWithOutcomes(env(), MailOutcomes.ENDPOINT);
     TestClient client = Receiving.client(app);
     String unknown =
         "{\"id\":\"job1\",\"type\":\"platform:mail:delivery:opened\",\"attemptNumber\":1,\"clientCode\":\"acme\",\"clientId\":\"clt_acme\",\"data\":{\"recipient\":\"zoe@example.com\"}}";
@@ -202,14 +229,14 @@ class PlatformMailTest {
 
   @Test
   void oneEndpointIsReceivedOnce() {
-    Throwable thrown = catchThrowable(() -> app(env(), outcomes(MailOutcomes.ENDPOINT), outcomes(MailOutcomes.ENDPOINT)));
+    Throwable thrown = catchThrowable(() -> startWithOutcomes(env(), MailOutcomes.ENDPOINT, MailOutcomes.ENDPOINT));
     assertThat(thrown).isNotNull();
     app = null;
   }
 
   @Test
   void enabledItNeedsTheSubscriptionTargetBaseUrl() {
-    Throwable thrown = catchThrowable(() -> app(env("FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", null), outcomes(MailOutcomes.ENDPOINT)));
+    Throwable thrown = catchThrowable(() -> startWithOutcomes(env("FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", null), MailOutcomes.ENDPOINT));
     assertThat(thrown)
         .isInstanceOf(StartupException.class)
         .hasMessageContaining("target '/fc/dispatch/mail-outcomes' is a path; set flowcatalyst.subscription-target-base-url");
@@ -217,8 +244,8 @@ class PlatformMailTest {
 
   @Test
   void disabledItRegistersTheHandlerAndDeclaresNothing() {
-    app(env("FLOWCATALYST_ENABLED", "false", "FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", null), outcomes(MailOutcomes.ENDPOINT));
-    assertThat(app.get(DefinitionCatalog.class).subscriptions()).isEmpty();
+    startWithOutcomes(env("FLOWCATALYST_ENABLED", "false", "FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL", null), MailOutcomes.ENDPOINT);
+    assertThat(app.services().catalog().subscriptions()).isEmpty();
     assertThat(MailOutcomes.subscriptionCode("mail-outcomes")).isEqualTo("mail-outcomes");
     assertThat(MailOutcomes.subscriptionCode("a.b")).isEqualTo("mail-outcomes-a-b");
   }

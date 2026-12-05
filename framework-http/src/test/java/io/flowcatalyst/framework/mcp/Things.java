@@ -7,10 +7,8 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
-import io.flowcatalyst.framework.http.ContextResolver;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.http.ResourceAudience;
 import io.flowcatalyst.framework.http.ResourceResolver;
 import io.flowcatalyst.framework.http.HttpException;
@@ -244,27 +242,12 @@ final class Things {
         }
       };
 
-  /** Declares the operations, provides the resolver and binds the handlers. */
-  static Module module(Handlers handlers, @Nullable Middleware<Request, Response> listLimit, boolean odd) {
-    return new Module() {
-      @Override
-      public String id() {
-        return "things";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        OpenApi.declare(app, LIST, GET, CREATE, DELETE, BIG);
-        if (odd) {
-          OpenApi.declare(app, PUBLIC, OPERATORS);
-        }
-        app.provide(ContextResolver.class, lookup -> RESOLVER);
-      }
-
-      @Override
-      public void boot(App app) {
-        handlers.bind(app.get(Routes.class).forModule(id()), listLimit, odd);
-      }
-    };
+  /** Declares the operations on {@code app}. */
+  static void declare(FwApp app, boolean odd) {
+    Declarer d = app.module("things");
+    OpenApi.declare(d, LIST, GET, CREATE, DELETE, BIG);
+    if (odd) {
+      OpenApi.declare(d, PUBLIC, OPERATORS);
+    }
   }
 }

@@ -38,7 +38,7 @@ class ClientGateTest {
   @Test
   void theClientGateRunsAfterTheContextIsResolved() {
     List<Call> calls = new ArrayList<>();
-    AuthContextResolver resolver = t.app.get(AuthContextResolver.class);
+    AuthContextResolver resolver = t.auth.resolver();
     resolver.gateClients(
         (cx, openToHeld) -> {
           calls.add(new Call(cx.client().value(), openToHeld));

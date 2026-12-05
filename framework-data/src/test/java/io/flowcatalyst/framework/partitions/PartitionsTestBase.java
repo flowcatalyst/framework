@@ -6,18 +6,19 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Ids;
 import io.flowcatalyst.framework.core.MonotonicClock;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.locks.LockStore;
-import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.locks.MemoryLockDriver;
-import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
-import io.flowcatalyst.framework.objectstore.ObjectStoreFactory;
-import io.flowcatalyst.framework.objectstore.ObjectStoresModule;
+import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
+import io.flowcatalyst.framework.objectstore.ObjectStores;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -58,7 +59,7 @@ abstract class PartitionsTestBase {
 
   TestClock clock = new TestClock(T0);
   LogCapture log;
-  private final List<App> apps = new ArrayList<>();
+  private final List<Running<?>> apps = new ArrayList<>();
   /** The URL the main instance is reached on (a test may route it through a proxy). */
   @Nullable String mainUrl;
   boolean otherDatabase;
@@ -98,7 +99,7 @@ abstract class PartitionsTestBase {
   /** What to start: the tables and the options of the module. */
   static final class Cfg {
     final List<Table> tables = new ArrayList<>();
-    @Nullable ObjectStoreFactory store;
+    ObjectStores.@Nullable BootFactory store;
     @Nullable Duration every;
     int segment;
     boolean locks;
@@ -110,8 +111,13 @@ abstract class PartitionsTestBase {
       return c;
     }
 
-    Cfg store(ObjectStoreFactory factory) {
+    Cfg store(ObjectStores.BootFactory factory) {
       store = factory;
+      return this;
+    }
+
+    Cfg store(ObjectStoreFactories.MemoryStore mem) {
+      store = mem::create;
       return this;
     }
 
@@ -136,10 +142,12 @@ abstract class PartitionsTestBase {
     }
   }
 
+  record Services(Partitions ps, @Nullable ObjectStores stores) {}
+
   /** A started application. */
-  record Started(App app, Partitions ps) {
+  record Started(Running<Services> app, Partitions ps, @Nullable ObjectStores stores) {
     double metric(String name, String... labels) {
-      for (MetricsSnapshot.Family f : app.get(Metrics.class).snapshot().families()) {
+      for (MetricsSnapshot.Family f : app.metrics().snapshot().families()) {
         if (!f.name().equals(name)) {
           continue;
         }
@@ -168,43 +176,53 @@ abstract class PartitionsTestBase {
               .formatted(pg.jdbcUrl("other"), pg.username(), pg.password(), poolMax);
     }
     Files.writeString(dir.resolve("application.yaml"), yaml, StandardCharsets.UTF_8);
-    PartitionsModule.Builder pm = PartitionsModule.builder();
-    c.tables.forEach(pm::table);
-    if (c.every != null) {
-      pm.every(c.every);
-    }
-    if (c.segment > 0) {
-      pm.archiveSegmentBytes(c.segment);
-    }
-    if (c.locks || c.lockStore != null) {
-      pm.locks();
-    }
-    var builder =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of("APP_ENV", "test"))
-            .instantSource(clock)
-            .module(new DatabaseModule());
+    FwApp fw =
+        FwApp.create(
+            "app",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of("APP_ENV", "test"))
+                .instantSource(clock)
+                .build());
+    Databases.declare(fw);
     if (c.store != null) {
-      builder.module(ObjectStoresModule.builder().store("archive", c.store).build());
+      ObjectStores.declare(fw);
     }
     if (c.locks || c.lockStore != null) {
-      LockStore shared = c.lockStore;
-      builder.module(
-          LocksModule.builder()
-              .store(
-                  "main",
-                  shared != null
-                      ? (name, lookup) -> shared
-                      : (name, lookup) -> {
-                        MonotonicClock mono = lookup.get(MonotonicClock.class);
-                        return new LockStore(new MemoryLockDriver(mono::nanos), mono);
-                      })
-              .build());
+      Locks.declare(fw);
     }
-    App app = builder.module(pm.build()).start();
+    Partitions.declare(fw);
+
+    Running<Services> app =
+        fw.start(
+            b -> {
+              Databases dbs = Databases.build(b);
+              ObjectStores stores =
+                  c.store == null
+                      ? null
+                      : ObjectStores.builder(b).storeFactory("archive", c.store).build();
+              LockStore lockStore =
+                  c.lockStore != null
+                      ? c.lockStore
+                      : (c.locks ? Locks.memory(b) : null);
+              Partitions.Builder pb = Partitions.builder(b, dbs);
+              c.tables.forEach(pb::table);
+              if (c.every != null) {
+                pb.every(c.every);
+              }
+              if (c.segment > 0) {
+                pb.archiveSegmentBytes(c.segment);
+              }
+              if (stores != null) {
+                pb.objectStores(stores);
+              }
+              if (lockStore != null) {
+                pb.locks(lockStore);
+              }
+              return new Services(pb.build(), stores);
+            });
     apps.add(app);
-    return new Started(app, app.get(Partitions.class));
+    return new Started(app, app.services().ps(), app.services().stores());
   }
 
   /** A lock store replicas can share. */

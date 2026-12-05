@@ -2,7 +2,8 @@ package io.flowcatalyst.framework.http.vertx;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.sse.EventStreams;
 import io.flowcatalyst.framework.http.sse.SseEvent;
@@ -55,7 +56,7 @@ class GracefulShutdownTest {
     CountDownLatch release = new CountDownLatch(1);
     CountDownLatch hookEntered = new CountDownLatch(1);
     CountDownLatch releaseHook = new CountDownLatch(1);
-    App app =
+    Running<Http.Server> app =
         Apps.start(
             dir,
             Apps.env("HTTP_SHUTDOWN_GRACE", "20s"),
@@ -72,7 +73,7 @@ class GracefulShutdownTest {
                       }
                       return Response.text(200, "done");
                     }));
-    HttpServer server = app.get(HttpServer.class);
+    HttpServer server = (HttpServer) app.services().server();
     server.beforeDrain(
         () -> {
           hookEntered.countDown();
@@ -136,7 +137,7 @@ class GracefulShutdownTest {
   void readinessIsDownFromTheMomentShutdownBegins() throws Exception {
     CountDownLatch entered = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
-    App app =
+    Running<Http.Server> app =
         Apps.start(
             dir,
             Apps.env("HTTP_SHUTDOWN_GRACE", "20s"),
@@ -152,7 +153,7 @@ class GracefulShutdownTest {
                       }
                       return Response.text(200, "done");
                     }));
-    HttpServer server = app.get(HttpServer.class);
+    HttpServer server = (HttpServer) app.services().server();
     int port = server.port();
     HttpClient client = HttpClient.newHttpClient();
     CompletableFuture<HttpResponse<String>> inFlight =
@@ -172,7 +173,7 @@ class GracefulShutdownTest {
   void requestsStillRunningAfterTheGraceAreInterrupted() throws Exception {
     CountDownLatch entered = new CountDownLatch(1);
     AtomicBoolean interrupted = new AtomicBoolean();
-    App app =
+    Running<Http.Server> app =
         Apps.start(
             dir,
             Apps.env("HTTP_SHUTDOWN_GRACE", "300ms"),
@@ -188,7 +189,7 @@ class GracefulShutdownTest {
                       }
                       return Response.text(200, "late");
                     }));
-    int port = app.get(HttpServer.class).port();
+    int port = app.services().port();
     HttpClient client = HttpClient.newHttpClient();
     CompletableFuture<HttpResponse<String>> inFlight =
         client.sendAsync(
@@ -208,7 +209,7 @@ class GracefulShutdownTest {
     // app.shutdown.drain=300ms and no http.shutdown-grace: a stuck request is interrupted after ~300ms
     CountDownLatch entered = new CountDownLatch(1);
     AtomicBoolean interrupted = new AtomicBoolean();
-    App app =
+    Running<Http.Server> app =
         Apps.start(
             dir,
             Apps.env("APP_SHUTDOWN_DRAIN", "300ms"),
@@ -224,7 +225,7 @@ class GracefulShutdownTest {
                       }
                       return Response.text(200, "late");
                     }));
-    int port = app.get(HttpServer.class).port();
+    int port = app.services().port();
     CompletableFuture<?> inFlight =
         HttpClient.newHttpClient()
             .sendAsync(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/stuck")).build(), HttpResponse.BodyHandlers.ofString());
@@ -241,7 +242,7 @@ class GracefulShutdownTest {
     AtomicBoolean drainingInHook = new AtomicBoolean();
     AtomicBoolean listeningInHook = new AtomicBoolean();
     AtomicBoolean interrupted = new AtomicBoolean();
-    App app =
+    Running<Http.Server> app =
         Apps.start(
             dir,
             Apps.env("HTTP_SHUTDOWN_GRACE", "8s"),
@@ -266,7 +267,7 @@ class GracefulShutdownTest {
                               }
                               out.write(": bye\n\n".getBytes(StandardCharsets.UTF_8));
                             })));
-    HttpServer server = app.get(HttpServer.class);
+    HttpServer server = (HttpServer) app.services().server();
     int port = server.port();
     server.beforeDrain(
         () -> {
@@ -295,13 +296,13 @@ class GracefulShutdownTest {
   @Test
   void theModulesEventStreamsEndWhenShutdownBeginsAndUseTheConfiguredHeartbeat() throws Exception {
     AtomicReference<EventStreams> streams = new AtomicReference<>();
-    App app =
+    Running<Http.Server> app =
         Apps.start(
             dir,
             Apps.env("HTTP_SHUTDOWN_GRACE", "8s", "HTTP_SSE_HEARTBEAT", "50ms"),
             r -> r.get("/events", req -> streams.get().serve(req, e -> true)));
-    streams.set(app.get(EventStreams.class));
-    int port = app.get(HttpServer.class).port();
+    streams.set(app.services().events());
+    int port = app.services().port();
     CompletableFuture<HttpResponse<String>> stream =
         HttpClient.newHttpClient()
             .sendAsync(
@@ -319,8 +320,8 @@ class GracefulShutdownTest {
 
   @Test
   void aFailingBeforeDrainActionDoesNotStopTheOthersAndEachRunsOnce() throws Exception {
-    App app = Apps.start(dir, Apps.env(), r -> {});
-    HttpServer server = app.get(HttpServer.class);
+    Running<Http.Server> app = Apps.start(dir, Apps.env(), r -> {});
+    HttpServer server = (HttpServer) app.services().server();
     List<String> ran = new CopyOnWriteArrayList<>();
     server.beforeDrain(() -> ran.add("first"));
     server.beforeDrain(
@@ -335,7 +336,7 @@ class GracefulShutdownTest {
 
   @Test
   void closeIsIdempotentAndAnIdleServerStopsImmediately() throws Exception {
-    App app = Apps.start(dir, Apps.env(), r -> {});
+    Running<Http.Server> app = Apps.start(dir, Apps.env(), r -> {});
     long start = System.nanoTime();
     app.close();
     app.close();

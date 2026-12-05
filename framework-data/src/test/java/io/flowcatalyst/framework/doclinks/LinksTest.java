@@ -69,7 +69,7 @@ class LinksTest {
   }
 
   static double metric(Rig r, String name, String... labels) {
-    for (MetricsSnapshot.Family f : r.app.get(Metrics.class).snapshot().families()) {
+    for (MetricsSnapshot.Family f : r.app.metrics().snapshot().families()) {
       if (f.name().equals(name)) {
         for (MetricsSnapshot.Sample s : f.samples()) {
           if (s.labelValues().equals(List.of(labels))) {

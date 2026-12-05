@@ -5,11 +5,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.ErrorLog;
 import io.flowcatalyst.framework.core.ErrorOrigin;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.LogCapture;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.http.HttpErrors;
@@ -52,7 +53,7 @@ class UseCaseErrorLogTest {
   final InstantSource clock = () -> NOW;
   final RecordingSink sink = new RecordingSink();
 
-  App app;
+  Running<Databases> app;
   UseCases useCases;
 
   @BeforeAll
@@ -76,14 +77,17 @@ class UseCaseErrorLogTest {
             main: { url: %s, username: %s, password: %s }
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
-    app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .instantSource(clock)
-            .module(new DatabaseModule())
-            .start();
-    useCases = new UseCases(app.get(Databases.class).defaultInstance(), sink, clock, d -> {});
+    FwApp fw =
+        FwApp.create(
+            "app",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of())
+                .instantSource(clock)
+                .build());
+    Databases.declare(fw);
+    app = fw.start(Databases::build);
+    useCases = new UseCases(app.services().defaultInstance(), sink, clock, d -> {});
   }
 
   @AfterEach

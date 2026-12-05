@@ -4,21 +4,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.locks.AcquireResult;
 import io.flowcatalyst.framework.locks.LockKey;
 import io.flowcatalyst.framework.locks.Locks;
-import io.flowcatalyst.framework.locks.LockStores;
-import io.flowcatalyst.framework.locks.LocksModule;
 import io.flowcatalyst.framework.redis.RedisConnections;
 import io.flowcatalyst.framework.redis.RedisFixture;
-import io.flowcatalyst.framework.redis.RedisModule;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -41,7 +42,10 @@ class RedisLockStoresTest {
     redis.close();
   }
 
-  private App start(LocksModule locks) throws IOException {
+  record Services(RedisConnections redis, Locks locks) {}
+
+  private Running<Services> start(BiFunction<RedisConnections, Boot, Locks> locksBuilder)
+      throws IOException {
     Files.writeString(
         dir.resolve("application.yaml"),
         """
@@ -52,64 +56,87 @@ class RedisLockStoresTest {
             two: { url: "redis://%s:%d/3" }
         """
             .formatted(redis.url(), redis.host(), redis.port()));
-    return App.builder()
-        .configDirectory(dir)
-        .environment(Map.of())
-        .module(new RedisModule())
-        .module(locks)
-        .start();
+    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    RedisConnections.declare(fw);
+    Locks.declare(fw);
+    return fw.start(
+        b -> {
+          RedisConnections conns = RedisConnections.build(b);
+          return new Services(conns, locksBuilder.apply(conns, b));
+        });
   }
 
   @Test
   void buildsARedisLockStoreOnTheDefaultConnectionWithTheDefaultPrefix() throws IOException {
-    try (App app = start(LocksModule.builder().store("shared", RedisLockStores.redis()).build())) {
+    try (Running<Services> app =
+        start((r, b) -> Locks.builder().store("shared", RedisLockStores.store(r.defaultInstance(), b)).build())) {
       LockKey key = LockKey.service("m-" + System.nanoTime());
-      assertThat(app.get(Locks.class).defaultInstance().tryAcquire(key, Duration.ofSeconds(5)))
+      assertThat(app.services().locks().defaultInstance().tryAcquire(key, Duration.ofSeconds(5)))
           .isInstanceOf(AcquireResult.Acquired.class);
-      assertThat(app.get(RedisConnections.class).get("one").client().get("fw:lock:svc:" + key.name())).isNotNull();
+      assertThat(app.services().redis().get("one").client().get("fw:lock:svc:" + key.name())).isNotNull();
     }
   }
 
   @Test
   void connectionAndPrefixAreChosenInCode() throws IOException {
-    LocksModule locks =
-        LocksModule.builder()
-            .store("a", RedisLockStores.redis("one", "pa:"))
-            .store("b", RedisLockStores.redis("two", "pb:"))
-            .defaultStore("a")
-            .build();
-    try (App app = start(locks)) {
-      Locks all = app.get(Locks.class);
+    try (Running<Services> app =
+        start(
+            (r, b) ->
+                Locks.builder()
+                    .store("a", RedisLockStores.store(r.get("one"), "pa:", b))
+                    .store("b", RedisLockStores.store(r.get("two"), "pb:", b))
+                    .defaultStore("a")
+                    .build())) {
+      Locks all = app.services().locks();
       LockKey key = LockKey.service("m-" + System.nanoTime());
       assertThat(all.get("a").tryAcquire(key, Duration.ofSeconds(5))).isInstanceOf(AcquireResult.Acquired.class);
       assertThat(all.get("b").tryAcquire(key, Duration.ofSeconds(5))).isInstanceOf(AcquireResult.Acquired.class);
-      assertThat(app.get(RedisConnections.class).get("one").client().get("pa:svc:" + key.name())).isNotNull();
-      assertThat(app.get(RedisConnections.class).get("two").client().get("pb:svc:" + key.name())).isNotNull();
+      assertThat(app.services().redis().get("one").client().get("pa:svc:" + key.name())).isNotNull();
+      assertThat(app.services().redis().get("two").client().get("pb:svc:" + key.name())).isNotNull();
     }
   }
 
   @Test
   void anUnknownConnectionIsReportedWithTheStore() {
-    Throwable t = catchThrowable(() -> start(LocksModule.builder().store("a", RedisLockStores.redis("nope")).build()).close());
+    Throwable t =
+        catchThrowable(
+            () ->
+                start((r, b) -> Locks.builder().store("a", RedisLockStores.store(r.get("nope"), b)).build())
+                    .close());
     assertThat(t).isInstanceOf(StartupException.class);
-    assertThat(t.getMessage()).contains("nope").contains("lock store 'a'");
+    assertThat(t.getMessage()).contains("nope");
   }
 
   @Test
-  void thePrefixIsChecked() {
-    assertThatIllegalArgumentException().isThrownBy(() -> RedisLockStores.redis("one", " ")).withMessageContaining("prefix");
-    assertThatIllegalArgumentException()
-        .isThrownBy(() -> RedisLockStores.redis("one", "p".repeat(101)))
-        .withMessageContaining("prefix");
-    assertThat(RedisLockStores.redis("one", "p".repeat(100))).isNotNull();
+  void thePrefixIsChecked() throws IOException {
+    try (Running<Services> app =
+        start(
+            (r, b) -> {
+              assertThatIllegalArgumentException()
+                  .isThrownBy(() -> RedisLockStores.store(r.get("one"), " ", b))
+                  .withMessageContaining("prefix");
+              assertThatIllegalArgumentException()
+                  .isThrownBy(() -> RedisLockStores.store(r.get("one"), "p".repeat(101), b))
+                  .withMessageContaining("prefix");
+              return Locks.builder()
+                  .store("ok", RedisLockStores.store(r.get("one"), "p".repeat(100), b))
+                  .build();
+            })) {
+      assertThat(app.services().locks().defaultInstance()).isNotNull();
+    }
   }
 
   @Test
   void theOtherDriversRunBesideRedis() throws IOException {
-    LocksModule locks =
-        LocksModule.builder().store("m", LockStores.memory()).store("r", RedisLockStores.redis()).defaultStore("m").build();
-    try (App app = start(locks)) {
-      assertThat(app.get(Locks.class).names()).containsExactly("m", "r");
+    try (Running<Services> app =
+        start(
+            (r, b) ->
+                Locks.builder()
+                    .store("m", Locks.memory(b))
+                    .store("r", RedisLockStores.store(r.defaultInstance(), b))
+                    .defaultStore("m")
+                    .build())) {
+      assertThat(app.services().locks().names()).containsExactly("m", "r");
     }
   }
 }

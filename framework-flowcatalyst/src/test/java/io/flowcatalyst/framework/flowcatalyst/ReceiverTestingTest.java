@@ -4,7 +4,7 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.NOW;
 import static io.flowcatalyst.framework.flowcatalyst.Receiving.SECRET;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import java.nio.file.Path;
@@ -26,7 +26,7 @@ class ReceiverTestingTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Receiving.Rig> app;
   TestClient client;
   final AtomicReference<String> seenClient = new AtomicReference<>("none");
   final AtomicReference<String> seenJob = new AtomicReference<>("none");
@@ -40,23 +40,22 @@ class ReceiverTestingTest {
             dir,
             Receiving.env(platform),
             () -> NOW,
-            Receiving.handlers(
-                r -> {
-                  r.onDispatch(
-                      TYPE,
-                      (ctx, d) -> {
-                        seenClient.set(ctx.client().value());
-                        seenDelivery.set(d);
-                        return DispatchResult.ack();
-                      });
-                  r.onScheduledJob(
-                      "nightly",
-                      (ctx, f) -> {
-                        seenJob.set(f.instanceId() + "/" + f.correlationId().value());
-                        return JobResult.success();
-                      },
-                      JobOptions.alwaysConcurrent());
-                }));
+            r -> {
+              r.onDispatch(
+                  TYPE,
+                  (ctx, d) -> {
+                    seenClient.set(ctx.client().value());
+                    seenDelivery.set(d);
+                    return DispatchResult.ack();
+                  });
+              r.onScheduledJob(
+                  "nightly",
+                  (ctx, f) -> {
+                    seenJob.set(f.instanceId() + "/" + f.correlationId().value());
+                    return JobResult.success();
+                  },
+                  JobOptions.alwaysConcurrent());
+            });
     client = Receiving.client(app);
   }
 

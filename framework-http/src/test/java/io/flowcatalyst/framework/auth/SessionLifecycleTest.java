@@ -181,7 +181,7 @@ class SessionLifecycleTest {
   void lastSeenIsWrittenBackAtMostOnceAMinute() {
     AtomicInteger updates = new AtomicInteger();
     MutableClock[] clock = new MutableClock[1];
-    t = AuthApp.start(dir, x -> x.sessions(lookup -> counting(lookup.get(java.time.InstantSource.class), updates)), Map.of());
+    t = AuthApp.start(dir, (boot, x) -> x.sessions(counting(boot.clock(), updates)), Map.of());
     Browser b = signedIn();
     for (int i = 0; i < 10; i++) {
       t.clock.advance(Duration.ofSeconds(5));
@@ -280,7 +280,7 @@ class SessionLifecycleTest {
   @Test
   void cookieSessionsWorkEndToEndAndTheirLimitIsPinned() {
     String keys = CookieKeys.generate("k1");
-    t = AuthApp.start(dir, AuthModule.Builder::cookieSessions, Map.of("AUTH_COOKIE_KEYS", keys));
+    t = AuthApp.start(dir, Auth.Builder::cookieSessions, Map.of("AUTH_COOKIE_KEYS", keys));
     Browser b = signedIn();
     String sealed = b.jar.get("__Host-fw_session");
     assertThat(sealed).startsWith("v1.k1.");
@@ -301,7 +301,7 @@ class SessionLifecycleTest {
 
   @Test
   void cookieSessionsWithoutKeysFailStartUp() {
-    Throwable e = catchThrowable(() -> AuthApp.start(dir, AuthModule.Builder::cookieSessions, Map.of()));
+    Throwable e = catchThrowable(() -> AuthApp.start(dir, Auth.Builder::cookieSessions, Map.of()));
     assertThat(e).isInstanceOf(StartupException.class).hasMessageContaining("auth.cookie-keys");
   }
 
@@ -310,7 +310,7 @@ class SessionLifecycleTest {
   @Test
   void authTestingSignsAPrincipalInThroughTheConfiguredStore() {
     t = AuthApp.start(dir);
-    AuthTesting auth = AuthTesting.of(t.app);
+    AuthTesting auth = AuthTesting.of(t.auth);
     String cookie = auth.cookie(AuthTesting.user("prn_T", "orders:clerk"));
     assertThat(cookie).startsWith(auth.cookieName() + "=");
     TestResponse me = t.client.get("/api/me").header("Cookie", cookie).send();
@@ -326,7 +326,7 @@ class SessionLifecycleTest {
   @Test
   void authTestingIsRefusedOutsideTestMode() {
     t = AuthApp.start(dir, x -> {}, Map.of("APP_ENV", "local"));
-    Throwable e = catchThrowable(() -> AuthTesting.of(t.app));
+    Throwable e = catchThrowable(() -> AuthTesting.of(t.auth));
     assertThat(e).isInstanceOf(IllegalStateException.class).hasMessageContaining("APP_ENV");
   }
 }

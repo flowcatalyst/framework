@@ -8,16 +8,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.conformance.JsonVectors;
 import io.flowcatalyst.framework.context.Context;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.MonotonicClock;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import io.flowcatalyst.framework.locks.AcquireResult;
 import io.flowcatalyst.framework.locks.LockKey;
 import io.flowcatalyst.framework.locks.LockStore;
-import io.flowcatalyst.framework.locks.LockStores;
 import io.flowcatalyst.framework.locks.Locks;
-import io.flowcatalyst.framework.locks.LocksModule;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -317,14 +319,15 @@ class ScheduledJobsVectorConformanceTest {
     CountDownLatch inside = new CountDownLatch(1);
     AtomicLong skew = new AtomicLong();
     MonotonicClock monotonic = () -> System.nanoTime() + skew.get();
-    LocksModule locks =
+    java.util.function.Function<Boot, Locks> locks =
         switch (c.lock()) {
           case "down" ->
-              LocksModule.builder()
-                  .store("down", (name, lookup) -> new LockStore(new ScheduledJobReceiverTest.DownDriver(), lookup.get(MonotonicClock.class)))
-                  .build();
-          case "none" -> LocksModule.builder().build();
-          default -> LocksModule.builder().store("local", LockStores.memory()).build();
+              b ->
+                  Locks.builder()
+                      .store("down", new LockStore(new ScheduledJobReceiverTest.DownDriver(), b.monotonicClock()))
+                      .build();
+          case "none" -> b -> Locks.builder().build();
+          default -> b -> Locks.builder().store("local", Locks.memory(b)).build();
         };
     try (FakePlatform platform = FakePlatform.start()) {
       if (c.completionFailures() > 0) {
@@ -338,28 +341,39 @@ class ScheduledJobsVectorConformanceTest {
         env.add(v);
       });
       JobOptions options = c.options().equals("alwaysConcurrent") ? JobOptions.alwaysConcurrent() : JobOptions.exclusive();
-      try (App app =
-          Receiving.start(
-              dir,
-              Receiving.env(platform, env.toArray(new String[0])),
-              () -> NOW,
-              monotonic,
-              locks,
-              Receiving.handlers(
-                  r ->
-                      r.onScheduledJob(
-                          CODE,
-                          (ctx, f) -> {
-                            seen.add(new Seen(f, ctx));
-                            inside.countDown();
-                            return behave(c);
-                          },
-                          options)))) {
+      FwApp fw =
+          FwApp.create(
+              "orders",
+              AppOptions.builder()
+                  .configDirectory(dir)
+                  .environment(Receiving.env(platform, env.toArray(new String[0])))
+                  .instantSource(() -> NOW)
+                  .monotonicClock(monotonic)
+                  .build());
+      Locks.declare(fw);
+      FlowCatalyst.declare(fw);
+      try (Running<Receiving.Rig> app =
+          fw.start(
+              b -> {
+                Routes routes = new Routes();
+                Locks builtLocks = locks.apply(b);
+                FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).locks(builtLocks).build();
+                fc.receivers()
+                    .onScheduledJob(
+                        CODE,
+                        (ctx, f) -> {
+                          seen.add(new Seen(f, ctx));
+                          inside.countDown();
+                          return behave(c);
+                        },
+                        options);
+                return new Receiving.Rig(fc, routes, null, builtLocks);
+              })) {
         if (c.lock().equals("held") || c.lock().equals("lost")) {
           // "lost" needs the lock to exist and be refreshed; "held" is taken before the firing.
         }
         if (c.lock().equals("held")) {
-          LockStore store = app.get(Locks.class).defaultInstance();
+          LockStore store = app.services().locks().defaultInstance();
           assertThat(store.tryAcquire(KEY, Duration.ofMinutes(5))).isInstanceOf(AcquireResult.Acquired.class);
         }
         TestClient client = Receiving.client(app);

@@ -62,7 +62,7 @@ class LocalDriverTest extends Rigs {
       assertThat(data(e).path("state").asString()).isEqualTo("SUCCEEDED");
       assertThat(Rig.principal(e)).isEqualTo(LongRuns.LOCAL_PRINCIPAL);
       assertThat(e.path("correlationId").asString()).isEqualTo(ACME_ANN.correlationId().value());
-      assertThat(logs.text()).contains("long runs are delivered in this process by the local driver");
+      assertThat(logs.text()).contains("loop-long-runs-local").contains("long run finished");
 
       // the timer of the time limit is delivered when the application's clock reaches it, and finds
       // the run finished

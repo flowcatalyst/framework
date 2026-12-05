@@ -3,12 +3,11 @@ package io.flowcatalyst.framework.push;
 import static io.flowcatalyst.framework.push.TestNode.ACME;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.auth.AuthModule;
-import io.flowcatalyst.framework.auth.AuthTesting;
+import io.flowcatalyst.framework.auth.Auth;
 import io.flowcatalyst.framework.auth.FieldOptions;
-import io.flowcatalyst.framework.auth.FieldPrincipal;
 import io.flowcatalyst.framework.auth.MemorySessionStore;
 import io.flowcatalyst.framework.auth.PermissionMapper;
+import io.flowcatalyst.framework.auth.SessionStore;
 import io.flowcatalyst.framework.auth.TestFieldDevice;
 import io.flowcatalyst.framework.auth.TestOidcProvider;
 import io.flowcatalyst.framework.context.ApplicationCode;
@@ -17,7 +16,7 @@ import io.flowcatalyst.framework.database.PostgresFixture;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.InstantSource;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -40,9 +39,9 @@ class AuthModuleTest {
   @TempDir Path dir;
   TestClock clock;
   TestOidcProvider provider;
+  MemorySessionStore sessionStore;
   TestNode n;
   TestFieldDevice device;
-  AuthTesting auth;
 
   @BeforeAll
   static void startPostgres() {
@@ -60,13 +59,7 @@ class AuthModuleTest {
     clock = new TestClock(TestNode.BEGIN);
     provider = TestOidcProvider.start(clock);
     provider.client("app-client", "", ORIGIN + "/auth/callback");
-    AuthModule authModule =
-        AuthModule.builder()
-            .application(new ApplicationCode("test"))
-            .fieldWorkers(FieldOptions.builder().build())
-            .sessions(lookup -> MemorySessionStore.create(lookup.get(InstantSource.class)))
-            .permissions(PermissionMapper.byRole(Map.of("test:viewer", Set.of("test:order:view"))))
-            .build();
+    sessionStore = MemorySessionStore.create(clock);
     n =
         TestNode.start(
             pg,
@@ -78,14 +71,21 @@ class AuthModuleTest {
                     "AUTH_CLIENT_ID", "app-client",
                     "AUTH_PUBLIC_BASE_URL", ORIGIN,
                     "AUTH_COOKIE_KEYS", "k1:" + Base64.getUrlEncoder().withoutPadding().encodeToString("k".repeat(32).getBytes(StandardCharsets.UTF_8)))
-                .withExtra(authModule)
-                .withPush(
-                    b -> {
-                      b.authenticate(PushAuth.authModule());
-                      b.topic("test:field-worker:{principal}:jobs");
-                    }));
+                .withExtra(
+                    fw -> Auth.declare(fw, true, true),
+                    (boot, http, push) -> {
+                      Auth.Service auth =
+                          Auth.builder(boot)
+                              .application(new ApplicationCode("test"))
+                              .fieldWorkers(FieldOptions.builder().build())
+                              .sessions(sessionStore)
+                              .permissions(PermissionMapper.byRole(Map.of("test:viewer", Set.of("test:order:view"))))
+                              .build()
+                              .mount(http);
+                      push.authenticate(PushAuth.authModule(auth.resolver()));
+                    })
+                .withPush(b -> b.topic("test:field-worker:{principal}:jobs")));
     device = TestFieldDevice.create(clock);
-    auth = AuthTesting.of(n.app);
   }
 
   @AfterEach
@@ -94,11 +94,46 @@ class AuthModuleTest {
     provider.close();
   }
 
-  static final FieldPrincipal WORKER = AuthTesting.fieldWorker("fwu_W1", "acme", FieldPrincipal.DeviceMode.PERSONAL);
-
   String[] field(TestFieldDevice d) {
-    AuthTesting.FieldRequest r = auth.fieldRequest(WORKER, d, provider::signField, "POST", "/push/subscriptions");
-    return new String[] {"Authorization", r.authorization(), "DPoP", r.dpop()};
+    TestNode.Answer probe =
+        n.call(
+            "POST",
+            "/push/subscriptions",
+            TestNode.subscribeBody(List.of("test:public"), List.of()),
+            "Authorization",
+            "DPoP x",
+            "DPoP",
+            "y");
+    String nonce =
+        TestFieldDevice.nonceFrom(
+            probe.response().headers().firstValue("DPoP-Nonce").orElseThrow());
+    String token =
+        provider.fieldToken(
+            "test",
+            d.jkt(),
+            Map.of(
+                "sub", "fwu_W1",
+                "client_id", "clt_acme",
+                "client_identifier", "acme",
+                "device_id", "fwd_TEST",
+                "device_mode", "PERSONAL",
+                "sid", "fws_TEST"));
+    String proof = d.proof("POST", ORIGIN + "/push/subscriptions", nonce, token);
+    return new String[] {"Authorization", "DPoP " + token, "DPoP", proof};
+  }
+
+  String sessionCookie() {
+    Instant now = clock.instant();
+    String handle =
+        sessionStore.create(
+            SessionStore.SESSION,
+            """
+            {"v":1,"principal":{"id":"prn_1","kind":"USER","name":"Test User","email":"prn_1@example.test"},\
+            "tier":"CLIENT","homeClient":"clt_1","clients":["clt_1:acme"],"applications":["*"],\
+            "roles":["test:viewer"],"authTime":"%s","createdAt":"%s","lastSeenAt":"%s","absoluteExpiresAt":"%s"}"""
+                .formatted(now, now, now, now.plus(Duration.ofHours(8))),
+            now.plus(Duration.ofMinutes(30)));
+    return "__Host-fw_session=" + handle;
   }
 
   @Test
@@ -146,7 +181,7 @@ class AuthModuleTest {
 
   @Test
   void aSessionAndABearerTokenThroughTheAuthModule() throws Exception {
-    String cookie = auth.cookie(AuthTesting.clientUser("prn_1", "clt_1", "acme", "test:viewer"));
+    String cookie = sessionCookie();
     String body = TestNode.subscribeBody(List.of("test:order:1"), List.of());
     TestNode.Answer session = n.call("POST", "/push/subscriptions", body, "Cookie", cookie, "Sec-Fetch-Site", "same-origin");
     assertThat(session.status()).as(session.body()).isEqualTo(200);

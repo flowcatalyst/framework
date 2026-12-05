@@ -2,7 +2,7 @@ package io.flowcatalyst.framework.flowcatalyst;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import java.nio.file.Path;
@@ -22,14 +22,14 @@ class FieldRevocationTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Receiving.Rig> app;
   TestClient client;
   final List<FieldRevocation> seen = new CopyOnWriteArrayList<>();
 
   @BeforeEach
   void setUp() {
     platform = FakePlatform.start();
-    app = Receiving.start(dir, Receiving.env(platform), () -> NOW, Receiving.handlers(r -> r.onFieldRevocation((ctx, event) -> seen.add(event))));
+    app = Receiving.start(dir, Receiving.env(platform), () -> NOW, r -> r.onFieldRevocation((ctx, event) -> seen.add(event)));
     client = Receiving.client(app);
   }
 
@@ -93,9 +93,9 @@ class FieldRevocationTest {
   @Test
   void aHandlerThatThrowsMakesThePlatformRetry() {
     app.close();
-    app = Receiving.start(dir, Receiving.env(platform), () -> NOW, Receiving.handlers(r -> r.onFieldRevocation((ctx, event) -> {
+    app = Receiving.start(dir, Receiving.env(platform), () -> NOW, r -> r.onFieldRevocation((ctx, event) -> {
       throw new IllegalStateException("db down");
-    })));
+    }));
     client = Receiving.client(app);
     assertThat(deliver("platform:iam:field-worker:suspended", "{\"workerId\":\"fwu_1\",\"clientId\":\"clt_1\"}").status()).isEqualTo(503);
   }
@@ -110,7 +110,7 @@ class FieldRevocationTest {
 
   @Test
   void aSecondRegistrationForTheseTypesIsRefused() {
-    org.assertj.core.api.Assertions.assertThatThrownBy(() -> app.get(Receivers.class).onFieldRevocation((ctx, event) -> {}))
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> app.services().receivers().onFieldRevocation((ctx, event) -> {}))
         .isInstanceOf(IllegalStateException.class);
   }
 }

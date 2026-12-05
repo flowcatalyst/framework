@@ -1,10 +1,9 @@
 package io.flowcatalyst.framework.objectstore.routes;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
 import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilityContract;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
-import io.flowcatalyst.framework.objectstore.ObjectStores;
 import java.nio.file.Path;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -16,7 +15,7 @@ class FolderRoutesContractTest extends ObjectStoreCapabilityContract {
   @TempDir static Path config;
   @TempDir static Path folder;
 
-  private static App app;
+  private static Running<RoutedStores.Services> app;
   private static ObjectStore store;
 
   @BeforeAll
@@ -27,7 +26,7 @@ class FolderRoutesContractTest extends ObjectStoreCapabilityContract {
             "files",
             ObjectStoreFactories.folder(folder).withMaxBytes(4096).withMaxStreamBytes(REQUIRED_STREAM_LIMIT),
             RoutedStores.env());
-    store = app.get(ObjectStores.class).get("files");
+    store = app.services().stores().get("files");
   }
 
   @AfterAll

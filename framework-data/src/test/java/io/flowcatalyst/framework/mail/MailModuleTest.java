@@ -6,13 +6,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.CorrelationId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
-import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
 import io.flowcatalyst.framework.usecase.AggregateId;
 import io.flowcatalyst.framework.usecase.Appender;
@@ -23,11 +23,10 @@ import io.flowcatalyst.framework.usecase.DomainEvent;
 import io.flowcatalyst.framework.usecase.EventMetadata;
 import io.flowcatalyst.framework.usecase.EventType;
 import io.flowcatalyst.framework.usecase.Events;
-import io.flowcatalyst.framework.usecase.OutboxModule;
+import io.flowcatalyst.framework.usecase.OutboxWriter;
 import io.flowcatalyst.framework.usecase.Plan;
 import io.flowcatalyst.framework.usecase.Tx;
 import io.flowcatalyst.framework.usecase.UseCase;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
 import io.flowcatalyst.framework.usecase.UseCases;
 import java.nio.file.Files;
@@ -62,7 +61,7 @@ class MailModuleTest {
 
   static {
     // declared once for the class, as an application's module does at start
-    MailModule.builder().type(INVOICE_ISSUED).type(SIGN_IN);
+    Mails.declare(FwApp.create("orders"), INVOICE_ISSUED, SIGN_IN);
   }
 
   static final EventType ISSUED = new EventType("orders", "billing", "invoice", "issued");
@@ -71,11 +70,13 @@ class MailModuleTest {
 
   record Issued(EventMetadata metadata, String invoiceId) implements DomainEvent {}
 
+  record Services(Database db, UseCases useCases, Events events, Mails mails) {}
+
   static PostgresFixture pg;
 
   @TempDir Path dir;
 
-  App app;
+  Running<Services> app;
 
   @BeforeAll
   static void startPostgres() {
@@ -99,7 +100,7 @@ class MailModuleTest {
     }
   }
 
-  AppBuilder builder(Map<String, String> env, MailModule module) throws Exception {
+  Running<Services> start(Map<String, String> env, List<MailType> types) throws Exception {
     Files.writeString(
         dir.resolve("application.yaml"),
         """
@@ -110,24 +111,31 @@ class MailModuleTest {
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
     Map<String, String> all = new HashMap<>(Map.of("APP_ENV", "test"));
     all.putAll(env);
-    return App.builder()
-        .name("orders")
-        .configDirectory(dir)
-        .environment(all)
-        .module(new DatabaseModule())
-        .module(new OutboxModule())
-        .module(new UseCaseModule())
-        .module(module);
+    FwApp fw =
+        FwApp.create(
+            "orders", AppOptions.builder().configDirectory(dir).environment(all).build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
+    Mails.Declared mailDecl = Mails.declare(fw, types);
+    return fw.start(
+        b -> {
+          Database db = Databases.build(b).defaultInstance();
+          OutboxWriter outbox = OutboxWriter.create(b);
+          UseCases useCases = UseCases.build(b, db, outbox);
+          Events events = Events.create(b);
+          Mails mails = Mails.build(b, mailDecl, db, outbox);
+          return new Services(db, useCases, events, mails);
+        });
   }
 
-  App start(Map<String, String> env) throws Exception {
-    app = builder(env, MailModule.builder().type(INVOICE_ISSUED).type(SIGN_IN).build()).start();
+  Running<Services> start(Map<String, String> env) throws Exception {
+    app = start(env, List.of(INVOICE_ISSUED, SIGN_IN));
     return app;
   }
 
-  List<String> refused(Map<String, String> env, MailModule module) throws Exception {
+  List<String> refused(Map<String, String> env, List<MailType> types) throws Exception {
     try {
-      builder(env, module).start().close();
+      start(env, types).close();
     } catch (StartupException e) {
       return e.problems().stream().map(p -> p.key() + ": " + p.message()).toList();
     }
@@ -148,15 +156,15 @@ class MailModuleTest {
   }
 
   Mails mails() {
-    return app.get(Mails.class);
+    return app.services().mails();
   }
 
   DataSource dataSource() {
-    return app.get(Databases.class).defaultInstance().dataSource();
+    return app.services().db().dataSource();
   }
 
   double sent(MailType type) {
-    for (MetricsSnapshot.Family f : app.get(Metrics.class).snapshot().families()) {
+    for (MetricsSnapshot.Family f : app.metrics().snapshot().families()) {
       if (f.name().equals("fw_mail_messages_total")) {
         for (MetricsSnapshot.Sample s : f.samples()) {
           if (s.labelValues().equals(List.of(type.code()))) {
@@ -169,7 +177,7 @@ class MailModuleTest {
   }
 
   UseCaseResult<Issued> issue(String id, Function<Plan<Issued>, Decision<Issued>> extra) {
-    Events events = app.get(Events.class);
+    Events events = app.services().events();
     UseCase<String, Issued> uc =
         UseCase.named("issue-invoice", String.class, Issued.class)
             .authorize(Authorize.PUBLIC)
@@ -179,19 +187,19 @@ class MailModuleTest {
                     extra.apply(
                         Plan.emit(new Issued(events.metadata(cx, ISSUED, new InvoiceId(in)), in))
                             .andStep(mails().mail(cx, invoiceMail()))));
-    return app.get(UseCases.class).run(uc, ACME, id);
+    return app.services().useCases().run(uc, ACME, id);
   }
 
   @Test
   void theDriverIsLogInLocalAndTestAndPlatformElsewhereUnlessSet() throws Exception {
-    assertThat(start(Map.of()).get(Mails.class).driver()).isEqualTo(MailModule.Driver.LOG);
+    assertThat(start(Map.of()).services().mails().driver()).isEqualTo(MailModule.Driver.LOG);
     app.close();
-    assertThat(start(Map.of("MAIL_DRIVER", "platform")).get(Mails.class).driver()).isEqualTo(MailModule.Driver.PLATFORM);
+    assertThat(start(Map.of("MAIL_DRIVER", "platform")).services().mails().driver()).isEqualTo(MailModule.Driver.PLATFORM);
     app.close();
-    assertThat(start(Map.of("APP_ENV", "ci")).get(Mails.class).driver()).isEqualTo(MailModule.Driver.PLATFORM);
+    assertThat(start(Map.of("APP_ENV", "ci")).services().mails().driver()).isEqualTo(MailModule.Driver.PLATFORM);
     app.close();
     app = null;
-    assertThat(String.join("\n", refused(Map.of("APP_ENV", "production", "MAIL_DRIVER", "log"), MailModule.builder().build())))
+    assertThat(String.join("\n", refused(Map.of("APP_ENV", "production", "MAIL_DRIVER", "log"), List.of())))
         .contains("mail.driver: log is allowed only when APP_ENV is local or test (it is 'production')");
   }
 
@@ -200,14 +208,13 @@ class MailModuleTest {
     List<String> problems =
         refused(
             Map.of(),
-            MailModule.builder()
-                .type(MailType.of("orders:billing:issued", "Three segments", ""))
-                .type(MailType.of("orders:Billing:invoice:issued", "A capital", ""))
-                .type(MailType.of("orders:billing:invoice:paid", " ", ""))
-                .type(MailType.of("orders:billing:invoice:late", "Late", "").withRepeatWindow(Duration.ofHours(25)))
-                .type(INVOICE_ISSUED)
-                .type(MailType.of(INVOICE_ISSUED.code(), "Again", ""))
-                .build());
+            List.of(
+                MailType.of("orders:billing:issued", "Three segments", ""),
+                MailType.of("orders:Billing:invoice:issued", "A capital", ""),
+                MailType.of("orders:billing:invoice:paid", " ", ""),
+                MailType.of("orders:billing:invoice:late", "Late", "").withRepeatWindow(Duration.ofHours(25)),
+                INVOICE_ISSUED,
+                MailType.of(INVOICE_ISSUED.code(), "Again", "")));
     assertThat(String.join("\n", problems))
         .contains("type orders:billing:issued: the code must be {application}:{subdomain}:{aggregate}:{message}")
         .contains("type orders:Billing:invoice:issued: the code must be")
@@ -216,7 +223,7 @@ class MailModuleTest {
         .contains("two message types have the code 'orders:billing:invoice:issued'");
     // the application's name is known at boot, after the module is built: a type of another
     // application is refused then
-    assertThat(String.join("\n", refused(Map.of(), MailModule.builder().type(MailType.of("shop:billing:invoice:issued", "Another application's", "")).build())))
+    assertThat(String.join("\n", refused(Map.of(), List.of(MailType.of("shop:billing:invoice:issued", "Another application's", "")))))
         .contains("type shop:billing:invoice:issued: the code must start with the application's code 'orders'");
   }
 
@@ -270,7 +277,7 @@ class MailModuleTest {
             throw new SQLException("could not serialize access", "40001");
           }
         };
-    Events events = app.get(Events.class);
+    Events events = app.services().events();
     UseCaseResult<Issued> result =
         issue("inv_1", p -> p.andEmit(new Issued(events.metadata(ACME, ISSUED, new InvoiceId("inv_2")), "inv_2")).andAppend("x", conflictOnce));
     assertThat(result).isInstanceOf(UseCaseResult.Committed.class);

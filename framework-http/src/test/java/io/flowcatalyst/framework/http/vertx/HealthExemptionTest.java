@@ -2,7 +2,8 @@ package io.flowcatalyst.framework.http.vertx;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.HttpErrors;
 import io.flowcatalyst.framework.http.Response;
 import java.net.URI;
@@ -24,7 +25,7 @@ class HealthExemptionTest {
 
   private final HttpClient client = HttpClient.newHttpClient();
 
-  private HttpResponse<String> send(App app, String method, String path) throws Exception {
+  private HttpResponse<String> send(Running<Http.Server> app, String method, String path) throws Exception {
     return client.send(
         HttpRequest.newBuilder(URI.create(Apps.url(app, path))).method(method, HttpRequest.BodyPublishers.noBody()).build(),
         HttpResponse.BodyHandlers.ofString());
@@ -32,7 +33,7 @@ class HealthExemptionTest {
 
   @Test
   void healthAndMetricsAnswerWhileEveryGlobalMiddlewareRefuses() throws Exception {
-    try (App app =
+    try (var app =
         Apps.start(
             dir,
             Apps.env("HTTP_METRICS_ENABLED", "true"),

@@ -5,11 +5,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.http.Routes;
@@ -19,16 +19,13 @@ import io.flowcatalyst.framework.http.ratelimit.KeyResolvers;
 import io.flowcatalyst.framework.http.ratelimit.MemoryRateLimiter;
 import io.flowcatalyst.framework.http.ratelimit.RateLimit;
 import io.flowcatalyst.framework.http.ratelimit.RateLimitPolicy;
-import io.flowcatalyst.framework.mail.MailModule;
 import io.flowcatalyst.framework.mail.MailType;
 import io.flowcatalyst.framework.mail.Mails;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
-import io.flowcatalyst.framework.objectstore.ObjectStoreFactory;
 import io.flowcatalyst.framework.objectstore.ObjectStores;
-import io.flowcatalyst.framework.objectstore.ObjectStoresModule;
-import io.flowcatalyst.framework.objectstore.routes.ObjectRoutesModule;
-import io.flowcatalyst.framework.partitions.PartitionsModule;
+import io.flowcatalyst.framework.objectstore.routes.ObjectRoutes;
+import io.flowcatalyst.framework.partitions.Partitions;
 import io.flowcatalyst.framework.usecase.AggregateId;
 import io.flowcatalyst.framework.usecase.Authorize;
 import io.flowcatalyst.framework.usecase.ConflictPolicy;
@@ -36,10 +33,9 @@ import io.flowcatalyst.framework.usecase.DomainEvent;
 import io.flowcatalyst.framework.usecase.EventMetadata;
 import io.flowcatalyst.framework.usecase.EventType;
 import io.flowcatalyst.framework.usecase.Events;
-import io.flowcatalyst.framework.usecase.OutboxModule;
+import io.flowcatalyst.framework.usecase.OutboxWriter;
 import io.flowcatalyst.framework.usecase.Plan;
 import io.flowcatalyst.framework.usecase.UseCase;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
 import io.flowcatalyst.framework.usecase.UseCases;
 import java.nio.charset.StandardCharsets;
@@ -141,20 +137,28 @@ final class Rig implements AutoCloseable {
   /** What the rig is started with. */
   static final class Options {
     Map<String, String> env = new HashMap<>();
-    Consumer<DocumentLinksModule.Builder> module = b -> {};
+    Consumer<DocumentLinks.Builder> module = b -> {};
     boolean noTable;
     boolean noLimit;
-    boolean noStores;
     @Nullable Gate gate;
     @Nullable Function<Locale, byte @Nullable []> page;
     int perHour = 10_000;
-    List<Module> extra = new ArrayList<>();
+    List<Consumer<FwApp>> extraDeclare = new ArrayList<>();
 
     Options env(String key, String value) {
       env.put(key, value);
       return this;
     }
   }
+
+  record Services(
+      Database db,
+      DocumentLinks links,
+      ObjectStores stores,
+      Mails mails,
+      UseCases useCases,
+      Events events,
+      Routes routes) {}
 
   private static volatile @Nullable PostgresFixture pg;
   private static final AtomicInteger NEXT = new AtomicInteger();
@@ -169,10 +173,10 @@ final class Rig implements AutoCloseable {
   }
 
   final TestClock clock = new TestClock(T0);
-  final App app;
+  final Running<Services> app;
   final DocumentLinks links;
   final DataSource dataSource;
-  final @Nullable ObjectStores stores;
+  final ObjectStores stores;
   final Mails mails;
   final UseCases useCases;
   final UseCase<Steps, Issued> send;
@@ -201,56 +205,71 @@ final class Rig implements AutoCloseable {
     env.putAll(o.env);
     env.values().removeIf(String::isEmpty);
 
-    PartitionsModule.Builder partitions = PartitionsModule.builder();
-    if (!o.noTable) {
-      partitions.table(DocumentLinksModule.table());
-    }
-    DocumentLinksModule.Builder module = DocumentLinksModule.builder();
-    if (!o.noLimit) {
-      MemoryRateLimiter limiter = MemoryRateLimiter.create("document-links", new RateLimitPolicy(o.perHour, Duration.ofHours(1), o.perHour));
-      module.limit(RateLimit.by(limiter, KeyResolvers.clientAddress()).build());
-    }
-    Gate gate = o.gate;
-    if (gate != null) {
-      module.clientGate(lookup -> gate);
-    }
-    Function<Locale, byte @Nullable []> page = o.page;
-    if (page != null) {
-      module.refusalPage(page);
-    }
-    o.module.accept(module);
-    AppBuilder b =
-        App.builder()
-            .name("orders")
-            .configDirectory(dir)
-            .environment(env)
-            .instantSource(clock)
-            .shutdownHook(false)
-            .module(routesModule())
-            .module(new DatabaseModule())
-            .module(new OutboxModule())
-            .module(new UseCaseModule())
-            .module(partitions.build());
-    if (!o.noStores) {
-      b.module(
-          ObjectStoresModule.builder()
-              .store("invoices", ObjectStoreFactories.memory())
-              .store("plain", plain())
-              .defaultStore("invoices")
-              .build());
-      b.module(new ObjectRoutesModule());
-    }
-    o.extra.forEach(b::module);
-    b.module(MailModule.builder().type(INVOICE_ISSUED).build());
-    b.module(module.build());
-    this.app = b.start();
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(env)
+                .instantSource(clock)
+                .shutdownHook(false)
+                .build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
+    Partitions.declare(fw);
+    ObjectStores.declare(fw);
+    o.extraDeclare.forEach(c -> c.accept(fw));
+    Mails.Declared mailDecl = Mails.declare(fw, INVOICE_ISSUED);
+    DocumentLinks.declare(fw);
+
+    this.app =
+        fw.start(
+            b -> {
+              Routes routes = new Routes("test");
+              Databases dbs = Databases.build(b);
+              Database db = dbs.defaultInstance();
+              OutboxWriter outbox = OutboxWriter.create(b);
+              UseCases useCases = UseCases.build(b, db, outbox);
+              Events events = Events.create(b);
+              Partitions.Builder pb = Partitions.builder(b, dbs);
+              if (!o.noTable) {
+                pb.table(DocumentLinks.table());
+              }
+              Partitions partitions = pb.build();
+              ObjectStores stores =
+                  ObjectStores.builder(b)
+                      .store("invoices", ObjectStoreFactories.memory())
+                      .storeFactory("plain", plain())
+                      .defaultStore("invoices")
+                      .build();
+              ObjectRoutes.mount(stores, routes);
+              Mails mails = Mails.build(b, mailDecl, db, outbox);
+              DocumentLinks.Builder dlb = DocumentLinks.builder(b, db, partitions, stores);
+              if (!o.noLimit) {
+                MemoryRateLimiter limiter =
+                    MemoryRateLimiter.create(
+                        "document-links",
+                        new RateLimitPolicy(o.perHour, Duration.ofHours(1), o.perHour));
+                dlb.limit(RateLimit.by(limiter, KeyResolvers.clientAddress()).build());
+              }
+              if (o.gate != null) {
+                dlb.clientGate(o.gate);
+              }
+              if (o.page != null) {
+                dlb.refusalPage(o.page);
+              }
+              o.module.accept(dlb);
+              DocumentLinks links = dlb.mount(routes);
+              return new Services(db, links, stores, mails, useCases, events, routes);
+            });
     try {
-      this.links = app.get(DocumentLinks.class);
-      this.dataSource = app.get(Databases.class).defaultInstance().dataSource();
-      this.stores = o.noStores ? null : app.get(ObjectStores.class);
-      this.mails = app.get(Mails.class);
-      this.useCases = app.get(UseCases.class);
-      Events events = app.get(Events.class);
+      Services s = app.services();
+      this.links = s.links();
+      this.dataSource = s.db().dataSource();
+      this.stores = s.stores();
+      this.mails = s.mails();
+      this.useCases = s.useCases();
+      Events events = s.events();
       AtomicInteger invoices = new AtomicInteger();
       Function<ConflictPolicy, UseCase<Steps, Issued>> define =
           policy ->
@@ -264,7 +283,7 @@ final class Rig implements AutoCloseable {
                       });
       this.send = define.apply(ConflictPolicy.fail());
       this.retried = define.apply(ConflictPolicy.retry(3, Duration.ofMillis(1)));
-      this.client = TestClient.of(app.get(Routes.class));
+      this.client = TestClient.of(s.routes());
     } catch (RuntimeException e) {
       app.close();
       throw e;
@@ -296,25 +315,10 @@ final class Rig implements AutoCloseable {
     app.close();
   }
 
-  /** Provides Routes (no server: requests go through a TestClient). */
-  static Module routesModule() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "http";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        app.provide(Routes.class, lookup -> new Routes("test"));
-      }
-    };
-  }
-
   /** A store whose driver cannot sign URLs: a memory store behind the plain interface. */
-  static ObjectStoreFactory plain() {
-    return (name, lookup) -> {
-      ObjectStore inner = ObjectStoreFactories.memory().create(name, lookup);
+  static ObjectStores.BootFactory plain() {
+    return (name, boot) -> {
+      ObjectStore inner = ObjectStoreFactories.memory().create(name, boot);
       return new ObjectStore() {
         @Override
         public String name() {

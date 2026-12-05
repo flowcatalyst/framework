@@ -3,8 +3,11 @@ package io.flowcatalyst.framework.flowcatalyst;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import java.nio.file.Path;
 import java.util.List;
@@ -30,12 +33,16 @@ class DefinitionCatalogTest {
     platform.close();
   }
 
-  private App start(Map<String, String> env, Contributor... contributors) {
-    var builder = App.builder().configDirectory(dir).environment(env).module(new FlowCatalystModule());
+  private Running<FlowCatalyst.Service> start(Map<String, String> env, Contributor... contributors) {
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder().configDirectory(dir).environment(env).build());
+    FlowCatalyst.declare(fw);
     for (Contributor c : contributors) {
-      builder.module(c);
+      c.declare(fw);
     }
-    return builder.start();
+    return fw.start(b -> FlowCatalyst.builder(b).build());
   }
 
   private StartupException failure(Contributor... contributors) {
@@ -68,8 +75,8 @@ class DefinitionCatalogTest {
                     .connection("main", "Main")
                     .docs("guide", "# Guide"));
 
-    try (App app = start(Contributor.env(platform), sales, billing)) {
-      DefinitionCatalog catalog = app.get(DefinitionCatalog.class);
+    try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform), sales, billing)) {
+      DefinitionCatalog catalog = app.services().catalog();
       assertThat(catalog.eventTypes())
           .extracting(Definition.EventType::code)
           .containsExactly("orders:sales:order:placed", "orders:billing:invoice:issued");
@@ -150,8 +157,8 @@ class DefinitionCatalogTest {
             "sales",
             d -> d.subscription(Definition.Subscription.of("hook", "Hook", "/hooks/placed", "orders:sales:order:placed")));
 
-    try (App app = start(env, sales)) {
-      assertThat(app.get(DefinitionCatalog.class).subscriptions()).hasSize(1);
+    try (Running<FlowCatalyst.Service> app = start(env, sales)) {
+      assertThat(app.services().catalog().subscriptions()).hasSize(1);
     }
   }
 
@@ -159,16 +166,19 @@ class DefinitionCatalogTest {
   void disabledSkipsValidationAndTheCatalogIsEmpty() {
     Contributor bad = Contributor.of("sales", d -> d.eventType("garbage", "X", null));
 
-    try (App app = start(Map.of("FLOWCATALYST_ENABLED", "false"), bad)) {
-      assertThat(app.get(DefinitionCatalog.class).eventTypes()).isEmpty();
+    try (Running<FlowCatalyst.Service> app = start(Map.of("FLOWCATALYST_ENABLED", "false"), bad)) {
+      assertThat(app.services().catalog().eventTypes()).isEmpty();
     }
   }
 
   @Test
-  void definitionsOutsideRegisterAreRejected() {
+  void definitionsAfterSealingAreRejected() {
+    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    Declarer sales = fw.module("sales");
+    fw.declarations();
     org.assertj.core.api.Assertions.assertThatIllegalStateException()
-        .isThrownBy(() -> Definitions.in(App.builder()))
-        .withMessageContaining("register");
+        .isThrownBy(() -> Definitions.in(sales).eventType("orders:sales:order:placed", "Placed", null))
+        .withMessageContaining("declare everything before");
   }
 
   @Test

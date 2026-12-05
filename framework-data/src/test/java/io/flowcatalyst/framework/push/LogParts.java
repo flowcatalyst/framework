@@ -1,10 +1,11 @@
 package io.flowcatalyst.framework.push;
 
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.partitions.Partitions;
-import io.flowcatalyst.framework.partitions.PartitionsModule;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -14,7 +15,7 @@ import java.time.InstantSource;
 import java.util.Map;
 
 /**
- * The partition manager with the log's table ({@link PushModule#logTable()}) on a database, outside
+ * The partition manager with the log's table ({@link Pushes#logTable()}) on a database, outside
  * a node: a test that drives {@link PostgresLog} or a relay itself gets the partitions of the
  * clock's day and the three after it when this starts, and more with {@link Partitions#ensure} or
  * {@link Partitions#pass}. The push tables must exist ({@link BareDb#migrate}). The clock is the
@@ -22,13 +23,13 @@ import java.util.Map;
  */
 final class LogParts implements AutoCloseable {
 
-  final App app;
+  final Running<Partitions> app;
   final Partitions partitions;
   private final Path dir;
 
-  private LogParts(App app, Path dir) {
+  private LogParts(Running<Partitions> app, Path dir) {
     this.app = app;
-    this.partitions = app.get(Partitions.class);
+    this.partitions = app.services();
     this.dir = dir;
   }
 
@@ -45,15 +46,23 @@ final class LogParts implements AutoCloseable {
           """
               .formatted(pg.jdbcUrl(), pg.username(), pg.password()),
           StandardCharsets.UTF_8);
-      App app =
-          App.builder()
-              .configDirectory(dir)
-              .environment(Map.of("APP_ENV", "test"))
-              .instantSource(clock)
-              .shutdownHook(false)
-              .module(new DatabaseModule())
-              .module(PartitionsModule.builder().table(PushModule.logTable()).build())
-              .start();
+      FwApp fw =
+          FwApp.create(
+              "push-log-parts",
+              AppOptions.builder()
+                  .configDirectory(dir)
+                  .environment(Map.of("APP_ENV", "test"))
+                  .instantSource(clock)
+                  .shutdownHook(false)
+                  .build());
+      Databases.declare(fw);
+      Partitions.declare(fw);
+      Running<Partitions> app =
+          fw.start(
+              b -> {
+                Databases dbs = Databases.build(b);
+                return Partitions.builder(b, dbs).table(Pushes.logTable()).build();
+              });
       return new LogParts(app, dir);
     } catch (IOException e) {
       throw new UncheckedIOException(e);

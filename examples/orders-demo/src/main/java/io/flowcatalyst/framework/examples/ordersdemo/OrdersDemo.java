@@ -3,15 +3,17 @@ package io.flowcatalyst.framework.examples.ordersdemo;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
+import io.flowcatalyst.framework.database.MigrationSet;
 import io.flowcatalyst.framework.examples.ordersdemo.Commands.AddLine;
 import io.flowcatalyst.framework.examples.ordersdemo.Commands.CancelOrder;
 import io.flowcatalyst.framework.examples.ordersdemo.Commands.PlaceOrder;
-import io.flowcatalyst.framework.usecase.OutboxModule;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
+import io.flowcatalyst.framework.usecase.Events;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
 import io.flowcatalyst.framework.usecase.UseCases;
 import java.sql.SQLException;
@@ -25,32 +27,78 @@ import java.util.List;
  */
 public final class OrdersDemo {
 
+  /** The orders module id; the migration history is keyed by it. */
+  public static final String MODULE_ID = "orders";
+
+  /**
+   * The core write-path services constructed during boot.
+   *
+   * @param databases the database registry
+   * @param db the default database instance
+   * @param useCases the use-case runner
+   * @param events the event metadata factory
+   * @param orders the order use cases
+   */
+  public record Services(
+      Databases databases,
+      Database db,
+      UseCases useCases,
+      Events events,
+      OrderUseCases orders) {}
+
   private OrdersDemo() {}
 
   /**
-   * The application: every module it needs, listed in code.
+   * Declares the database, outbox and orders migrations on {@code app}.
    *
-   * @return a builder with the modules added
+   * @param app the application being declared
    */
-  public static AppBuilder builder() {
-    return App.builder()
-        .module(new DatabaseModule())
-        .module(new OutboxModule())
-        .module(new UseCaseModule())
-        .module(new OrdersModule());
+  public static void declare(FwApp app) {
+    Databases.declare(app);
+    UseCases.declare(app);
+    MigrationSet.contribute(app.module(MODULE_ID), OrdersDemo.class, "db/migration/orders");
+  }
+
+  /**
+   * Builds the core write-path services.
+   *
+   * @param boot the boot context
+   * @return the built services
+   */
+  public static Services build(Boot boot) {
+    Databases databases = Databases.build(boot);
+    Database db = databases.defaultInstance();
+    UseCases useCases = UseCases.build(boot, db);
+    Events events = Events.create(boot);
+    OrderUseCases orders =
+        new OrderUseCases(
+            new OrderRepository(), db, events, boot.ids(), OrderUseCases.Policies.defaults());
+    return new Services(databases, db, useCases, events, orders);
+  }
+
+  /**
+   * Declares and starts the write-path application.
+   *
+   * @param options the application options
+   * @return the running application
+   */
+  public static Running<Services> start(AppOptions options) {
+    FwApp app = FwApp.create("orders-demo", options);
+    declare(app);
+    return app.start(OrdersDemo::build);
   }
 
   /**
    * Runs the scenario for one client.
    *
-   * @param app a running application
+   * @param services the running core services
    * @param client the client the orders belong to
    * @return one line per step, then the order list
    * @throws SQLException when listing the orders fails
    */
-  public static List<String> run(App app, ClientId client) throws SQLException {
-    UseCases useCases = app.get(UseCases.class);
-    OrderUseCases orders = app.get(OrderUseCases.class);
+  public static List<String> run(Services services, ClientId client) throws SQLException {
+    UseCases useCases = services.useCases();
+    OrderUseCases orders = services.orders();
     Context context = Context.of(client).withPrincipal(new PrincipalId("usr_demo"));
     List<String> report = new ArrayList<>();
 
@@ -73,8 +121,7 @@ public final class OrdersDemo {
     report.add(
         "add after cancel: "
             + describe(useCases.run(orders.addLine(), context, new AddLine(orderId, "PUNCH-CARDS", 1, 3))));
-    for (OrderQueries.Summary s :
-        OrderQueries.summaries(app.get(Databases.class).defaultInstance(), client)) {
+    for (OrderQueries.Summary s : OrderQueries.summaries(services.db(), client)) {
       report.add(
           "order %s %s v%d: %d lines, %d cents"
               .formatted(s.id(), s.status(), s.version(), s.lineCount(), s.totalCents()));
@@ -98,8 +145,8 @@ public final class OrdersDemo {
    * @throws SQLException when listing the orders fails
    */
   public static void main(String[] args) throws SQLException {
-    try (App app = builder().shutdownHook(true).start()) {
-      run(app, new ClientId("demo")).forEach(System.out::println);
+    try (Running<Services> running = start(AppOptions.builder().shutdownHook(true).build())) {
+      run(running.services(), new ClientId("demo")).forEach(System.out::println);
     }
   }
 }

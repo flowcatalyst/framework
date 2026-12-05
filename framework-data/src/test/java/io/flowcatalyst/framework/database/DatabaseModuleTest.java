@@ -6,8 +6,10 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.zaxxer.hikari.HikariDataSource;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.HealthResult;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -45,8 +47,11 @@ class DatabaseModuleTest {
     Files.writeString(dir.resolve("application.yaml"), text);
   }
 
-  private App start(Map<String, String> env) {
-    return App.builder().configDirectory(dir).environment(env).module(new DatabaseModule()).start();
+  private Running<Databases> start(Map<String, String> env) {
+    FwApp app =
+        FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(env).build());
+    Databases.declare(app);
+    return app.start(Databases::build);
   }
 
   private StartupException failure(Map<String, String> env) {
@@ -83,8 +88,8 @@ class DatabaseModuleTest {
               migrate: true
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
-    try (App app = start(Map.of())) {
-      Database db = app.get(Databases.class).defaultInstance();
+    try (Running<Databases> app = start(Map.of())) {
+      Database db = app.services().defaultInstance();
       assertThat(db.name()).isEqualTo("main");
       HikariDataSource pool = pool(db);
       assertThat(pool.getMaximumPoolSize()).isEqualTo(3);
@@ -103,8 +108,8 @@ class DatabaseModuleTest {
             main: { url: %s, username: %s }
         """
             .formatted(pg.jdbcUrl(), pg.username()));
-    try (App app = start(Map.of("DATABASE_INSTANCES_MAIN_PASSWORD", pg.password()))) {
-      assertThat(app.get(Databases.class).defaultInstance()).isNotNull();
+    try (Running<Databases> app = start(Map.of("DATABASE_INSTANCES_MAIN_PASSWORD", pg.password()))) {
+      assertThat(app.services().defaultInstance()).isNotNull();
     }
   }
 
@@ -123,8 +128,8 @@ class DatabaseModuleTest {
             .formatted(
                 pg.jdbcUrl(), pg.username(), pg.password(),
                 pg.jdbcUrl("other"), pg.username(), pg.password()));
-    try (App app = start(Map.of())) {
-      Databases dbs = app.get(Databases.class);
+    try (Running<Databases> app = start(Map.of())) {
+      Databases dbs = app.services();
       assertThat(dbs.names()).containsExactly("first", "second");
       assertThat(dbs.defaultInstance().name()).isEqualTo("second");
       assertThat(dbs.get("first").name()).isEqualTo("first");
@@ -138,8 +143,8 @@ class DatabaseModuleTest {
 
   @Test
   void noInstancesIsValid() {
-    try (App app = start(Map.of())) {
-      Databases dbs = app.get(Databases.class);
+    try (Running<Databases> app = start(Map.of())) {
+      Databases dbs = app.services();
       assertThat(dbs.names()).isEmpty();
       assertThatIllegalStateException().isThrownBy(dbs::defaultInstance);
     }
@@ -213,8 +218,8 @@ class DatabaseModuleTest {
   @Test
   void closingTheApplicationClosesThePools() throws IOException {
     yaml("database:\n  instances:\n    " + instance("main") + "\n");
-    App app = start(Map.of());
-    HikariDataSource pool = pool(app.get(Databases.class).defaultInstance());
+    Running<Databases> app = start(Map.of());
+    HikariDataSource pool = pool(app.services().defaultInstance());
     app.close();
     assertThat(pool.isClosed()).isTrue();
   }
@@ -223,8 +228,8 @@ class DatabaseModuleTest {
   void requireTableChecksExistenceAndExplainsThatMigrationsDoNotRunThere() throws Exception {
     yaml("database:\n  instances:\n    " + instance("main") + "\n");
     pg.execute("CREATE TABLE present(id int)");
-    try (App app = start(Map.of())) {
-      Database db = app.get(Databases.class).defaultInstance();
+    try (Running<Databases> app = start(Map.of())) {
+      Database db = app.services().defaultInstance();
       db.requireTable("present", "the thing");
       assertThat(db.tableExists("absent")).isFalse();
       assertThatIllegalStateException()
@@ -239,8 +244,8 @@ class DatabaseModuleTest {
   @Test
   void healthIsDownWhenThePoolIsClosed() throws IOException {
     yaml("database:\n  instances:\n    " + instance("main") + "\n");
-    try (App app = start(Map.of())) {
-      pool(app.get(Databases.class).defaultInstance()).close();
+    try (Running<Databases> app = start(Map.of())) {
+      pool(app.services().defaultInstance()).close();
       assertThat(app.health().check().results().get("database:main"))
           .isInstanceOf(HealthResult.Down.class);
     }
@@ -251,8 +256,8 @@ class DatabaseModuleTest {
   @Test
   void theDefaults() throws IOException {
     yaml("database:\n  instances:\n    " + instance("main") + "\n");
-    try (App app = start(Map.of())) {
-      Database db = app.get(Databases.class).defaultInstance();
+    try (Running<Databases> app = start(Map.of())) {
+      Database db = app.services().defaultInstance();
       HikariDataSource pool = pool(db);
       assertThat(pool.getMaximumPoolSize()).isEqualTo(10);
       assertThat(pool.getMinimumIdle()).isEqualTo(1);
@@ -277,8 +282,8 @@ class DatabaseModuleTest {
             .formatted(
                 pg.jdbcUrl(), pg.username(), pg.password(),
                 pg.jdbcUrl("other"), pg.username(), pg.password()));
-    try (App app = start(Map.of("DATABASE_INSTANCES_SECOND_POOL_MAX", "2"))) {
-      Databases dbs = app.get(Databases.class);
+    try (Running<Databases> app = start(Map.of("DATABASE_INSTANCES_SECOND_POOL_MAX", "2"))) {
+      Databases dbs = app.services();
       assertThat(pool(dbs.get("first")).getMaximumPoolSize()).isEqualTo(7);
       assertThat(pool(dbs.get("second")).getMaximumPoolSize()).isEqualTo(2);
       assertThat(dbs.get("second").migrates()).isFalse();
@@ -289,27 +294,27 @@ class DatabaseModuleTest {
   void thePoolRangesAreCheckedAtStartUp() throws IOException {
     yaml("database:\n  instances:\n    " + instance("main") + "\n");
     // just inside every bound starts
-    try (App app =
+    try (Running<Databases> app =
         start(
             Map.of(
                 "DATABASE_INSTANCES_MAIN_POOL_MAX", "1",
                 "DATABASE_INSTANCES_MAIN_POOL_MIN_IDLE", "0",
                 "DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT", "250ms"))) {
-      assertThat(pool(app.get(Databases.class).defaultInstance()).getConnectionTimeout())
+      assertThat(pool(app.services().defaultInstance()).getConnectionTimeout())
           .isEqualTo(250);
     }
-    try (App app =
+    try (Running<Databases> app =
         start(
             Map.of(
                 "DATABASE_INSTANCES_MAIN_POOL_MAX", "1000",
                 "DATABASE_INSTANCES_MAIN_POOL_MIN_IDLE", "0",
                 "DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT", "5m"))) {
-      assertThat(pool(app.get(Databases.class).defaultInstance()).getMaximumPoolSize())
+      assertThat(pool(app.services().defaultInstance()).getMaximumPoolSize())
           .isEqualTo(1000);
     }
     // min-idle may equal max
-    try (App app = start(Map.of("DATABASE_INSTANCES_MAIN_POOL_MAX", "3", "DATABASE_INSTANCES_MAIN_POOL_MIN_IDLE", "3"))) {
-      assertThat(pool(app.get(Databases.class).defaultInstance()).getMinimumIdle())
+    try (Running<Databases> app = start(Map.of("DATABASE_INSTANCES_MAIN_POOL_MAX", "3", "DATABASE_INSTANCES_MAIN_POOL_MIN_IDLE", "3"))) {
+      assertThat(pool(app.services().defaultInstance()).getMinimumIdle())
           .isEqualTo(3);
     }
     // just outside every bound fails, naming the key and where it came from

@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
-import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -30,16 +29,21 @@ class BackgroundTest {
 
   private final List<String> log = Collections.synchronizedList(new ArrayList<>());
 
-  private AppBuilder builder(Map<String, String> env) {
-    return App.builder().configDirectory(dir).environment(env);
+  private FwApp createApp(Map<String, String> env) {
+    return FwApp.create("bg-test", AppOptions.builder().configDirectory(dir).environment(env).build());
   }
 
-  private App start(Mod... modules) {
-    AppBuilder b = builder(Map.of("APP_SHUTDOWN_DRAIN", "300ms"));
-    for (Mod m : modules) {
-      b.module(m);
-    }
-    return b.start();
+  private Running<Background> start(FwApp.BuildAction build) {
+    return createApp(Map.of("APP_SHUTDOWN_DRAIN", "300ms"))
+        .start(
+            b -> {
+              build.build(b);
+              return b.background();
+            });
+  }
+
+  private Running<Background> start() {
+    return start(b -> {});
   }
 
   private static void await(BooleanSupplier condition) throws InterruptedException {
@@ -52,12 +56,12 @@ class BackgroundTest {
     }
   }
 
-  private static double counter(App app, String loop, String outcome) {
-    return sample(app, "fw_background_runs_total", List.of(loop, outcome));
+  private static double counter(Running<?> running, String loop, String outcome) {
+    return sample(running, "fw_background_runs_total", List.of(loop, outcome));
   }
 
-  private static double sample(App app, String name, List<String> labels) {
-    for (MetricsSnapshot.Family f : app.get(Metrics.class).snapshot().families()) {
+  private static double sample(Running<?> running, String name, List<String> labels) {
+    for (MetricsSnapshot.Family f : running.metrics().snapshot().families()) {
       if (f.name().equals(name)) {
         for (MetricsSnapshot.Sample s : f.samples()) {
           if (s.labelValues().equals(labels)) {
@@ -69,34 +73,32 @@ class BackgroundTest {
     return 0;
   }
 
-  private static HealthResult health(App app, String loop) {
-    return app.health().check().results().get("background:" + loop);
+  private static HealthResult health(Running<?> running, String loop) {
+    return running.health().check().results().get("background:" + loop);
   }
 
   @Test
-  void loopsRegisteredInBootStartOnlyAfterEveryStartedHook() throws Exception {
+  void loopsRegisteredInBuildStartOnlyAfterEveryStartedHook() throws Exception {
     AtomicBoolean secondStarted = new AtomicBoolean();
     AtomicBoolean sawWholeApp = new AtomicBoolean();
-    Mod first =
-        Mod.of("first")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "probe",
-                            LoopOptions.every(Duration.ofHours(1)),
-                            tick -> sawWholeApp.set(secondStarted.get())));
-    Mod second =
-        Mod.of("second")
-            .started(
-                app -> {
-                  Thread.sleep(100);
-                  secondStarted.set(true);
-                });
-    try (App app = start(first, second)) {
-      await(() -> counter(app, "probe", "success") == 1);
+    try (Running<Background> running =
+        start(
+            b -> {
+              b.background()
+                  .loop(
+                      "probe",
+                      LoopOptions.every(Duration.ofHours(1)),
+                      tick -> sawWholeApp.set(secondStarted.get()));
+              b.onStarted(
+                  "second",
+                  () -> {
+                    Thread.sleep(100);
+                    secondStarted.set(true);
+                  });
+            })) {
+      await(() -> counter(running, "probe", "success") == 1);
       assertThat(sawWholeApp).isTrue();
-      assertThat(app.get(Background.class).names()).containsExactly("probe");
+      assertThat(running.services().names()).containsExactly("probe");
     }
   }
 
@@ -105,23 +107,21 @@ class BackgroundTest {
     AtomicInteger concurrent = new AtomicInteger();
     AtomicInteger maxConcurrent = new AtomicInteger();
     AtomicInteger runs = new AtomicInteger();
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "busy",
-                            LoopOptions.every(FAST),
-                            tick -> {
-                              int now = concurrent.incrementAndGet();
-                              maxConcurrent.accumulateAndGet(now, Math::max);
-                              Thread.sleep(20);
-                              concurrent.decrementAndGet();
-                              assertThat(tick.run()).isEqualTo(runs.incrementAndGet());
-                              assertThat(tick.fencingToken()).isEqualTo(OptionalLong.empty());
-                            }));
-    try (App app = start(m)) {
+    try (Running<Background> running =
+        start(
+            b ->
+                b.background()
+                    .loop(
+                        "busy",
+                        LoopOptions.every(FAST),
+                        tick -> {
+                          int now = concurrent.incrementAndGet();
+                          maxConcurrent.accumulateAndGet(now, Math::max);
+                          Thread.sleep(20);
+                          concurrent.decrementAndGet();
+                          assertThat(tick.run()).isEqualTo(runs.incrementAndGet());
+                          assertThat(tick.fencingToken()).isEqualTo(OptionalLong.empty());
+                        }))) {
       await(() -> runs.get() >= 4);
     }
     assertThat(maxConcurrent).hasValue(1);
@@ -131,16 +131,14 @@ class BackgroundTest {
   void theFirstRunWaitsForTheInitialDelay() throws Exception {
     long[] firstAt = new long[1];
     long startedAt = System.nanoTime();
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "late",
-                            LoopOptions.every(Duration.ofHours(1)).initialDelay(Duration.ofMillis(200)),
-                            tick -> firstAt[0] = System.nanoTime()));
-    try (App app = start(m)) {
+    try (Running<Background> running =
+        start(
+            b ->
+                b.background()
+                    .loop(
+                        "late",
+                        LoopOptions.every(Duration.ofHours(1)).initialDelay(Duration.ofMillis(200)),
+                        tick -> firstAt[0] = System.nanoTime()))) {
       await(() -> firstAt[0] != 0);
     }
     assertThat(firstAt[0] - startedAt).isGreaterThanOrEqualTo(Duration.ofMillis(200).toNanos());
@@ -150,71 +148,65 @@ class BackgroundTest {
   void aFailedRunIsCountedAndTheLoopGoesOnHealthGoesDownAfterTheThresholdAndRecovers()
       throws Exception {
     AtomicBoolean fail = new AtomicBoolean(true);
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "flaky",
-                            LoopOptions.every(FAST).downAfterFailures(3),
-                            tick -> {
-                              if (fail.get()) {
-                                throw new IllegalStateException("secret detail: password=hunter2");
-                              }
-                            }));
-    try (App app = start(m)) {
-      await(() -> counter(app, "flaky", "failure") >= 3);
-      HealthResult down = health(app, "flaky");
+    try (Running<Background> running =
+        start(
+            b ->
+                b.background()
+                    .loop(
+                        "flaky",
+                        LoopOptions.every(FAST).downAfterFailures(3),
+                        tick -> {
+                          if (fail.get()) {
+                            throw new IllegalStateException("secret detail: password=hunter2");
+                          }
+                        }))) {
+      await(() -> counter(running, "flaky", "failure") >= 3);
+      HealthResult down = health(running, "flaky");
       assertThat(down).isInstanceOf(HealthResult.Down.class);
       String reason = ((HealthResult.Down) down).reason();
       assertThat(reason).contains("runs in a row failed").contains("IllegalStateException");
       assertThat(reason).doesNotContain("hunter2").doesNotContain("secret");
       // Informational by default: the application stays ready.
-      assertThat(app.health().check().isReady()).isTrue();
+      assertThat(running.health().check().isReady()).isTrue();
       fail.set(false);
-      await(() -> counter(app, "flaky", "success") >= 1);
-      assertThat(health(app, "flaky")).isEqualTo(new HealthResult.Up());
+      await(() -> counter(running, "flaky", "success") >= 1);
+      assertThat(health(running, "flaky")).isEqualTo(new HealthResult.Up());
     }
   }
 
   @Test
   void aCriticalLoopThatFailsMakesTheApplicationNotReady() throws Exception {
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "vital",
-                            LoopOptions.every(FAST).downAfterFailures(1).critical(),
-                            tick -> {
-                              throw new IllegalStateException("x");
-                            }));
-    try (App app = start(m)) {
-      await(() -> counter(app, "vital", "failure") >= 1);
-      assertThat(app.health().check().isReady()).isFalse();
+    try (Running<Background> running =
+        start(
+            b ->
+                b.background()
+                    .loop(
+                        "vital",
+                        LoopOptions.every(FAST).downAfterFailures(1).critical(),
+                        tick -> {
+                          throw new IllegalStateException("x");
+                        }))) {
+      await(() -> counter(running, "vital", "failure") >= 1);
+      assertThat(running.health().check().isReady()).isFalse();
     }
   }
 
   @Test
   void anErrorEndsTheLoopAndTheHealthCheckSaysSo() throws Exception {
     AtomicInteger runs = new AtomicInteger();
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "doomed",
-                            LoopOptions.every(FAST),
-                            tick -> {
-                              runs.incrementAndGet();
-                              throw new StackOverflowError();
-                            }));
-    try (App app = start(m)) {
-      await(() -> runs.get() == 1 && health(app, "doomed") instanceof HealthResult.Down);
-      assertThat(((HealthResult.Down) health(app, "doomed")).reason())
+    try (Running<Background> running =
+        start(
+            b ->
+                b.background()
+                    .loop(
+                        "doomed",
+                        LoopOptions.every(FAST),
+                        tick -> {
+                          runs.incrementAndGet();
+                          throw new StackOverflowError();
+                        }))) {
+      await(() -> runs.get() == 1 && health(running, "doomed") instanceof HealthResult.Down);
+      assertThat(((HealthResult.Down) health(running, "doomed")).reason())
           .contains("ended after StackOverflowError");
       Thread.sleep(100);
       assertThat(runs).hasValue(1);
@@ -225,48 +217,45 @@ class BackgroundTest {
   void aRunLastingLongerThanStuckAfterMakesTheCheckDown() throws Exception {
     CountDownLatch release = new CountDownLatch(1);
     CountDownLatch entered = new CountDownLatch(1);
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "slow",
-                            LoopOptions.every(Duration.ofHours(1)).stuckAfter(Duration.ofMillis(50)),
-                            tick -> {
-                              entered.countDown();
-                              release.await();
-                            }));
-    try (App app = start(m)) {
+    try (Running<Background> running =
+        start(
+            b ->
+                b.background()
+                    .loop(
+                        "slow",
+                        LoopOptions.every(Duration.ofHours(1)).stuckAfter(Duration.ofMillis(50)),
+                        tick -> {
+                          entered.countDown();
+                          release.await();
+                        }))) {
       assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
       Thread.sleep(100);
-      assertThat(((HealthResult.Down) health(app, "slow")).reason()).contains("has been running for");
+      assertThat(((HealthResult.Down) health(running, "slow")).reason()).contains("has been running for");
       release.countDown();
-      await(() -> counter(app, "slow", "success") == 1);
-      assertThat(health(app, "slow")).isEqualTo(new HealthResult.Up());
+      await(() -> counter(running, "slow", "success") == 1);
+      assertThat(health(running, "slow")).isEqualTo(new HealthResult.Up());
     }
   }
 
   @Test
-  void closeStopsLoopsBeforeAnyModuleShutdownHook() throws Exception {
-    AtomicBoolean running = new AtomicBoolean();
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "worker",
-                            LoopOptions.every(FAST),
-                            tick -> {
-                              running.set(true);
-                              Thread.sleep(30);
-                              running.set(false);
-                            }))
-            .shutdown(app -> log.add("shutdown hook; loop running=" + running.get()));
-    App app = start(m);
-    await(() -> running.get());
-    app.close();
+  void closeStopsLoopsBeforeAnyShutdownHook() throws Exception {
+    AtomicBoolean isRunning = new AtomicBoolean();
+    Running<Background> running =
+        start(
+            b -> {
+              b.background()
+                  .loop(
+                      "worker",
+                      LoopOptions.every(FAST),
+                      tick -> {
+                        isRunning.set(true);
+                        Thread.sleep(30);
+                        isRunning.set(false);
+                      });
+              b.onShutdown("m", () -> log.add("shutdown hook; loop running=" + isRunning.get()));
+            });
+    await(isRunning::get);
+    running.close();
     assertThat(log).containsExactly("shutdown hook; loop running=false");
   }
 
@@ -274,28 +263,25 @@ class BackgroundTest {
   void aWaitingLoopStopsAtOnceAndATaskSeesStopping() throws Exception {
     AtomicBoolean sawStopping = new AtomicBoolean();
     CountDownLatch entered = new CountDownLatch(1);
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app -> {
-                  app.get(Background.class)
-                      .loop("idle", LoopOptions.every(Duration.ofHours(1)), tick -> {});
-                  app.get(Background.class)
-                      .loop(
-                          "polite",
-                          LoopOptions.every(Duration.ofHours(1)),
-                          tick -> {
-                            entered.countDown();
-                            while (!tick.stopping()) {
-                              Thread.onSpinWait();
-                            }
-                            sawStopping.set(true);
-                          });
-                });
-    App app = start(m);
+    Running<Background> running =
+        start(
+            b -> {
+              b.background().loop("idle", LoopOptions.every(Duration.ofHours(1)), tick -> {});
+              b.background()
+                  .loop(
+                      "polite",
+                      LoopOptions.every(Duration.ofHours(1)),
+                      tick -> {
+                        entered.countDown();
+                        while (!tick.stopping()) {
+                          Thread.onSpinWait();
+                        }
+                        sawStopping.set(true);
+                      });
+            });
     assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
     long before = System.nanoTime();
-    app.close();
+    running.close();
     assertThat(System.nanoTime() - before).isLessThan(Duration.ofMillis(250).toNanos());
     assertThat(sawStopping).isTrue();
   }
@@ -304,35 +290,33 @@ class BackgroundTest {
   void aTaskThatIgnoresTheStopIsInterruptedAfterTheDrain() throws Exception {
     AtomicBoolean interrupted = new AtomicBoolean();
     CountDownLatch entered = new CountDownLatch(1);
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "stubborn",
-                            LoopOptions.every(Duration.ofHours(1)),
-                            tick -> {
-                              entered.countDown();
-                              try {
-                                Thread.sleep(Duration.ofSeconds(30));
-                              } catch (InterruptedException e) {
-                                interrupted.set(true);
-                              }
-                            }));
-    App app = start(m); // drain 300ms
+    Running<Background> running =
+        start(
+            b ->
+                b.background()
+                    .loop(
+                        "stubborn",
+                        LoopOptions.every(Duration.ofHours(1)),
+                        tick -> {
+                          entered.countDown();
+                          try {
+                            Thread.sleep(Duration.ofSeconds(30));
+                          } catch (InterruptedException e) {
+                            interrupted.set(true);
+                          }
+                        })); // drain 300ms
     assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
     long before = System.nanoTime();
-    app.close();
+    running.close();
     long took = System.nanoTime() - before;
     assertThat(took).isBetween(Duration.ofMillis(250).toNanos(), Duration.ofSeconds(3).toNanos());
     await(interrupted::get);
   }
 
   @Test
-  void registrationRules() throws Exception {
-    try (App app = start()) {
-      Background bg = app.get(Background.class);
+  void registrationRules() {
+    try (Running<Background> running = start()) {
+      Background bg = running.services();
       assertThatIllegalArgumentException()
           .isThrownBy(() -> bg.loop("Bad", LoopOptions.every(FAST), t -> {}));
       assertThatIllegalArgumentException()
@@ -340,7 +324,7 @@ class BackgroundTest {
       bg.loop("one", LoopOptions.every(Duration.ofHours(1)), t -> {});
       assertThatIllegalArgumentException()
           .isThrownBy(() -> bg.loop("one", LoopOptions.every(FAST), t -> {}));
-      app.close();
+      running.close();
       assertThatIllegalStateException()
           .isThrownBy(() -> bg.loop("two", LoopOptions.every(FAST), t -> {}));
     }
@@ -359,9 +343,10 @@ class BackgroundTest {
 
   @Test
   void aLoopAddedAfterStartUpBeginsAtOnce() throws Exception {
-    try (App app = start()) {
+    try (Running<Background> running = start()) {
       AtomicInteger runs = new AtomicInteger();
-      app.get(Background.class)
+      running
+          .services()
           .loop("late-comer", LoopOptions.every(Duration.ofHours(1)), t -> runs.incrementAndGet());
       await(() -> runs.get() == 1);
     }
@@ -370,25 +355,26 @@ class BackgroundTest {
   @Test
   void aCommandNeverStartsLoops() {
     AtomicInteger runs = new AtomicInteger();
-    Mod m =
-        Mod.of("m")
-            .register(
-                b ->
-                    b.command(
-                        new Command() {
-                          @Override
-                          public String name() {
-                            return "noop";
-                          }
+    FwApp app = createApp(Map.of());
+    FwApp.LaunchResult<?> result =
+        app.launchAction(
+            new String[] {"noop"},
+            b ->
+                b.command(
+                    new Boot.BootCommand() {
+                      @Override
+                      public String name() {
+                        return "noop";
+                      }
 
-                          @Override
-                          public int run(App app, List<String> args, java.io.PrintStream out) {
-                            app.get(Background.class)
-                                .loop("in-command", LoopOptions.every(FAST), t -> runs.incrementAndGet());
-                            return 0;
-                          }
-                        }));
-    assertThat(builder(Map.of()).module(m).launch("noop")).isEqualTo(new Launch.Ran(0));
+                      @Override
+                      public int run(List<String> args, java.io.PrintStream out) {
+                        b.background()
+                            .loop("in-command", LoopOptions.every(FAST), t -> runs.incrementAndGet());
+                        return 0;
+                      }
+                    }));
+    assertThat(result).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
     assertThat(runs).hasValue(0);
   }
 
@@ -410,49 +396,45 @@ class BackgroundTest {
           work.run(null);
           return new LoopGate.Lost();
         };
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "gated",
-                            LoopOptions.every(FAST).gatedBy(gate).downAfterFailures(1000),
-                            tick -> tokens.add(tick.fencingToken())));
-    try (App app = start(m)) {
-      await(() -> counter(app, "gated", "lost") >= 2);
-      outcomes.add("success=" + counter(app, "gated", "success"));
-      outcomes.add("skipped=" + counter(app, "gated", "skipped"));
+    try (Running<Background> running =
+        start(
+            b ->
+                b.background()
+                    .loop(
+                        "gated",
+                        LoopOptions.every(FAST).gatedBy(gate).downAfterFailures(1000),
+                        tick -> tokens.add(tick.fencingToken())))) {
+      await(() -> counter(running, "gated", "lost") >= 2);
+      outcomes.add("success=" + counter(running, "gated", "success"));
+      outcomes.add("skipped=" + counter(running, "gated", "skipped"));
       assertThat(outcomes).containsExactly("success=1.0", "skipped=1.0");
-      assertThat(counter(app, "gated", "failure")).isZero();
+      assertThat(counter(running, "gated", "failure")).isZero();
       assertThat(tokens.get(0)).isEqualTo(OptionalLong.of(42));
       assertThat(tokens.get(1)).isEqualTo(OptionalLong.empty());
       // A skipped run is not timed; success and lost runs are.
-      assertThat(sample(app, "fw_background_run_duration_seconds", List.of("gated")))
+      assertThat(sample(running, "fw_background_run_duration_seconds", List.of("gated")))
           .isEqualTo(calls.get() - 1);
     }
   }
 
   @Test
   void lostRunsCountTowardsTheHealthThreshold() throws Exception {
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "losing",
-                            LoopOptions.every(FAST)
-                                .gatedBy(
-                                    (loop, work) -> {
-                                      work.run(1L);
-                                      return new LoopGate.Lost();
-                                    })
-                                .downAfterFailures(2),
-                            tick -> {}));
-    try (App app = start(m)) {
-      await(() -> counter(app, "losing", "lost") >= 2);
-      assertThat(((HealthResult.Down) health(app, "losing")).reason())
+    try (Running<Background> running =
+        start(
+            b ->
+                b.background()
+                    .loop(
+                        "losing",
+                        LoopOptions.every(FAST)
+                            .gatedBy(
+                                (loop, work) -> {
+                                  work.run(1L);
+                                  return new LoopGate.Lost();
+                                })
+                            .downAfterFailures(2),
+                        tick -> {}))) {
+      await(() -> counter(running, "losing", "lost") >= 2);
+      assertThat(((HealthResult.Down) health(running, "losing")).reason())
           .contains("lost its gate while running");
     }
   }

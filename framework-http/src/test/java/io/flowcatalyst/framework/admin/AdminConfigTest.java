@@ -1,13 +1,11 @@
 package io.flowcatalyst.framework.admin;
 
-import static io.flowcatalyst.framework.admin.AdminFixture.APP;
 import static io.flowcatalyst.framework.admin.AdminFixture.CONSOLE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.config.Setting;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.TestResponse;
 import java.time.Duration;
 import java.util.Map;
@@ -22,39 +20,29 @@ class AdminConfigTest {
   static final String CREDENTIAL_TEXT = "key-material-DO-NOT-SHOW";
 
   /** Declares a few settings of different kinds. */
-  static Module settings() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "demo";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        app.declare(Setting.secret("demo.password").describedAs("The database password."));
-        app.declare(Setting.secret("demo.unused-token"));
-        app.declare(Setting.string("demo.mail-api-key"));
-        app.declare(Setting.duration("demo.timeout").withDefault(Duration.ofSeconds(30)));
-        app.declare(Setting.integer("demo.workers"));
-        app.declare(Setting.uri("demo.url"));
-      }
-    };
+  static void declareSettings(Declarer d) {
+    d.declare(Setting.secret("demo.password").describedAs("The database password."));
+    d.declare(Setting.secret("demo.unused-token"));
+    d.declare(Setting.string("demo.mail-api-key"));
+    d.declare(Setting.duration("demo.timeout").withDefault(Duration.ofSeconds(30)));
+    d.declare(Setting.integer("demo.workers"));
+    d.declare(Setting.uri("demo.url"));
   }
 
-  static App start() {
-    return AdminFixture.builder(
+  static Running<AdminFixture.Services> start() {
+    return AdminFixture.setup(
             Map.of(
                 "APP_ENV", "test",
                 "DEMO_PASSWORD", SECRET_TEXT,
                 "DEMO_MAIL_API_KEY", CREDENTIAL_TEXT,
                 "DEMO_WORKERS", "4",
-                "DEMO_URL", "https://user:pw999@api.example.test:8443/v1?token=abc"),
-            AdminConfigModule.of(APP),
-            settings())
+                "DEMO_URL", "https://user:pw999@api.example.test:8443/v1?token=abc"))
+        .config()
+        .declare("demo", AdminConfigTest::declareSettings)
         .start();
   }
 
-  static TestResponse get(App app, String path, String perms) {
+  static TestResponse get(Running<AdminFixture.Services> app, String path, String perms) {
     return AdminFixture.client(app).get(path).header("X-Perms", perms).send();
   }
 
@@ -69,7 +57,7 @@ class AdminConfigTest {
 
   @Test
   void aSecretIsReportedAsSetWithItsSourceAndNeverItsValue() {
-    try (App app = start()) {
+    try (var app = start()) {
       TestResponse r = get(app, "/api/admin/config", VIEW);
 
       assertThat(r.status()).isEqualTo(200);
@@ -86,7 +74,7 @@ class AdminConfigTest {
 
   @Test
   void aCredentialNamedStringAndAUrlsCredentialsAreNeverShownEither() {
-    try (App app = start()) {
+    try (var app = start()) {
       TestResponse r = get(app, "/api/admin/config", VIEW);
 
       assertThat(setting(r.tree(), "demo.mail-api-key").has("value")).isFalse();
@@ -97,7 +85,7 @@ class AdminConfigTest {
 
   @Test
   void plainSettingsShowValueAndWhereItCameFrom() {
-    try (App app = start()) {
+    try (var app = start()) {
       JsonNode list = get(app, "/api/admin/config", VIEW).tree();
 
       JsonNode timeout = setting(list, "demo.timeout");
@@ -112,7 +100,7 @@ class AdminConfigTest {
 
   @Test
   void theListFiltersByStateSecretAndText() {
-    try (App app = start()) {
+    try (var app = start()) {
       JsonNode unset = get(app, "/api/admin/config?state=UNSET", VIEW).tree();
       // the core's own settings without a default come first: where the otlp exporter sends
       assertThat(unset.get("settings"))
@@ -133,7 +121,7 @@ class AdminConfigTest {
 
   @Test
   void oneSettingByKeyAnd404ForAnUnknownOne() {
-    try (App app = start()) {
+    try (var app = start()) {
       TestResponse one = get(app, "/api/admin/config/demo.password", VIEW);
       assertThat(one.status()).isEqualTo(200);
       assertThat(one.tree().get("description").asString()).isEqualTo("The database password.");
@@ -147,7 +135,7 @@ class AdminConfigTest {
 
   @Test
   void bothOperationsNeedTheConfigPermissionAndNothingElseOpensThem() {
-    try (App app = start()) {
+    try (var app = start()) {
       for (String path : new String[] {"/api/admin/config", "/api/admin/config/demo.password"}) {
         TestResponse none = get(app, path, "");
         assertThat(none.status()).as(path).isEqualTo(403);
@@ -165,7 +153,7 @@ class AdminConfigTest {
 
   @Test
   void theNavigationListsTheConfigSectionOnlyForItsHolders() {
-    try (App app = start()) {
+    try (var app = start()) {
       JsonNode both = get(app, "/api/admin/navigation", CONSOLE + "," + VIEW).tree();
       assertThat(both.get("sections")).extracting(n -> n.get("id").asString()).containsExactly("about", "config");
       JsonNode consoleOnly = get(app, "/api/admin/navigation", CONSOLE).tree();
@@ -175,8 +163,10 @@ class AdminConfigTest {
 
   @Test
   void valuesCanBeSwitchedOffForTheWholeSection() {
-    try (App app =
-        AdminFixture.builder(Map.of("APP_ENV", "test", "DEMO_WORKERS", "4"), AdminConfigModule.of(APP).withoutValues(), settings())
+    try (var app =
+        AdminFixture.setup(Map.of("APP_ENV", "test", "DEMO_WORKERS", "4"))
+            .configWithoutValues()
+            .declare("demo", AdminConfigTest::declareSettings)
             .start()) {
       JsonNode workers = setting(get(app, "/api/admin/config", VIEW).tree(), "demo.workers");
       assertThat(workers.get("state").asString()).isEqualTo("SET");

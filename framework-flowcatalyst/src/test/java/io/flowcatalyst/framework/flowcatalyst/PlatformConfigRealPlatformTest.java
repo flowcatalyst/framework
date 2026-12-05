@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.flowcatalyst.framework.context.ClientId;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.secrets.SecretRef;
 import io.flowcatalyst.framework.secrets.SecretResolver;
 import io.flowcatalyst.framework.secrets.SecretResult;
-import io.flowcatalyst.framework.secrets.SecretsModule;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -51,16 +53,22 @@ class PlatformConfigRealPlatformTest {
     env.put("FLOWCATALYST_CLIENT_SECRET", System.getenv("FC_REAL_CLIENT_SECRET"));
     env.put("FLOWCATALYST_RECEIVERS_SIGNING_SECRET", "real-platform-test-signing-secret");
 
-    try (App app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(env)
-            .module(Receiving.routes())
-            .module(new FlowCatalystModule())
-            .module(SecretsModule.builder().store("platform", PlatformSecrets.store()).build())
-            .start()) {
-      PlatformClient platform = app.get(PlatformClient.class);
-      SecretResolver resolver = app.get(SecretResolver.class);
+    record Rig(PlatformClient platform, SecretResolver resolver) {}
+    FwApp fw = FwApp.create("real-platform-test", AppOptions.builder().configDirectory(dir).environment(env).build());
+    FlowCatalyst.declare(fw);
+    SecretResolver.declare(fw);
+    try (Running<Rig> app =
+        fw.start(
+            b -> {
+              FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(new Routes()).build();
+              SecretResolver resolver =
+                  SecretResolver.builder(b)
+                      .storeFactory("platform", PlatformSecrets.store().withClient(fc.client()))
+                      .build();
+              return new Rig(fc.client(), resolver);
+            })) {
+      PlatformClient platform = app.services().platform();
+      SecretResolver resolver = app.services().resolver();
       SecretRef ref = SecretRef.of(NAME);
       ClientId byCode = new ClientId(code);
 

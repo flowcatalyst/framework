@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.Set;
 
 /**
@@ -19,7 +20,7 @@ import java.util.Set;
  * Refused unless {@code APP_ENV} is {@code test}.
  *
  * <pre>{@code
- * AuthTesting auth = AuthTesting.of(app);
+ * AuthTesting auth = AuthTesting.of(service);
  * String cookie = auth.cookie(AuthTesting.user("prn_1", "ingestor:operator"));
  * client.get("/api/v1/ingestions").header("Cookie", cookie).send();
  * client.post("/api/v1/ingestions").header("Cookie", cookie).header("Sec-Fetch-Site", "same-origin").jsonBody(body).send();
@@ -28,15 +29,34 @@ import java.util.Set;
 public final class AuthTesting {
 
   private final Sessions sessions;
-  private final AuthModule.Services services;
+  private final Supplier<AuthContextResolver.FieldAuth> requireField;
   private final InstantSource clock;
   private final String issuer;
 
-  private AuthTesting(Sessions sessions, AuthModule.Services services, InstantSource clock, String issuer) {
+  private AuthTesting(
+      Sessions sessions,
+      Supplier<AuthContextResolver.FieldAuth> requireField,
+      InstantSource clock,
+      String issuer) {
     this.sessions = sessions;
-    this.services = services;
+    this.requireField = requireField;
     this.clock = clock;
     this.issuer = issuer;
+  }
+
+  /**
+   * The helper for a built {@link Auth.Service}.
+   *
+   * @param auth the auth service
+   * @return the helper
+   * @throws IllegalStateException when {@code APP_ENV} is not {@code test}
+   */
+  public static AuthTesting of(Auth.Service auth) {
+    String env = auth.environment();
+    if (!env.equals("test")) {
+      throw new IllegalStateException("AuthTesting is allowed only when APP_ENV is 'test' (it is '" + env + "')");
+    }
+    return new AuthTesting(auth.sessions(), auth::requireField, auth.clock(), auth.issuer());
   }
 
   /**
@@ -51,8 +71,9 @@ public final class AuthTesting {
     if (!env.equals("test")) {
       throw new IllegalStateException("AuthTesting is allowed only when APP_ENV is 'test' (it is '" + env + "')");
     }
+    AuthModule.Services services = app.get(AuthModule.Services.class);
     return new AuthTesting(
-        app.get(Sessions.class), app.get(AuthModule.Services.class), app.get(InstantSource.class), Platform.normalise(app.config().get(AuthModule.ISSUER)));
+        app.get(Sessions.class), services::requireField, app.get(InstantSource.class), Platform.normalise(app.config().get(AuthModule.ISSUER)));
   }
 
   /**
@@ -137,7 +158,7 @@ public final class AuthTesting {
    */
   public FieldRequest fieldRequest(
       FieldPrincipal worker, TestFieldDevice device, Function<Map<String, Object>, String> signer, String method, String path) {
-    AuthContextResolver.FieldAuth field = services.requireField();
+    AuthContextResolver.FieldAuth field = requireField.get();
     Instant now = clock.instant();
     Map<String, Object> claims = new LinkedHashMap<>();
     claims.put("iss", issuer);

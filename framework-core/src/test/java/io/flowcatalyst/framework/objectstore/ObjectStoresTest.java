@@ -5,34 +5,50 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Background;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-class ObjectStoresModuleTest {
+class ObjectStoresTest {
 
   @TempDir Path dir;
 
-  private App start(ObjectStoresModule module, Map<String, String> env) {
-    return App.builder().configDirectory(dir).environment(env).module(module).start();
+  record Started(ObjectStores stores, Background background) {}
+
+  private FwApp createApp(Map<String, String> env) {
+    FwApp app =
+        FwApp.create("objectstore-test", AppOptions.builder().configDirectory(dir).environment(env).build());
+    ObjectStores.declare(app);
+    return app;
+  }
+
+  private Running<Started> start(Function<Boot, ObjectStores> build, Map<String, String> env) {
+    return createApp(env).start(b -> new Started(build.apply(b), b.background()));
   }
 
   @Test
   void storesAreNamedInCodeAndKeepSeparateValues() {
-    ObjectStoresModule m =
-        ObjectStoresModule.builder()
-            .store("one", ObjectStoreFactories.memory())
-            .store("two", ObjectStoreFactories.memory())
-            .defaultStore("two")
-            .build();
-    try (App app = start(m, Map.of())) {
-      ObjectStores stores = app.get(ObjectStores.class);
+    try (Running<Started> running =
+        start(
+            b ->
+                ObjectStores.builder(b)
+                    .store("one", ObjectStoreFactories.memory())
+                    .store("two", ObjectStoreFactories.memory())
+                    .defaultStore("two")
+                    .build(),
+            Map.of())) {
+      ObjectStores stores = running.services().stores();
       assertThat(stores.names()).containsExactly("one", "two");
       stores.get("one").put("k", new byte[] {1});
       assertThat(stores.get("two").get("k")).isEmpty();
@@ -43,33 +59,56 @@ class ObjectStoresModuleTest {
 
   @Test
   void aSingleStoreIsTheDefaultAndSeveralNeedOne() {
-    try (App app = start(ObjectStoresModule.builder().store("only", ObjectStoreFactories.memory()).build(), Map.of())) {
-      assertThat(app.get(ObjectStores.class).defaultInstance().name()).isEqualTo("only");
+    try (Running<Started> running =
+        start(b -> ObjectStores.builder(b).store("only", ObjectStoreFactories.memory()).build(), Map.of())) {
+      assertThat(running.services().stores().defaultInstance().name()).isEqualTo("only");
     }
-    assertThatIllegalArgumentException()
-        .isThrownBy(() -> ObjectStoresModule.builder().store("a", ObjectStoreFactories.memory()).store("b", ObjectStoreFactories.memory()).build())
-        .withMessageContaining("defaultStore");
-    assertThatIllegalArgumentException().isThrownBy(() -> ObjectStoresModule.builder().store("Bad Name", ObjectStoreFactories.memory()));
-    assertThatIllegalArgumentException()
-        .isThrownBy(() -> ObjectStoresModule.builder().store("a", ObjectStoreFactories.memory()).store("a", ObjectStoreFactories.memory()));
-    try (App app = start(ObjectStoresModule.builder().build(), Map.of())) {
-      assertThatIllegalStateException().isThrownBy(() -> app.get(ObjectStores.class).defaultInstance());
-      assertThatIllegalArgumentException().isThrownBy(() -> app.get(ObjectStores.class).get("x")).withMessageContaining("(none)");
+    try (Running<?> running =
+        createApp(Map.of())
+            .startAction(
+                b -> {
+                  assertThatIllegalArgumentException()
+                      .isThrownBy(
+                          () ->
+                              ObjectStores.builder(b)
+                                  .store("a", ObjectStoreFactories.memory())
+                                  .store("b", ObjectStoreFactories.memory())
+                                  .build())
+                      .withMessageContaining("defaultStore");
+                  assertThatIllegalArgumentException()
+                      .isThrownBy(
+                          () -> ObjectStores.builder(b).store("Bad Name", ObjectStoreFactories.memory()));
+                  assertThatIllegalArgumentException()
+                      .isThrownBy(
+                          () ->
+                              ObjectStores.builder(b)
+                                  .store("a", ObjectStoreFactories.memory())
+                                  .store("a", ObjectStoreFactories.memory()));
+                })) {
+      assertThat(running.name()).isEqualTo("objectstore-test");
+    }
+    try (Running<Started> running = start(b -> ObjectStores.builder(b).build(), Map.of())) {
+      assertThatIllegalStateException().isThrownBy(() -> running.services().stores().defaultInstance());
+      assertThatIllegalArgumentException()
+          .isThrownBy(() -> running.services().stores().get("x"))
+          .withMessageContaining("(none)");
     }
   }
 
   @Test
   void theFolderDriverStartsWhenLocalOrTestAndRefusesElsewhere() throws IOException {
     Path folder = dir.resolve("objects");
-    ObjectStoresModule m = ObjectStoresModule.builder().store("f", ObjectStoreFactories.folder(folder)).build();
-    for (Map<String, String> ok : java.util.List.of(Map.<String, String>of(), Map.of("APP_ENV", "local"), Map.of("APP_ENV", "test"))) {
-      try (App app = start(m, ok)) {
-        app.get(ObjectStores.class).get("f").put("a/b", new byte[] {7});
+    Function<Boot, ObjectStores> build =
+        b -> ObjectStores.builder(b).store("f", ObjectStoreFactories.folder(folder)).build();
+    for (Map<String, String> ok :
+        java.util.List.of(Map.<String, String>of(), Map.of("APP_ENV", "local"), Map.of("APP_ENV", "test"))) {
+      try (Running<Started> running = start(build, ok)) {
+        running.services().stores().get("f").put("a/b", new byte[] {7});
         assertThat(Files.readAllBytes(folder.resolve("a/b"))).containsExactly(7);
       }
     }
     for (String env : new String[] {"prod", "staging", "np", "production"}) {
-      Throwable t = catchThrowable(() -> start(m, Map.of("APP_ENV", env)).close());
+      Throwable t = catchThrowable(() -> start(build, Map.of("APP_ENV", env)).close());
       assertThat(t).isInstanceOf(StartupException.class);
       assertThat(t.getMessage()).contains("object store 'f'").contains("local or test").contains(env);
     }
@@ -90,7 +129,8 @@ class ObjectStoresModuleTest {
       @Override
       public void close() { closed.set(true); }
     }
-    try (App app = start(ObjectStoresModule.builder().store("c", (n, l) -> new Closing()).build(), Map.of())) {
+    try (Running<Started> running =
+        start(b -> ObjectStores.builder(b).storeFactory("c", (n, bt) -> new Closing()).build(), Map.of())) {
       assertThat(closed).isFalse();
     }
     assertThat(closed).isTrue();
@@ -111,13 +151,14 @@ class ObjectStoresModuleTest {
       @Override
       public void close() { closed.set(true); }
     }
-    ObjectStoresModule m =
-        ObjectStoresModule.builder()
-            .store("good", (n, l) -> new Closing())
-            .store("bad", (n, l) -> { throw new IllegalStateException("no bucket"); })
-            .defaultStore("good")
-            .build();
-    Throwable t = catchThrowable(() -> start(m, Map.of()).close());
+    Function<Boot, ObjectStores> build =
+        b ->
+            ObjectStores.builder(b)
+                .storeFactory("good", (n, bt) -> new Closing())
+                .storeFactory("bad", (n, bt) -> { throw new IllegalStateException("no bucket"); })
+                .defaultStore("good")
+                .build();
+    Throwable t = catchThrowable(() -> start(build, Map.of()).close());
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(t.getMessage()).contains("object store 'bad'").contains("no bucket");
     assertThat(closed).isTrue();
@@ -126,7 +167,11 @@ class ObjectStoresModuleTest {
   @Test
   void aLeftoverConfigKeyFailsStartup() throws IOException {
     Files.writeString(dir.resolve("application.yaml"), "object-stores:\n  x: 1\n");
-    Throwable t = catchThrowable(() -> start(ObjectStoresModule.builder().store("m", ObjectStoreFactories.memory()).build(), Map.of()).close());
+    Throwable t =
+        catchThrowable(
+            () ->
+                start(b -> ObjectStores.builder(b).store("m", ObjectStoreFactories.memory()).build(), Map.of())
+                    .close());
     assertThat(t).isInstanceOf(StartupException.class);
   }
 
@@ -149,9 +194,11 @@ class ObjectStoresModuleTest {
     long now = java.time.Instant.now().getEpochSecond();
     Files.writeString(old.resolve("meta"), "a/b\napplication/octet-stream\n" + (now - 25 * 3600) + "\n");
     Files.writeString(fresh.resolve("meta"), "a/c\napplication/octet-stream\n" + (now - 3600) + "\n");
-    ObjectStoresModule m = ObjectStoresModule.builder().store("f", ObjectStoreFactories.folder(folder)).build();
-    try (App app = start(m, Map.of("APP_ENV", "test"))) {
-      assertThat(app.get(io.flowcatalyst.framework.core.Background.class).names()).contains(ObjectStoresModule.CLEANUP_LOOP);
+    try (Running<Started> running =
+        start(
+            b -> ObjectStores.builder(b).store("f", ObjectStoreFactories.folder(folder)).build(),
+            Map.of("APP_ENV", "test"))) {
+      assertThat(running.services().background().names()).contains(ObjectStores.CLEANUP_LOOP);
       long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
       while (Files.exists(old) && System.nanoTime() < until) {
         Thread.sleep(50);
@@ -162,7 +209,7 @@ class ObjectStoresModuleTest {
   }
 
   @Test
-  void aModuleWithOnlyStoresThatSignElsewhereNeedsNoneOfTheSettings() {
+  void storesThatSignElsewhereNeedNoneOfTheSettings() {
     ObjectStore plain =
         new ObjectStore() {
           @Override
@@ -174,10 +221,11 @@ class ObjectStoresModuleTest {
           @Override
           public void delete(String key) {}
         };
-    try (App app = start(ObjectStoresModule.builder().store("p", (n, l) -> plain).build(), Map.of("APP_ENV", "prod"))) {
-      ObjectStores stores = app.get(ObjectStores.class);
+    try (Running<Started> running =
+        start(b -> ObjectStores.builder(b).store("p", plain).build(), Map.of("APP_ENV", "prod"))) {
+      ObjectStores stores = running.services().stores();
       assertThat(stores.verifySignedRequest("GET", "p", "v=1")).isInstanceOf(SignedUrlCheck.Invalid.class);
-      assertThat(app.get(io.flowcatalyst.framework.core.Background.class).names()).doesNotContain(ObjectStoresModule.CLEANUP_LOOP);
+      assertThat(running.services().background().names()).doesNotContain(ObjectStores.CLEANUP_LOOP);
     }
   }
 }

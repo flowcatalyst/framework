@@ -1,17 +1,20 @@
 package io.flowcatalyst.framework.partitions.admin;
 
+import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.admin.AdminModule;
+import io.flowcatalyst.framework.admin.AdminRegistry;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Ids;
-import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.core.MonotonicClock;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.HttpException;
@@ -21,14 +24,13 @@ import io.flowcatalyst.framework.http.TestResponse;
 import io.flowcatalyst.framework.http.openapi.OpenApi;
 import io.flowcatalyst.framework.http.openapi.SecurityScheme;
 import io.flowcatalyst.framework.locks.LockStore;
-import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.locks.MemoryLockDriver;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
-import io.flowcatalyst.framework.objectstore.ObjectStoresModule;
+import io.flowcatalyst.framework.objectstore.ObjectStores;
 import io.flowcatalyst.framework.partitions.Interval;
 import io.flowcatalyst.framework.partitions.Key;
 import io.flowcatalyst.framework.partitions.Partitions;
-import io.flowcatalyst.framework.partitions.PartitionsModule;
 import io.flowcatalyst.framework.partitions.Retention;
 import io.flowcatalyst.framework.partitions.Table;
 import java.io.IOException;
@@ -69,7 +71,7 @@ abstract class PartitionsAdminTestBase {
 
   TestClock clock = new TestClock(T0);
   LogCapture log;
-  private final List<App> apps = new ArrayList<>();
+  private final List<Running<?>> apps = new ArrayList<>();
 
   @BeforeAll
   static void startPostgres() {
@@ -96,8 +98,10 @@ abstract class PartitionsAdminTestBase {
     log.close();
   }
 
+  record Services(Partitions ps, Routes routes, AdminRegistry admin) {}
+
   /** A started application. */
-  record Rig(App app, Partitions ps, TestClient client, LockStore locks) {}
+  record Rig(Running<Services> app, Partitions ps, TestClient client, LockStore locks) {}
 
   /**
    * Starts the application over the two tables {@code readings} (monthly, ahead 2, archive then drop
@@ -109,17 +113,51 @@ abstract class PartitionsAdminTestBase {
     pg.execute(ID_TABLE);
     pg.execute(COL_TABLE);
     LockStore locks = newLocks();
-    App app = builder(operatorsOnlyArea, locks).start();
+    DeclaredApp declared = declareApp(operatorsOnlyArea);
+    Running<Services> app =
+        declared
+            .fw()
+            .start(
+                b -> {
+                  Routes routes = new Routes(b.config().environment());
+                  routes.declare(OpenApi.operations(b));
+                  AdminRegistry admin = declared.admin().mount(b, routes);
+                  Databases dbs = Databases.build(b);
+                  ObjectStores stores =
+                      ObjectStores.builder(b).store("archive", ObjectStoreFactories.memory()).build();
+                  Partitions ps =
+                      Partitions.builder(b, dbs)
+                          .table(
+                              Table.named("readings")
+                                  .by(Key.byId("rdg"))
+                                  .interval(Interval.MONTH)
+                                  .ahead(2)
+                                  .retention(Retention.archiveThenDropAfter(Duration.ofDays(90), "archive")))
+                          .table(
+                              Table.named("samples")
+                                  .by(Key.byColumn("recorded_at"))
+                                  .interval(Interval.WEEK)
+                                  .ahead(1)
+                                  .retention(Retention.dropAfter(Duration.ofDays(30))))
+                          .objectStores(stores)
+                          .locks(locks)
+                          .every(Duration.ofHours(1))
+                          .build();
+                  declared.partitionsAdmin().mount(routes, ps);
+                  return new Services(ps, routes, admin);
+                });
     apps.add(app);
-    return new Rig(app, app.get(Partitions.class), TestClient.of(app.get(Routes.class), app.get(ContextResolver.class)), locks);
+    return new Rig(app, app.services().ps(), TestClient.of(app.services().routes(), headerResolver()), locks);
   }
 
   static LockStore newLocks() {
     return new LockStore(new MemoryLockDriver(MonotonicClock.system()::nanos), MonotonicClock.system());
   }
 
+  record DeclaredApp(FwApp fw, Admin.Declared admin, PartitionsAdmin.Declared partitionsAdmin) {}
+
   /** The application, not started (its declarations are what the OpenAPI document is made from). */
-  AppBuilder builder(boolean operatorsOnlyArea, LockStore locks) throws IOException {
+  DeclaredApp declareApp(boolean operatorsOnlyArea) throws IOException {
     Files.writeString(
         dir.resolve("application.yaml"),
         """
@@ -130,61 +168,41 @@ abstract class PartitionsAdminTestBase {
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()),
         StandardCharsets.UTF_8);
-    PartitionsModule partitions =
-        PartitionsModule.builder()
-            .table(Table.named("readings").by(Key.byId("rdg")).interval(Interval.MONTH).ahead(2).retention(Retention.archiveThenDropAfter(Duration.ofDays(90), "archive")))
-            .table(Table.named("samples").by(Key.byColumn("recorded_at")).interval(Interval.WEEK).ahead(1).retention(Retention.dropAfter(Duration.ofDays(30))))
-            .locks()
-            .every(Duration.ofHours(1))
-            .build();
-    return App.builder()
-        .configDirectory(dir)
-        .environment(Map.of("APP_ENV", "test"))
-        .instantSource(clock)
-        .module(http())
-        .module(operatorsOnlyArea ? AdminModule.of(APP, AdminModule.Option.OPERATORS_ONLY) : AdminModule.of(APP))
-        .module(new DatabaseModule())
-        .module(ObjectStoresModule.builder().store("archive", ObjectStoreFactories.memory()).build())
-        .module(LocksModule.builder().store("main", (name, lookup) -> locks).build())
-        .module(partitions)
-        .module(PartitionsAdminModule.of(APP));
+    FwApp fw =
+        FwApp.create(
+            "acme",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of("APP_ENV", "test"))
+                .instantSource(clock)
+                .build());
+    Declarer http = fw.module("http");
+    OpenApi.info(http, "acme", "1");
+    OpenApi.securityScheme(http, "session", SecurityScheme.cookie("__Host-fw_session"));
+    Admin.Declared admin =
+        operatorsOnlyArea
+            ? Admin.declare(fw, APP, AdminModule.Option.OPERATORS_ONLY)
+            : Admin.declare(fw, APP);
+    Databases.declare(fw);
+    ObjectStores.declare(fw);
+    Locks.declare(fw);
+    Partitions.declare(fw);
+    PartitionsAdmin.Declared pa = PartitionsAdmin.declare(fw, APP);
+    return new DeclaredApp(fw, admin, pa);
   }
 
-  /** Routes that know the declared operations, and a context from the headers. */
-  static Module http() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "http";
+  private static ContextResolver headerResolver() {
+    return request -> {
+      String perms = request.header("X-Perms");
+      if (perms == null) {
+        throw new HttpException(401, "UNAUTHENTICATED", "sign in");
       }
-
-      @Override
-      public void register(AppBuilder app) {
-        OpenApi.info(app, "acme", "1");
-        OpenApi.securityScheme(app, "session", SecurityScheme.cookie("__Host-fw_session"));
-        app.provide(
-            Routes.class,
-            lookup -> {
-              Routes routes = new Routes();
-              routes.declare(OpenApi.operations(lookup));
-              return routes;
-            });
-        app.provide(
-            ContextResolver.class,
-            lookup ->
-                request -> {
-                  String perms = request.header("X-Perms");
-                  if (perms == null) {
-                    throw new HttpException(401, "UNAUTHENTICATED", "sign in");
-                  }
-                  Context context =
-                      Context.of(new ClientId("demo"))
-                          .withPrincipal(new PrincipalId("prn_TESTOP"), PrincipalKind.USER)
-                          .withPermissions(perms.isEmpty() ? Set.of() : Set.of(perms.split(",")));
-                  String tier = request.header("X-Tier");
-                  return tier == null || tier.isEmpty() ? context : context.withTier(tier);
-                });
-      }
+      Context context =
+          Context.of(new ClientId("demo"))
+              .withPrincipal(new PrincipalId("prn_TESTOP"), PrincipalKind.USER)
+              .withPermissions(perms.isEmpty() ? Set.of() : Set.of(perms.split(",")));
+      String tier = request.header("X-Tier");
+      return tier == null || tier.isEmpty() ? context : context.withTier(tier);
     };
   }
 

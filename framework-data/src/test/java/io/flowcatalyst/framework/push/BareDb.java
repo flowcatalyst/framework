@@ -48,7 +48,7 @@ final class BareDb {
 
   /** The push module's migration set, as the module contributes it. */
   static MigrationSet migrations() {
-    return new MigrationSet(PushModule.ID, PushModule.class.getClassLoader(), "db/migration/push");
+    return new MigrationSet(Pushes.ID, Pushes.class.getClassLoader(), "db/migration/push");
   }
 
   /** Applies the push module's migrations with the framework's runner; what is applied stays. */

@@ -6,10 +6,10 @@ import io.flowcatalyst.framework.conformance.JsonVectors;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.DatabaseModule;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import java.io.IOException;
@@ -343,7 +343,7 @@ class UseCaseScenariosConformanceTest {
 
   /** One scenario's world. */
   final class World {
-    App app;
+    Running<Databases> app;
     Database db;
     final RecordingSink sink = new RecordingSink();
     final ThingRepository repo = new ThingRepository();
@@ -377,9 +377,18 @@ class UseCaseScenariosConformanceTest {
             main: { url: %s, username: %s, password: %s }
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
-    w.app = App.builder().configDirectory(cfg).environment(Map.of()).instantSource(w.clock).module(new DatabaseModule()).start();
+    FwApp fw =
+        FwApp.create(
+            "app",
+            AppOptions.builder()
+                .configDirectory(cfg)
+                .environment(Map.of())
+                .instantSource(w.clock)
+                .build());
+    Databases.declare(fw);
+    w.app = fw.start(Databases::build);
     try {
-      w.db = w.app.get(Databases.class).defaultInstance();
+      w.db = w.app.services().defaultInstance();
       pg.execute(ThingRepository.DDL);
       if (sc.faults().stream().anyMatch(f -> f.kind().equals("commitTrigger"))) {
         pg.execute(COMMIT_TRIGGER);
@@ -390,7 +399,7 @@ class UseCaseScenariosConformanceTest {
             "INSERT INTO thing (id, client_id, version, name, code) VALUES ('" + p[0] + "', '" + p[1] + "', " + p[2] + ", '" + p[3] + "', "
                 + (p[4].equals("-") ? "NULL" : "'" + p[4] + "'") + ")");
       }
-      w.events = new Events(w.clock, w.app.get(Ids.class));
+      w.events = new Events(w.clock, w.app.ids());
       boolean interrupts = sc.faults().stream().anyMatch(f -> f.kind().equals("interrupt"));
       w.useCases =
           new UseCases(

@@ -53,8 +53,8 @@ class PlanPushTest {
   void aPushInAPlanReachesTheStreamOnlyWhenTheTransactionCommits() throws Exception {
     pg.reset();
     try (TestNode n = TestNode.start(pg, dir, TestNode.Config.defaults().withUseCases().withEnv("PUSH_MAX_DATA_BYTES", "64"))) {
-      Events events = n.app.get(Events.class);
-      UseCases useCases = n.app.get(UseCases.class);
+      Events events = n.app.services().events();
+      UseCases useCases = n.app.services().useCases();
       UseCase<Command, Tick> tick =
           UseCase.named("tick", Command.class, Tick.class)
               .authorize(Authorize.PUBLIC)

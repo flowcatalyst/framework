@@ -2,7 +2,7 @@ package io.flowcatalyst.framework.auth.redis;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.auth.AuthModule;
+import io.flowcatalyst.framework.auth.Auth;
 import io.flowcatalyst.framework.auth.CookieKeys;
 import io.flowcatalyst.framework.auth.FieldOptions;
 import io.flowcatalyst.framework.auth.FieldReplayCache;
@@ -11,10 +11,9 @@ import io.flowcatalyst.framework.auth.MutableClock;
 import io.flowcatalyst.framework.auth.TestFieldDevice;
 import io.flowcatalyst.framework.auth.TestOidcProvider;
 import io.flowcatalyst.framework.context.ApplicationCode;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
-import io.flowcatalyst.framework.http.ContextResolver;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.RouteOptions;
 import io.flowcatalyst.framework.http.Routes;
@@ -23,7 +22,6 @@ import io.flowcatalyst.framework.http.TestResponse;
 import io.flowcatalyst.framework.redis.RedisConnection;
 import io.flowcatalyst.framework.redis.RedisConnections;
 import io.flowcatalyst.framework.redis.RedisFixture;
-import io.flowcatalyst.framework.redis.RedisModule;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -41,7 +39,7 @@ class RedisFieldReplayCacheTest {
   static final String KEYS = CookieKeys.generate("k1");
 
   static RedisFixture redis;
-  static App redisApp;
+  static Running<RedisConnections> redisApp;
   static RedisConnection connection;
 
   @BeforeAll
@@ -49,8 +47,10 @@ class RedisFieldReplayCacheTest {
     redis = RedisFixture.start();
     Path dir = Files.createTempDirectory("auth-redis-field");
     Files.writeString(dir.resolve("application.yaml"), "redis:\n  instances:\n    main: { url: \"" + redis.url() + "\" }\n");
-    redisApp = App.builder().configDirectory(dir).environment(Map.of()).module(new RedisModule()).start();
-    connection = redisApp.get(RedisConnections.class).defaultInstance();
+    FwApp fw = FwApp.create("redis", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    RedisConnections.declare(fw);
+    redisApp = fw.start(RedisConnections::build);
+    connection = redisApp.services().defaultInstance();
   }
 
   @AfterAll
@@ -81,7 +81,7 @@ class RedisFieldReplayCacheTest {
   }
 
   /** One replica: an application with field workers whose replay cache is the Redis one. */
-  private record Replica(App app, TestClient client) {}
+  private record Replica(Running<?> app, TestClient client) {}
 
   private Replica replica(Path dir, TestOidcProvider provider, MutableClock clock) {
     Map<String, String> env = new HashMap<>();
@@ -90,45 +90,37 @@ class RedisFieldReplayCacheTest {
     env.put("AUTH_CLIENT_ID", "app-client");
     env.put("AUTH_PUBLIC_BASE_URL", ORIGIN);
     env.put("AUTH_COOKIE_KEYS", KEYS);
-    Module routes =
-        new Module() {
-          @Override
-          public String id() {
-            return "http";
-          }
-
-          @Override
-          public void register(AppBuilder app) {
-            app.provide(Routes.class, lookup -> new Routes());
-          }
-        };
-    Module test =
-        new Module() {
-          @Override
-          public String id() {
-            return "test-routes";
-          }
-
-          @Override
-          public void boot(App app) {
-            app.get(Routes.class).forModule(id()).get("/api/me", request -> Response.ok(Map.of("principal", request.context().principal().toString())), RouteOptions.requiresContext());
-          }
-        };
-    App app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(env)
-            .instantSource(clock)
-            .module(routes)
-            .module(
-                AuthModule.builder()
-                    .sessions(lookup -> MemorySessionStore.create(clock))
-                    .application(new ApplicationCode("orders"))
-                    .fieldWorkers(FieldOptions.builder().replayCache(lookup -> RedisFieldReplayCache.create(connection)).build())
-                    .build())
-            .module(test)
-            .start();
-    return new Replica(app, TestClient.of(app.get(Routes.class), app.get(ContextResolver.class)));
+    FwApp fw =
+        FwApp.create(
+            "app",
+            AppOptions.builder().configDirectory(dir).environment(env).instantSource(clock).build());
+    Auth.declare(fw, true, true);
+    record Services(Routes routes, Auth.Service auth) {}
+    Running<Services> running =
+        fw.start(
+            b -> {
+              Routes routes = new Routes(b.config().environment());
+              Auth.Service auth =
+                  Auth.builder(b)
+                      .sessions(MemorySessionStore.create(clock))
+                      .application(new ApplicationCode("orders"))
+                      .fieldWorkers(
+                          FieldOptions.builder()
+                              .replayCache(RedisFieldReplayCache.create(connection))
+                              .build())
+                      .build()
+                      .mount(routes);
+              routes
+                  .forModule("test-routes")
+                  .get(
+                      "/api/me",
+                      request ->
+                          Response.ok(Map.of("principal", request.context().principal().toString())),
+                      RouteOptions.requiresContext());
+              return new Services(routes, auth);
+            });
+    return new Replica(
+        running, TestClient.of(running.services().routes(), running.services().auth().resolver()));
   }
 
   @Test

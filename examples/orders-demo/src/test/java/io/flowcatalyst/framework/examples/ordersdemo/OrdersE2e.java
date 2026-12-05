@@ -2,6 +2,7 @@ package io.flowcatalyst.framework.examples.ordersdemo;
 
 import io.flowcatalyst.framework.auth.E2eLauncher;
 import io.flowcatalyst.framework.auth.TestOidcProvider;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.flowcatalyst.FakePlatform;
 import io.flowcatalyst.framework.http.Request;
@@ -70,7 +71,10 @@ public final class OrdersE2e {
           Middleware<Request, Response> current = limit.get();
           return current == null ? next.handle(request) : current.handle(request, next);
         };
-    e2e.own(OrdersWeb.builder(auth -> auth.rateLimit(switchable)).configDirectory(Path.of("config")).environment(env).start());
+    e2e.own(
+        OrdersWeb.start(
+            AppOptions.builder().configDirectory(Path.of("config")).environment(env).build(),
+            auth -> auth.rateLimit(switchable)));
 
     AtomicInteger limiters = new AtomicInteger();
     e2e.endSessions(() -> pg.execute("DELETE FROM fw_session"))

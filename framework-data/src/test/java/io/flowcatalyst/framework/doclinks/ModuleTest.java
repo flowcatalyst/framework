@@ -8,8 +8,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.context.ClientId;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.partitions.Table;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,7 +29,6 @@ class ModuleTest {
     o.module = b -> b.clientPrefix(c -> "clients/" + c.value());
     o.noTable = true;
     o.noLimit = true;
-    o.noStores = true;
     String got = String.join("\n", Rig.refused(o, dir));
     for (String want :
         List.of(
@@ -39,7 +37,6 @@ class ModuleTest {
             "document-links.path",
             "no rate limit",
             "fw_document_links is not registered with the partition manager",
-            "no object stores",
             "must answer a prefix that ends with /")) {
       assertThat(got).as(want).contains(want);
     }
@@ -52,7 +49,20 @@ class ModuleTest {
     String query =
         String.join("\n", Rig.refused(new Rig.Options().env("DOCUMENT_LINKS_PUBLIC_BASE_URL", "https://app.example.test/?x=1"), dir.resolve("b")));
     assertThat(query).contains("without user, query or fragment");
-    String http = String.join("\n", Rig.refused(new Rig.Options().env("DOCUMENT_LINKS_PUBLIC_BASE_URL", "http://app.example.test").env("APP_ENV", "production"), dir.resolve("c")));
+    String key =
+        "k1:"
+            + java.util.Base64.getUrlEncoder()
+                .withoutPadding()
+                .encodeToString("k".repeat(32).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    String http =
+        String.join(
+            "\n",
+            Rig.refused(
+                new Rig.Options()
+                    .env("DOCUMENT_LINKS_PUBLIC_BASE_URL", "http://app.example.test")
+                    .env("APP_ENV", "production")
+                    .env("OBJECT_STORES_SIGNED_URLS_KEY", key),
+                dir.resolve("c")));
     assertThat(http).contains("must be https");
   }
 
@@ -60,18 +70,11 @@ class ModuleTest {
   void theAuthBaseUrlIsTheFallback() throws Exception {
     // the auth module declares auth.public-base-url; a stand-in declares it here
     Rig.Options o = new Rig.Options().env("DOCUMENT_LINKS_PUBLIC_BASE_URL", "").env("AUTH_PUBLIC_BASE_URL", "https://auth.example.test/");
-    o.extra.add(
-        new Module() {
-          @Override
-          public String id() {
-            return "auth";
-          }
-
-          @Override
-          public void register(AppBuilder app) {
-            app.claimComponent("auth");
-            app.declare(Setting.string("auth.public-base-url").describedAs("Where the application is reached."));
-          }
+    o.extraDeclare.add(
+        fw -> {
+          Declarer auth = fw.module("auth");
+          auth.claimComponent("auth");
+          auth.declare(Setting.string("auth.public-base-url").describedAs("Where the application is reached."));
         });
     try (Rig r = Rig.start(o, dir)) {
       r.put(INVOICE_KEY, "x");
@@ -96,7 +99,7 @@ class ModuleTest {
 
   @Test
   void theTableDeclaration() {
-    Table t = DocumentLinksModule.table();
+    Table t = DocumentLinks.table();
     assertThat(t.name()).isEqualTo("fw_document_links");
     assertThat(t.ahead()).isEqualTo(4);
     assertThat(DocumentLinks.RETENTION).isEqualTo(Duration.ofDays(105));

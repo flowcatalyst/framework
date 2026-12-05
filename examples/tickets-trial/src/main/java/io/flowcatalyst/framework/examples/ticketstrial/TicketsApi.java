@@ -16,9 +16,9 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The tickets API as typed operations (OpenAPI contract): values written once, declared by {@link
- * TicketsApiModule} in {@code register} and bound in {@code boot}. The committed document, {@code
- * web/openapi.json}, is written from them; the SPA's client is generated from that file.
+ * The tickets API as typed operations (OpenAPI contract): values written once, declared and bound
+ * by {@link TicketsWeb}. The committed document, {@code web/openapi.json}, is written from them;
+ * the SPA's client is generated from that file.
  *
  * <p>The records are the wire types, separate from the aggregate: {@link Ticket} is not written to
  * the wire, and a computed field such as {@code overdue} belongs to the view.

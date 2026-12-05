@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.flowcatalyst.CategoryResult.Outcome;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Category;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Mode;
-import io.flowcatalyst.framework.core.App;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -70,12 +72,16 @@ class DefinitionSyncTest {
                 .docs("guide", "# Guide\ntext"));
   }
 
-  private App start(Map<String, String> env, Contributor... contributors) {
-    var builder = App.builder().configDirectory(dir).environment(env).module(new FlowCatalystModule());
+  private Running<FlowCatalyst.Service> start(Map<String, String> env, Contributor... contributors) {
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder().configDirectory(dir).environment(env).build());
+    FlowCatalyst.declare(fw);
     for (Contributor c : contributors) {
-      builder.module(c);
+      c.declare(fw);
     }
-    return builder.start();
+    return fw.start(b -> FlowCatalyst.builder(b).build());
   }
 
   private FakePlatform.Recorded call(String resource) {
@@ -87,8 +93,8 @@ class DefinitionSyncTest {
 
   @Test
   void applySendsEveryCategoryInDependencyOrderWithRemoveUnlistedOff() {
-    try (App app = start(Contributor.env(platform), orders())) {
-      SyncReport report = app.get(DefinitionSync.class).run(Mode.APPLY);
+    try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform), orders())) {
+      SyncReport report = app.services().sync().run(Mode.APPLY);
 
       assertThat(platform.syncedResources()).isEqualTo(ALL_RESOURCES);
       for (FakePlatform.Recorded r : platform.syncRequests()) {
@@ -115,8 +121,8 @@ class DefinitionSyncTest {
 
   @Test
   void theBodiesCarryTheDeclaredDefinitions() {
-    try (App app = start(Contributor.env(platform), orders())) {
-      app.get(DefinitionSync.class).run(Mode.APPLY);
+    try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform), orders())) {
+      app.services().sync().run(Mode.APPLY);
 
       JsonNode role = call("roles").json().get("roles").get(0);
       assertThat(role.get("name").asString()).isEqualTo("clerk");
@@ -176,8 +182,8 @@ class DefinitionSyncTest {
                             .withClientManaged()
                             .withDescription("Runs the day's orders."))
                     .role("auditor", "orders:sales:order:read"));
-    try (App app = start(Contributor.env(platform), roles)) {
-      app.get(DefinitionSync.class).run(Mode.APPLY);
+    try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform), roles)) {
+      app.services().sync().run(Mode.APPLY);
 
       JsonNode sent = call("roles").json().get("roles");
       JsonNode operator = sent.get(0);
@@ -204,8 +210,8 @@ class DefinitionSyncTest {
 
   @Test
   void aDryRunWritesNothingAndDoesNotEvenCallThePlatform() {
-    try (App app = start(Contributor.env(platform), orders())) {
-      SyncReport report = app.get(DefinitionSync.class).run(Mode.DRY_RUN);
+    try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform), orders())) {
+      SyncReport report = app.services().sync().run(Mode.DRY_RUN);
 
       assertThat(platform.syncRequests()).isEmpty();
       assertThat(platform.requests()).allMatch(r -> r.path().equals("/oauth/token"));
@@ -224,8 +230,8 @@ class DefinitionSyncTest {
     platform.respond("event-types", 500, "{\"error\":\"boom\"}");
     platform.respond("connections", 400, "{\"error\":\"bad connection\"}");
     platform.respond("scheduled-jobs", 500, "{\"error\":\"scheduler down\"}");
-    try (App app = start(Contributor.env(platform), orders())) {
-      Throwable t = catchThrowable(() -> app.get(DefinitionSync.class).run(Mode.APPLY));
+    try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform), orders())) {
+      Throwable t = catchThrowable(() -> app.services().sync().run(Mode.APPLY));
 
       assertThat(t).isInstanceOf(SyncException.class);
       SyncReport report = ((SyncException) t).report();
@@ -247,8 +253,8 @@ class DefinitionSyncTest {
   @Test
   void refusedCredentialsFailEveryCategoryWithoutLosingTheReport() {
     platform.failTokens(401);
-    try (App app = start(Contributor.env(platform), orders())) {
-      Throwable t = catchThrowable(() -> app.get(DefinitionSync.class).run(Mode.APPLY));
+    try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform), orders())) {
+      Throwable t = catchThrowable(() -> app.services().sync().run(Mode.APPLY));
 
       assertThat(t).isInstanceOf(SyncException.class);
       SyncReport report = ((SyncException) t).report();
@@ -260,8 +266,8 @@ class DefinitionSyncTest {
 
   @Test
   void nothingDeclaredMeansNothingIsSent() {
-    try (App app = start(Contributor.env(platform))) {
-      SyncReport report = app.get(DefinitionSync.class).run(Mode.APPLY);
+    try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform))) {
+      SyncReport report = app.services().sync().run(Mode.APPLY);
 
       assertThat(platform.syncRequests()).isEmpty();
       assertThat(report.categories()).allMatch(r -> r.outcome() == Outcome.SKIPPED);
@@ -271,8 +277,8 @@ class DefinitionSyncTest {
   @Test
   void permissionsAloneAreNotSentBecauseOnlyRolesCarryThem() {
     Contributor only = Contributor.of("orders", d -> d.permission("orders:sales:order:read", "Read"));
-    try (App app = start(Contributor.env(platform), only)) {
-      app.get(DefinitionSync.class).run(Mode.APPLY);
+    try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform), only)) {
+      app.services().sync().run(Mode.APPLY);
 
       assertThat(platform.syncRequests()).isEmpty();
     }
@@ -280,8 +286,8 @@ class DefinitionSyncTest {
 
   @Test
   void syncingIsRepeatable() {
-    try (App app = start(Contributor.env(platform), orders())) {
-      DefinitionSync sync = app.get(DefinitionSync.class);
+    try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform), orders())) {
+      DefinitionSync sync = app.services().sync();
       sync.run(Mode.APPLY);
       sync.run(Mode.APPLY);
 
@@ -291,16 +297,16 @@ class DefinitionSyncTest {
 
   @Test
   void runWhileDisabledIsRefused() {
-    try (App app = start(Map.of("FLOWCATALYST_ENABLED", "false"))) {
+    try (Running<FlowCatalyst.Service> app = start(Map.of("FLOWCATALYST_ENABLED", "false"))) {
       assertThatIllegalStateException()
-          .isThrownBy(() -> app.get(DefinitionSync.class).run(Mode.APPLY))
+          .isThrownBy(() -> app.services().sync().run(Mode.APPLY))
           .withMessageContaining("disabled");
     }
   }
 
   @Test
   void syncOnBootIsOffByDefault() {
-    try (App app = start(Contributor.env(platform), orders())) {
+    try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform), orders())) {
       assertThat(app.config().get(FlowCatalystModule.SYNC_ON_BOOT)).isFalse();
       assertThat(platform.syncRequests()).isEmpty();
     }
@@ -310,7 +316,7 @@ class DefinitionSyncTest {
   void syncOnBootSyncsWhenAsked() {
     Map<String, String> env = Contributor.env(platform);
     env.put("FLOWCATALYST_SYNC_ON_BOOT", "true");
-    try (App app = start(env, orders())) {
+    try (Running<FlowCatalyst.Service> app = start(env, orders())) {
       assertThat(platform.syncedResources()).isEqualTo(ALL_RESOURCES);
     }
   }
@@ -320,9 +326,9 @@ class DefinitionSyncTest {
     platform.respond("roles", 500, "{\"error\":\"boom\"}");
     Map<String, String> env = Contributor.env(platform);
     env.put("FLOWCATALYST_SYNC_ON_BOOT", "true");
-    try (App app = start(env, orders())) {
+    try (Running<FlowCatalyst.Service> app = start(env, orders())) {
       assertThat(platform.syncedResources()).isEqualTo(ALL_RESOURCES);
-      assertThat(app.get(PlatformClient.class).isEnabled()).isTrue();
+      assertThat(app.services().client().isEnabled()).isTrue();
     }
   }
 }

@@ -1,9 +1,15 @@
 package io.flowcatalyst.framework.examples.ordersdemo;
 
+import io.flowcatalyst.framework.auth.Principal;
+import io.flowcatalyst.framework.auth.SessionStore;
 import io.flowcatalyst.framework.flowcatalyst.FakePlatform;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * A stand-in for the platform that answers the reads the demo's admin pages make (event types and
@@ -11,7 +17,40 @@ import java.util.Map;
  * tests and the end-to-end launcher. Nothing here reaches a real platform.
  */
 final class DemoPlatform {
+  private static final JsonMapper SESSION_JSON = JsonMapper.builder().build();
+
   private DemoPlatform() {}
+
+  /** Creates a real session in {@code store} for {@code principal} and returns its {@code Cookie} header. */
+  static String sessionCookie(SessionStore store, Principal p) {
+    Instant now = Instant.now();
+    Instant abs = now.plus(Duration.ofHours(8));
+    ObjectNode root = SESSION_JSON.createObjectNode();
+    root.put("v", 1);
+    ObjectNode principal = root.putObject("principal");
+    principal.put("id", p.id().value());
+    principal.put("kind", p.kind().name());
+    if (p.name() != null) {
+      principal.put("name", p.name());
+    }
+    if (p.email() != null) {
+      principal.put("email", p.email());
+    }
+    if (p.tier() != null) {
+      root.put("tier", p.tier());
+    }
+    if (p.homeClient() != null) {
+      root.put("homeClient", p.homeClient());
+    }
+    p.clients().forEach(root.putArray("clients")::add);
+    p.applications().forEach(root.putArray("applications")::add);
+    p.roles().forEach(root.putArray("roles")::add);
+    root.put("authTime", now.toString());
+    root.put("createdAt", now.toString());
+    root.put("lastSeenAt", now.toString());
+    root.put("absoluteExpiresAt", abs.toString());
+    return "fw_session=" + store.create(SessionStore.SESSION, SESSION_JSON.writeValueAsString(root), abs);
+  }
 
   /**
    * Starts the fake with the demo's catalogue.

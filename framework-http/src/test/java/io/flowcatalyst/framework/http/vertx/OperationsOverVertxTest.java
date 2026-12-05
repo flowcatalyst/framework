@@ -3,16 +3,15 @@ package io.flowcatalyst.framework.http.vertx;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Launch;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.Outcome;
 import io.flowcatalyst.framework.http.PathParam;
-import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.openapi.OpenApi;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -27,7 +26,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The HTTP module knows the declared operations and claims the openapi command. */
+/** The HTTP server knows the declared operations and claims the openapi command. */
 class OperationsOverVertxTest {
 
   @TempDir Path dir;
@@ -46,64 +45,24 @@ class OperationsOverVertxTest {
   static final Operation<NoBody, Greeting> PRIVATE =
       Operation.get("/private", Greeting.class).id("private").requiresContext().build();
 
-  /** Declares and binds operations, with or without OpenApi.info. */
-  static Module declaring(boolean info, Operation<NoBody, ?>... operations) {
-    return new Module() {
-      @Override
-      public String id() {
-        return "api";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        OpenApi.declare(app, operations);
-        if (info) {
-          OpenApi.info(app, "greeter", "1");
-        }
-      }
-
-      @Override
-      @SuppressWarnings("unchecked")
-      public void boot(App app) {
-        for (Operation<NoBody, ?> op : operations) {
-          app.get(Routes.class).forModule(id()).bind((Operation<NoBody, Object>) op, r -> Outcome.failed(500, "NO", "no"));
-        }
-      }
-    };
-  }
-
-  static Module api(boolean bind) {
-    return new Module() {
-      @Override
-      public String id() {
-        return "api";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        OpenApi.declare(app, GREET);
-        OpenApi.info(app, "greeter", "1");
-      }
-
-      @Override
-      public void boot(App app) {
-        if (bind) {
-          app.get(Routes.class).forModule(id()).bind(GREET, r -> Outcome.ok(new Greeting("hello " + r.path(NAME), null)));
-        }
-      }
-    };
-  }
-
-  AppBuilder builder(Module api) {
-    return App.builder().configDirectory(dir).environment(Apps.env()).module(new VertxHttpModule()).module(api);
-  }
-
   @Test
   void aDeclaredAndBoundOperationIsServed() throws Exception {
-    try (App app = builder(api(true)).start()) {
+    FwApp app = FwApp.create("greeter", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
+    Http.declare(app).info("greeter", "1").declare(GREET);
+    try (var running =
+        app.start(
+            boot -> {
+              Http.Server http = Http.build(boot);
+              http.routes()
+                  .forModule("api")
+                  .bind(GREET, r -> Outcome.ok(new Greeting("hello " + r.path(NAME), null)));
+              return http;
+            })) {
       HttpResponse<String> r =
           HttpClient.newHttpClient()
-              .send(HttpRequest.newBuilder(URI.create(Apps.url(app, "/greet/ada"))).build(), HttpResponse.BodyHandlers.ofString());
+              .send(
+                  HttpRequest.newBuilder(URI.create(Apps.url(running, "/greet/ada"))).build(),
+                  HttpResponse.BodyHandlers.ofString());
       assertThat(r.statusCode()).isEqualTo(200);
       assertThat(r.body()).isEqualTo("{\"text\":\"hello ada\"}");
     }
@@ -111,14 +70,32 @@ class OperationsOverVertxTest {
 
   @Test
   void aDeclaredOperationThatNoModuleBindsFailsStartUp() {
-    Throwable t = catchThrowable(() -> builder(api(false)).start());
+    FwApp app = FwApp.create("greeter", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
+    Http.declare(app).info("greeter", "1").declare(GREET);
+    Throwable t = catchThrowable(() -> app.start(Http::build).close());
 
     assertThat(t).isInstanceOf(StartupException.class).hasMessageContaining("operation greet is declared but not bound");
   }
 
   @Test
+  @SuppressWarnings("unchecked")
   void anOperationTheDocumentCannotDescribeFailsStartUpNotOnlyTheOpenapiCommand() {
-    Throwable t = catchThrowable(() -> builder(declaring(true, GREET, BAD)).start().close());
+    FwApp app = FwApp.create("greeter", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
+    Http.declare(app).info("greeter", "1").declare(GREET, BAD);
+    Throwable t =
+        catchThrowable(
+            () ->
+                app.start(
+                        boot -> {
+                          Http.Server http = Http.build(boot);
+                          for (Operation<NoBody, ?> op : new Operation[] {GREET, BAD}) {
+                            http.routes()
+                                .forModule("api")
+                                .bind((Operation<NoBody, Object>) op, r -> Outcome.failed(500, "NO", "no"));
+                          }
+                          return http;
+                        })
+                    .close());
 
     assertThat(t)
         .isInstanceOf(StartupException.class)
@@ -127,49 +104,53 @@ class OperationsOverVertxTest {
   }
 
   @Test
+  @SuppressWarnings("unchecked")
   void startUpDoesNotNeedTheDocumentsInfoOrSecuritySchemes() throws Exception {
     // those are the openapi command's and OpenApiTesting's concern; start-up checks the schemas
-    try (App app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Apps.env())
-            .module(new VertxHttpModule())
-            .module(declaring(false, GREET, PRIVATE))
-            .module(
-                new Module() {
-                  @Override
-                  public String id() {
-                    return "resolver";
-                  }
-
-                  @Override
-                  public void register(AppBuilder b) {
-                    b.provide(
-                        io.flowcatalyst.framework.http.ContextResolver.class,
-                        l -> r -> {
-                          throw new IllegalStateException("not called");
-                        });
-                  }
-                })
-            .start()) {
-      assertThat(app.get(HttpServer.class).port()).isPositive();
+    FwApp app = FwApp.create("greeter", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
+    Http.declare(app);
+    Declarer api = app.module("api");
+    OpenApi.declare(api, GREET, PRIVATE);
+    try (var running =
+        app.start(
+            boot -> {
+              Http.Server http = Http.build(boot);
+              http.contextResolver(
+                  r -> {
+                    throw new IllegalStateException("not called");
+                  });
+              for (Operation<NoBody, ?> op : new Operation[] {GREET, PRIVATE}) {
+                http.routes()
+                    .forModule("api")
+                    .bind((Operation<NoBody, Object>) op, r -> Outcome.failed(500, "NO", "no"));
+              }
+              return http;
+            })) {
+      assertThat(running.services().port()).isPositive();
     }
   }
 
   @Test
   void theOpenapiCommandWritesTheDocumentWithoutStartingTheServer() {
-    PrintStream original = System.out;
     ByteArrayOutputStream out = new ByteArrayOutputStream();
-    System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
-    Launch launch;
-    try {
-      // HTTP_PORT is not given: port 8080 might be taken; nothing may bind
-      launch = App.builder().configDirectory(dir).environment(Map.of()).module(new VertxHttpModule()).module(api(true)).launch("openapi");
-    } finally {
-      System.setOut(original);
-    }
+    // HTTP_PORT is not given: port 8080 might be taken; nothing may bind
+    FwApp app =
+        FwApp.create(
+            "greeter",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of())
+                .output(new PrintStream(out, true, StandardCharsets.UTF_8))
+                .build());
+    Http.declare(app).info("greeter", "1").declare(GREET);
+    var launch =
+        app.launchAction(
+            new String[] {"openapi"},
+            boot -> {
+              throw new IllegalStateException("must not boot for openapi");
+            });
 
-    assertThat(launch).isEqualTo(new Launch.Ran(0));
+    assertThat(launch).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
     String doc = out.toString(StandardCharsets.UTF_8);
     assertThat(doc).startsWith("{\n  \"openapi\": \"3.1.0\",").contains("\"operationId\": \"greet\"");
   }

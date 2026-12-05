@@ -6,10 +6,10 @@ import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.DatabaseModule;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import java.io.IOException;
@@ -74,7 +74,7 @@ class RunnerTest {
   final AtomicInteger runs = new AtomicInteger();
   final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
 
-  App app;
+  Running<Databases> app;
   Database db;
   UseCases useCases;
   Events events;
@@ -100,17 +100,20 @@ class RunnerTest {
             main: { url: %s, username: %s, password: %s }
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
-    app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .instantSource(clock)
-            .module(new DatabaseModule())
-            .start();
-    db = app.get(Databases.class).defaultInstance();
+    FwApp fw =
+        FwApp.create(
+            "app",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of())
+                .instantSource(clock)
+                .build());
+    Databases.declare(fw);
+    app = fw.start(Databases::build);
+    db = app.services().defaultInstance();
     pg.execute(ThingRepository.DDL);
     useCases = new UseCases(db, sink, clock, sleeps::add);
-    events = new Events(clock, app.get(Ids.class));
+    events = new Events(clock, app.ids());
   }
 
   @AfterEach

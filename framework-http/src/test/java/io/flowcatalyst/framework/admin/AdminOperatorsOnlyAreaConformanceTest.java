@@ -3,7 +3,6 @@ package io.flowcatalyst.framework.admin;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.conformance.Conformance;
-import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.http.TestResponse;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,7 +26,7 @@ class AdminOperatorsOnlyAreaConformanceTest {
     assertThat(operations).hasSize(2);
     assertThat(gate.size()).isGreaterThan(0);
 
-    try (App app = AdminFixture.areaBuilder().start()) {
+    try (var app = AdminFixture.areaSetup().start()) {
       for (JsonNode c : gate) {
         String name = c.get("name").asString();
         List<String> permissions = new ArrayList<>();

@@ -6,11 +6,10 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.TS;
 import static io.flowcatalyst.framework.flowcatalyst.Receiving.sign;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.MonotonicClock;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
-import io.flowcatalyst.framework.locks.LockStores;
-import io.flowcatalyst.framework.locks.LocksModule;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,7 +44,7 @@ class ReceiversEnabledTest {
 
   FakePlatform platform;
   LogCapture logs;
-  App app;
+  Running<Receiving.Rig> app;
 
   @BeforeEach
   void setUp() throws IOException {
@@ -63,9 +62,12 @@ class ReceiversEnabledTest {
   }
 
   private TestClient start(Consumer<Receivers> registrar, String... env) {
+    if (app != null) {
+      app.close();
+    }
     app =
         Receiving.start(
-            dir, Receiving.env(platform, env), () -> NOW, LocksModule.builder().store("local", LockStores.memory()).build(), Receiving.handlers(registrar));
+            dir, Receiving.env(platform, env), () -> NOW, MonotonicClock.system(), false, true, registrar);
     return Receiving.client(app);
   }
 

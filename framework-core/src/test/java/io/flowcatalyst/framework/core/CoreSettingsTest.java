@@ -21,20 +21,20 @@ class CoreSettingsTest {
 
   @TempDir Path dir;
 
-  private AppBuilder builder(Map<String, String> env) {
-    return App.builder().configDirectory(dir).environment(env);
+  private FwApp createApp(Map<String, String> env) {
+    return FwApp.create("core-settings", AppOptions.builder().configDirectory(dir).environment(env).build());
   }
 
-  private AppBuilder builder() {
-    return builder(Map.of());
+  private FwApp createApp() {
+    return createApp(Map.of());
   }
 
   private void file(String yaml) throws IOException {
     Files.writeString(dir.resolve("application.yaml"), yaml);
   }
 
-  private static StartupException failure(AppBuilder b) {
-    Throwable t = catchThrowable(b::start);
+  private static StartupException failure(FwApp app) {
+    Throwable t = catchThrowable(() -> app.startAction(b -> {}));
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;
   }
@@ -48,26 +48,28 @@ class CoreSettingsTest {
 
   @Test
   void defaults() {
-    App app = builder().start();
-    assertThat(app.shutdownDrain()).isEqualTo(Duration.ofSeconds(10));
-    assertThat(app.get(Metrics.class).readable()).isTrue();
-    var counter = app.get(Metrics.class).counter("demo_total", "a demo", "k");
-    for (int i = 0; i < 1001; i++) {
-      counter.labels("v" + i).inc();
+    try (Running<?> running = createApp().startAction(b -> {})) {
+      assertThat(running.shutdownDrain()).isEqualTo(Duration.ofSeconds(10));
+      assertThat(running.metrics().readable()).isTrue();
+      var counter = running.metrics().counter("demo_total", "a demo", "k");
+      for (int i = 0; i < 1001; i++) {
+        counter.labels("v" + i).inc();
+      }
+      assertThat(series(running.metrics(), "demo_total")).isEqualTo(1000);
     }
-    assertThat(series(app.get(Metrics.class), "demo_total")).isEqualTo(1000);
-    app.close();
   }
 
   @Test
   void theDefaultHealthTimeoutIsTwoSeconds() {
-    Mod m = Mod.of("m").boot(a -> a.health().add("hang", () -> Thread.sleep(Duration.ofSeconds(30))));
-    App app = builder().module(m).start();
-    long t0 = System.nanoTime();
-    HealthReport report = app.health().check();
-    Duration took = Duration.ofNanos(System.nanoTime() - t0);
-    assertThat(report.results().get("hang")).isInstanceOf(HealthResult.TimedOut.class);
-    assertThat(took).isGreaterThanOrEqualTo(Duration.ofMillis(1900)).isLessThan(Duration.ofSeconds(10));
+    try (Running<?> running =
+        createApp()
+            .startAction(b -> b.health().add("hang", () -> Thread.sleep(Duration.ofSeconds(30))))) {
+      long t0 = System.nanoTime();
+      HealthReport report = running.health().check();
+      Duration took = Duration.ofNanos(System.nanoTime() - t0);
+      assertThat(report.results().get("hang")).isInstanceOf(HealthResult.TimedOut.class);
+      assertThat(took).isGreaterThanOrEqualTo(Duration.ofMillis(1900)).isLessThan(Duration.ofSeconds(10));
+    }
   }
 
   @Test
@@ -79,42 +81,43 @@ class CoreSettingsTest {
           health: { timeout: 1s, critical: [a], informational: [b] }
           metrics: { driver: noop, max-series: 10 }
         """);
-    App app = builder().start();
-    assertThat(app.shutdownDrain()).isEqualTo(Duration.ofSeconds(5));
-    assertThat(app.get(Metrics.class).readable()).isFalse();
-    app.close();
+    try (Running<?> running = createApp().startAction(b -> {})) {
+      assertThat(running.shutdownDrain()).isEqualTo(Duration.ofSeconds(5));
+      assertThat(running.metrics().readable()).isFalse();
+    }
   }
 
   @Test
   void theEnvironmentVariablesAreTheOldNames() {
-    App app =
-        builder(Map.of("APP_SHUTDOWN_DRAIN", "250ms", "APP_METRICS_DRIVER", "noop", "APP_HEALTH_TIMEOUT", "100ms"))
-            .module(Mod.of("m").boot(a -> a.health().add("hang", () -> Thread.sleep(Duration.ofSeconds(30)))))
-            .start();
-    assertThat(app.shutdownDrain()).isEqualTo(Duration.ofMillis(250));
-    assertThat(app.get(Metrics.class).readable()).isFalse();
-    long t0 = System.nanoTime();
-    assertThat(app.health().check().results().get("hang")).isInstanceOf(HealthResult.TimedOut.class);
-    assertThat(Duration.ofNanos(System.nanoTime() - t0)).isLessThan(Duration.ofMillis(1500));
-    app.close();
+    try (Running<?> running =
+        createApp(Map.of("APP_SHUTDOWN_DRAIN", "250ms", "APP_METRICS_DRIVER", "noop", "APP_HEALTH_TIMEOUT", "100ms"))
+            .startAction(b -> b.health().add("hang", () -> Thread.sleep(Duration.ofSeconds(30))))) {
+      assertThat(running.shutdownDrain()).isEqualTo(Duration.ofMillis(250));
+      assertThat(running.metrics().readable()).isFalse();
+      long t0 = System.nanoTime();
+      assertThat(running.health().check().results().get("hang")).isInstanceOf(HealthResult.TimedOut.class);
+      assertThat(Duration.ofNanos(System.nanoTime() - t0)).isLessThan(Duration.ofMillis(1500));
+    }
   }
 
   @Test
   void maxSeriesBoundsAFamily() {
-    Metrics metrics = builder(Map.of("APP_METRICS_MAX_SERIES", "2")).start().get(Metrics.class);
-    var counter = metrics.counter("demo_total", "a demo", "k");
-    counter.labels("a").inc();
-    counter.labels("b").inc();
-    counter.labels("c").inc();
-    assertThat(series(metrics, "demo_total")).isEqualTo(2);
+    try (Running<?> running = createApp(Map.of("APP_METRICS_MAX_SERIES", "2")).startAction(b -> {})) {
+      Metrics metrics = running.metrics();
+      var counter = metrics.counter("demo_total", "a demo", "k");
+      counter.labels("a").inc();
+      counter.labels("b").inc();
+      counter.labels("c").inc();
+      assertThat(series(metrics, "demo_total")).isEqualTo(2);
+    }
   }
 
   @Test
   void maxSeriesRange() {
-    builder(Map.of("APP_METRICS_MAX_SERIES", "1")).start().close();
-    builder(Map.of("APP_METRICS_MAX_SERIES", "100000")).start().close();
+    createApp(Map.of("APP_METRICS_MAX_SERIES", "1")).startAction(b -> {}).close();
+    createApp(Map.of("APP_METRICS_MAX_SERIES", "100000")).startAction(b -> {}).close();
     for (String bad : new String[] {"0", "100001"}) {
-      StartupException e = failure(builder(Map.of("APP_METRICS_MAX_SERIES", bad)));
+      StartupException e = failure(createApp(Map.of("APP_METRICS_MAX_SERIES", bad)));
       assertThat(e.problems()).singleElement().satisfies(p -> {
         assertThat(p.module()).isEqualTo("core");
         assertThat(p.key()).isEqualTo("app.metrics.max-series");
@@ -125,24 +128,23 @@ class CoreSettingsTest {
 
   @Test
   void anUnknownMetricsDriverFailsStartUp() {
-    StartupException e = failure(builder(Map.of("APP_METRICS_DRIVER", "prometheus")));
+    StartupException e = failure(createApp(Map.of("APP_METRICS_DRIVER", "prometheus")));
     assertThat(e.problems()).singleElement().satisfies(p -> assertThat(p.key()).isEqualTo("app.metrics.driver"));
   }
 
   @Test
   void theHealthOverridesComeFromConfiguration() throws IOException {
     file("app:\n  health:\n    critical: [platform]\n    informational: [cache, typo]\n");
-    Mod m =
-        Mod.of("m")
-            .boot(
-                a -> {
-                  a.health().add("platform", () -> {}, Criticality.INFORMATIONAL);
-                  a.health().add("cache", () -> {});
-                });
-    App app = builder().module(m).start();
-    assertThat(app.health().criticality("platform")).isEqualTo(Criticality.CRITICAL);
-    assertThat(app.health().criticality("cache")).isEqualTo(Criticality.INFORMATIONAL);
-    assertThat(app.health().unmatchedOverrides()).containsExactly("typo");
-    app.close();
+    try (Running<?> running =
+        createApp()
+            .startAction(
+                b -> {
+                  b.health().add("platform", () -> {}, Criticality.INFORMATIONAL);
+                  b.health().add("cache", () -> {});
+                })) {
+      assertThat(running.health().criticality("platform")).isEqualTo(Criticality.CRITICAL);
+      assertThat(running.health().criticality("cache")).isEqualTo(Criticality.INFORMATIONAL);
+      assertThat(running.health().unmatchedOverrides()).containsExactly("typo");
+    }
   }
 }

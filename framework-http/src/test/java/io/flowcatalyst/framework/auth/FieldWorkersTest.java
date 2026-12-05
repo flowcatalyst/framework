@@ -44,7 +44,7 @@ class FieldWorkersTest {
     start(b -> {}, KEY_1);
   }
 
-  void start(Consumer<AuthModule.Builder> more, String cookieKeys) {
+  void start(Consumer<Auth.Builder> more, String cookieKeys) {
     t =
         AuthApp.start(
             dir,
@@ -61,7 +61,7 @@ class FieldWorkersTest {
   }
 
   String nonce() {
-    return t.app.get(AuthModule.Services.class).requireField().nonces().issue();
+    return t.auth.requireField().nonces().issue();
   }
 
   TestResponse send(String method, String path, String token, String proof) {
@@ -105,7 +105,7 @@ class FieldWorkersTest {
   void theFieldPartIsReadableAndTheOtherPartsAreEmpty() {
     start();
     FieldPrincipal worker = AuthTesting.fieldWorker("fwu_X", "acme", FieldPrincipal.DeviceMode.SHARED);
-    AuthTesting auth = AuthTesting.of(t.app);
+    AuthTesting auth = AuthTesting.of(t.auth);
     AuthTesting.FieldRequest headers = auth.fieldRequest(worker, device, t.provider::signField, "GET", "/api/me");
     TestResponse r = t.client.get("/api/me").header("Authorization", headers.authorization()).header("DPoP", headers.dpop()).send();
     assertThat(r.status()).isEqualTo(200);
@@ -368,7 +368,7 @@ class FieldWorkersTest {
     TestResponse accepted = send("GET", "/api/me", token, device.proof("GET", AuthApp.ORIGIN + "/api/me", previous.issue(), token));
     assertThat(accepted.status()).isEqualTo(200);
     // and the application issues under the current (first) key
-    String issued = t.app.get(AuthModule.Services.class).requireField().nonces().issue();
+    String issued = t.auth.requireField().nonces().issue();
     assertThat(new FieldNonces(CookieKeys.parse(Secret.of(KEY_2)), t.clock).valid(issued)).isTrue();
     assertThat(previous.valid(issued)).isFalse();
   }
@@ -562,7 +562,7 @@ class FieldWorkersTest {
     assertThat(get("/api/me", token(Map.of("device_mode", "PERSONAL"))).tree().path("permissions").toString()).isEqualTo("[]");
     // without an act claim there is no actor
     assertThat(get("/api/me", token(Map.of())).tree().path("actor").asString()).isEmpty();
-    FieldTokens tokens = t.app.get(FieldTokens.class);
+    FieldTokens tokens = t.auth.fieldTokens();
     assertThat(tokens.verify(token(changes))).isInstanceOfSatisfying(FieldTokenResult.Valid.class, v -> {
       assertThat(v.worker().deviceId()).isNull();
       assertThat(v.worker().deviceMode()).isEqualTo(FieldPrincipal.DeviceMode.UNENROLLED);
@@ -663,7 +663,7 @@ class FieldWorkersTest {
             b.fieldWorkers(
                 FieldOptions.builder()
                     .replayCache(
-                        lookup -> (jkt, jti, ttl) -> {
+                        (jkt, jti, ttl) -> {
                           asked.set(true);
                           assertThat(ttl).isEqualTo(Duration.ofMinutes(11));
                           return true;
@@ -681,7 +681,7 @@ class FieldWorkersTest {
             b.fieldWorkers(
                 FieldOptions.builder()
                     .replayCache(
-                        lookup -> (jkt, jti, ttl) -> {
+                        (jkt, jti, ttl) -> {
                           throw new IllegalStateException("redis is down");
                         })
                     .build()),
@@ -714,7 +714,7 @@ class FieldWorkersTest {
   @Test
   void fieldRequestInTestSupportBuildsAWorkingRequest() {
     start(b -> b.fieldWorkers(FieldOptions.builder().permissions(FieldPermissions.all("orders:thing:create")).build()), KEY_1);
-    AuthTesting auth = AuthTesting.of(t.app);
+    AuthTesting auth = AuthTesting.of(t.auth);
     FieldPrincipal worker = AuthTesting.fieldWorker("fwu_ABC", "acme", FieldPrincipal.DeviceMode.PERSONAL);
     AuthTesting.FieldRequest req = auth.fieldRequest(worker, device, t.provider::signField, "POST", "/api/things");
     TestResponse r = t.client.post("/api/things").header("Authorization", req.authorization()).header("DPoP", req.dpop()).jsonBody("{}").send();
@@ -724,14 +724,14 @@ class FieldWorkersTest {
   @Test
   void fieldRequestIsRefusedOutsideTheTestEnvironment() {
     t = AuthApp.start(dir, b -> {}, Map.of("APP_ENV", "local"));
-    Throwable e = catchThrowable(() -> AuthTesting.of(t.app));
+    Throwable e = catchThrowable(() -> AuthTesting.of(t.auth));
     assertThat(e).isInstanceOf(IllegalStateException.class).hasMessageContaining("APP_ENV");
   }
 
   @Test
   void theFieldTokensVerifierIsProvidedAndReportsTheTokenWithoutAProof() {
     start();
-    FieldTokens tokens = t.app.get(FieldTokens.class);
+    FieldTokens tokens = t.auth.fieldTokens();
     assertThat(tokens.verify(token(Map.of()))).isInstanceOfSatisfying(FieldTokenResult.Valid.class, v -> {
       assertThat(v.worker().workerId()).isEqualTo("fwu_0TESTWORKER");
       assertThat(v.worker().clientIdentifier()).isEqualTo("acme");

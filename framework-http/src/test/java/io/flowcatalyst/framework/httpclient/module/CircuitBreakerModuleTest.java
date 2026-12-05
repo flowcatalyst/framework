@@ -3,9 +3,11 @@ package io.flowcatalyst.framework.httpclient.module;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sun.net.httpserver.HttpServer;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.HealthReport;
 import io.flowcatalyst.framework.core.HealthResult;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.Unavailability;
 import io.flowcatalyst.framework.httpclient.CircuitBreakerPolicy;
 import io.flowcatalyst.framework.httpclient.CircuitState;
@@ -13,7 +15,6 @@ import io.flowcatalyst.framework.httpclient.HttpClientException;
 import io.flowcatalyst.framework.httpclient.RetryPolicy;
 import io.flowcatalyst.framework.httpclient.ServiceClient;
 import io.flowcatalyst.framework.httpclient.ServiceOptions;
-import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -26,6 +27,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +35,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** The breaker in the adapter: on by default, metrics, health, series removal, 503 mapping input. */
 class CircuitBreakerModuleTest {
+
+  record Services(ServiceClients clients, Unavailability unavailability) {}
 
   /** Trips after two failures; open for 100 ms (the shortest), one probe, one success closes. */
   static final CircuitBreakerPolicy QUICK =
@@ -78,17 +82,28 @@ class CircuitBreakerModuleTest {
     return "http://127.0.0.1:" + server.getAddress().getPort();
   }
 
-  App app(HttpClientModule module, String yaml) throws IOException {
+  Running<Services> app(Consumer<ServiceClients.Builder> customise, String yaml) throws IOException {
     Files.writeString(dir.resolve("application.yaml"), yaml);
-    return App.builder().configDirectory(dir).environment(Map.of()).module(module).start();
+    FwApp fw = FwApp.create("test", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    ServiceClients.declare(fw);
+    return fw.start(
+        boot -> {
+          ServiceClients.Builder b = ServiceClients.builder(boot);
+          customise.accept(b);
+          return new Services(b.build(), boot.unavailability());
+        });
+  }
+
+  Running<Services> app(String yaml) throws IOException {
+    return app(b -> {}, yaml);
   }
 
   ServiceOptions registered(String name) {
     return ServiceOptions.builder(name, URI.create(base())).retry(RetryPolicy.none()).build();
   }
 
-  static double value(App app, String family, String service) {
-    return app.get(Metrics.class).snapshot().families().stream()
+  static double value(Running<?> app, String family, String service) {
+    return app.metrics().snapshot().families().stream()
         .filter(f -> f.name().equals(family))
         .flatMap(f -> f.samples().stream())
         .filter(s -> s.labelValues().get(0).equals(service))
@@ -97,7 +112,7 @@ class CircuitBreakerModuleTest {
         .orElse(Double.NaN);
   }
 
-  static HealthResult health(App app, String name) {
+  static HealthResult health(Running<?> app, String name) {
     HealthReport report = app.health().check();
     HealthResult r = report.results().get(name);
     assertThat(r).as("health check " + name).isNotNull();
@@ -106,13 +121,13 @@ class CircuitBreakerModuleTest {
 
   @Test
   void theBreakerIsOnByDefaultForConfiguredAndRegisteredClientsAndOptOutIsPossible() throws IOException {
-    HttpClientModule module =
-        HttpClientModule.builder()
-            .client("billing", HttpClientOptions.defaults())
-            .client("legacy", HttpClientOptions.defaults().withCircuitBreaker(CircuitBreakerPolicy.none()))
-            .build();
-    try (App app = app(module, "http-clients:\n  instances:\n    billing: { base-url: " + base() + " }\n    legacy: { base-url: " + base() + " }\n")) {
-      ServiceClients clients = app.get(ServiceClients.class);
+    try (var app =
+        app(
+            b ->
+                b.client("billing", HttpClientOptions.defaults())
+                    .client("legacy", HttpClientOptions.defaults().withCircuitBreaker(CircuitBreakerPolicy.none())),
+            "http-clients:\n  instances:\n    billing: { base-url: " + base() + " }\n    legacy: { base-url: " + base() + " }\n")) {
+      ServiceClients clients = app.services().clients();
       assertThat(clients.get("billing").circuit().enabled()).isTrue();
       assertThat(clients.get("billing").options().circuitBreaker()).isEqualTo(CircuitBreakerPolicy.defaults());
       assertThat(clients.get("legacy").circuit().enabled()).isFalse();
@@ -131,11 +146,14 @@ class CircuitBreakerModuleTest {
 
   @Test
   void aTrippedBreakerIsCountedRefusalsAreNotRequestsAndTheHealthCheckIsInformationalAndDown() throws IOException {
-    try (App app = app(new HttpClientModule(), "")) {
-      ServiceClients clients = app.get(ServiceClients.class);
+    try (var app = app("")) {
+      ServiceClients clients = app.services().clients();
       ServiceClient c =
           clients.register(
-              ServiceOptions.builder("billing", URI.create(base())).retry(RetryPolicy.none()).circuitBreaker(CircuitBreakerPolicy.builder().minimumAttempts(2).windowSize(10).build()).build());
+              ServiceOptions.builder("billing", URI.create(base()))
+                  .retry(RetryPolicy.none())
+                  .circuitBreaker(CircuitBreakerPolicy.builder().minimumAttempts(2).windowSize(10).build())
+                  .build());
       assertThat(value(app, "fw_http_client_circuit_state", "billing")).as("series exist from the start").isZero();
       assertThat(health(app, "http-client:billing")).isInstanceOf(HealthResult.Up.class);
 
@@ -153,14 +171,14 @@ class CircuitBreakerModuleTest {
       assertThat(value(app, "fw_http_client_circuit_rejected_total", "billing")).isEqualTo(2.0);
       // a refused attempt is not an attempt: two requests counted, in the counter and the timer
       double requests =
-          app.get(Metrics.class).snapshot().families().stream()
+          app.metrics().snapshot().families().stream()
               .filter(f -> f.name().equals("fw_http_client_requests_total"))
               .flatMap(f -> f.samples().stream())
               .mapToDouble(MetricsSnapshot.Sample::value)
               .sum();
       assertThat(requests).isEqualTo(2.0);
       MetricsSnapshot.Family timer =
-          app.get(Metrics.class).snapshot().families().stream().filter(f -> f.name().equals("fw_http_client_request_duration_seconds")).findFirst().orElseThrow();
+          app.metrics().snapshot().families().stream().filter(f -> f.name().equals("fw_http_client_request_duration_seconds")).findFirst().orElseThrow();
       assertThat(timer.samples().getFirst().cumulativeCounts().getLast()).isEqualTo(2L);
 
       HealthReport report = app.health().check();
@@ -177,8 +195,8 @@ class CircuitBreakerModuleTest {
 
   @Test
   void aProbeAfterTheOpenPeriodClosesItAndTheGaugeFollows() throws Exception {
-    try (App app = app(new HttpClientModule(), "")) {
-      ServiceClients clients = app.get(ServiceClients.class);
+    try (var app = app("")) {
+      ServiceClients clients = app.services().clients();
       ServiceClient c = clients.register(ServiceOptions.builder("billing", URI.create(base())).retry(RetryPolicy.none()).circuitBreaker(QUICK).build());
       c.post("/x").send();
       c.post("/x").send();
@@ -195,8 +213,8 @@ class CircuitBreakerModuleTest {
 
   @Test
   void unregisterAndReplaceDropTheCircuitSeriesAndTheNameCanComeBack() throws IOException {
-    try (App app = app(new HttpClientModule(), "")) {
-      ServiceClients clients = app.get(ServiceClients.class);
+    try (var app = app("")) {
+      ServiceClients clients = app.services().clients();
       ServiceClient first = clients.register(registered("route"));
       first.post("/x").send();
       assertThat(HttpClientModuleTest.everySeries(app)).containsExactly("route");
@@ -226,8 +244,8 @@ class CircuitBreakerModuleTest {
 
   @Test
   void aScopedRegistrationDropsTheSeriesOnClose() throws IOException {
-    try (App app = app(new HttpClientModule(), "")) {
-      ServiceClients clients = app.get(ServiceClients.class);
+    try (var app = app("")) {
+      ServiceClients clients = app.services().clients();
       try (ServiceClients.Registration r = clients.registerScoped(registered("tmp"))) {
         r.client().post("/x").send();
         assertThat(HttpClientModuleTest.everySeries(app)).containsExactly("tmp");
@@ -238,8 +256,8 @@ class CircuitBreakerModuleTest {
 
   @Test
   void aRefusalIsRecognisedAsUnavailableThroughTheCoreRegistryWithItsWait() throws IOException {
-    try (App app = app(new HttpClientModule(), "")) {
-      Unavailability unavailability = app.get(Unavailability.class);
+    try (var app = app("")) {
+      Unavailability unavailability = app.services().unavailability();
       HttpClientException open = new HttpClientException(HttpClientException.Kind.CIRCUIT_OPEN, "x POST /y: circuit open", null, Duration.ofMillis(1500));
       Unavailability.Result r = unavailability.find(new RuntimeException("wrapped", new IllegalStateException(open)));
       assertThat(r).isNotNull();

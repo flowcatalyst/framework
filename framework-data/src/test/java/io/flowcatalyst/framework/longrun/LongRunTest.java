@@ -594,7 +594,7 @@ class LongRunTest extends Rigs {
 
     // the operations are in the OpenAPI document
     OpenApiDocument doc =
-        OpenApi.document(Rig.builder(Rig.Options.defaults().withPushes(), dir.resolve("doc"), r.database, r.clock, new Rig[1]).declarations());
+        OpenApi.document(Rig.declareApp(Rig.Options.defaults().withPushes(), dir.resolve("doc"), r.database, r.clock).fw().declarations());
     assertThat(doc).isInstanceOf(OpenApiDocument.Written.class);
     String json = ((OpenApiDocument.Written) doc).json();
     for (String want : List.of("\"getLongRun\"", "\"listLongRuns\"", "\"cancelLongRun\"", "\"/api/long-runs/{id}\"", "\"RunView\"", "\"202\"")) {
@@ -771,8 +771,8 @@ class LongRunTest extends Rigs {
 
   @Test
   void theModuleRefusesToStartWithoutItsPartitionsOrWithABadKind() throws Exception {
-    assertThat(String.join("\n", refused(Rig.Options.defaults().withoutTable()))).contains("LongRunModule.table(retention)");
-    assertThat(String.join("\n", refused(Rig.Options.defaults().module(b -> b.basePath("api/"))))).contains("literal segments");
+    assertThat(String.join("\n", refused(Rig.Options.defaults().withoutTable()))).contains("LongRuns.table(retention)");
+    assertThat(String.join("\n", refused(Rig.Options.defaults().basePath("api/")))).contains("literal segments");
     assertThat(String.join("\n", refused(Rig.Options.defaults().env("LONGRUN_DISPATCH_POOL_ID", "not a pool id"))))
         .contains("longrun.dispatch-pool-id");
     Map<String, Kind<Rig.ExportParams, Rig.ExportCheckpoint, Rig.ExportResult>> bad =

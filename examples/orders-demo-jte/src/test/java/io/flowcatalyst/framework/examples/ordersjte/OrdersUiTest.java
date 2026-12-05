@@ -28,7 +28,7 @@ class OrdersUiTest {
     store = OrderStore.seeded(NOW);
     UiAssets assets = UiAssets.load();
     Routes routes = new Routes("test");
-    new OrdersUi(OrdersUiModule.views(assets), store, InstantSource.fixed(NOW)).register(routes.forModule("orders-ui"));
+    new OrdersUi(OrdersJteDemo.views(assets), store, InstantSource.fixed(NOW)).register(routes.forModule("orders-ui"));
     assets.register(routes.forModule("ui"));
     client = TestClient.of(routes);
   }

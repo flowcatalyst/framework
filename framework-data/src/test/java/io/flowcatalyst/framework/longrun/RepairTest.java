@@ -182,7 +182,7 @@ class RepairTest extends Rigs {
     seed.clock.set(later);
 
     // something else holds the loop's lock: neither replica's pass runs, and the run stays as it is
-    LockStore holder = seed.app.get(Locks.class).defaultInstance();
+    LockStore holder = seed.lockStore;
     AcquireResult acquired = holder.tryAcquire(LockKey.service(LongRuns.REPAIR_LOCK_NAME), Duration.ofHours(1));
     assertThat(acquired).isInstanceOf(AcquireResult.Acquired.class);
     Rig.Options loopOn = Rig.Options.defaults().database(seed.database).at(later).withLocks().env("LONGRUN_REPAIR_INTERVAL", "1h");

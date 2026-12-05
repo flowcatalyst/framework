@@ -2,8 +2,8 @@ package io.flowcatalyst.framework.partitions;
 
 import io.flowcatalyst.framework.objectstore.ObjectStore;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
-import io.flowcatalyst.framework.objectstore.ObjectStoreFactory;
 import io.flowcatalyst.framework.objectstore.ObjectStoreException;
+import io.flowcatalyst.framework.objectstore.ObjectStores;
 import io.flowcatalyst.framework.objectstore.StoredObject;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -22,9 +22,9 @@ final class Stores {
     volatile boolean truncate;
     volatile @Nullable Runnable afterPut;
 
-    ObjectStoreFactory factory() {
-      return (name, lookup) -> {
-        inner = ObjectStoreFactories.memory().create(name, lookup);
+    ObjectStores.BootFactory factory() {
+      return (name, boot) -> {
+        inner = ObjectStoreFactories.memory().create(name, boot);
         return this;
       };
     }
@@ -89,9 +89,9 @@ final class Stores {
     final CountDownLatch release = new CountDownLatch(1);
     volatile @Nullable ObjectStore inner;
 
-    ObjectStoreFactory factory() {
-      return (name, lookup) -> {
-        inner = ObjectStoreFactories.memory().create(name, lookup);
+    ObjectStores.BootFactory factory() {
+      return (name, boot) -> {
+        inner = ObjectStoreFactories.memory().create(name, boot);
         return this;
       };
     }

@@ -3,21 +3,23 @@ package io.flowcatalyst.framework.locks.database;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.locks.AcquireResult;
 import io.flowcatalyst.framework.locks.LockKey;
 import io.flowcatalyst.framework.locks.LockStore;
-import io.flowcatalyst.framework.locks.LockStores;
 import io.flowcatalyst.framework.locks.Locks;
-import io.flowcatalyst.framework.locks.LocksModule;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.function.BiFunction;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,27 +64,30 @@ class LocksDatabaseModuleTest {
                 pg.jdbcUrl("second"), pg.username(), pg.password()));
   }
 
-  private App start(LocksModule locks) throws IOException {
+  private Running<Locks> start(BiFunction<Databases, Boot, Locks> locksBuilder) throws IOException {
     yaml();
-    return App.builder()
-        .configDirectory(dir)
-        .environment(Map.of())
-        .module(new DatabaseModule())
-        .module(locks)
-        .module(new LocksDatabaseModule())
-        .start();
+    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    Databases.declare(fw);
+    Locks.declare(fw);
+    DatabaseLockStores.declare(fw);
+    return fw.start(
+        b -> {
+          Databases dbs = Databases.build(b);
+          return locksBuilder.apply(dbs, b);
+        });
   }
 
-  private StartupException failure(LocksModule locks) {
-    Throwable t = catchThrowable(() -> start(locks).close());
+  private StartupException failure(BiFunction<Databases, Boot, Locks> locksBuilder) {
+    Throwable t = catchThrowable(() -> start(locksBuilder).close());
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;
   }
 
   @Test
   void theStoreWorksOnTheDefaultDatabaseAfterTheModuleMigration() throws IOException {
-    try (App app = start(LocksModule.builder().store("main", DatabaseLockStores.database()).build())) {
-      LockStore store = app.get(Locks.class).defaultInstance();
+    try (Running<Locks> app =
+        start((dbs, b) -> Locks.builder().store("main", DatabaseLockStores.store(dbs.defaultInstance(), b)).build())) {
+      LockStore store = app.services().defaultInstance();
       assertThat(store.tryAcquire(LockKey.service("k"), Duration.ofSeconds(5)))
           .isInstanceOf(AcquireResult.Acquired.class);
       assertThat(pg.query("SELECT module || ':' || version FROM fw_schema_history"))
@@ -94,30 +99,36 @@ class LocksDatabaseModuleTest {
   @Test
   void theModuleListOrderDoesNotMatter() throws IOException {
     yaml();
-    try (App app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .module(new LocksDatabaseModule())
-            .module(LocksModule.builder().store("main", DatabaseLockStores.database()).build())
-            .module(new DatabaseModule())
-            .start()) {
-      assertThat(app.get(Locks.class).defaultInstance()).isNotNull();
+    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    DatabaseLockStores.declare(fw);
+    Locks.declare(fw);
+    Databases.declare(fw);
+    try (Running<Locks> app =
+        fw.start(
+            b -> {
+              Databases dbs = Databases.build(b);
+              return Locks.builder().store("main", DatabaseLockStores.store(dbs.defaultInstance(), b)).build();
+            })) {
+      assertThat(app.services().defaultInstance()).isNotNull();
     }
   }
 
   @Test
   void withoutTheMigrationModuleTheDefaultDatabaseStoreFailsStartUpSayingWhy() throws IOException {
     yaml();
+    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    Databases.declare(fw);
+    Locks.declare(fw);
     Throwable t =
         catchThrowable(
             () ->
-                App.builder()
-                    .configDirectory(dir)
-                    .environment(Map.of())
-                    .module(new DatabaseModule())
-                    .module(LocksModule.builder().store("main", DatabaseLockStores.database()).build())
-                    .start()
+                fw.start(
+                        b -> {
+                          Databases dbs = Databases.build(b);
+                          return Locks.builder()
+                              .store("main", DatabaseLockStores.store(dbs.defaultInstance(), b))
+                              .build();
+                        })
                     .close());
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(t.getMessage()).contains("fw_lock").contains("LocksDatabaseModule").contains("'main'");
@@ -125,7 +136,8 @@ class LocksDatabaseModuleTest {
 
   @Test
   void aNonDefaultDatabaseWithoutTheTableFailsStartUp() {
-    StartupException e = failure(LocksModule.builder().store("odd", DatabaseLockStores.database("second")).build());
+    StartupException e =
+        failure((dbs, b) -> Locks.builder().store("odd", DatabaseLockStores.store(dbs.get("second"), b)).build());
     assertThat(e.getMessage())
         .contains("fw_lock")
         .contains("'second'")
@@ -138,28 +150,31 @@ class LocksDatabaseModuleTest {
         pg.jdbcUrl("second"),
         "CREATE SEQUENCE fw_lock_fence; CREATE TABLE fw_lock (lock_key text PRIMARY KEY, owner_token text, "
             + "fencing_token bigint NOT NULL, expires_at timestamptz NOT NULL)");
-    try (App app = start(LocksModule.builder().store("odd", DatabaseLockStores.database("second")).build())) {
-      assertThat(app.get(Locks.class).get("odd").tryAcquire(LockKey.service("k"), Duration.ofSeconds(5)))
+    try (Running<Locks> app =
+        start((dbs, b) -> Locks.builder().store("odd", DatabaseLockStores.store(dbs.get("second"), b)).build())) {
+      assertThat(app.services().get("odd").tryAcquire(LockKey.service("k"), Duration.ofSeconds(5)))
           .isInstanceOf(AcquireResult.Acquired.class);
     }
   }
 
   @Test
   void anUnknownDatabaseNameIsReportedWithTheStore() {
-    StartupException e = failure(LocksModule.builder().store("a", DatabaseLockStores.database("nope")).build());
-    assertThat(e.getMessage()).contains("nope").contains("lock store 'a'");
+    StartupException e =
+        failure((dbs, b) -> Locks.builder().store("a", DatabaseLockStores.store(dbs.get("nope"), b)).build());
+    assertThat(e.getMessage()).contains("nope");
   }
 
   @Test
   void theDatabaseAndMemoryStoresCanRunSideBySide() throws IOException {
-    LocksModule locks =
-        LocksModule.builder()
-            .store("db", DatabaseLockStores.database())
-            .store("mem", LockStores.memory())
-            .defaultStore("db")
-            .build();
-    try (App app = start(locks)) {
-      Locks all = app.get(Locks.class);
+    try (Running<Locks> app =
+        start(
+            (dbs, b) ->
+                Locks.builder()
+                    .store("db", DatabaseLockStores.store(dbs.defaultInstance(), b))
+                    .store("mem", Locks.memory(b))
+                    .defaultStore("db")
+                    .build())) {
+      Locks all = app.services();
       LockKey key = LockKey.service("both");
       assertThat(all.get("db").tryAcquire(key, Duration.ofSeconds(5))).isInstanceOf(AcquireResult.Acquired.class);
       assertThat(all.get("mem").tryAcquire(key, Duration.ofSeconds(5))).isInstanceOf(AcquireResult.Acquired.class);

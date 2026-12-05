@@ -27,12 +27,14 @@ class LoopJitterTest {
 
   @TempDir Path dir;
 
-  private App start(Mod module) {
-    return App.builder()
-        .configDirectory(dir)
-        .environment(Map.of("APP_SHUTDOWN_DRAIN", "300ms"))
-        .module(module)
-        .start();
+  private Running<?> start(FwApp.BuildAction build) {
+    return FwApp.create(
+            "jitter-test",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of("APP_SHUTDOWN_DRAIN", "300ms"))
+                .build())
+        .startAction(build);
   }
 
   private static void await(BooleanSupplier condition) throws InterruptedException {
@@ -91,16 +93,14 @@ class LoopJitterTest {
     Duration initialDelay = Duration.ofMillis(150);
     List<Long> starts = Collections.synchronizedList(new ArrayList<>());
     long begun = System.nanoTime();
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "spread",
-                            LoopOptions.every(interval).jitter(jitter).initialDelay(initialDelay),
-                            tick -> starts.add(System.nanoTime())));
-    try (App app = start(m)) {
+    try (Running<?> running =
+        start(
+            b ->
+                b.background()
+                    .loop(
+                        "spread",
+                        LoopOptions.every(interval).jitter(jitter).initialDelay(initialDelay),
+                        tick -> starts.add(System.nanoTime())))) {
       await(() -> starts.size() >= 12);
     }
     // jitter never shortens the wait before the first run
@@ -125,20 +125,18 @@ class LoopJitterTest {
 
   @Test
   void aFailedRunIsLoggedWithTheErrorsTextAndItsTypeBeneathItsContext() throws Exception {
-    Mod m =
-        Mod.of("m")
-            .boot(
-                app ->
-                    app.get(Background.class)
-                        .loop(
-                            "importer",
-                            LoopOptions.every(Duration.ofHours(1)),
-                            tick -> {
-                              throw new RuntimeException("nightly import", new ImportException("rates.csv"));
-                            }));
     List<String> lines;
     try (LogCapture capture = LogCapture.start()) {
-      try (App app = start(m)) {
+      try (Running<?> running =
+          start(
+              b ->
+                  b.background()
+                      .loop(
+                          "importer",
+                          LoopOptions.every(Duration.ofHours(1)),
+                          tick -> {
+                            throw new RuntimeException("nightly import", new ImportException("rates.csv"));
+                          }))) {
         await(() -> !capture.lines("loop importer run 1 failed").isEmpty());
       }
       lines = capture.lines("loop importer run 1 failed");

@@ -4,12 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Background;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.LoopGate;
 import io.flowcatalyst.framework.core.LoopOptions;
-import io.flowcatalyst.framework.core.Module;
-import io.flowcatalyst.framework.metrics.Metrics;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -101,41 +101,31 @@ class LockGateTest {
     AtomicInteger concurrent = new AtomicInteger();
     AtomicInteger maxConcurrent = new AtomicInteger();
     List<String> who = Collections.synchronizedList(new ArrayList<>());
-    Module replicas =
-        new Module() {
-          @Override
-          public String id() {
-            return "replicas";
-          }
-
-          @Override
-          public void boot(App app) {
-            Background bg = app.get(Background.class);
-            for (String name : List.of("replica-a", "replica-b")) {
-              bg.loop(
-                  name,
-                  LoopOptions.every(Duration.ofMillis(10))
-                      .gatedBy(LockGate.service(app.get(Locks.class), "sweeper", Duration.ofSeconds(5))),
-                  tick -> {
-                    assertThat(tick.fencingToken()).isPresent();
-                    int now = concurrent.incrementAndGet();
-                    maxConcurrent.accumulateAndGet(now, Math::max);
-                    who.add(tick.loop());
-                    Thread.sleep(15);
-                    concurrent.decrementAndGet();
-                  });
-            }
-          }
-        };
-    try (App app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .module(LocksModule.builder().store("local", LockStores.memory()).build())
-            .module(replicas)
-            .start()) {
+    FwApp app =
+        FwApp.create("lock-gate", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    Locks.declare(app);
+    try (Running<?> running =
+        app.startAction(
+            b -> {
+              Locks locks = Locks.builder().store("local", Locks.memory(b)).build();
+              Background bg = b.background();
+              for (String name : List.of("replica-a", "replica-b")) {
+                bg.loop(
+                    name,
+                    LoopOptions.every(Duration.ofMillis(10))
+                        .gatedBy(LockGate.service(locks, "sweeper", Duration.ofSeconds(5))),
+                    tick -> {
+                      assertThat(tick.fencingToken()).isPresent();
+                      int now = concurrent.incrementAndGet();
+                      maxConcurrent.accumulateAndGet(now, Math::max);
+                      who.add(tick.loop());
+                      Thread.sleep(15);
+                      concurrent.decrementAndGet();
+                    });
+              }
+            })) {
       long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-      while (skipped(app) < 3 || who.size() < 10) {
+      while (skipped(running) < 3 || who.size() < 10) {
         assertThat(System.nanoTime()).isLessThan(deadline);
         Thread.sleep(10);
       }
@@ -143,9 +133,9 @@ class LockGateTest {
     assertThat(maxConcurrent).hasValue(1);
   }
 
-  private static double skipped(App app) {
+  private static double skipped(Running<?> running) {
     double total = 0;
-    for (MetricsSnapshot.Family f : app.get(Metrics.class).snapshot().families()) {
+    for (MetricsSnapshot.Family f : running.metrics().snapshot().families()) {
       if (f.name().equals("fw_background_runs_total")) {
         for (MetricsSnapshot.Sample s : f.samples()) {
           if (s.labelValues().get(1).equals("skipped")) {

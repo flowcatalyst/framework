@@ -6,13 +6,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.LogCapture;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -27,20 +31,24 @@ class SecretWriteTest {
   final ClientId acme = new ClientId("acme");
   final ClientId globex = new ClientId("globex");
 
-  private App start(SecretsModule module, Map<String, String> env) {
-    return App.builder().configDirectory(dir).environment(env).module(module).start();
+  private Running<SecretResolver> start(Function<Boot, SecretResolver> build, Map<String, String> env) {
+    FwApp app =
+        FwApp.create("secret-write", AppOptions.builder().configDirectory(dir).environment(env).build());
+    SecretResolver.declare(app);
+    return app.start(build::apply);
   }
 
-  private App start(SecretsModule module) {
-    return start(module, Map.of("APP_ENV", "test"));
+  private Running<SecretResolver> start(Function<Boot, SecretResolver> build) {
+    return start(build, Map.of("APP_ENV", "test"));
   }
 
   @Test
   void aMemoryStoreIsWrittenThroughTheResolver() {
     MemorySecretStore store = new MemorySecretStore();
     try (LogCapture logs = LogCapture.start();
-        App app = start(SecretsModule.builder().store("keys", SecretStores.memory(store)).build())) {
-      SecretResolver r = app.get(SecretResolver.class);
+        Running<SecretResolver> running =
+            start(b -> SecretResolver.builder(b).store("keys", SecretStores.memory(store)).build())) {
+      SecretResolver r = running.services();
       assertThat(r.writable(KEY)).isTrue();
       assertThat(r.resolve(acme, KEY)).isInstanceOf(SecretResult.NotFound.class);
 
@@ -57,15 +65,16 @@ class SecretWriteTest {
   @Test
   void putRefusesWhatCannotBeStored() {
     MemorySecretStore store = new MemorySecretStore();
-    try (App app =
+    try (Running<SecretResolver> running =
         start(
-            SecretsModule.builder()
-                .store("keys", SecretStores.memory(store))
-                .store("env", SecretStores.env("CLIENT_SECRET_"))
-                .defaultStore("keys")
-                .build(),
+            b ->
+                SecretResolver.builder(b)
+                    .store("keys", SecretStores.memory(store))
+                    .store("env", SecretStores.env("CLIENT_SECRET_"))
+                    .defaultStore("keys")
+                    .build(),
             Map.of("APP_ENV", "test", "CLIENT_SECRET_ACME__DATA_KEY", VALUE))) {
-      SecretResolver r = app.get(SecretResolver.class);
+      SecretResolver r = running.services();
       // the env store cannot be written to, through its cache or not
       SecretRef env = SecretRef.parse("env:data-key");
       assertThat(r.writable(env)).isFalse();
@@ -87,12 +96,22 @@ class SecretWriteTest {
     MemorySecretStore store = new MemorySecretStore();
     AtomicLong nanos = new AtomicLong();
     SecretStores.MemoryStore cached = SecretStores.memory(store).withCache(CachePolicy.defaults());
-    try (App here = App.builder().configDirectory(dir).environment(Map.of("APP_ENV", "test")).monotonicClock(nanos::get)
-            .module(SecretsModule.builder().store("keys", cached).build()).start();
-        App there = App.builder().configDirectory(dir).environment(Map.of("APP_ENV", "test")).monotonicClock(nanos::get)
-            .module(SecretsModule.builder().store("keys", cached).build()).start()) {
-      SecretResolver h = here.get(SecretResolver.class);
-      SecretResolver t = there.get(SecretResolver.class);
+    AppOptions opts =
+        AppOptions.builder()
+            .configDirectory(dir)
+            .environment(Map.of("APP_ENV", "test"))
+            .monotonicClock(nanos::get)
+            .build();
+    FwApp hereApp = FwApp.create("here", opts);
+    SecretResolver.declare(hereApp);
+    FwApp thereApp = FwApp.create("there", opts);
+    SecretResolver.declare(thereApp);
+    try (Running<SecretResolver> here =
+            hereApp.start(b -> SecretResolver.builder(b).store("keys", cached).build());
+        Running<SecretResolver> there =
+            thereApp.start(b -> SecretResolver.builder(b).store("keys", cached).build())) {
+      SecretResolver h = here.services();
+      SecretResolver t = there.services();
       store.set(acme, "data-key", "first");
       assertThat(h.require(acme, KEY).reveal()).isEqualTo("first");
       assertThat(t.require(acme, KEY).reveal()).isEqualTo("first");
@@ -109,12 +128,13 @@ class SecretWriteTest {
 
   @Test
   void theMemoryStoreIsForLocalAndTestOnly() {
-    SecretsModule module = SecretsModule.builder().store("keys", SecretStores.memory(new MemorySecretStore())).build();
-    assertThatThrownBy(() -> start(module, Map.of("APP_ENV", "production")))
+    Function<Boot, SecretResolver> build =
+        b -> SecretResolver.builder(b).store("keys", SecretStores.memory(new MemorySecretStore())).build();
+    assertThatThrownBy(() -> start(build, Map.of("APP_ENV", "production")))
         .isInstanceOf(StartupException.class)
         .hasMessageContaining("for tests and local development");
-    try (App app = start(module, Map.of("APP_ENV", "local"))) {
-      assertThat(app.get(SecretResolver.class).writable(KEY)).isTrue();
+    try (Running<SecretResolver> running = start(build, Map.of("APP_ENV", "local"))) {
+      assertThat(running.services().writable(KEY)).isTrue();
     }
     // delete, and a store used directly
     MemorySecretStore store = new MemorySecretStore();

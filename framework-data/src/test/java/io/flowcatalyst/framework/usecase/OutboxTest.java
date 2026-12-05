@@ -1,17 +1,15 @@
 package io.flowcatalyst.framework.usecase;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.Ids;
-import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.DatabaseModule;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import java.io.IOException;
@@ -63,7 +61,9 @@ class OutboxTest {
   final ThingRepository repo = new ThingRepository();
   final ObjectMapper json = Json.newMapper();
 
-  App app;
+  record Services(Database db, UseCases useCases, Events events) {}
+
+  Running<Services> app;
   Database db;
   UseCases useCases;
   Events events;
@@ -89,19 +89,26 @@ class OutboxTest {
             main: { url: %s, username: %s, password: %s }
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    FwApp fw =
+        FwApp.create(
+            "app",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of())
+                .instantSource(clock)
+                .build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
     app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .instantSource(clock)
-            .module(new DatabaseModule())
-            .module(new OutboxModule())
-            .module(new UseCaseModule())
-            .start();
-    db = app.get(Databases.class).defaultInstance();
+        fw.start(
+            b -> {
+              Database d = Databases.build(b).defaultInstance();
+              return new Services(d, UseCases.build(b, d), Events.create(b));
+            });
+    db = app.services().db();
     pg.execute(ThingRepository.DDL);
-    useCases = app.get(UseCases.class);
-    events = app.get(Events.class);
+    useCases = app.services().useCases();
+    events = app.services().events();
   }
 
   @AfterEach
@@ -418,33 +425,42 @@ class OutboxTest {
   // ---- module wiring -----------------------------------------------------------------------
 
   @Test
-  void theUseCaseModuleWithoutTheOutboxModuleFailsStartUpNamingWhatIsMissing() {
-    Throwable t =
-        catchThrowable(
-            () ->
-                App.builder()
-                    .configDirectory(dir)
-                    .environment(Map.of())
-                    .module(new DatabaseModule())
-                    .module(new UseCaseModule())
-                    .start());
-
-    assertThat(t).isInstanceOf(StartupException.class);
-    assertThat(t.getMessage()).contains("OutboxWriter").contains("usecase");
+  void useCasesWithoutOutboxMigrationFailsAtOutbox() throws Exception {
+    pg.reset();
+    FwApp fw =
+        FwApp.create(
+            "app",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of())
+                .instantSource(clock)
+                .build());
+    Databases.declare(fw);
+    try (Running<Services> unmigrated =
+        fw.start(
+            b -> {
+              Database d = Databases.build(b).defaultInstance();
+              return new Services(d, UseCases.build(b, d), Events.create(b));
+            })) {
+      pg.execute(ThingRepository.DDL);
+      UseCaseResult<ThingEvent> result =
+          unmigrated.services().useCases().run(create(), ctx(), new Create("t-no-outbox", "B-1"));
+      assertThat(result).isInstanceOf(UseCaseResult.Failed.class);
+      assertThat(((UseCaseResult.Failed<ThingEvent>) result).error().code()).isEqualTo("OUTBOX");
+    }
   }
 
   @Test
   void theFrameworkProvidesIdsAndEventsToApplications() {
-    assertThat(app.get(Ids.class)).isNotNull();
-    assertThat(app.get(Events.class)).isNotNull();
+    assertThat(app.ids()).isNotNull();
+    assertThat(events).isNotNull();
   }
 
   @Test
   void runsAreCountedByUseCaseAndOutcome() {
     var _ = useCases.run(create(), ctx(), new Create("t-m1", "C-1"));
     var _ = useCases.run(create(), ctx(), new Create("t-m1", "C-1")); // unique violation: CONFLICT
-    io.flowcatalyst.framework.metrics.MetricsSnapshot snapshot =
-        app.get(io.flowcatalyst.framework.metrics.Metrics.class).snapshot();
+    io.flowcatalyst.framework.metrics.MetricsSnapshot snapshot = app.metrics().snapshot();
     Map<String, Double> runs = new LinkedHashMap<>();
     for (var f : snapshot.families()) {
       if (f.name().equals("fw_usecase_runs_total")) {

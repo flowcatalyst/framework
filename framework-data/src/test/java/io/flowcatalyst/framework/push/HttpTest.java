@@ -356,7 +356,7 @@ class HttpTest {
     assertThat(n.counter("fw_push_delivered_total")).isEqualTo(2);
     assertThat(n.counter("fw_push_streams_open")).isEqualTo(1);
     assertThat(n.counter("fw_push_log_id")).isEqualTo(2);
-    var families = n.app.get(io.flowcatalyst.framework.metrics.Metrics.class).snapshot().families().stream().map(f -> f.name()).toList();
+    var families = n.app.metrics().snapshot().families().stream().map(f -> f.name()).toList();
     assertThat(families)
         .contains(
             "fw_push_published_total", "fw_push_relay_lag_seconds", "fw_push_log_id", "fw_push_streams_open", "fw_push_delivered_total",

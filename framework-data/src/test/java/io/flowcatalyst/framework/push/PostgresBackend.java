@@ -1,8 +1,10 @@
 package io.flowcatalyst.framework.push;
 
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
-import io.flowcatalyst.framework.partitions.PartitionsModule;
+import io.flowcatalyst.framework.partitions.Partitions;
 import io.flowcatalyst.framework.partitions.Table;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -25,7 +27,7 @@ final class PostgresBackend implements LogBackend {
 
   /** A node whose partition manager holds the log's table, as an application's must. */
   PostgresBackend() {
-    this(List.of(PushModule.logTable()));
+    this(List.of(Pushes.logTable()));
   }
 
   private PostgresBackend(@Nullable List<Table> tables) {
@@ -43,14 +45,23 @@ final class PostgresBackend implements LogBackend {
   }
 
   @Override
-  public List<Module> modules() {
+  public void declare(FwApp app) {
+    if (tables != null) {
+      Partitions.declare(app);
+    }
+  }
+
+  @Override
+  public @Nullable Partitions build(Boot boot, Databases dbs, Pushes.Builder builder) {
     List<Table> declared = tables;
     if (declared == null) {
-      return List.of();
+      return null;
     }
-    PartitionsModule.Builder partitions = PartitionsModule.builder();
+    Partitions.Builder partitions = Partitions.builder(boot, dbs);
     declared.forEach(partitions::table);
-    return List.of(partitions.build());
+    Partitions built = partitions.build();
+    builder.partitions(built);
+    return built;
   }
 
   /** The partition manager's start-up pass, on the clock of {@link BareDb}'s relays. */

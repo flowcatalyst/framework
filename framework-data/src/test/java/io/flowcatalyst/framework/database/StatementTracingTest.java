@@ -4,8 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.zaxxer.hikari.HikariDataSource;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.metrics.Metrics;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
 import io.flowcatalyst.framework.trace.Attr;
 import io.flowcatalyst.framework.trace.CollectingExporter;
@@ -18,7 +19,6 @@ import io.flowcatalyst.framework.trace.SpanData;
 import io.flowcatalyst.framework.trace.Status;
 import io.flowcatalyst.framework.trace.Trace;
 import io.flowcatalyst.framework.trace.TraceRig;
-import io.flowcatalyst.framework.trace.Tracer;
 import java.io.IOException;
 import java.io.StringReader;
 import java.net.URI;
@@ -86,12 +86,15 @@ class StatementTracingTest {
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
   }
 
-  private App start(Map<String, String> env) {
-    return App.builder().configDirectory(dir).environment(env).module(new DatabaseModule()).start();
+  private Running<Databases> start(Map<String, String> env) {
+    FwApp app =
+        FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(env).build());
+    Databases.declare(app);
+    return app.start(Databases::build);
   }
 
-  private static DataSource dataSource(App app) {
-    return app.get(Databases.class).defaultInstance().dataSource();
+  private static DataSource dataSource(Running<Databases> app) {
+    return app.services().defaultInstance().dataSource();
   }
 
   /** A body that runs statements. */
@@ -111,8 +114,9 @@ class StatementTracingTest {
     return rig.named("GET /things");
   }
 
-  private static Optional<MetricsSnapshot.Sample> series(App app, String family, String... labels) {
-    for (MetricsSnapshot.Family f : app.get(Metrics.class).snapshot().families()) {
+  private static Optional<MetricsSnapshot.Sample> series(
+      Running<Databases> app, String family, String... labels) {
+    for (MetricsSnapshot.Family f : app.metrics().snapshot().families()) {
       if (f.name().equals(family)) {
         return f.samples().stream().filter(s -> s.labelValues().equals(List.of(labels))).findFirst();
       }
@@ -120,15 +124,15 @@ class StatementTracingTest {
     return Optional.empty();
   }
 
-  private static long timed(App app, String query) {
+  private static long timed(Running<Databases> app, String query) {
     return series(app, StatementTracer.DURATION, "main", query).map(MetricsSnapshot.Sample::count).orElse(0L);
   }
 
-  private static double errors(App app, String query) {
+  private static double errors(Running<Databases> app, String query) {
     return series(app, StatementTracer.ERRORS, "main", query).map(MetricsSnapshot.Sample::value).orElse(0d);
   }
 
-  private static double connections(App app, String state) {
+  private static double connections(Running<Databases> app, String state) {
     return series(app, StatementTracer.CONNECTIONS, "main", state).orElseThrow().value();
   }
 
@@ -174,7 +178,7 @@ class StatementTracingTest {
   @Test
   void aStatementIsASpanWithItsTextAndNeverItsValues() throws Exception {
     String named = "-- name: EchoSecret :one\nSELECT ?::text";
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       TraceRig rig = TraceRig.keepingAll();
       SpanData root =
@@ -224,7 +228,7 @@ class StatementTracingTest {
 
   @Test
   void aFailedStatementSaysItsSqlStateAndNotTheServersMessage() throws Exception {
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       TraceRig rig = TraceRig.create(); // a share of zero: only the failure keeps the part
       traced(
@@ -255,7 +259,7 @@ class StatementTracingTest {
   void aConstraintViolationIsAnOutcomeNotAnError() throws Exception {
     pg.execute("CREATE TABLE once (id text PRIMARY KEY)");
     String insert = "-- name: InsertOnce :exec\nINSERT INTO once (id) VALUES (?)";
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       TraceRig rig = TraceRig.keepingAll();
       traced(
@@ -283,17 +287,19 @@ class StatementTracingTest {
   @Test
   void statementSpansCanBeTurnedOffAndTheTimingsStay() throws Exception {
     CollectingExporter exporter = new CollectingExporter();
-    App app =
-        App.builder()
-            .name("db-demo")
-            .configDirectory(dir)
-            .environment(Map.of("TRACING_DATABASE", "false", "TRACING_SAMPLE_RATIO", "1"))
-            .traceExporter(exporter)
-            .module(new DatabaseModule())
-            .start();
+    FwApp fw =
+        FwApp.create(
+            "db-demo",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of("TRACING_DATABASE", "false", "TRACING_SAMPLE_RATIO", "1"))
+                .traceExporter(exporter)
+                .build());
+    Databases.declare(fw);
+    Running<Databases> app = fw.start(Databases::build);
     try {
       DataSource ds = dataSource(app);
-      Span root = app.get(Tracer.class).root(Kind.SERVER, "GET /things", Origin.none());
+      Span root = app.tracer().root(Kind.SERVER, "GET /things", Origin.none());
       root.run(
           () -> {
             try (Connection c = ds.getConnection();
@@ -314,15 +320,17 @@ class StatementTracingTest {
   @Test
   void theApplicationsTracerExportsAStatementBeneathItsRoot() throws Exception {
     CollectingExporter exporter = new CollectingExporter();
-    App app =
-        App.builder()
-            .name("db-demo")
-            .configDirectory(dir)
-            .environment(Map.of("TRACING_SAMPLE_RATIO", "1"))
-            .traceExporter(exporter)
-            .module(new DatabaseModule())
-            .start();
-    Span root = app.get(Tracer.class).root(Kind.SERVER, "GET /things", Origin.none());
+    FwApp fw =
+        FwApp.create(
+            "db-demo",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of("TRACING_SAMPLE_RATIO", "1"))
+                .traceExporter(exporter)
+                .build());
+    Databases.declare(fw);
+    Running<Databases> app = fw.start(Databases::build);
+    Span root = app.tracer().root(Kind.SERVER, "GET /things", Origin.none());
     try {
       DataSource ds = dataSource(app);
       root.run(
@@ -346,7 +354,7 @@ class StatementTracingTest {
 
   @Test
   void aStatementOutsideATraceMakesNoSpanAndIsStillTimed() throws Exception {
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       TraceRig rig = TraceRig.keepingAll();
       Span root = rig.tracer().root(Kind.SERVER, "GET /things", Origin.none());
@@ -372,7 +380,7 @@ class StatementTracingTest {
   void aBatchIsOneSpanForTheWholeBatch() throws Exception {
     pg.execute("CREATE TABLE batched (id text PRIMARY KEY, secret text NOT NULL)");
     String insert = "INSERT INTO batched (id, secret) VALUES (?, ?)";
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       long before = timed(app, "INSERT");
       TraceRig rig = TraceRig.keepingAll();
@@ -406,7 +414,7 @@ class StatementTracingTest {
   @Test
   void aBatchThatBreaksAConstraintIsAnOutcomeAndOneThatFailsIsAnError() throws Exception {
     pg.execute("CREATE TABLE batched (id text PRIMARY KEY, n int NOT NULL)");
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       TraceRig rig = TraceRig.keepingAll();
       traced(
@@ -447,7 +455,7 @@ class StatementTracingTest {
   @Test
   void aBatchOfDifferentStatementsIsOneSpanNamedForWhatTheyShare() throws Exception {
     pg.execute("CREATE TABLE mixed (id text PRIMARY KEY, n int NOT NULL)");
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       TraceRig rig = TraceRig.keepingAll();
       traced(
@@ -484,7 +492,7 @@ class StatementTracingTest {
   void theTransactionsCallsAreStatementsBeneathTheActiveSpan() throws Exception {
     pg.execute("CREATE TABLE kept (id text PRIMARY KEY)");
     String insert = "INSERT INTO kept (id) VALUES (?)";
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       TraceRig rig = TraceRig.keepingAll();
       SpanData root =
@@ -527,7 +535,7 @@ class StatementTracingTest {
 
   @Test
   void aStatementTheCallerCancelledIsAnOutcomeAndOneTheServerTimedOutIsAnError() throws Exception {
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       TraceRig rig = TraceRig.keepingAll();
       traced(
@@ -580,7 +588,7 @@ class StatementTracingTest {
 
   @Test
   void aCallableStatementIsTracedAndItsValuesAreNot() throws Exception {
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       TraceRig rig = TraceRig.keepingAll();
       String call = "{? = call upper(?)}";
@@ -605,7 +613,7 @@ class StatementTracingTest {
 
   @Test
   void aStatementGivenItsTextWhenItRunsIsNamedFromThatText() throws Exception {
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       TraceRig rig = TraceRig.keepingAll();
       traced(
@@ -637,7 +645,7 @@ class StatementTracingTest {
   @Test
   void unwrapStillReachesTheDriverAndThePool() throws Exception {
     pg.execute("CREATE TABLE copied (id text PRIMARY KEY)");
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       assertThat(ds).isInstanceOf(TracedDataSource.class);
       assertThat(ds.isWrapperFor(HikariDataSource.class)).isTrue();
@@ -691,7 +699,7 @@ class StatementTracingTest {
 
   @Test
   void closingAStatementOrAConnectionIsUnchanged() throws Exception {
-    try (App app = start(Map.of())) {
+    try (Running<Databases> app = start(Map.of())) {
       DataSource ds = dataSource(app);
       Connection c = ds.getConnection();
       Statement st = c.createStatement();

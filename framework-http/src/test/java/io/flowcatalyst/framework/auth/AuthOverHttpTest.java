@@ -2,8 +2,9 @@ package io.flowcatalyst.framework.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.http.vertx.VertxHttpModule;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.http.Http;
 import java.net.CookieManager;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -36,26 +37,37 @@ class AuthOverHttpTest {
     try (TestOidcProvider provider = TestOidcProvider.start(clock)) {
       provider.client("app-client", "", origin + "/auth/callback");
       provider.signInAs(Map.of("roles", List.of("orders:clerk")));
-      try (App app =
-          App.builder()
-              .configDirectory(dir)
-              .environment(
-                  Map.of(
-                      "APP_ENV", "test",
-                      "HTTP_HOST", "127.0.0.1",
-                      "HTTP_PORT", Integer.toString(port),
-                      "AUTH_ISSUER", provider.issuer().toString(),
-                      "AUTH_CLIENT_ID", "app-client",
-                      "AUTH_PUBLIC_BASE_URL", origin))
-              .instantSource(clock)
-              .module(new VertxHttpModule())
-              .module(
-                  AuthModule.builder()
-                      .sessions(lookup -> MemorySessionStore.create(clock))
-                      .permissions(PermissionMapper.byRole(Map.of("orders:clerk", java.util.Set.of("orders:thing:create"))))
-                      .build())
-              .module(AuthApp.testRoutes())
-              .start()) {
+      FwApp fw =
+          FwApp.create(
+              "auth-http",
+              AppOptions.builder()
+                  .configDirectory(dir)
+                  .environment(
+                      Map.of(
+                          "APP_ENV", "test",
+                          "HTTP_HOST", "127.0.0.1",
+                          "HTTP_PORT", Integer.toString(port),
+                          "AUTH_ISSUER", provider.issuer().toString(),
+                          "AUTH_CLIENT_ID", "app-client",
+                          "AUTH_PUBLIC_BASE_URL", origin))
+                  .instantSource(clock)
+                  .build());
+      Http.declare(fw);
+      Auth.declare(fw);
+      try (var app =
+          fw.start(
+              boot -> {
+                Http.Server http = Http.build(boot);
+                Auth.builder(boot)
+                    .sessions(MemorySessionStore.create(clock))
+                    .permissions(
+                        PermissionMapper.byRole(
+                            Map.of("orders:clerk", java.util.Set.of("orders:thing:create"))))
+                    .build()
+                    .mount(http);
+                AuthApp.mountTestRoutes(http.routes());
+                return http;
+              })) {
         HttpClient browser =
             HttpClient.newBuilder().cookieHandler(new CookieManager()).followRedirects(HttpClient.Redirect.NEVER).build();
 

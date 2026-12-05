@@ -4,13 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.auth.AuthTesting;
 import io.flowcatalyst.framework.auth.TestOidcProvider;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync;
 import io.flowcatalyst.framework.flowcatalyst.FakePlatform;
 import io.flowcatalyst.framework.flowcatalyst.ReceiverTesting;
-import io.flowcatalyst.framework.http.ContextResolver;
-import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import io.flowcatalyst.framework.metrics.Metrics;
@@ -47,8 +46,7 @@ class TicketsPlatformTest {
 
   FakePlatform platform;
   NotifierFake notifier;
-  App app;
-  AuthTesting auth;
+  Running<TicketsWeb.Services> running;
   TestClient client;
 
   @BeforeAll
@@ -88,19 +86,21 @@ class TicketsPlatformTest {
     env.put("FLOWCATALYST_RECEIVERS_SIGNING_SECRET", Deliveries.SECRET);
     env.put("HTTP_CLIENTS_INSTANCES_NOTIFIER_BASE_URL", notifier.baseUrl());
     env.put("TICKETS_NOTIFY_ACME__NOTIFY_KEY", ACME_KEY); // globex has none
-    app =
-        TicketsWeb.builder(a -> a, new TicketsWeb.Tuning(TicketsApiModule.COMMENT_LIMIT, Duration.ofMillis(50)))
-            .configDirectory(Path.of("config"))
-            .environment(env)
-            .instantSource(now::get)
-            .start();
-    client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
-    auth = AuthTesting.of(app);
+    running =
+        TicketsWeb.start(
+            AppOptions.builder()
+                .configDirectory(Path.of("config"))
+                .environment(env)
+                .instantSource(now::get)
+                .build(),
+            a -> a,
+            new TicketsWeb.Tuning(TicketsWeb.COMMENT_LIMIT, Duration.ofMillis(50)));
+    client = running.services().http().testClient();
   }
 
   @AfterEach
   void stop() {
-    app.close();
+    running.close();
     notifier.close();
     platform.close();
   }
@@ -108,7 +108,10 @@ class TicketsPlatformTest {
   // ---- helpers ---------------------------------------------------------------------------------
 
   String person(String clientCode, String id, String role) {
-    return auth.cookie(AuthTesting.clientUser(id, "clt_" + clientCode, clientCode, "tickets-trial:" + role));
+    return Deliveries.sessionCookie(
+        running.services().sessions(),
+        now.get(),
+        AuthTesting.clientUser(id, "clt_" + clientCode, clientCode, "tickets-trial:" + role));
   }
 
   String open(String cookie, String subject, String priority) {
@@ -144,7 +147,7 @@ class TicketsPlatformTest {
 
   @Test
   void theSyncSendsTheEventTypesRolesConnectionSubscriptionAndJobInTheOrderTheyDependOn() throws Exception {
-    app.get(DefinitionSync.class).run(DefinitionSync.Mode.APPLY);
+    running.services().flowCatalyst().sync().run(DefinitionSync.Mode.APPLY);
 
     assertThat(platform.syncedResources()).contains("roles", "event-types", "connections", "subscriptions", "scheduled-jobs");
     JsonNode types = syncOf("event-types");
@@ -171,7 +174,7 @@ class TicketsPlatformTest {
   @Test
   void aDryRunNamesWhatWouldBeSyncedAndSendsNothing() throws Exception {
     platform.clearRequests();
-    var report = app.get(DefinitionSync.class).run(DefinitionSync.Mode.DRY_RUN);
+    var report = running.services().flowCatalyst().sync().run(DefinitionSync.Mode.DRY_RUN);
 
     assertThat(report.toString()).contains("sla-sweep").contains("notify-assignee");
     assertThat(platform.syncRequests()).isEmpty();
@@ -261,7 +264,7 @@ class TicketsPlatformTest {
     String acmeLow = open(person("acme", "prn_ada", "requester"), "Acme low", "LOW"); // due in two days
 
     now.set(now.get().plus(Duration.ofMinutes(61)));
-    TestResponse fired = ReceiverTesting.fire(client, Deliveries.SECRET, now.get(), TicketsDefinitionsModule.SLA_SWEEP, "si_1");
+    TestResponse fired = ReceiverTesting.fire(client, Deliveries.SECRET, now.get(), TicketsWeb.SLA_SWEEP, "si_1");
     assertThat(fired.status()).isEqualTo(202);
 
     JsonNode completion = platform.awaitInstanceCalls("complete", 1, 10_000).getFirst().json();
@@ -278,7 +281,7 @@ class TicketsPlatformTest {
     assertThat(breach.toString()).contains(FakePlatform.SERVICE_PRINCIPAL);
 
     // A second firing finds nothing left to do.
-    assertThat(ReceiverTesting.fire(client, Deliveries.SECRET, now.get(), TicketsDefinitionsModule.SLA_SWEEP, "si_2").status()).isEqualTo(202);
+    assertThat(ReceiverTesting.fire(client, Deliveries.SECRET, now.get(), TicketsWeb.SLA_SWEEP, "si_2").status()).isEqualTo(202);
     JsonNode second = platform.awaitInstanceCalls("complete", 2, 10_000).get(1).json();
     assertThat(second.toString()).contains("\"flagged\":0");
     assertThat(pg.query("SELECT count(*) FROM outbox_messages WHERE payload::jsonb ->> 'type' = 'tickets-trial:support:ticket:sla-breached'")).isEqualTo("2");
@@ -288,11 +291,11 @@ class TicketsPlatformTest {
   void theSweepHoldsTheOverlapLockOfItsJobCode() throws Exception {
     // The framework takes scheduled-job:<code> from the default lock store around the run: a
     // second replica (here, the same store) cannot run the sweep while the first holds it.
-    var store = app.get(io.flowcatalyst.framework.locks.Locks.class).defaultInstance();
+    var store = running.services().locks().defaultInstance();
     var held = store.tryAcquire(io.flowcatalyst.framework.locks.LockKey.service("scheduled-job:sla-sweep"), Duration.ofMinutes(1));
     assertThat(held).isInstanceOf(io.flowcatalyst.framework.locks.AcquireResult.Acquired.class);
 
-    assertThat(ReceiverTesting.fire(client, Deliveries.SECRET, now.get(), TicketsDefinitionsModule.SLA_SWEEP, "si_locked").status()).isEqualTo(202);
+    assertThat(ReceiverTesting.fire(client, Deliveries.SECRET, now.get(), TicketsWeb.SLA_SWEEP, "si_locked").status()).isEqualTo(202);
 
     JsonNode completion = platform.awaitInstanceCalls("complete", 1, 10_000).getFirst().json();
     assertThat(completion.toString()).contains("lock-held");
@@ -305,10 +308,10 @@ class TicketsPlatformTest {
     open(person("acme", "prn_ada", "requester"), "A", "URGENT");
     open(person("globex", "prn_gus", "requester"), "B", "LOW");
     now.set(now.get().plus(Duration.ofMinutes(61)));
-    ReceiverTesting.fire(client, Deliveries.SECRET, now.get(), TicketsDefinitionsModule.SLA_SWEEP, "si_g");
+    ReceiverTesting.fire(client, Deliveries.SECRET, now.get(), TicketsWeb.SLA_SWEEP, "si_g");
     platform.awaitInstanceCalls("complete", 1, 10_000);
 
-    Metrics metrics = app.get(Metrics.class);
+    Metrics metrics = running.metrics();
     long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
     String text = "";
     while (System.nanoTime() < deadline) {

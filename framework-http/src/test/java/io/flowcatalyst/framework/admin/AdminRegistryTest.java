@@ -64,10 +64,10 @@ class AdminRegistryTest {
     AdminSection b = AdminSection.of("things", "B", "/admin/b", "acme:admin:b:view");
     AdminSection c = AdminSection.of("c", "C", "/admin/a", "acme:admin:c:view");
 
-    assertThatThrownBy(() -> AdminFixture.start(AdminFixture.sections(a, b)))
+    assertThatThrownBy(() -> AdminFixture.start(a, b))
         .isInstanceOf(StartupException.class)
         .hasMessageContaining("admin section id 'things' is registered twice");
-    assertThatThrownBy(() -> AdminFixture.start(AdminFixture.sections(a, c)))
+    assertThatThrownBy(() -> AdminFixture.start(a, c))
         .isInstanceOf(StartupException.class)
         .hasMessageContaining("admin path '/admin/a' is used by two sections");
   }
@@ -76,7 +76,7 @@ class AdminRegistryTest {
   void aPermissionOfAnotherApplicationFailsStartUp() {
     AdminSection foreign = AdminSection.of("f", "F", "/admin/f", "other:admin:f:view");
 
-    assertThatThrownBy(() -> AdminFixture.start(AdminFixture.sections(foreign)))
+    assertThatThrownBy(() -> AdminFixture.start(foreign))
         .isInstanceOf(StartupException.class)
         .hasMessageContaining("does not belong to application 'acme'");
   }
@@ -100,7 +100,7 @@ class AdminRegistryTest {
 
   @Test
   void theOpenApiDocumentHoldsBothOperationsAndEverySectionOperationWithItsPermission() throws Exception {
-    var declarations = AdminFixture.builder(AdminFixture.sections(THINGS)).declarations();
+    var declarations = AdminFixture.setup().sections(THINGS).app().declarations();
     String json =
         switch (OpenApi.document(declarations)) {
           case OpenApiDocument.Written w -> w.json();

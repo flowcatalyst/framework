@@ -5,10 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.examples.ordersdemo.Commands.AddLine;
 import io.flowcatalyst.framework.examples.ordersdemo.Commands.CancelOrder;
@@ -56,7 +55,7 @@ class OrdersDemoTest {
   final ClientId globex = new ClientId("globex");
   final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
 
-  App app;
+  Running<OrdersDemo.Services> running;
   Database db;
   UseCases useCases;
   OrderUseCases orders;
@@ -74,25 +73,26 @@ class OrdersDemoTest {
   @BeforeEach
   void start() {
     pg.reset();
-    app =
-        OrdersDemo.builder()
-            .configDirectory(Path.of("config"))
-            .environment(
-                Map.of(
-                    "DATABASE_INSTANCES_MAIN_URL", pg.jdbcUrl(),
-                    "DATABASE_INSTANCES_MAIN_USERNAME", pg.username(),
-                    "DATABASE_INSTANCES_MAIN_PASSWORD", pg.password()))
-            .instantSource(() -> NOW)
-            .start();
-    db = app.get(Databases.class).defaultInstance();
-    useCases = app.get(UseCases.class);
-    orders = app.get(OrderUseCases.class);
+    running =
+        OrdersDemo.start(
+            AppOptions.builder()
+                .configDirectory(Path.of("config"))
+                .environment(
+                    Map.of(
+                        "DATABASE_INSTANCES_MAIN_URL", pg.jdbcUrl(),
+                        "DATABASE_INSTANCES_MAIN_USERNAME", pg.username(),
+                        "DATABASE_INSTANCES_MAIN_PASSWORD", pg.password()))
+                .instantSource(() -> NOW)
+                .build());
+    db = running.services().db();
+    useCases = running.services().useCases();
+    orders = running.services().orders();
   }
 
   @AfterEach
   void stop() {
     threads.close();
-    app.close();
+    running.close();
   }
 
   Context context(ClientId client) {
@@ -129,7 +129,7 @@ class OrdersDemoTest {
 
   @Test
   void placeAddAddCancelWritesTheOrderItsLinesAndOneEventAndAuditRowPerStep() throws Exception {
-    List<String> report = OrdersDemo.run(app, acme);
+    List<String> report = OrdersDemo.run(running.services(), acme);
 
     assertThat(report.subList(0, 5))
         .containsExactly(
@@ -188,7 +188,7 @@ class OrdersDemoTest {
   void aPlanThatTouchesAnotherClientsOrderIsRefusedAndWritesNothing() {
     String id = placeOrder(acme);
     int outbox = count("SELECT count(*) FROM outbox_messages");
-    Events events = app.get(Events.class);
+    Events events = running.services().events();
     OrderRepository repository = new OrderRepository();
     UseCase<CancelOrder, OrderCancelled> sneaky =
         UseCase.named("sneaky-cancel", CancelOrder.class, OrderCancelled.class)
@@ -261,7 +261,7 @@ class OrdersDemoTest {
 
   private OrderUseCases gated(GatedRepository repository, OrderUseCases.Policies policies) {
     return new OrderUseCases(
-        repository, db, app.get(Events.class), app.get(Ids.class), policies);
+        repository, db, running.services().events(), running.ids(), policies);
   }
 
   @Test

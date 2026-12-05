@@ -2,11 +2,11 @@ package io.flowcatalyst.framework.flowcatalyst;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.admin.AdminModule;
+import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.context.ApplicationCode;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.http.ContextResolver;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
@@ -41,7 +41,7 @@ class PlatformUsersAdminTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Routes> app;
   TestClient client;
 
   @BeforeEach
@@ -54,15 +54,25 @@ class PlatformUsersAdminTest {
     platform.respondTo("POST", INVITATIONS + "/prn_2/resend", 200, "{\"inviteLink\":\"" + LINK_2 + "\",\"expiresAt\":\"2026-10-20T10:00:00.000Z\"}");
     platform.respondTo("DELETE", INVITATIONS + "/prn_2", 204, "");
     app = starting(Map.of());
-    client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
+    client = TestClient.of(app.services(), PlatformAdminTest.permsResolver());
   }
 
-  App starting(Map<String, String> more) {
+  Running<Routes> starting(Map<String, String> more) {
     Map<String, String> env = new java.util.HashMap<>(Receiving.env(platform));
     env.putAll(more);
-    AppBuilder b = App.builder().configDirectory(dir).environment(env);
-    b.module(PlatformAdminTest.http()).module(AdminModule.of(APP)).module(PlatformUsersAdminModule.of(APP)).module(new FlowCatalystModule());
-    return b.start();
+    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+    PlatformAdminTest.declareHttp(fw);
+    var admin = Admin.declare(fw, APP);
+    var users = PlatformAdmin.declareUsers(fw, APP);
+    FlowCatalyst.declare(fw);
+    return fw.start(
+        b -> {
+          Routes routes = PlatformAdminTest.buildRoutes(b);
+          admin.mount(b, routes);
+          FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+          users.mount(routes, fc.client());
+          return routes;
+        });
   }
 
   @AfterEach
@@ -414,7 +424,7 @@ class PlatformUsersAdminTest {
   void withoutAPlatformConnectionTheAnswerIs503() {
     app.close();
     app = starting(Map.of("FLOWCATALYST_ENABLED", "false"));
-    client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
+    client = TestClient.of(app.services(), PlatformAdminTest.permsResolver());
 
     assertThat(get("/api/admin/users", VIEW).status()).isEqualTo(503);
     assertThat(send("POST", "/api/admin/users", INVITE, INVITE_BODY).tree().get("error").asString()).isEqualTo("PLATFORM_NOT_CONFIGURED");

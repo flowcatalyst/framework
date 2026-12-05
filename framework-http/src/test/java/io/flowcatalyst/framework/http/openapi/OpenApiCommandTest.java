@@ -3,10 +3,9 @@ package io.flowcatalyst.framework.http.openapi;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.config.Setting;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Launch;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import java.io.ByteArrayOutputStream;
@@ -17,8 +16,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -28,67 +25,36 @@ class OpenApiCommandTest {
   @TempDir Path dir;
 
   private final ByteArrayOutputStream captured = new ByteArrayOutputStream();
-  private PrintStream original = System.out;
-
-  @BeforeEach
-  void capture() {
-    original = System.out;
-    System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
-  }
-
-  @AfterEach
-  void restore() {
-    System.setOut(original);
-  }
 
   private String out() {
     return captured.toString(StandardCharsets.UTF_8);
   }
 
-  record Database(String url) {}
-
-  static Module module(String id, Consumer<AppBuilder> register) {
-    return new Module() {
-      @Override
-      public String id() {
-        return id;
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        register.accept(app);
-      }
-
-      @Override
-      public void boot(App app) {
-        throw new IllegalStateException("boot must not run for a declaration-phase command");
-      }
-    };
-  }
-
   /** The fixture, an HTTP-like module claiming the command, and a module that would need a database. */
-  AppBuilder app(Consumer<AppBuilder> fixture) {
-    return App.builder()
-        .configDirectory(dir.resolve("no-config-here"))
-        .environment(Map.of())
-        .module(module("http", a -> a.command(OpenApi.command())))
-        .module(
-            module(
-                "db",
-                a -> {
-                  a.declare(Setting.string("database.url").asRequired().describedAs("never set in this test"));
-                  a.provide(Database.class, lookup -> {
-                    throw new IllegalStateException("no database is reachable");
-                  });
-                }))
-        .module(module("fixture", fixture));
+  FwApp.LaunchResult<Void> run(Consumer<Declarer> fixture, String... args) {
+    FwApp app =
+        FwApp.create(
+            "fixture",
+            AppOptions.builder()
+                .configDirectory(dir.resolve("no-config-here"))
+                .environment(Map.of())
+                .output(new PrintStream(captured, true, StandardCharsets.UTF_8))
+                .build());
+    app.module("http").declarationCommand(OpenApi.command());
+    app.module("db").declare(Setting.string("database.url").asRequired().describedAs("never set in this test"));
+    fixture.accept(app.module("fixture"));
+    return app.launchAction(
+        args,
+        b -> {
+          throw new IllegalStateException("boot must not run for a declaration-phase command");
+        });
   }
 
   @Test
   void itPrintsTheDocumentWithNoConfigurationEnvironmentOrDatabase() {
-    Launch launch = app(a -> OpenApiFixture.register(a, OpenApiFixture.ALL)).launch("openapi");
+    var launch = run(a -> OpenApiFixture.register(a, OpenApiFixture.ALL), "openapi");
 
-    assertThat(launch).isEqualTo(new Launch.Ran(0));
+    assertThat(launch).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
     assertThat(out()).isEqualTo(OpenApiFixture.fixture());
   }
 
@@ -96,9 +62,9 @@ class OpenApiCommandTest {
   void itWritesTheFileWithOut() throws Exception {
     Path file = dir.resolve("web/openapi.json");
 
-    Launch launch = app(a -> OpenApiFixture.register(a, OpenApiFixture.ALL)).launch("openapi", "--out", file.toString());
+    var launch = run(a -> OpenApiFixture.register(a, OpenApiFixture.ALL), "openapi", "--out", file.toString());
 
-    assertThat(launch).isEqualTo(new Launch.Ran(0));
+    assertThat(launch).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
     assertThat(Files.readString(file)).isEqualTo(OpenApiFixture.fixture());
     assertThat(out()).isEqualTo("openapi: wrote " + file + "\n");
   }
@@ -109,9 +75,9 @@ class OpenApiCommandTest {
     Operation<NoBody, Bad> bad = Operation.get("/bad", Bad.class).id("getBad").build();
     Operation<NoBody, Bad> unnamed = Operation.get("/unnamed", Bad.class).build();
 
-    Launch launch = app(a -> OpenApi.declare(a, bad, unnamed)).launch("openapi");
+    var launch = run(a -> OpenApi.declare(a, bad, unnamed), "openapi");
 
-    assertThat(launch).isEqualTo(new Launch.Ran(1));
+    assertThat(launch).isEqualTo(new FwApp.LaunchResult.Ran<>(1));
     assertThat(out().lines().toList())
         .startsWith("openapi: the document cannot be written (3 problems)")
         .contains(
@@ -121,9 +87,9 @@ class OpenApiCommandTest {
 
   @Test
   void unknownArgumentsPrintTheUsage() {
-    Launch launch = app(a -> OpenApiFixture.register(a, List.of())).launch("openapi", "--format", "yaml");
+    var launch = run(a -> OpenApiFixture.register(a, List.of()), "openapi", "--format", "yaml");
 
-    assertThat(launch).isEqualTo(new Launch.Ran(2));
+    assertThat(launch).isEqualTo(new FwApp.LaunchResult.Ran<>(2));
     assertThat(out()).isEqualTo("usage: openapi [--out <file>]\n");
   }
 }

@@ -17,8 +17,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Named instances built from configuration with one {@link InstanceFactory} (core contract section
- * 2, amended by the config-and-code contract section 2.1: no driver names).
+ * Named instances built from configuration with one {@link Instances.BootInstanceFactory} (core
+ * contract section 2, amended by the config-and-code contract section 2.1: no driver names).
  */
 class InstancesTest {
 
@@ -31,14 +31,6 @@ class InstancesTest {
     String greet();
   }
 
-  /** The registry the capability's module provides. */
-  record Greeters(Instances<Greeter> instances) implements AutoCloseable {
-    @Override
-    public void close() {
-      instances.close();
-    }
-  }
-
   private void yaml(String text) throws IOException {
     Files.writeString(dir.resolve("application.yaml"), text);
   }
@@ -48,8 +40,8 @@ class InstancesTest {
    * with an {@code inner} key wraps an instance built before it, {@code strict*} require {@code
    * text}; every other reads {@code text} (default hello) and {@code repeat.times}.
    */
-  private final InstanceFactory<Greeter> factory =
-      (name, cfg, lookup, built) -> {
+  private final Instances.BootInstanceFactory<Greeter> factory =
+      (name, cfg, built) -> {
         if (name.startsWith("fail")) {
           throw new IOException("cannot reach the thing");
         }
@@ -65,11 +57,6 @@ class InstancesTest {
         int times = cfg.section("repeat").integer("times", 1);
         return () -> (name + ":" + text).repeat(times);
       };
-
-  private Mod module(String id) {
-    return Mod.of(id)
-        .register(b -> b.provide(Greeters.class, l -> new Greeters(Instances.build(Greeter.class, "greeters", l, factory))));
-  }
 
   private final class ClosingGreeter implements Greeter, AutoCloseable {
     private final String name;
@@ -89,12 +76,19 @@ class InstancesTest {
     }
   }
 
-  private AppBuilder app(Map<String, String> env) {
-    return App.builder().configDirectory(dir).environment(env).module(module("greetings"));
+  private Running<Instances<Greeter>> start(Map<String, String> env) {
+    FwApp app = FwApp.create("instances-test", AppOptions.builder().configDirectory(dir).environment(env).build());
+    app.module("greetings");
+    return app.start(
+        b -> {
+          Instances<Greeter> instances =
+              Instances.build(Greeter.class, "greetings", "greeters", b.config(), factory);
+          return b.onClose("greeters", instances);
+        });
   }
 
   private StartupException failure(Map<String, String> env) {
-    Throwable t = org.assertj.core.api.Assertions.catchThrowable(() -> app(env).start());
+    Throwable t = org.assertj.core.api.Assertions.catchThrowable(() -> start(env).close());
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;
   }
@@ -109,18 +103,21 @@ class InstancesTest {
             a: { text: one }
             b: {}
         """);
-    Instances<Greeter> g = app(Map.of()).start().get(Greeters.class).instances();
-    assertThat(g.names()).containsExactly("a", "b");
-    assertThat(g.get("a").greet()).isEqualTo("a:one");
-    assertThat(g.defaultInstance().greet()).isEqualTo("b:hello");
-    assertThat(g.defaultName()).contains("b");
+    try (Running<Instances<Greeter>> running = start(Map.of())) {
+      Instances<Greeter> g = running.services();
+      assertThat(g.names()).containsExactly("a", "b");
+      assertThat(g.get("a").greet()).isEqualTo("a:one");
+      assertThat(g.defaultInstance().greet()).isEqualTo("b:hello");
+      assertThat(g.defaultName()).contains("b");
+    }
   }
 
   @Test
   void aSingleInstanceIsTheDefaultWhenDefaultIsOmitted() throws IOException {
     yaml("greeters:\n  instances:\n    only: { text: hi }\n");
-    assertThat(app(Map.of()).start().get(Greeters.class).instances().defaultInstance().greet())
-        .isEqualTo("only:hi");
+    try (Running<Instances<Greeter>> running = start(Map.of())) {
+      assertThat(running.services().defaultInstance().greet()).isEqualTo("only:hi");
+    }
   }
 
   @Test
@@ -139,30 +136,34 @@ class InstancesTest {
   @Test
   void defaultCanComeFromTheEnvironment() throws IOException {
     yaml("greeters:\n  default: a\n  instances:\n    a: { text: x }\n    b: { text: y }\n");
-    Instances<Greeter> g =
-        app(Map.of("GREETERS_DEFAULT", "b")).start().get(Greeters.class).instances();
-    assertThat(g.defaultInstance().greet()).startsWith("b:");
+    try (Running<Instances<Greeter>> running = start(Map.of("GREETERS_DEFAULT", "b"))) {
+      assertThat(running.services().defaultInstance().greet()).startsWith("b:");
+    }
   }
 
   @Test
   void aCapabilityWithNoInstancesIsValidAndGetThrows() {
-    Instances<Greeter> g = app(Map.of()).start().get(Greeters.class).instances();
-    assertThat(g.names()).isEmpty();
-    assertThatIllegalArgumentException()
-        .isThrownBy(() -> g.get("x"))
-        .withMessageContaining("known instances: (none)");
-    assertThatIllegalStateException().isThrownBy(g::defaultInstance);
-    assertThat(g.defaultName()).isEmpty();
+    try (Running<Instances<Greeter>> running = start(Map.of())) {
+      Instances<Greeter> g = running.services();
+      assertThat(g.names()).isEmpty();
+      assertThatIllegalArgumentException()
+          .isThrownBy(() -> g.get("x"))
+          .withMessageContaining("known instances: (none)");
+      assertThatIllegalStateException().isThrownBy(g::defaultInstance);
+      assertThat(g.defaultName()).isEmpty();
+    }
   }
 
   @Test
   void getOfAnUnknownNameNamesTheKnownInstances() throws IOException {
     yaml("greeters:\n  instances:\n    a: { text: x }\n    b: { text: y }\n  default: a\n");
-    Instances<Greeter> g = app(Map.of()).start().get(Greeters.class).instances();
-    assertThatIllegalArgumentException()
-        .isThrownBy(() -> g.get("c"))
-        .withMessageContaining("'c'")
-        .withMessageContaining("a, b");
+    try (Running<Instances<Greeter>> running = start(Map.of())) {
+      Instances<Greeter> g = running.services();
+      assertThatIllegalArgumentException()
+          .isThrownBy(() -> g.get("c"))
+          .withMessageContaining("'c'")
+          .withMessageContaining("a, b");
+    }
   }
 
   @Test
@@ -200,23 +201,19 @@ class InstancesTest {
   @Test
   void envVarsOverrideInstanceKeys() throws IOException {
     yaml("greeters:\n  instances:\n    strict: { text: file }\n");
-    Instances<Greeter> g =
-        app(Map.of("GREETERS_INSTANCES_STRICT_TEXT", "env", "GREETERS_INSTANCES_STRICT_REPEAT_TIMES", "2"))
-            .start()
-            .get(Greeters.class)
-            .instances();
-    assertThat(g.get("strict").greet()).isEqualTo("strict:envstrict:env");
+    try (Running<Instances<Greeter>> running =
+        start(Map.of("GREETERS_INSTANCES_STRICT_TEXT", "env", "GREETERS_INSTANCES_STRICT_REPEAT_TIMES", "2"))) {
+      assertThat(running.services().get("strict").greet()).isEqualTo("strict:envstrict:env");
+    }
   }
 
   @Test
   void aKeyGivenOnlyByEnvironmentIsAcceptedButDoesNotCreateAnInstance() throws IOException {
     yaml("greeters:\n  instances:\n    strict: {}\n");
-    Instances<Greeter> g =
-        app(Map.of("GREETERS_INSTANCES_STRICT_TEXT", "t", "GREETERS_INSTANCES_B_TEXT", "plain"))
-            .start()
-            .get(Greeters.class)
-            .instances();
-    assertThat(g.names()).containsExactly("strict");
+    try (Running<Instances<Greeter>> running =
+        start(Map.of("GREETERS_INSTANCES_STRICT_TEXT", "t", "GREETERS_INSTANCES_B_TEXT", "plain"))) {
+      assertThat(running.services().names()).containsExactly("strict");
+    }
   }
 
   @Test
@@ -275,15 +272,16 @@ class InstancesTest {
             base: { text: hi }
             w: { inner: base }
         """);
-    Instances<Greeter> g = app(Map.of()).start().get(Greeters.class).instances();
-    assertThat(g.get("w").greet()).isEqualTo("wrapped(base:hi)");
+    try (Running<Instances<Greeter>> running = start(Map.of())) {
+      assertThat(running.services().get("w").greet()).isEqualTo("wrapped(base:hi)");
+    }
   }
 
   @Test
   void instancesAreClosedWithTheApplication() throws IOException {
     yaml("greeters:\n  instances:\n    close-x: {}\n    close-y: {}\n  default: close-x\n");
-    App app = app(Map.of()).start();
-    app.close();
+    Running<Instances<Greeter>> running = start(Map.of());
+    running.close();
     assertThat(log).containsExactly("close close-y", "close close-x");
   }
 

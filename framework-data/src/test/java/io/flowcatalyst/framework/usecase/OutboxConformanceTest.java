@@ -83,10 +83,10 @@ class OutboxConformanceTest {
         Migrations.apply(
             "main",
             ds,
-            List.of(new MigrationSet(OutboxModule.ID, OutboxConformanceTest.class.getClassLoader(), "db/migration/outbox")));
+            List.of(new MigrationSet("outbox", OutboxConformanceTest.class.getClassLoader(), "db/migration/outbox")));
         if (checkHistory) {
           io.flowcatalyst.framework.conformance.Conformance.check(
-              "migrations/outbox.json", history(ds, OutboxModule.ID));
+              "migrations/outbox.json", history(ds, "outbox"));
         }
 
         for (JsonNode c : doc.get("cases")) {

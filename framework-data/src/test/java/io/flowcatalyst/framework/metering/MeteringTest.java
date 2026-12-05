@@ -288,7 +288,7 @@ class MeteringTest {
       RuntimeException refusal = refused.refusal().orElseThrow();
       assertThat(refusal).isInstanceOf(QuotaUnavailableException.class);
       // the module registered it: a route that throws it is answered 503 with Retry-After
-      Unavailability.Result found = rig.app.get(Unavailability.class).find(refusal);
+      Unavailability.Result found = rig.unavailability.find(refusal);
       assertThat(found).isNotNull();
       assertThat(rig.metric("fw_usage_checks_total", DISPATCHED.code(), "unavailable")).isEqualTo(2);
       assertThat(logs.text()).contains("WARN").contains("usage check unavailable");
@@ -336,9 +336,9 @@ class MeteringTest {
 
   // ---- the module --------------------------------------------------------------------------
 
-  List<String> refused(Map<String, String> env, MeteringModule module) {
+  List<String> refused(Map<String, String> env, Rig.Spec spec) {
     try {
-      Rig.builder(pg, dir, env, module, () -> NOW).start().close();
+      Rig.boot(pg, dir, env, spec, () -> NOW).close();
     } catch (StartupException e) {
       return e.problems().stream().map(p -> p.key() + ": " + p.message()).toList();
     } catch (Exception e) {
@@ -354,14 +354,14 @@ class MeteringTest {
     List<String> problems =
         refused(
             Map.of(),
-            MeteringModule.builder()
-                .meter(new Meter("orders:sales:placed", "count", "Three segments", ""))
-                .meter(new Meter("shop:sales:order:placed", "count", "Another application's", ""))
-                .meter(new Meter("orders:sales:order:placed", "Count", "", "d".repeat(1001)))
-                .meter(DISPATCHED)
-                .meter(DISPATCHED)
-                .platform(platform.factory())
-                .build());
+            new Rig.Spec(
+                List.of(
+                    new Meter("orders:sales:placed", "count", "Three segments", ""),
+                    new Meter("shop:sales:order:placed", "count", "Another application's", ""),
+                    new Meter("orders:sales:order:placed", "Count", "", "d".repeat(1001)),
+                    DISPATCHED,
+                    DISPATCHED),
+                platform));
     assertThat(String.join("\n", problems))
         .contains("meter orders:sales:placed: the code must be {application}:{subdomain}:{aggregate}:{meter}")
         .contains("meter shop:sales:order:placed: the code names the application 'shop', not this application's 'orders'")
@@ -375,7 +375,7 @@ class MeteringTest {
   void thePlatformDriverNeedsAnEnabledPlatform() {
     rig.close();
     rig = null;
-    assertThat(String.join("\n", refused(Map.of(), MeteringModule.builder().meter(DISPATCHED).build())))
+    assertThat(String.join("\n", refused(Map.of(), new Rig.Spec(List.of(DISPATCHED), null))))
         .contains("the platform driver needs the FlowCatalyst module, enabled");
     platform.disable();
     assertThat(String.join("\n", refused(Map.of(), Rig.module(platform)))).contains("the platform driver needs the FlowCatalyst module, enabled");
@@ -413,7 +413,7 @@ class MeteringTest {
                 "\n",
                 refused(
                     Map.of("METERING_DRIVER", "log"),
-                    MeteringModule.builder().meter(new Meter("shop:sales:order:placed", "count", "Placed", "")).build())))
+                    new Rig.Spec(List.of(new Meter("shop:sales:order:placed", "count", "Placed", "")), null))))
         .contains("the code names the application 'shop', not this application's 'orders'");
   }
 

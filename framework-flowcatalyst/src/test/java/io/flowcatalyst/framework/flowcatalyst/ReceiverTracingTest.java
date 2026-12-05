@@ -6,8 +6,9 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.TS;
 import static io.flowcatalyst.framework.flowcatalyst.Receiving.sign;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.RequestTracing;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
@@ -21,7 +22,6 @@ import io.flowcatalyst.framework.trace.SpanData;
 import io.flowcatalyst.framework.trace.Status;
 import io.flowcatalyst.framework.trace.Trace;
 import io.flowcatalyst.framework.trace.TraceRig;
-import io.flowcatalyst.framework.trace.Tracer;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -53,7 +53,7 @@ class ReceiverTracingTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Routes> app;
   final CollectingExporter exporter = new CollectingExporter();
 
   @BeforeEach
@@ -74,22 +74,29 @@ class ReceiverTracingTest {
     Map<String, String> all = Receiving.env(platform, env);
     all.put("TRACING_SAMPLE_RATIO", ratio);
     all.put("APP_SHUTDOWN_DRAIN", "5s");
-    AppBuilder b =
-        App.builder()
-            .name("orders")
-            .configDirectory(dir)
-            .environment(all)
-            .instantSource(() -> NOW)
-            .traceExporter(exporter);
-    b.module(Receiving.routes());
-    b.module(Receiving.handlers(registrar));
-    b.module(new FlowCatalystModule());
-    app = b.start();
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(all)
+                .instantSource(() -> NOW)
+                .traceExporter(exporter)
+                .build());
+    FlowCatalyst.declare(fw);
+    app =
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+              registrar.accept(fc.receivers());
+              return routes;
+            });
     return TestClient.of(
-        app.get(Routes.class),
+        app.services(),
         null,
         Metrics.noop(),
-        RequestTracing.of(app.get(Tracer.class), () -> NOW, "orders"));
+        RequestTracing.of(app.tracer(), () -> NOW, "orders"));
   }
 
   /** The trace context the platform carried from the row's writer, written {@code age} ago. */

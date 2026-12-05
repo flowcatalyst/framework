@@ -4,14 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.flowcatalyst.framework.admin.Admin;
-import io.flowcatalyst.framework.admin.AdminConfigModule;
 import io.flowcatalyst.framework.admin.AdminModule;
 import io.flowcatalyst.framework.admin.AdminSection;
 import io.flowcatalyst.framework.auth.PermissionMapper;
 import io.flowcatalyst.framework.context.ApplicationCode;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Mode;
 import io.flowcatalyst.framework.http.NoBody;
@@ -64,23 +63,25 @@ class OperatorsOnlyGuardTest {
           .operatorsOnly()
           .build();
 
-  /** A module registering an operators-only section whose permissions are view (the section's) and manage (an operation's). */
-  static Module operatorsSection() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "partitions-stand-in";
-      }
+  interface Extra {
+    void declare(FwApp app);
 
+    default void mount(Routes routes) {}
+  }
+
+  /** Registers an operators-only section whose permissions are view (the section's) and manage (an operation's). */
+  static Extra operatorsSection() {
+    return new Extra() {
       @Override
-      public void register(AppBuilder app) {
+      public void declare(FwApp app) {
         Admin.section(
-            app, AdminSection.of("partitions", "Partitions", "/admin/partitions", PARTITIONS_VIEW).operatorsOnly().serving(RUN));
+            app.module("partitions-stand-in"),
+            AdminSection.of("partitions", "Partitions", "/admin/partitions", PARTITIONS_VIEW).operatorsOnly().serving(RUN));
       }
 
       @Override
-      public void boot(App app) {
-        app.get(Routes.class).forModule(id()).bind(RUN, r -> Outcome.ok(new Done(true)));
+      public void mount(Routes routes) {
+        routes.forModule("partitions-stand-in").bind(RUN, r -> Outcome.ok(new Done(true)));
       }
     };
   }
@@ -90,42 +91,39 @@ class OperatorsOnlyGuardTest {
    * {@code PartitionsAdminModule}), registered without the partitions module behind it: the guard
    * reads the registry, not the handlers.
    */
-  static Module realPartitionsSection() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "partitions-section";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        Admin.section(app, PartitionsAdminModule.section(APP));
-      }
-    };
+  static Extra realPartitionsSection() {
+    return app -> Admin.section(app.module("partitions-section"), PartitionsAdminModule.section(APP));
   }
 
-  static Module define(Consumer<Definitions> contribute) {
-    return Contributor.of("own", contribute);
+  static Extra define(Consumer<Definitions> contribute) {
+    return app -> Contributor.of("own", contribute).declare(app);
   }
 
-  App start(FlowCatalystModule fc, Module... extra) {
-    return startWith(Map.of(), fc, extra);
+  Running<FlowCatalyst.Service> start(Consumer<FlowCatalyst.Builder> configure, Extra... extra) {
+    return startWith(Map.of(), configure, extra);
   }
 
-  App startWith(Map<String, String> more, FlowCatalystModule fc, Module... extra) {
+  Running<FlowCatalyst.Service> startWith(
+      Map<String, String> more, Consumer<FlowCatalyst.Builder> configure, Extra... extra) {
     Map<String, String> env = new HashMap<>(Contributor.env(platform));
     env.putAll(more);
-    AppBuilder b =
-        App.builder()
-            .configDirectory(dir)
-            .environment(env)
-            .module(PlatformAdminTest.http())
-            .module(AdminModule.of(APP))
-            .module(AdminConfigModule.of(APP));
-    for (Module m : extra) {
-      b.module(m);
+    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+    var admin = Admin.declare(fw, APP).config();
+    for (Extra e : extra) {
+      e.declare(fw);
     }
-    return b.module(fc).start();
+    FlowCatalyst.declare(fw);
+    return fw.start(
+        b -> {
+          Routes routes = new Routes();
+          admin.mount(b, routes);
+          for (Extra e : extra) {
+            e.mount(routes);
+          }
+          FlowCatalyst.Builder fb = FlowCatalyst.builder(b).routes(routes);
+          configure.accept(fb);
+          return fb.build();
+        });
   }
 
   static PermissionMapper mapping(String role, String... permissions) {
@@ -139,7 +137,7 @@ class OperatorsOnlyGuardTest {
     assertThatThrownBy(
             () ->
                 start(
-                    new FlowCatalystModule(),
+                    fc -> {},
                     operatorsSection(),
                     define(
                         d ->
@@ -157,7 +155,7 @@ class OperatorsOnlyGuardTest {
     assertThatThrownBy(
             () ->
                 start(
-                    new FlowCatalystModule(),
+                    fc -> {},
                     operatorsSection(),
                     define(
                         d ->
@@ -173,8 +171,8 @@ class OperatorsOnlyGuardTest {
 
   @Test
   void theExactPermissionThroughThePermissionMappingIsRefused() {
-    FlowCatalystModule fc =
-        new FlowCatalystModule().withPermissionMapping(mapping("orders:operator", "orders:sales:order:read", PARTITIONS_VIEW));
+    Consumer<FlowCatalyst.Builder> fc =
+        b -> b.permissionMapping(mapping("orders:operator", "orders:sales:order:read", PARTITIONS_VIEW));
 
     assertThatThrownBy(
             () ->
@@ -190,7 +188,7 @@ class OperatorsOnlyGuardTest {
 
   @Test
   void aWildcardThroughThePermissionMappingIsRefusedForEveryPermissionItGrants() {
-    FlowCatalystModule fc = new FlowCatalystModule().withPermissionMapping(mapping("orders:operator", "orders:admin:*:*"));
+    Consumer<FlowCatalyst.Builder> fc = b -> b.permissionMapping(mapping("orders:operator", "orders:admin:*:*"));
 
     assertThatThrownBy(
             () ->
@@ -206,7 +204,7 @@ class OperatorsOnlyGuardTest {
 
   @Test
   void aWildcardOfOneSegmentIsRefused() {
-    FlowCatalystModule fc = new FlowCatalystModule().withPermissionMapping(mapping("orders:operator", "orders:admin:partitions:*"));
+    Consumer<FlowCatalyst.Builder> fc = b -> b.permissionMapping(mapping("orders:operator", "orders:admin:partitions:*"));
 
     assertThatThrownBy(
             () ->
@@ -225,7 +223,7 @@ class OperatorsOnlyGuardTest {
             () ->
                 startWith(
                     Map.of("FLOWCATALYST_ENABLED", "false"),
-                    new FlowCatalystModule(),
+                    fc -> {},
                     operatorsSection(),
                     define(d -> d.role(Definition.Role.of("operator", PARTITIONS_VIEW).withClientManaged()))))
         .isInstanceOf(StartupException.class)
@@ -240,7 +238,7 @@ class OperatorsOnlyGuardTest {
       assertThatThrownBy(
               () ->
                   start(
-                      new FlowCatalystModule(),
+                      fc -> {},
                       realPartitionsSection(),
                       define(d -> d.permission(permission, "Partitions").role(Definition.Role.of("operator", permission).withClientManaged()))))
           .as(permission)
@@ -254,7 +252,7 @@ class OperatorsOnlyGuardTest {
   @Test
   void theRealPartitionsSectionRefusesTheAdminWildcardAndTheSectionWildcardThroughTheMapping() {
     for (String wildcard : new String[] {"orders:admin:*:*", "orders:admin:partitions:*"}) {
-      FlowCatalystModule fc = new FlowCatalystModule().withPermissionMapping(mapping("orders:operator", wildcard));
+      Consumer<FlowCatalyst.Builder> fc = b -> b.permissionMapping(mapping("orders:operator", wildcard));
       assertThatThrownBy(
               () ->
                   start(
@@ -272,8 +270,8 @@ class OperatorsOnlyGuardTest {
 
   @Test
   void theRealPartitionsSectionIsHeldByARoleThatIsNotClientManagedAndBySuggestedAdminRole() {
-    FlowCatalystModule fc = new FlowCatalystModule().withPermissionMapping(mapping("orders:admin", "orders:admin:*:*"));
-    try (App app =
+    Consumer<FlowCatalyst.Builder> fc = b -> b.permissionMapping(mapping("orders:admin", "orders:admin:*:*"));
+    try (Running<FlowCatalyst.Service> app =
         start(
             fc,
             realPartitionsSection(),
@@ -282,7 +280,7 @@ class OperatorsOnlyGuardTest {
                     d.permission("orders:admin:partitions:view", "View partitions")
                         .permission("orders:admin:partitions:manage", "Manage partitions")
                         .role(Definition.Role.of("dba", "orders:admin:partitions:view", "orders:admin:partitions:manage"))))) {
-      assertThat(app.get(DefinitionCatalog.class).roles()).extracting(Definition.Role::name).contains("dba", "admin");
+      assertThat(app.services().catalog().roles()).extracting(Definition.Role::name).contains("dba", "admin");
     }
   }
 
@@ -290,14 +288,14 @@ class OperatorsOnlyGuardTest {
 
   @Test
   void aRoleThatIsNotClientManagedMayHoldThePermissionsAndTheMappingsWildcard() {
-    FlowCatalystModule fc =
-        new FlowCatalystModule()
-            .withPermissionMapping(
+    Consumer<FlowCatalyst.Builder> fc =
+        b ->
+            b.permissionMapping(
                 PermissionMapper.byRole(
                     Map.of(
                         "orders:admin", Set.of("orders:admin:*:*"),
                         "orders:operator", Set.of("orders:sales:order:read", "orders:admin:config:view", "orders:admin:console:view"))));
-    try (App app =
+    try (Running<FlowCatalyst.Service> app =
         start(
             fc,
             operatorsSection(),
@@ -305,20 +303,20 @@ class OperatorsOnlyGuardTest {
                 d ->
                     d.permission(PARTITIONS_VIEW, "View partitions")
                         .role(Definition.Role.of("owner", PARTITIONS_VIEW, "orders:admin:partitions:manage"))))) {
-      assertThat(app.get(DefinitionCatalog.class).roles()).extracting(Definition.Role::name).contains("owner", "admin");
+      assertThat(app.services().catalog().roles()).extracting(Definition.Role::name).contains("owner", "admin");
     }
   }
 
   @Test
   void aClientManagedRoleWithOtherPermissionsIncludingAnotherAdminSectionsIsAccepted() {
-    FlowCatalystModule fc =
-        new FlowCatalystModule()
-            .withPermissionMapping(
+    Consumer<FlowCatalyst.Builder> fc =
+        b ->
+            b.permissionMapping(
                 PermissionMapper.byRole(
                     Map.of(
                         "orders:admin", Set.of("orders:admin:*:*"),
                         "orders:operator", Set.of("orders:sales:order:read", "orders:admin:config:view", "orders:admin:console:view"))));
-    try (App app =
+    try (Running<FlowCatalyst.Service> app =
         start(
             fc,
             operatorsSection(),
@@ -327,51 +325,61 @@ class OperatorsOnlyGuardTest {
                     d.permission("orders:sales:order:read", "Read orders")
                         .permission("orders:admin:config:view", "View config")
                         .role(Definition.Role.of("operator", "orders:sales:order:read", "orders:admin:config:view").withClientManaged())))) {
-      assertThat(app.get(DefinitionCatalog.class).roles()).extracting(Definition.Role::name).contains("operator");
+      assertThat(app.services().catalog().roles()).extracting(Definition.Role::name).contains("operator");
     }
   }
 
   @Test
   void theMappingsWildcardBelongsToTheRoleItNamesNotToAClientManagedOne() {
     // the wildcard is the mapping's for orders:admin, not for the client-managed orders:operator
-    FlowCatalystModule fc = new FlowCatalystModule().withPermissionMapping(mapping("orders:admin", "orders:admin:*:*"));
-    try (App app =
+    Consumer<FlowCatalyst.Builder> fc = b -> b.permissionMapping(mapping("orders:admin", "orders:admin:*:*"));
+    try (Running<FlowCatalyst.Service> app =
         start(
             fc,
             operatorsSection(),
             define(d -> d.role(Definition.Role.of("operator", "orders:sales:order:read").withClientManaged())))) {
-      assertThat(app.get(DefinitionCatalog.class).roles()).extracting(Definition.Role::name).contains("operator");
+      assertThat(app.services().catalog().roles()).extracting(Definition.Role::name).contains("operator");
     }
   }
 
   @Test
   void withoutAnOperatorsOnlySectionTheGuardChecksNothing() {
-    FlowCatalystModule fc = new FlowCatalystModule().withPermissionMapping(mapping("orders:operator", "orders:admin:*:*"));
-    try (App app =
+    Consumer<FlowCatalyst.Builder> fc = b -> b.permissionMapping(mapping("orders:operator", "orders:admin:*:*"));
+    try (Running<FlowCatalyst.Service> app =
         start(
             fc,
             define(
                 d ->
                     d.permission(PARTITIONS_VIEW, "View partitions")
                         .role(Definition.Role.of("operator", PARTITIONS_VIEW).withClientManaged())))) {
-      assertThat(app.get(DefinitionCatalog.class).roles()).extracting(Definition.Role::name).contains("operator");
+      assertThat(app.services().catalog().roles()).extracting(Definition.Role::name).contains("operator");
     }
   }
 
   // ---- the operators-only area -------------------------------------------------------------------
 
   /** The area: only the framework's own about section, so console:view is an operators-only permission. */
-  App startArea(FlowCatalystModule fc, Module... extra) {
-    AppBuilder b =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Contributor.env(platform))
-            .module(PlatformAdminTest.http())
-            .module(AdminModule.of(APP, AdminModule.Option.OPERATORS_ONLY));
-    for (Module m : extra) {
-      b.module(m);
+  Running<FlowCatalyst.Service> startArea(Consumer<FlowCatalyst.Builder> configure, Extra... extra) {
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder().configDirectory(dir).environment(Contributor.env(platform)).build());
+    var admin = Admin.declare(fw, APP, AdminModule.Option.OPERATORS_ONLY);
+    for (Extra e : extra) {
+      e.declare(fw);
     }
-    return b.module(fc).start();
+    FlowCatalyst.declare(fw);
+    return fw.start(
+        b -> {
+          Routes routes = new Routes();
+          admin.mount(b, routes);
+          for (Extra e : extra) {
+            e.mount(routes);
+          }
+          FlowCatalyst.Builder fb = FlowCatalyst.builder(b).routes(routes);
+          configure.accept(fb);
+          return fb.build();
+        });
   }
 
   @Test
@@ -397,14 +405,14 @@ class OperatorsOnlyGuardTest {
                 mapping("orders:clerk", "orders:admin:*:*"),
                 List.of("role 'orders:clerk'", "'orders:admin:console:view'", "(through 'orders:admin:*:*')")));
     for (Case c : cases) {
-      FlowCatalystModule fc = c.mapping() == null ? new FlowCatalystModule() : new FlowCatalystModule().withPermissionMapping(c.mapping());
+      Consumer<FlowCatalyst.Builder> fc = c.mapping() == null ? b -> {} : b -> b.permissionMapping(c.mapping());
       assertThatThrownBy(() -> startArea(fc, define(c.define())))
           .as(c.name())
           .isInstanceOf(StartupException.class)
           .satisfies(e -> c.want().forEach(w -> assertThat(e.getMessage()).as(c.name()).contains(w)));
       // the same role is accepted when the area is not operators-only (today's behaviour)
-      try (App app = start(fc, define(c.define()))) {
-        assertThat(app.get(DefinitionCatalog.class).roles()).as(c.name()).extracting(Definition.Role::name).contains("clerk");
+      try (Running<FlowCatalyst.Service> app = start(fc, define(c.define()))) {
+        assertThat(app.services().catalog().roles()).as(c.name()).extracting(Definition.Role::name).contains("clerk");
       }
     }
   }
@@ -412,9 +420,10 @@ class OperatorsOnlyGuardTest {
   @Test
   void theSuggestedRoleMayHoldOperatorsOnlyPermissionsUnderAnyName() {
     for (String name : new String[] {"admin", "platform-operator"}) {
-      FlowCatalystModule fc = new FlowCatalystModule().adminRoleName(name).withPermissionMapping(mapping("orders:" + name, "orders:admin:*:*"));
-      try (App app = startArea(fc)) {
-        List<Definition.Role> roles = app.get(DefinitionCatalog.class).roles();
+      Consumer<FlowCatalyst.Builder> fc =
+          b -> b.adminRoleName(name).permissionMapping(mapping("orders:" + name, "orders:admin:*:*"));
+      try (Running<FlowCatalyst.Service> app = startArea(fc)) {
+        List<Definition.Role> roles = app.services().catalog().roles();
         assertThat(roles).hasSize(1);
         assertThat(roles.get(0).name()).isEqualTo(name);
         assertThat(roles.get(0).clientManaged()).isFalse();

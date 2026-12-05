@@ -6,11 +6,12 @@ import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.HttpSettings;
@@ -22,27 +23,24 @@ import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import io.flowcatalyst.framework.http.openapi.OpenApi;
-import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.locks.LockStore;
+import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.locks.database.DatabaseLockStores;
-import io.flowcatalyst.framework.locks.database.LocksDatabaseModule;
-import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
 import io.flowcatalyst.framework.objectstore.ObjectStores;
-import io.flowcatalyst.framework.objectstore.ObjectStoresModule;
-import io.flowcatalyst.framework.partitions.PartitionsModule;
+import io.flowcatalyst.framework.partitions.Partitions;
 import io.flowcatalyst.framework.partitions.Retention;
-import io.flowcatalyst.framework.push.PushModule;
+import io.flowcatalyst.framework.push.Pushes;
 import io.flowcatalyst.framework.usecase.Authorize;
 import io.flowcatalyst.framework.usecase.Decision;
 import io.flowcatalyst.framework.usecase.DomainEvent;
 import io.flowcatalyst.framework.usecase.EventMetadata;
 import io.flowcatalyst.framework.usecase.EventType;
 import io.flowcatalyst.framework.usecase.Events;
-import io.flowcatalyst.framework.usecase.OutboxModule;
+import io.flowcatalyst.framework.usecase.OutboxWriter;
 import io.flowcatalyst.framework.usecase.UseCase;
 import io.flowcatalyst.framework.usecase.UseCaseError;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
 import io.flowcatalyst.framework.usecase.UseCases;
 import java.nio.charset.StandardCharsets;
@@ -206,7 +204,8 @@ final class Rig implements AutoCloseable {
       boolean noEndpoint,
       boolean pushes,
       Duration stepTakes,
-      Consumer<LongRunModule.Builder> module,
+      String basePath,
+      Consumer<LongRuns.Builder> module,
       @Nullable KindsHook kinds,
       @Nullable String database,
       Instant at,
@@ -216,7 +215,19 @@ final class Rig implements AutoCloseable {
 
     static Options defaults() {
       return new Options(
-          Map.of(), false, false, false, Duration.ZERO, b -> b.readAll(READ_ALL).cancelAll(CANCEL_ALL), null, null, T0, false, false, false);
+          Map.of(),
+          false,
+          false,
+          false,
+          Duration.ZERO,
+          LongRuns.DEFAULT_BASE_PATH,
+          b -> b.readAll(READ_ALL).cancelAll(CANCEL_ALL),
+          null,
+          null,
+          T0,
+          false,
+          false,
+          false);
     }
 
     Options env(String... pairs) {
@@ -224,55 +235,59 @@ final class Rig implements AutoCloseable {
       for (int i = 0; i + 1 < pairs.length; i += 2) {
         m.put(pairs[i], pairs[i + 1]);
       }
-      return new Options(m, noTable, noEndpoint, pushes, stepTakes, module, kinds, database, at, locks, local, bare);
+      return new Options(m, noTable, noEndpoint, pushes, stepTakes, basePath, module, kinds, database, at, locks, local, bare);
     }
 
     Options withoutTable() {
-      return new Options(env, true, noEndpoint, pushes, stepTakes, module, kinds, database, at, locks, local, bare);
+      return new Options(env, true, noEndpoint, pushes, stepTakes, basePath, module, kinds, database, at, locks, local, bare);
     }
 
     Options withoutEndpoint() {
-      return new Options(env, noTable, true, pushes, stepTakes, module, kinds, database, at, locks, local, bare);
+      return new Options(env, noTable, true, pushes, stepTakes, basePath, module, kinds, database, at, locks, local, bare);
     }
 
     Options withPushes() {
-      return new Options(env, noTable, noEndpoint, true, stepTakes, module, kinds, database, at, locks, local, bare);
+      return new Options(env, noTable, noEndpoint, true, stepTakes, basePath, module, kinds, database, at, locks, local, bare);
     }
 
     Options stepTakes(Duration value) {
-      return new Options(env, noTable, noEndpoint, pushes, value, module, kinds, database, at, locks, local, bare);
+      return new Options(env, noTable, noEndpoint, pushes, value, basePath, module, kinds, database, at, locks, local, bare);
     }
 
-    Options module(Consumer<LongRunModule.Builder> value) {
-      return new Options(env, noTable, noEndpoint, pushes, stepTakes, value, kinds, database, at, locks, local, bare);
+    Options basePath(String value) {
+      return new Options(env, noTable, noEndpoint, pushes, stepTakes, value, module, kinds, database, at, locks, local, bare);
+    }
+
+    Options module(Consumer<LongRuns.Builder> value) {
+      return new Options(env, noTable, noEndpoint, pushes, stepTakes, basePath, value, kinds, database, at, locks, local, bare);
     }
 
     Options kinds(KindsHook value) {
-      return new Options(env, noTable, noEndpoint, pushes, stepTakes, module, value, database, at, locks, local, bare);
+      return new Options(env, noTable, noEndpoint, pushes, stepTakes, basePath, module, value, database, at, locks, local, bare);
     }
 
     /** A second replica on the database of another rig. */
     Options database(String url) {
-      return new Options(env, noTable, noEndpoint, pushes, stepTakes, module, kinds, url, at, locks, local, bare);
+      return new Options(env, noTable, noEndpoint, pushes, stepTakes, basePath, module, kinds, url, at, locks, local, bare);
     }
 
     Options at(Instant value) {
-      return new Options(env, noTable, noEndpoint, pushes, stepTakes, module, kinds, database, value, locks, local, bare);
+      return new Options(env, noTable, noEndpoint, pushes, stepTakes, basePath, module, kinds, database, value, locks, local, bare);
     }
 
     /** The repair loop behind its lock, on the database lock store the replicas share. */
     Options withLocks() {
-      return new Options(env, noTable, noEndpoint, pushes, stepTakes, module, kinds, database, at, true, local, bare);
+      return new Options(env, noTable, noEndpoint, pushes, stepTakes, basePath, module, kinds, database, at, true, local, bare);
     }
 
     /** The module built with localDelivery(): nothing calls deliverTo. */
     Options withLocal() {
-      return new Options(env, noTable, noEndpoint, pushes, stepTakes, module, kinds, database, at, locks, true, bare);
+      return new Options(env, noTable, noEndpoint, pushes, stepTakes, basePath, module, kinds, database, at, locks, true, bare);
     }
 
     /** The module alone, without object stores, pushes and use cases. */
     Options withBare() {
-      return new Options(env, noTable, noEndpoint, pushes, stepTakes, module, kinds, database, at, locks, local, true);
+      return new Options(env, noTable, noEndpoint, pushes, stepTakes, basePath, module, kinds, database, at, locks, local, true);
     }
   }
 
@@ -282,11 +297,23 @@ final class Rig implements AutoCloseable {
     void register(LongRuns runs, @Nullable ObjectStores stores);
   }
 
+  record Services(
+      Database db,
+      LockStore lockStore,
+      LongRuns runs,
+      Routes routes,
+      @Nullable ObjectStores stores,
+      @Nullable UseCases useCases,
+      @Nullable Events events) {}
+
+  record DeclaredApp(FwApp fw, LongRuns.Declared longRuns) {}
+
   final String database;
   final TestClock clock;
-  final App app;
+  final Running<Services> app;
   final LongRuns runs;
   final DataSource dataSource;
+  final LockStore lockStore;
   final @Nullable LongRunTestPlatform platform;
   final @Nullable TestClient client;
   final @Nullable ObjectStores stores;
@@ -321,8 +348,8 @@ final class Rig implements AutoCloseable {
   static final Context ACME_BOB = cx("acme", "usr_bob");
   static final Context GLOBEX_AL = cx("globex", "usr_al");
 
-  /** A builder of the rig's application, not started (the OpenAPI document is read from one). */
-  static AppBuilder builder(Options o, Path dir, String database, TestClock clock, Rig[] self) throws Exception {
+  /** Declares the rig's application without starting it (the OpenAPI document is read from one). */
+  static DeclaredApp declareApp(Options o, Path dir, String database, TestClock clock) throws Exception {
     Files.createDirectories(dir);
     var pg = Pg.fixture();
     Files.writeString(
@@ -348,57 +375,38 @@ final class Rig implements AutoCloseable {
     env.put("LONGRUN_REPAIR_INTERVAL", "0s");
     env.putAll(o.env());
 
-    PartitionsModule.Builder partitions = PartitionsModule.builder();
-    if (!o.noTable()) {
-      partitions.table(LongRunModule.table(Retention.dropAfter(Duration.ofDays(90))));
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(env)
+                .instantSource(clock)
+                .shutdownHook(false)
+                .build());
+    fw.module("http").declare(HttpSettings.SSE_HEARTBEAT);
+    Databases.declare(fw);
+    if (o.bare()) {
+      OutboxWriter.declare(fw);
+    } else {
+      UseCases.declare(fw);
+      ObjectStores.declare(fw);
     }
+    Partitions.declare(fw);
+    Locks.declare(fw);
+    DatabaseLockStores.declare(fw);
     if (o.pushes()) {
-      partitions.table(PushModule.logTable());
+      Pushes.declare(fw);
     }
-    LongRunModule.Builder module = LongRunModule.builder();
-    o.module().accept(module);
+    LongRuns.Declared longRuns = LongRuns.declare(fw, o.basePath());
     if (!o.bare()) {
-      module.objectStores();
+      Declarer orders = fw.module("orders");
+      OpenApi.info(orders, "orders", "1");
+      OpenApi.securityScheme(
+          orders, "bearer", io.flowcatalyst.framework.http.openapi.SecurityScheme.bearer("JWT"));
+      OpenApi.declare(orders, START_EXPORT);
     }
-    if (o.pushes()) {
-      module.pushes();
-    }
-    if (o.locks()) {
-      module.locks();
-    }
-    if (o.local()) {
-      module.localDelivery();
-    }
-    AppBuilder app =
-        App.builder()
-            .name("orders")
-            .configDirectory(dir)
-            .environment(env)
-            .instantSource(clock)
-            .shutdownHook(false)
-            .module(routesModule())
-            .module(new DatabaseModule())
-            .module(new OutboxModule())
-            .module(partitions.build())
-            .module(LocksModule.builder().store("main", DatabaseLockStores.database()).build())
-            .module(new LocksDatabaseModule());
-    if (!o.bare()) {
-      app.module(new UseCaseModule());
-      app.module(ObjectStoresModule.builder().store("reports", ObjectStoreFactories.memory()).build());
-    }
-    if (o.pushes()) {
-      app.module(
-          PushModule.builder()
-              .application(new ApplicationCode("orders"))
-              .topic(LongRuns.ownTopicPattern("orders"))
-              .topic(LongRuns.anyTopicPattern("orders"), READ_ALL)
-              .build());
-    }
-    app.module(module.build());
-    if (!o.bare()) {
-      app.module(appModule(o, self));
-    }
-    return app;
+    return new DeclaredApp(fw, longRuns);
   }
 
   static Rig start(Options o, Path dir) throws Exception {
@@ -412,8 +420,92 @@ final class Rig implements AutoCloseable {
     }
     TestClock clock = new TestClock(o.at());
     Rig[] self = new Rig[1];
-    // the step reads the rig through this cell, set before any run can be started
-    App app = builder(o, dir, database, clock, self).start();
+    DeclaredApp declared = declareApp(o, dir, database, clock);
+    Running<Services> app =
+        declared
+            .fw()
+            .start(
+                b -> {
+                  Routes routes = new Routes(b.config().environment());
+                  Databases dbs = Databases.build(b);
+                  Database db = dbs.defaultInstance();
+                  LockStore lockStore = DatabaseLockStores.store(db, b);
+                  UseCases useCases = o.bare() ? null : UseCases.build(b, db);
+                  Events events = o.bare() ? null : Events.create(b);
+                  ObjectStores stores =
+                      o.bare()
+                          ? null
+                          : ObjectStores.builder(b)
+                              .store("reports", ObjectStoreFactories.memory())
+                              .build();
+                  Partitions.Builder pb = Partitions.builder(b, dbs);
+                  if (!o.noTable()) {
+                    pb.table(LongRuns.table(Retention.dropAfter(Duration.ofDays(90))));
+                  }
+                  if (o.pushes()) {
+                    pb.table(Pushes.logTable());
+                  }
+                  Partitions partitions = pb.build();
+                  Pushes pushes = null;
+                  if (o.pushes()) {
+                    Pushes.Builder pushBuilder =
+                        Pushes.builder(b, db, lockStore)
+                            .application(new ApplicationCode("orders"))
+                            .partitions(partitions)
+                            .topic(LongRuns.ownTopicPattern("orders"))
+                            .topic(LongRuns.anyTopicPattern("orders"), READ_ALL);
+                    if (useCases != null) {
+                      pushBuilder.useCases(useCases);
+                    }
+                    pushes = pushBuilder.mount(routes, null);
+                  }
+                  LongRuns.Builder lrb = LongRuns.builder(b, declared.longRuns(), db, partitions);
+                  o.module().accept(lrb);
+                  if (stores != null) {
+                    lrb.objectStores(stores);
+                  }
+                  if (pushes != null) {
+                    lrb.pushes(pushes);
+                  }
+                  if (o.locks()) {
+                    lrb.locks(lockStore);
+                  }
+                  if (o.local()) {
+                    lrb.localDelivery();
+                  }
+                  LongRuns runs = lrb.mount(routes);
+                  if (!o.bare()) {
+                    KindsHook kinds = o.kinds();
+                    if (kinds != null) {
+                      kinds.register(runs, stores);
+                    } else {
+                      runs.handle(ORDERS_EXPORT, (cx, s) -> self[0].exportStep(cx, s));
+                      runs.handle(ORDERS_REPORT, reportStep(stores));
+                    }
+                    if (!o.noEndpoint() && !o.local()) {
+                      runs.deliverTo("orders", java.net.URI.create(TARGET));
+                    }
+                    OperationHandler<io.flowcatalyst.framework.http.NoBody, RunView> start =
+                        request -> {
+                          UseCaseResult<ExportRequested> result =
+                              self[0]
+                                  .useCases()
+                                  .run(
+                                      self[0].export(),
+                                      request.context(),
+                                      new RequestExport(request.query(PAGES)));
+                          return switch (result) {
+                            case UseCaseResult.Committed<ExportRequested> c ->
+                                runs.accepted(request.context(), c.event().run());
+                            case UseCaseResult.Failed<ExportRequested> f -> Outcome.failed(f.error());
+                            case UseCaseResult.Unchanged<ExportRequested> u ->
+                                Outcome.failed(500, "INTERNAL", "unchanged");
+                          };
+                        };
+                    routes.forModule("orders").bind(START_EXPORT, start);
+                  }
+                  return new Services(db, lockStore, runs, routes, stores, useCases, events);
+                });
     try {
       Rig rig = new Rig(o, database, clock, app);
       self[0] = rig;
@@ -437,13 +529,15 @@ final class Rig implements AutoCloseable {
     }
   }
 
-  private Rig(Options o, String database, TestClock clock, App app) {
+  private Rig(Options o, String database, TestClock clock, Running<Services> app) {
+    Services s = app.services();
     this.database = database;
     this.clock = clock;
     this.app = app;
     this.stepTakes = o.stepTakes();
-    this.runs = app.get(LongRuns.class);
-    this.dataSource = app.get(Databases.class).defaultInstance().dataSource();
+    this.runs = s.runs();
+    this.dataSource = s.db().dataSource();
+    this.lockStore = s.lockStore();
     if (o.bare()) {
       this.platform = null;
       this.client = null;
@@ -453,11 +547,11 @@ final class Rig implements AutoCloseable {
       this.report = null;
       return;
     }
-    this.stores = app.get(ObjectStores.class);
-    this.useCases = app.get(UseCases.class);
+    this.stores = s.stores();
+    this.useCases = s.useCases();
     this.platform = LongRunTestPlatform.of(runs, clock);
-    this.client = TestClient.of(app.get(Routes.class), HEADERS);
-    Events events = app.get(Events.class);
+    this.client = TestClient.of(s.routes(), HEADERS);
+    Events events = s.events();
     this.export =
         UseCase.named("request-orders-export", RequestExport.class, ExportRequested.class)
             .validate(
@@ -469,7 +563,7 @@ final class Rig implements AutoCloseable {
             .execute(
                 (c, cmd) ->
                     switch (runs.start(c, ORDERS_EXPORT, new ExportParams(cmd.pages()))) {
-                      case Starting.Started s -> s.plan(new ExportRequested(events.metadata(c, EXPORT_REQUESTED, s.runId()), s.id()));
+                      case Starting.Started st -> st.plan(new ExportRequested(events.metadata(c, EXPORT_REQUESTED, st.runId()), st.id()));
                       case Starting.Refused r -> Decision.reject(r.error());
                     });
     this.report =
@@ -478,69 +572,9 @@ final class Rig implements AutoCloseable {
             .execute(
                 (c, cmd) ->
                     switch (runs.start(c, ORDERS_REPORT, cmd)) {
-                      case Starting.Started s -> s.plan(new ReportRequested(events.metadata(c, REPORT_REQUESTED, s.runId()), s.id()));
+                      case Starting.Started st -> st.plan(new ReportRequested(events.metadata(c, REPORT_REQUESTED, st.runId()), st.id()));
                       case Starting.Refused r -> Decision.reject(r.error());
                     });
-  }
-
-  /** Provides Routes (no server: requests go through a TestClient) and the SSE heartbeat push reads. */
-  static Module routesModule() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "http";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        app.declare(HttpSettings.SSE_HEARTBEAT);
-        app.provide(Routes.class, lookup -> new Routes());
-      }
-    };
-  }
-
-  /** The application: the two kinds, the endpoint, and the route that starts an export. */
-  static Module appModule(Options o, Rig[] self) {
-    return new Module() {
-      @Override
-      public String id() {
-        return "orders";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        OpenApi.info(app, "orders", "1");
-        OpenApi.securityScheme(app, "bearer", io.flowcatalyst.framework.http.openapi.SecurityScheme.bearer("JWT"));
-        OpenApi.declare(app, START_EXPORT);
-      }
-
-      @Override
-      public void boot(App app) {
-        LongRuns runs = app.get(LongRuns.class);
-        ObjectStores stores = app.get(ObjectStores.class);
-        KindsHook kinds = o.kinds();
-        if (kinds != null) {
-          kinds.register(runs, stores);
-        } else {
-          runs.handle(ORDERS_EXPORT, (cx, s) -> self[0].exportStep(cx, s));
-          runs.handle(ORDERS_REPORT, reportStep(stores));
-        }
-        if (!o.noEndpoint() && !o.local()) {
-          runs.deliverTo("orders", java.net.URI.create(TARGET));
-        }
-        OperationHandler<io.flowcatalyst.framework.http.NoBody, RunView> start =
-            request -> {
-              UseCaseResult<ExportRequested> result =
-                  self[0].useCases().run(self[0].export(), request.context(), new RequestExport(request.query(PAGES)));
-              return switch (result) {
-                case UseCaseResult.Committed<ExportRequested> c -> runs.accepted(request.context(), c.event().run());
-                case UseCaseResult.Failed<ExportRequested> f -> Outcome.failed(f.error());
-                case UseCaseResult.Unchanged<ExportRequested> u -> Outcome.failed(500, "INTERNAL", "unchanged");
-              };
-            };
-        app.get(Routes.class).forModule(id()).bind(START_EXPORT, start);
-      }
-    };
   }
 
   /** The export's step as the rig registers it: the hook, the real step, and the time it took. */
@@ -679,7 +713,7 @@ final class Rig implements AutoCloseable {
 
   /** The value of one series of the application's metrics; 0 when there is none. */
   double metric(String name, String... labels) {
-    MetricsSnapshot snapshot = app.get(Metrics.class).snapshot();
+    MetricsSnapshot snapshot = app.metrics().snapshot();
     for (MetricsSnapshot.Family f : snapshot.families()) {
       if (!f.name().equals(name)) {
         continue;

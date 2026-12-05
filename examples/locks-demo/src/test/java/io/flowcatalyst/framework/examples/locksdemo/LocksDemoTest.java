@@ -3,9 +3,11 @@ package io.flowcatalyst.framework.examples.locksdemo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.PostgresFixture;
+import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.redis.RedisFixture;
 import java.nio.file.Path;
 import java.util.List;
@@ -42,7 +44,8 @@ class LocksDemoTest {
 
   @Test
   void startsWithAllThreeLockInstancesAndTakesALockOnEach() throws Exception {
-    try (App app = LocksDemo.builder().configDirectory(Path.of("config")).environment(env()).start()) {
+    AppOptions opts = AppOptions.builder().configDirectory(Path.of("config")).environment(env()).build();
+    try (Running<Locks> app = LocksDemo.start(opts)) {
       List<String> report = LocksDemo.run(app);
       assertThat(report.get(0)).startsWith("main: completed with token ");
       assertThat(report.get(1)).startsWith("shared: completed with token ");
@@ -57,12 +60,14 @@ class LocksDemoTest {
 
   @Test
   void aMissingDatabaseFailsStartUpNamingTheInstance() {
-    Map<String, String> bad = Map.of(
-        "DATABASE_INSTANCES_MAIN_URL", "jdbc:postgresql://127.0.0.1:1/none",
-        "DATABASE_INSTANCES_MAIN_PASSWORD", "x",
-        "DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT", "1s",
-        "REDIS_INSTANCES_DEFAULT_URL", redis.url());
-    Throwable t = catchThrowable(() -> LocksDemo.builder().configDirectory(Path.of("config")).environment(bad).start());
+    Map<String, String> bad =
+        Map.of(
+            "DATABASE_INSTANCES_MAIN_URL", "jdbc:postgresql://127.0.0.1:1/none",
+            "DATABASE_INSTANCES_MAIN_PASSWORD", "x",
+            "DATABASE_INSTANCES_MAIN_POOL_CONNECT_TIMEOUT", "1s",
+            "REDIS_INSTANCES_DEFAULT_URL", redis.url());
+    AppOptions opts = AppOptions.builder().configDirectory(Path.of("config")).environment(bad).build();
+    Throwable t = catchThrowable(() -> LocksDemo.start(opts));
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(t.getMessage()).contains("database.instances.main").contains("cannot connect");
   }

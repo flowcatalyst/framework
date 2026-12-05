@@ -6,9 +6,10 @@ import io.flowcatalyst.framework.conformance.JsonVectors;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.DatabaseModule;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.usecase.Authorize;
@@ -16,10 +17,8 @@ import io.flowcatalyst.framework.usecase.DomainEvent;
 import io.flowcatalyst.framework.usecase.EventMetadata;
 import io.flowcatalyst.framework.usecase.EventType;
 import io.flowcatalyst.framework.usecase.Events;
-import io.flowcatalyst.framework.usecase.OutboxModule;
 import io.flowcatalyst.framework.usecase.Plan;
 import io.flowcatalyst.framework.usecase.UseCase;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
 import io.flowcatalyst.framework.usecase.UseCases;
 import java.io.IOException;
@@ -356,7 +355,7 @@ class ClientSettingsConformanceTest {
           "description",
           "The fw_schema_history rows the Java migration runner writes for the set of module client-settings (applied_at left out)."
               + " Same form as locks-database.json. The migration file is db/migration/client-settings/V0001__create_client_settings.sql.");
-      doc.put("module", ClientSettingsModule.ID);
+      doc.put("module", "client-settings");
       ArrayNode rows = doc.putArray("rows");
       try (Connection c = run.db.dataSource().getConnection();
           Statement st = c.createStatement();
@@ -375,6 +374,13 @@ class ClientSettingsConformanceTest {
     }
   }
 
+  record Services(
+      Database db,
+      ClientSettingsRepository repo,
+      ClientSettingsStore store,
+      UseCases useCases,
+      Events events) {}
+
   private Run start() throws IOException {
     pg.reset();
     Path cfg = Files.createTempDirectory(dir, "app");
@@ -386,21 +392,25 @@ class ClientSettingsConformanceTest {
             main: { url: %s, username: %s, password: %s }
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
-    App app =
-        App.builder()
-            .configDirectory(cfg)
-            .environment(Map.of())
-            .module(new DatabaseModule())
-            .module(new OutboxModule())
-            .module(new UseCaseModule())
-            .module(new ClientSettingsModule())
-            .start();
+    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(cfg).environment(Map.of()).build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
+    ClientSettingsStore.declare(fw);
+    Running<Services> app =
+        fw.start(
+            b -> {
+              Database db = Databases.build(b).defaultInstance();
+              UseCases useCases = UseCases.build(b, db);
+              Events events = Events.create(b);
+              return new Services(
+                  db, new ClientSettingsRepository(), ClientSettingsStore.create(db), useCases, events);
+            });
     return new Run(app);
   }
 
   /** One script's world. */
   static final class Run {
-    final App app;
+    final Running<Services> app;
     final Database db;
     final ClientSettingsRepository repo;
     final ClientSettingsStore store;
@@ -408,13 +418,14 @@ class ClientSettingsConformanceTest {
     final Events events;
     final Map<String, ClientSettings> named = new HashMap<>();
 
-    Run(App app) {
+    Run(Running<Services> app) {
       this.app = app;
-      this.db = app.get(Databases.class).defaultInstance();
-      this.repo = app.get(ClientSettingsRepository.class);
-      this.store = app.get(ClientSettingsStore.class);
-      this.useCases = app.get(UseCases.class);
-      this.events = app.get(Events.class);
+      Services s = app.services();
+      this.db = s.db();
+      this.repo = s.repo();
+      this.store = s.store();
+      this.useCases = s.useCases();
+      this.events = s.events();
     }
 
     void close() {

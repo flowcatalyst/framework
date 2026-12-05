@@ -48,48 +48,46 @@ class DeclarationCommandTest {
     };
   }
 
-  /** A module whose provider, config and boot would all fail: none of them may be reached. */
-  private Mod module(String id, DeclarationCommand... commands) {
-    return Mod.of(id)
-        .register(
-            b -> {
-              b.declare(REQUIRED);
-              b.contribute(Marker.class, new Marker(id));
-              b.provide(
-                  Greeter.class,
-                  lookup -> {
-                    log.add("provider " + id);
-                    throw new IllegalStateException("no database here");
-                  });
-              for (DeclarationCommand c : commands) {
-                b.command(c);
-              }
-            })
-        .boot(a -> log.add("boot " + id))
-        .started(a -> log.add("started " + id));
+  private FwApp createApp() {
+    // a directory with no application.yaml and an environment with nothing in it
+    return FwApp.create(
+        "decl-test",
+        AppOptions.builder().configDirectory(dir.resolve("absent")).environment(Map.of()).build());
   }
 
-  private AppBuilder builder(Mod... modules) {
-    // a directory with no application.yaml and an environment with nothing in it
-    AppBuilder b = App.builder().configDirectory(dir.resolve("absent")).environment(Map.of());
-    for (Mod m : modules) {
-      b.module(m);
+  private void declareFailingModule(FwApp app, String id, DeclarationCommand... commands) {
+    Declarer d = app.module(id);
+    d.declare(REQUIRED);
+    d.contribute(Marker.class, new Marker(id));
+    for (DeclarationCommand c : commands) {
+      d.declarationCommand(c);
     }
-    return b;
+  }
+
+  private FwApp.BuildAction failingBuild() {
+    return b -> {
+      log.add("build");
+      throw new IllegalStateException("no database here");
+    };
   }
 
   @Test
-  void aDeclarationCommandRunsAfterRegisterOnlyWithNoConfigurationAndNoServices() {
+  void aDeclarationCommandRunsAfterDeclareOnlyWithNoConfigurationAndNoBuild() {
     AtomicReference<Declarations> seen = new AtomicReference<>();
-    DeclarationCommand dump = declared("dump", (d, args) -> {
-      seen.set(d);
-      return 3;
-    });
+    DeclarationCommand dump =
+        declared(
+            "dump",
+            (d, args) -> {
+              seen.set(d);
+              return 3;
+            });
 
-    Launch launch = builder(module("m", dump)).launch("dump", "--out", "x.json");
+    FwApp app = createApp();
+    declareFailingModule(app, "m", dump);
+    FwApp.LaunchResult<?> result = app.launchAction(new String[] {"dump", "--out", "x.json"}, failingBuild());
 
-    assertThat(launch).isEqualTo(new Launch.Ran(3));
-    // the required setting is missing and the provider throws: neither was looked at
+    assertThat(result).isEqualTo(new FwApp.LaunchResult.Ran<>(3));
+    // the required setting is missing and the build function throws: neither was looked at
     assertThat(log).containsExactly("run dump [--out, x.json]");
     Declarations d = seen.get();
     assertThat(d.moduleIds()).containsExactly("core", "m");
@@ -100,8 +98,10 @@ class DeclarationCommandTest {
   }
 
   @Test
-  void theSameBuilderWithoutTheCommandFailsOnTheMissingSetting() {
-    Throwable t = catchThrowable(() -> builder(module("m", declared("dump", (d, a) -> 0))).launch());
+  void theSameAppWithoutTheCommandFailsOnTheMissingSetting() {
+    FwApp app = createApp();
+    declareFailingModule(app, "m", declared("dump", (d, a) -> 0));
+    Throwable t = catchThrowable(() -> app.launchAction(new String[0], failingBuild()));
 
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(t.getMessage()).contains("demo.required");
@@ -109,20 +109,26 @@ class DeclarationCommandTest {
 
   @Test
   void aDeclarationCommandThatThrowsExitsWithOne() {
-    Launch launch =
-        builder(module("m", declared("dump", (d, a) -> {
+    FwApp app = createApp();
+    declareFailingModule(
+        app,
+        "m",
+        declared(
+            "dump",
+            (d, a) -> {
               throw new IllegalStateException("boom");
-            })))
-            .launch("dump");
+            }));
+    FwApp.LaunchResult<?> result = app.launchAction(new String[] {"dump"}, failingBuild());
 
-    assertThat(launch).isEqualTo(new Launch.Ran(1));
+    assertThat(result).isEqualTo(new FwApp.LaunchResult.Ran<>(1));
   }
 
   @Test
-  void registerProblemsStillFailTheCommand() {
-    Throwable t =
-        catchThrowable(
-            () -> builder(module("m", declared("dump", (d, a) -> 0)), module("m")).launch("dump"));
+  void declarationProblemsStillFailTheCommand() {
+    FwApp app = createApp();
+    declareFailingModule(app, "m", declared("dump", (d, a) -> 0));
+    app.module("m");
+    Throwable t = catchThrowable(() -> app.launchAction(new String[] {"dump"}, failingBuild()));
 
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(t.getMessage()).contains("duplicate module id");
@@ -131,25 +137,11 @@ class DeclarationCommandTest {
 
   @Test
   void commandNamesAreOneNamespaceAcrossBothKinds() {
-    Mod a = module("a", declared("sync", (d, x) -> 0));
-    Mod b =
-        Mod.of("b")
-            .register(
-                x ->
-                    x.command(
-                        new Command() {
-                          @Override
-                          public String name() {
-                            return "sync";
-                          }
+    FwApp app = createApp();
+    declareFailingModule(app, "a", declared("sync", (d, x) -> 0));
+    app.module("b").command("sync", "boot sync");
 
-                          @Override
-                          public int run(App app, List<String> args, PrintStream out) {
-                            return 0;
-                          }
-                        }));
-
-    Throwable t = catchThrowable(() -> builder(a, b).launch("sync"));
+    Throwable t = catchThrowable(() -> app.launchAction(new String[] {"sync"}, failingBuild()));
 
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(t.getMessage()).contains("command already claimed by module 'a'");
@@ -157,32 +149,40 @@ class DeclarationCommandTest {
 
   @Test
   void aBadDeclarationCommandNameFailsStartUp() {
-    Throwable t = catchThrowable(() -> builder(module("a", declared("Dump It", (d, x) -> 0))).launch("x"));
+    FwApp app = createApp();
+    declareFailingModule(app, "a", declared("Dump It", (d, x) -> 0));
+    Throwable t = catchThrowable(() -> app.launchAction(new String[] {"x"}, failingBuild()));
 
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(t.getMessage()).contains("command name must match");
   }
 
   @Test
-  void declarationsReturnsWhatTheModulesDeclaredWithoutStarting() {
-    Mod n = Mod.of("n").register(b -> b.contribute(Marker.class, new Marker("n")));
-    Declarations d = builder(module("m"), n).declarations();
+  void declarationsReturnsWhatWasDeclaredWithoutStarting() {
+    FwApp app = createApp();
+    declareFailingModule(app, "m");
+    app.module("n").contribute(Marker.class, new Marker("n"));
+    Declarations d = app.declarations();
 
     assertThat(d.contributions(Marker.class)).containsExactly(new Marker("m"), new Marker("n"));
     assertThat(log).isEmpty();
   }
 
   @Test
-  void declarationsCanBeTakenOnlyOnce() {
-    AppBuilder b = builder(module("m"));
-    b.declarations();
+  void declarationsSealsTheAppAgainstFurtherDeclarations() {
+    FwApp app = createApp();
+    declareFailingModule(app, "m");
+    app.declarations();
 
-    assertThat(catchThrowable(b::declarations)).isInstanceOf(IllegalStateException.class);
+    assertThat(catchThrowable(() -> app.module("n"))).isInstanceOf(IllegalStateException.class);
   }
 
   @Test
-  void declarationsOfABuilderWithRegisterProblemsThrows() {
-    Throwable t = catchThrowable(() -> builder(module("m"), module("m")).declarations());
+  void declarationsOfAnAppWithProblemsThrows() {
+    FwApp app = createApp();
+    declareFailingModule(app, "m");
+    app.module("m");
+    Throwable t = catchThrowable(app::declarations);
 
     assertThat(t).isInstanceOf(StartupException.class).hasMessageContaining("duplicate module id");
   }

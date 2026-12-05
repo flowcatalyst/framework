@@ -1,7 +1,6 @@
 package io.flowcatalyst.framework.admin;
 
 import io.flowcatalyst.framework.conformance.Conformance;
-import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.http.TestResponse;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -69,7 +68,7 @@ class AdminConformanceTest {
     vector.put("sections", sections);
 
     List<Map<String, Object>> cases = new ArrayList<>();
-    try (App app = AdminFixture.start(AdminFixture.sections(AdminFixture.THINGS, AdminFixture.USERS))) {
+    try (var app = AdminFixture.start(AdminFixture.THINGS, AdminFixture.USERS)) {
       for (Case c : CASES) {
         TestResponse r = AdminFixture.client(app).get("/api/admin/navigation").header("X-Perms", String.join(",", c.held())).send();
         Map<String, Object> entry = new LinkedHashMap<>();

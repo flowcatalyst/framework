@@ -4,8 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.http.idempotency.Idempotency;
 import io.flowcatalyst.framework.http.idempotency.IdempotencyScope;
@@ -92,19 +95,27 @@ class DatabaseIdempotencyStoreTest extends IdempotencyStoreContract {
           wait: 3s
           in-flight-timeout: 1m
         """.formatted(pg.jdbcUrl(database), pg.username(), pg.password()));
-    try (App app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of("APP_ENV", "test"))
-            .module(new DatabaseModule())
-            .module(new IdempotencyDatabaseModule())
-            .start()) {
-      IdempotencyStore provided = app.get(IdempotencyStore.class);
+    FwApp fw =
+        FwApp.create(
+            "app",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of("APP_ENV", "test"))
+                .build());
+    Databases.declare(fw);
+    DatabaseIdempotencyStore.declare(fw);
+    try (Running<DatabaseIdempotencyStore.Built> app =
+        fw.start(
+            b -> {
+              Database db = Databases.build(b).defaultInstance();
+              return DatabaseIdempotencyStore.build(b, db);
+            })) {
+      IdempotencyStore provided = app.services().store();
       assertThat(provided).isInstanceOf(DatabaseIdempotencyStore.class);
       IdempotencyScope k = new IdempotencyScope("acme", "u", "module");
       assertThat(reserve(provided, k, "h", "t1")).isTrue();
       assertThat(reserve(provided, k, "h", "t2")).isFalse();
-      assertThat(app.get(Idempotency.Options.class))
+      assertThat(app.services().options())
           .isEqualTo(new Idempotency.Options(Duration.ofHours(2), Duration.ofSeconds(3), Duration.ofMinutes(1)));
       // the Go framework's table and migration set: the history names the module http-idempotency
       try (var c = DriverManager.getConnection(pg.jdbcUrl(database), pg.username(), pg.password());

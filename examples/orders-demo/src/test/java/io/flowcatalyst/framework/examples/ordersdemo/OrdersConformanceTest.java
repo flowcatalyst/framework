@@ -32,7 +32,7 @@ class OrdersConformanceTest {
             ds,
             List.of(
                 new MigrationSet(
-                    OrdersModule.ID, OrdersConformanceTest.class.getClassLoader(), "db/migration/orders")));
+                    OrdersDemo.MODULE_ID, OrdersConformanceTest.class.getClassLoader(), "db/migration/orders")));
         StringBuilder out = new StringBuilder();
         out.append("{\n  \"description\" : \"The fw_schema_history rows the Java migration runner writes for the set of module orders (applied_at left out). A Rust run of the same set writes the same rows, and the Rust runner accepts a database holding them.\",\n");
         out.append("  \"module\" : \"orders\",\n  \"rows\" : [");

@@ -7,9 +7,10 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.DatabaseModule;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.usecase.Authorize;
@@ -19,11 +20,9 @@ import io.flowcatalyst.framework.usecase.ErrorKind;
 import io.flowcatalyst.framework.usecase.EventMetadata;
 import io.flowcatalyst.framework.usecase.EventType;
 import io.flowcatalyst.framework.usecase.Events;
-import io.flowcatalyst.framework.usecase.OutboxModule;
 import io.flowcatalyst.framework.usecase.Plan;
 import io.flowcatalyst.framework.usecase.UseCase;
 import io.flowcatalyst.framework.usecase.UseCaseError;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
 import io.flowcatalyst.framework.usecase.UseCases;
 import java.io.IOException;
@@ -58,13 +57,21 @@ class ClientSettingsTest {
 
   @TempDir Path dir;
 
+  record Services(
+      Database db,
+      ClientSettingsRepository repo,
+      ClientSettingsStore store,
+      UseCases useCases,
+      Events events) {}
+
   final ClientId acme = new ClientId("acme");
   final ClientId globex = new ClientId("globex");
-  App app;
+  Running<Services> app;
   Database db;
   ClientSettingsRepository repo;
   ClientSettingsStore store;
   UseCases useCases;
+  Events events;
 
   @BeforeAll
   static void startPostgres() {
@@ -87,19 +94,27 @@ class ClientSettingsTest {
             main: { url: %s, username: %s, password: %s }
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
+    ClientSettingsStore.declare(fw);
     app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .module(new DatabaseModule())
-            .module(new OutboxModule())
-            .module(new UseCaseModule())
-            .module(new ClientSettingsModule())
-            .start();
-    db = app.get(Databases.class).defaultInstance();
-    repo = app.get(ClientSettingsRepository.class);
-    store = app.get(ClientSettingsStore.class);
-    useCases = app.get(UseCases.class);
+        fw.start(
+            b -> {
+              Database d = Databases.build(b).defaultInstance();
+              return new Services(
+                  d,
+                  new ClientSettingsRepository(),
+                  ClientSettingsStore.create(d),
+                  UseCases.build(b, d),
+                  Events.create(b));
+            });
+    Services s = app.services();
+    db = s.db();
+    repo = s.repo();
+    store = s.store();
+    useCases = s.useCases();
+    events = s.events();
   }
 
   @AfterEach
@@ -113,7 +128,6 @@ class ClientSettingsTest {
 
   /** A use case that sets the SLA, as an application would write it. */
   private UseCase<Set, Changed> setSla(ConflictPolicy policy) {
-    Events events = app.get(Events.class);
     return UseCase.named("set-sla", Set.class, Changed.class)
         .validate(
             (c, cmd) -> SLA.check(cmd.minutes()).map(message -> UseCaseError.validation("SLA_INVALID", message)))
@@ -166,7 +180,6 @@ class ClientSettingsTest {
   }
 
   private UseCase<Set, Changed> plain(ClientSettings toSave) {
-    Events events = app.get(Events.class);
     return UseCase.named("save-settings", Set.class, Changed.class)
         .authorize(Authorize.PUBLIC)
         .execute((c, cmd) -> Plan.save(toSave, repo, new Changed(events.metadata(c, CHANGED, toSave.id()), c.client().value())));

@@ -171,7 +171,7 @@ class PostgresLogTest {
    */
   @Test
   void theLogTableIsPartitionedByDayAndTheManagerCreatesItsPartitions() throws Exception {
-    Table table = PushModule.logTable();
+    Table table = Pushes.logTable();
     assertThat(table.name()).isEqualTo("fw_push_log");
     assertThat(table.database()).as("the default instance").isEmpty();
     assertThat(table.by()).isEqualTo(Key.byColumn("logged_at"));
@@ -231,7 +231,7 @@ class PostgresLogTest {
     }
     assertThat(files).containsExactly("V0001__create_push_tables.sql", "V0002__partition_push_log.sql");
     for (String file : files) {
-      try (InputStream in = PushModule.class.getResourceAsStream("/db/migration/push/" + file)) {
+      try (InputStream in = Pushes.class.getResourceAsStream("/db/migration/push/" + file)) {
         assertThat(in).as(file).isNotNull();
         assertThat(in.readAllBytes()).as(file).isEqualTo(Files.readAllBytes(go.resolve("migrations").resolve(file)));
       }
@@ -599,7 +599,7 @@ class PostgresLogTest {
   private static Optional<Problem> logTableProblem(Throwable e) {
     assertThat(e).isInstanceOf(StartupException.class);
     return ((StartupException) e)
-        .problems().stream().filter(p -> PushModule.ID.equals(p.module()) && "fw_push_log".equals(p.key())).findFirst();
+        .problems().stream().filter(p -> Pushes.ID.equals(p.module()) && "fw_push_log".equals(p.key())).findFirst();
   }
 
   /**
@@ -620,8 +620,7 @@ class PostgresLogTest {
       assertThat(problem.get().message())
           .as(c.name())
           .contains("the table fw_push_log is not registered with the partition manager")
-          .contains("PartitionsModule.builder().table(PushModule.logTable())")
-          .contains("framework-partitions");
+          .contains("Pushes.logTable()");
       assertThat(((StartupException) e).problems()).as("%s: the one problem", c.name()).hasSize(1);
     }
   }
@@ -635,9 +634,9 @@ class PostgresLogTest {
   void aDriverOfTheApplicationsOwnStartsWithoutThePartitionManager() throws Exception {
     MemLog memory = new MemLog().fill(3, 1, false);
     TestNode n =
-        TestNode.start(pg, dir, TestNode.Config.defaults().withBackend(PostgresBackend.withoutPartitionManager()).withPush(b -> b.log(lookup -> memory)));
+        TestNode.start(pg, dir, TestNode.Config.defaults().withBackend(PostgresBackend.withoutPartitionManager()).withPush(b -> b.log(memory)));
     open.add(n);
-    assertThat(n.app.find(io.flowcatalyst.framework.partitions.Partitions.class)).isEmpty();
+    assertThat(n.app.services().partitions()).isNull();
     assertThat(n.pushes.log()).isSameAs(memory);
     assertThat(n.pushes.hub().lastId()).isEqualTo(3);
   }
@@ -672,12 +671,12 @@ class PostgresLogTest {
     Path root = dir.resolve("version-one");
     Path location = root.resolve("db/migration/push");
     Files.createDirectories(location);
-    try (InputStream in = PushModule.class.getResourceAsStream("/db/migration/push/" + name)) {
+    try (InputStream in = Pushes.class.getResourceAsStream("/db/migration/push/" + name)) {
       Files.write(location.resolve(name), in.readAllBytes());
     }
     URLClassLoader loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, null);
     open.add(loader);
-    return new MigrationSet(PushModule.ID, loader, "db/migration/push");
+    return new MigrationSet(Pushes.ID, loader, "db/migration/push");
   }
 
   /** The previous version's append: max(id) + 1, without the counter. */

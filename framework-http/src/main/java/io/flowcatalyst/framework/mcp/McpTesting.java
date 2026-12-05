@@ -1,6 +1,8 @@
 package io.flowcatalyst.framework.mcp;
 
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Declarations;
+import io.flowcatalyst.framework.core.FwApp;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -35,7 +37,17 @@ public final class McpTesting {
    * @throws AssertionError with every problem: a tool that breaks a rule, no {@link McpModule}
    */
   public static String toolsDocument(AppBuilder app) {
-    ToolSpecs.Compiled compiled = McpModule.compiled(app.declarations());
+    return toolsDocument(app.declarations());
+  }
+
+  /** The tool list declared on {@code app}, as {@code mcp-tools} prints it. */
+  public static String toolsDocument(FwApp app) {
+    return toolsDocument(app.declarations());
+  }
+
+  /** The tool list in {@code declarations}, as {@code mcp-tools} prints it. */
+  public static String toolsDocument(Declarations declarations) {
+    ToolSpecs.Compiled compiled = McpModule.compiled(declarations);
     if (!compiled.problems().isEmpty()) {
       throw new AssertionError("the tools cannot be listed:\n  - " + String.join("\n  - ", compiled.problems()));
     }
@@ -50,7 +62,17 @@ public final class McpTesting {
    * @throws AssertionError with every problem, or naming the first line that differs
    */
   public static void assertCommitted(AppBuilder app, Path committed) {
-    String json = toolsDocument(app);
+    assertCommitted(app.declarations(), committed);
+  }
+
+  /** Fails unless the committed tool list equals the one declared on {@code app}. */
+  public static void assertCommitted(FwApp app, Path committed) {
+    assertCommitted(app.declarations(), committed);
+  }
+
+  /** Fails unless the committed tool list equals the one in {@code declarations}. */
+  public static void assertCommitted(Declarations declarations, Path committed) {
+    String json = toolsDocument(declarations);
     try {
       if (Boolean.getBoolean("mcp.update")) {
         Path parent = committed.toAbsolutePath().getParent();

@@ -10,6 +10,7 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.flags.BoolFlag;
 import io.flowcatalyst.framework.flags.FakeFlags;
 import io.flowcatalyst.framework.flags.FlagDefinition.Governance;
@@ -34,19 +35,19 @@ final class FlagsAdminTest {
 
   @Test
   void operatorsOnlyConflictsCatchManagePermissionAndWildcards() {
-    List<AdminSection> sections = List.of(FlagsAdminModule.section(APP));
+    List<AdminSection> sections = List.of(FlagsAdmin.declare(FwApp.create("haul"), APP).section());
 
     assertThat(
             Admin.operatorsOnlyConflicts(
-                sections, List.of(FlagsAdminModule.view(APP), FlagsAdminModule.manageClient(APP))))
+                sections, List.of(FlagsAdmin.view(APP), FlagsAdmin.manageClient(APP))))
         .isEmpty();
 
-    assertThat(Admin.operatorsOnlyConflicts(sections, List.of(FlagsAdminModule.manage(APP))))
-        .containsExactly(FlagsAdminModule.manage(APP));
+    assertThat(Admin.operatorsOnlyConflicts(sections, List.of(FlagsAdmin.manage(APP))))
+        .containsExactly(FlagsAdmin.manage(APP));
     assertThat(Admin.operatorsOnlyConflicts(sections, List.of("haul:admin:flags:*")))
-        .containsExactly(FlagsAdminModule.manage(APP));
+        .containsExactly(FlagsAdmin.manage(APP));
     assertThat(Admin.operatorsOnlyConflicts(sections, List.of("haul:admin:*:*")))
-        .containsExactly(FlagsAdminModule.manage(APP));
+        .containsExactly(FlagsAdmin.manage(APP));
   }
 
   @Test
@@ -64,19 +65,19 @@ final class FlagsAdminTest {
             Flags.DEFAULT_POLL_INTERVAL,
             Flags.DEFAULT_STALE_THRESHOLD);
     flags.refresh();
-    FlagsAdminService svc = new FlagsAdminService(flags, FlagsAdminModule.manage(APP));
+    FlagsAdminService svc = new FlagsAdminService(flags, FlagsAdmin.manage(APP));
 
     Context clientAdmin =
         Context.of(new ClientId("acme"))
             .withPrincipal(new PrincipalId("prn_CLIENT"), PrincipalKind.USER)
             .withTier("CLIENT")
-            .withPermissions(Set.of(FlagsAdminModule.view(APP), FlagsAdminModule.manageClient(APP)));
+            .withPermissions(Set.of(FlagsAdmin.view(APP), FlagsAdmin.manageClient(APP)));
 
     Context operator =
         Context.of(ClientId.PLATFORM)
             .withPrincipal(new PrincipalId("prn_OP"), PrincipalKind.USER)
             .withTier(Context.TIER_ANCHOR)
-            .withPermissions(Set.of(FlagsAdminModule.view(APP), FlagsAdminModule.manageClient(APP), FlagsAdminModule.manage(APP)));
+            .withPermissions(Set.of(FlagsAdmin.view(APP), FlagsAdmin.manageClient(APP), FlagsAdmin.manage(APP)));
 
     // Client admin only sees CLIENT_MANAGED flag.
     assertThat(svc.list(clientAdmin)).extracting(f -> f.key()).containsExactly(CLIENT_FLAG.key());

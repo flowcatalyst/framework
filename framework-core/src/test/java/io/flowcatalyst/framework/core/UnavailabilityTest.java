@@ -70,11 +70,12 @@ class UnavailabilityTest {
   }
 
   @Test
-  void theApplicationProvidesOneForModulesToRegisterIn() {
-    try (App app = App.builder().environment(java.util.Map.of()).start()) {
-      Unavailability u = app.get(Unavailability.class);
+  void theApplicationProvidesOneForCapabilitiesToRegisterIn() {
+    FwApp app = FwApp.create("unavail-test", AppOptions.builder().environment(java.util.Map.of()).build());
+    try (Running<Unavailability> running = app.start(Boot::unavailability)) {
+      Unavailability u = running.services();
       u.add(UnavailabilityTest::detectGone);
-      assertThat(app.get(Unavailability.class).find(new Gone(Duration.ofSeconds(1), null))).isNotNull();
+      assertThat(running.services().find(new Gone(Duration.ofSeconds(1), null))).isNotNull();
     }
   }
 }

@@ -3,27 +3,28 @@ package io.flowcatalyst.framework.push;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
+import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.CorrelationId;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
+import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.HttpException;
-import io.flowcatalyst.framework.http.vertx.HttpServer;
-import io.flowcatalyst.framework.http.vertx.VertxHttpModule;
-import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.locks.LockStore;
+import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.locks.database.DatabaseLockStores;
-import io.flowcatalyst.framework.locks.database.LocksDatabaseModule;
-import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
-import io.flowcatalyst.framework.usecase.OutboxModule;
+import io.flowcatalyst.framework.partitions.Partitions;
+import io.flowcatalyst.framework.usecase.Events;
 import io.flowcatalyst.framework.usecase.Push;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
+import io.flowcatalyst.framework.usecase.UseCases;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -73,12 +74,23 @@ final class TestNode implements AutoCloseable {
 
   static final ObjectMapper JSON = JsonMapper.builder().build();
 
+  @FunctionalInterface
+  interface ExtraBuild {
+    void build(Boot boot, Http.Server http, Pushes.Builder push);
+  }
+
   /** What a test node is started with. */
   record Config(
-      Map<String, String> env, @Nullable TestClock clock, Consumer<PushModule.Builder> push, List<Module> extra, boolean useCases, LogBackend backend) {
+      Map<String, String> env,
+      @Nullable TestClock clock,
+      Consumer<Pushes.Builder> push,
+      @Nullable Consumer<FwApp> extraDeclare,
+      @Nullable ExtraBuild extraBuild,
+      boolean useCases,
+      LogBackend backend) {
 
     static Config defaults() {
-      return new Config(Map.of(), null, b -> {}, List.of(), false, new PostgresBackend());
+      return new Config(Map.of(), null, b -> {}, null, null, false, new PostgresBackend());
     }
 
     Config withEnv(String... pairs) {
@@ -86,32 +98,32 @@ final class TestNode implements AutoCloseable {
       for (int i = 0; i + 1 < pairs.length; i += 2) {
         m.put(pairs[i], pairs[i + 1]);
       }
-      return new Config(m, clock, push, extra, useCases, backend);
+      return new Config(m, clock, push, extraDeclare, extraBuild, useCases, backend);
     }
 
     Config withClock(TestClock c) {
-      return new Config(env, c, push, extra, useCases, backend);
+      return new Config(env, c, push, extraDeclare, extraBuild, useCases, backend);
     }
 
-    Config withPush(Consumer<PushModule.Builder> p) {
-      return new Config(env, clock, p, extra, useCases, backend);
+    Config withPush(Consumer<Pushes.Builder> p) {
+      return new Config(env, clock, p, extraDeclare, extraBuild, useCases, backend);
     }
 
-    Config withExtra(Module... modules) {
-      return new Config(env, clock, push, List.of(modules), useCases, backend);
+    Config withExtra(Consumer<FwApp> declare, ExtraBuild build) {
+      return new Config(env, clock, push, declare, build, useCases, backend);
     }
 
     Config withUseCases() {
-      return new Config(env, clock, push, extra, true, backend);
+      return new Config(env, clock, push, extraDeclare, extraBuild, true, backend);
     }
 
     Config withBackend(LogBackend b) {
-      return new Config(env, clock, push, extra, useCases, b);
+      return new Config(env, clock, push, extraDeclare, extraBuild, useCases, b);
     }
   }
 
   /** The rules every test node declares unless the test sets its own. */
-  static void defaultRules(PushModule.Builder b) {
+  static void defaultRules(Pushes.Builder b) {
     b.topic("test:order:{id}", "test:order:view");
     b.topic("test:user:{principal}");
     b.topic("test:client:{client}:news", "test:news:view");
@@ -150,7 +162,15 @@ final class TestNode implements AutoCloseable {
             new Credentials(context, expires == null ? null : Instant.ofEpochSecond(Long.parseLong(expires)), proof == null ? "" : proof, "", ""));
       };
 
-  final App app;
+  record Services(
+      Databases dbs,
+      Http.Server http,
+      Pushes pushes,
+      @Nullable Partitions partitions,
+      @Nullable UseCases useCases,
+      @Nullable Events events) {}
+
+  final Running<Services> app;
   final Pushes pushes;
   final String base;
   final TestClock clock;
@@ -159,13 +179,13 @@ final class TestNode implements AutoCloseable {
   final LogBackend backend;
   private final List<Sse> streams = new ArrayList<>();
 
-  private TestNode(App app, TestClock clock, LogBackend backend) {
+  private TestNode(Running<Services> app, TestClock clock, LogBackend backend) {
     this.app = app;
     this.backend = backend;
-    this.pushes = app.get(Pushes.class);
+    this.pushes = app.services().pushes();
     this.clock = clock;
-    this.base = "http://127.0.0.1:" + app.get(HttpServer.class).port();
-    this.dataSource = app.get(Databases.class).defaultInstance().dataSource();
+    this.base = "http://127.0.0.1:" + app.services().http().port();
+    this.dataSource = app.services().dbs().defaultInstance().dataSource();
   }
 
   static TestNode start(PostgresFixture pg, Path dir, Config config) throws Exception {
@@ -190,31 +210,53 @@ final class TestNode implements AutoCloseable {
     env.putAll(config.backend().env());
     env.putAll(config.env());
     TestClock clock = config.clock() == null ? new TestClock(BEGIN) : config.clock();
-    PushModule.Builder builder = PushModule.builder().application(new io.flowcatalyst.framework.context.ApplicationCode("test")).authenticate(lookup -> HEADER_AUTH);
-    defaultRules(builder);
-    config.backend().builder(builder);
-    config.push().accept(builder);
-    AppBuilder app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(env)
-            .instantSource(clock)
-            .shutdownHook(false)
-            .module(new DatabaseModule())
-            .module(LocksModule.builder().store("main", DatabaseLockStores.database()).build())
-            .module(new LocksDatabaseModule());
+    FwApp fw =
+        FwApp.create(
+            "test",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(env)
+                .instantSource(clock)
+                .shutdownHook(false)
+                .build());
+    Databases.declare(fw);
+    Locks.declare(fw);
+    DatabaseLockStores.declare(fw);
     if (config.useCases()) {
-      app.module(new OutboxModule()).module(new UseCaseModule());
+      UseCases.declare(fw);
     }
-    app.module(new VertxHttpModule());
-    for (Module m : config.backend().modules()) {
-      app.module(m);
+    Http.declare(fw);
+    config.backend().declare(fw);
+    if (config.extraDeclare() != null) {
+      config.extraDeclare().accept(fw);
     }
-    for (Module m : config.extra()) {
-      app.module(m);
-    }
-    app.module(builder.build());
-    return new TestNode(app.start(), clock, config.backend());
+    Pushes.declare(fw);
+    Running<Services> running =
+        fw.start(
+            b -> {
+              Databases dbs = Databases.build(b);
+              Database db = dbs.defaultInstance();
+              LockStore lockStore = DatabaseLockStores.store(db, b);
+              UseCases useCases = config.useCases() ? UseCases.build(b, db) : null;
+              Events events = config.useCases() ? Events.create(b) : null;
+              Http.Server httpServer = Http.build(b);
+              Pushes.Builder pb =
+                  Pushes.builder(b, db, lockStore)
+                      .application(new ApplicationCode("test"))
+                      .authenticate(HEADER_AUTH);
+              defaultRules(pb);
+              if (useCases != null) {
+                pb.useCases(useCases);
+              }
+              Partitions partitions = config.backend().build(b, dbs, pb);
+              if (config.extraBuild() != null) {
+                config.extraBuild().build(b, httpServer, pb);
+              }
+              config.push().accept(pb);
+              Pushes pushes = pb.mount(httpServer);
+              return new Services(dbs, httpServer, pushes, partitions, useCases, events);
+            });
+    return new TestNode(running, clock, config.backend());
   }
 
   /** Writes a push for a client in its own transaction. */
@@ -353,7 +395,7 @@ final class TestNode implements AutoCloseable {
   }
 
   double counter(String name, String... labels) {
-    MetricsSnapshot snapshot = app.get(Metrics.class).snapshot();
+    MetricsSnapshot snapshot = app.metrics().snapshot();
     for (MetricsSnapshot.Family f : snapshot.families()) {
       if (f.name().equals(name)) {
         for (MetricsSnapshot.Sample s : f.samples()) {

@@ -6,7 +6,7 @@ import static io.flowcatalyst.framework.admin.AdminFixture.THINGS_VIEW;
 import static io.flowcatalyst.framework.admin.AdminFixture.USERS;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import java.util.ArrayList;
@@ -22,12 +22,12 @@ import tools.jackson.databind.JsonNode;
  */
 class AdminGateTest {
 
-  App app;
+  Running<AdminFixture.Services> app;
   TestClient client;
 
   @BeforeEach
   void start() {
-    app = AdminFixture.start(AdminFixture.sections(THINGS, USERS));
+    app = AdminFixture.start(THINGS, USERS);
     client = AdminFixture.client(app);
   }
 

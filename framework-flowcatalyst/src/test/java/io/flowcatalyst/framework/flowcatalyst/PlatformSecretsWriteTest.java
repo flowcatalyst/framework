@@ -7,21 +7,22 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.LogCapture;
-import io.flowcatalyst.framework.locks.LockStores;
-import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.http.Routes;
+import io.flowcatalyst.framework.locks.LockStore;
+import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.protect.Destroyed;
 import io.flowcatalyst.framework.protect.Opening;
 import io.flowcatalyst.framework.protect.ProtectException;
-import io.flowcatalyst.framework.protect.ProtectModule;
 import io.flowcatalyst.framework.protect.ProtectedField;
 import io.flowcatalyst.framework.protect.ProtectedValue;
 import io.flowcatalyst.framework.protect.Protector;
 import io.flowcatalyst.framework.secrets.SecretRef;
 import io.flowcatalyst.framework.secrets.SecretResolver;
 import io.flowcatalyst.framework.secrets.SecretStoreException;
-import io.flowcatalyst.framework.secrets.SecretsModule;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -53,7 +54,7 @@ class PlatformSecretsWriteTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<?> app;
 
   @BeforeEach
   void start() {
@@ -68,16 +69,23 @@ class PlatformSecretsWriteTest {
     platform.close();
   }
 
-  App secrets() {
-    app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Receiving.env(platform))
-            .module(Receiving.routes())
-            .module(new FlowCatalystModule())
-            .module(SecretsModule.builder().store("platform", PlatformSecrets.store()).build())
-            .start();
-    return app;
+  SecretResolver secrets() {
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
+    FlowCatalyst.declare(fw);
+    SecretResolver.declare(fw);
+    Running<SecretResolver> running =
+        fw.start(
+            b -> {
+              FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(new Routes()).build();
+              return SecretResolver.builder(b)
+                  .storeFactory("platform", PlatformSecrets.store().withClient(fc.client()))
+                  .build();
+            });
+    app = running;
+    return running.services();
   }
 
   List<FakePlatform.Recorded> calls(String method) {
@@ -86,7 +94,7 @@ class PlatformSecretsWriteTest {
 
   @Test
   void theDriverSetsASecretAtTheClientsScopeAndDropsItsCachedValue() {
-    SecretResolver resolver = secrets().get(SecretResolver.class);
+    SecretResolver resolver = secrets();
     assertThat(resolver.writable(FTP)).isTrue();
     platform.respondTo("GET", REVEAL_PATH, 200, PlatformSecretsTest.revealed("old-value"));
     assertThat(resolver.require(new ClientId("acme"), FTP).reveal()).isEqualTo("old-value");
@@ -122,7 +130,7 @@ class PlatformSecretsWriteTest {
 
   @Test
   void aSetThatFailsIsAStoreExceptionWithoutTheValue() {
-    SecretResolver resolver = secrets().get(SecretResolver.class);
+    SecretResolver resolver = secrets();
     record Case(int status, String body, String want) {}
     for (Case c :
         List.of(
@@ -206,18 +214,27 @@ class PlatformSecretsWriteTest {
     Map<String, String> env = new HashMap<>(Receiving.env(platform));
     String number = "8001015009087";
     try (LogCapture logs = LogCapture.start()) {
-      app =
-          App.builder()
-              .configDirectory(dir)
-              .environment(env)
-              .instantSource(() -> now)
-              .module(Receiving.routes())
-              .module(new FlowCatalystModule())
-              .module(SecretsModule.builder().store("platform", PlatformSecrets.store()).build())
-              .module(LocksModule.builder().store("main", LockStores.memory()).build())
-              .module(ProtectModule.builder().field(IDENTITY_NUMBER).locks().build())
-              .start();
-      Protector protector = app.get(Protector.class);
+      FwApp fw =
+          FwApp.create(
+              "orders",
+              AppOptions.builder().configDirectory(dir).environment(env).instantSource(() -> now).build());
+      FlowCatalyst.declare(fw);
+      SecretResolver.declare(fw);
+      Locks.declare(fw);
+      Protector.declare(fw);
+      Running<Protector> running =
+          fw.start(
+              b -> {
+                FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(new Routes()).build();
+                SecretResolver secrets =
+                    SecretResolver.builder(b)
+                        .storeFactory("platform", PlatformSecrets.store().withClient(fc.client()))
+                        .build();
+                LockStore lockStore = Locks.memory(b);
+                return Protector.builder(b, secrets).field(IDENTITY_NUMBER).locks(lockStore).build();
+              });
+      app = running;
+      Protector protector = running.services();
       Context cx = Context.of(new ClientId("acme"));
 
       String sealed = protector.seal(cx, IDENTITY_NUMBER, ProtectedValue.of(number));

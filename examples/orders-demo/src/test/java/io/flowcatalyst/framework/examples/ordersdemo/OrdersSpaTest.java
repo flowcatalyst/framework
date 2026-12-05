@@ -37,7 +37,7 @@ class OrdersSpaTest {
   private static TestClient client() {
     Routes routes = new Routes("test");
     routes.forModule("api").get("/api/orders", r -> Response.noContent());
-    routes.forModule(OrdersSpaModule.ID).spa(OrdersSpaModule.spa());
+    routes.forModule("orders-spa").spa(OrdersWeb.spa());
     return TestClient.of(routes);
   }
 

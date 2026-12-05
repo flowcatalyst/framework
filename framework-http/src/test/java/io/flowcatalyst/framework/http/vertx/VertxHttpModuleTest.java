@@ -4,9 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Criticality;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.http.Http;
+import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.RouteOptions;
 import io.flowcatalyst.framework.http.Routes;
@@ -41,7 +46,7 @@ class VertxHttpModuleTest {
 
   private final HttpClient client = HttpClient.newHttpClient();
 
-  private HttpResponse<String> get(App app, String path) throws Exception {
+  private HttpResponse<String> get(Running<Http.Server> app, String path) throws Exception {
     return client.send(HttpRequest.newBuilder(URI.create(Apps.url(app, path))).build(), HttpResponse.BodyHandlers.ofString());
   }
 
@@ -51,7 +56,7 @@ class VertxHttpModuleTest {
 
   @Test
   void aRequestHandsOverEveryHeaderByLowerCaseName() throws Exception {
-    try (App app =
+    try (var app =
         Apps.start(dir, Apps.env(), r -> r.get("/h", req -> Response.ok(Map.of(
             "trace", req.headers().get("x-request-trace"),
             "accept", req.headers().get("accept"),
@@ -69,7 +74,7 @@ class VertxHttpModuleTest {
 
   @Test
   void aRealRequestIsASpanAndItsResponseSaysWhichTrace() throws Exception {
-    try (App app =
+    try (var app =
         Apps.start(
             dir,
             Apps.env(),
@@ -105,7 +110,7 @@ class VertxHttpModuleTest {
 
   @Test
   void answersARealRequestThroughTheFullPipeline() throws Exception {
-    try (App app =
+    try (var app =
         Apps.start(dir, Apps.env(), r -> r.get("/orders/{id}", req -> Response.ok(Map.of("id", req.pathParam("id"), "q", String.valueOf(req.query("q"))))))) {
       HttpResponse<String> r =
           client.send(
@@ -122,13 +127,15 @@ class VertxHttpModuleTest {
 
   @Test
   void moduleOrderIsIrrelevantTheVertxModuleMayComeFirst() throws Exception {
-    try (App app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Apps.env())
-            .module(new VertxHttpModule())
-            .module(Apps.routes("late", r -> r.get("/late", req -> Response.text(200, "late"))))
-            .start()) {
+    FwApp fw = FwApp.create("test", AppOptions.builder().configDirectory(dir).environment(Apps.env()).build());
+    Http.declare(fw);
+    try (var app =
+        fw.start(
+            boot -> {
+              Http.Server http = Http.build(boot);
+              http.routes().forModule("late").get("/late", req -> Response.text(200, "late"));
+              return http;
+            })) {
       assertThat(get(app, "/late").statusCode()).isEqualTo(200);
       assertThat(get(app, "/health/live").statusCode()).isEqualTo(200);
     }
@@ -136,7 +143,7 @@ class VertxHttpModuleTest {
 
   @Test
   void neverSendsAServerHeaderOrVersion() throws Exception {
-    try (App app = Apps.start(dir, Apps.env(), r -> r.get("/x", req -> Response.text(200, "x")))) {
+    try (var app = Apps.start(dir, Apps.env(), r -> r.get("/x", req -> Response.text(200, "x")))) {
       HttpResponse<String> ok = get(app, "/x");
       HttpResponse<String> notFound = get(app, "/nope");
       for (HttpResponse<String> r : List.of(ok, notFound)) {
@@ -151,7 +158,7 @@ class VertxHttpModuleTest {
 
   @Test
   void handlersRunOnVirtualThreads() throws Exception {
-    try (App app =
+    try (var app =
         Apps.start(dir, Apps.env(), r -> r.get("/v", req -> Response.ok(Map.of("virtual", Thread.currentThread().isVirtual()))))) {
       assertThat(json(get(app, "/v")).get("virtual").asBoolean()).isTrue();
     }
@@ -159,10 +166,10 @@ class VertxHttpModuleTest {
 
   @Test
   void portZeroBindsAFreePortAndReportsIt() throws Exception {
-    try (App a = Apps.start(dir, Apps.env(), r -> {});
-        App b = Apps.start(dir, Apps.env(), r -> {})) {
-      int pa = a.get(HttpServer.class).port();
-      int pb = b.get(HttpServer.class).port();
+    try (var a = Apps.start(dir, Apps.env(), r -> {});
+        var b = Apps.start(dir, Apps.env(), r -> {})) {
+      int pa = a.services().port();
+      int pb = b.services().port();
       assertThat(pa).isPositive();
       assertThat(pb).isPositive().isNotEqualTo(pa);
       assertThat(get(a, "/health/live").statusCode()).isEqualTo(200);
@@ -171,9 +178,9 @@ class VertxHttpModuleTest {
 
   @Test
   void aBodyOverTheLimitByContentLengthIs413AndTheConnectionCloses() throws Exception {
-    try (App app =
+    try (var app =
         Apps.start(dir, Apps.env("HTTP_MAX_BODY_BYTES", "100"), r -> r.post("/in", req -> Response.ok(Map.of("n", req.bodyBytes().length))))) {
-      int port = app.get(HttpServer.class).port();
+      int port = app.services().port();
       try (RawHttp raw = new RawHttp(port)) {
         String body = "x".repeat(1000);
         raw.send("POST /in HTTP/1.1\r\nHost: l\r\nContent-Length: 1000\r\n\r\n" + body);
@@ -188,7 +195,7 @@ class VertxHttpModuleTest {
 
   @Test
   void aBodyOverTheLimitWhileReadingIs413() throws Exception {
-    try (App app =
+    try (var app =
         Apps.start(dir, Apps.env("HTTP_MAX_BODY_BYTES", "100"), r -> r.post("/in", req -> Response.ok(Map.of("n", req.bodyBytes().length))))) {
       // no Content-Length: a chunked body
       HttpRequest chunked =
@@ -203,7 +210,7 @@ class VertxHttpModuleTest {
 
   @Test
   void aBodyWithinTheLimitIsRead() throws Exception {
-    try (App app =
+    try (var app =
         Apps.start(dir, Apps.env("HTTP_MAX_BODY_BYTES", "100"), r -> r.post("/in", req -> Response.ok(Map.of("n", req.bodyBytes().length))))) {
       HttpResponse<String> r =
           client.send(
@@ -215,7 +222,7 @@ class VertxHttpModuleTest {
 
   @Test
   void headRequestsHaveNoBody() throws Exception {
-    try (App app = Apps.start(dir, Apps.env(), r -> r.get("/x", req -> Response.text(200, "hello")))) {
+    try (var app = Apps.start(dir, Apps.env(), r -> r.get("/x", req -> Response.text(200, "hello")))) {
       HttpResponse<String> r =
           client.send(
               HttpRequest.newBuilder(URI.create(Apps.url(app, "/x"))).method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
@@ -227,8 +234,8 @@ class VertxHttpModuleTest {
 
   @Test
   void anUnsupportedMethodIs405() throws Exception {
-    try (App app = Apps.start(dir, Apps.env(), r -> r.get("/x", req -> Response.text(200, "hello")));
-        RawHttp raw = new RawHttp(app.get(HttpServer.class).port())) {
+    try (var app = Apps.start(dir, Apps.env(), r -> r.get("/x", req -> Response.text(200, "hello")));
+        RawHttp raw = new RawHttp(app.services().port())) {
       raw.send("TRACE /x HTTP/1.1\r\nHost: l\r\n\r\n");
       assertThat(raw.read().status()).isEqualTo(405);
     }
@@ -237,7 +244,7 @@ class VertxHttpModuleTest {
   @Test
   void streamedBodiesAreFlushedPerWrite() throws Exception {
     CountDownLatch clientSawFirst = new CountDownLatch(1);
-    try (App app =
+    try (var app =
         Apps.start(
             dir,
             Apps.env(),
@@ -276,7 +283,7 @@ class VertxHttpModuleTest {
 
   @Test
   void liveIsAlwaysUp() throws Exception {
-    try (App app = Apps.start(dir, Apps.env(), r -> {})) {
+    try (var app = Apps.start(dir, Apps.env(), r -> {})) {
       HttpResponse<String> r = get(app, "/health/live");
       assertThat(r.statusCode()).isEqualTo(200);
       assertThat(r.body()).isEqualTo("{\"status\":\"UP\"}");
@@ -285,19 +292,7 @@ class VertxHttpModuleTest {
 
   @Test
   void readyReportsEveryCheck() throws Exception {
-    io.flowcatalyst.framework.core.Module checks =
-        new io.flowcatalyst.framework.core.Module() {
-          @Override
-          public String id() {
-            return "checks";
-          }
-
-          @Override
-          public void boot(App app) {
-            app.health().add("good", () -> {});
-          }
-        };
-    try (App app = Apps.start(dir, Apps.env(), r -> {}, checks)) {
+    try (var app = Apps.start(dir, Apps.env(), r -> {}, (boot, http) -> boot.health().add("good", () -> {}))) {
       HttpResponse<String> r = get(app, "/health/ready");
       assertThat(r.statusCode()).isEqualTo(200);
       assertThat(r.body()).isEqualTo("{\"status\":\"UP\",\"checks\":{\"good\":{\"status\":\"UP\"}}}");
@@ -306,23 +301,21 @@ class VertxHttpModuleTest {
 
   @Test
   void readyIs503WithTheReasonWhenACheckIsDownOrTimesOut() throws Exception {
-    io.flowcatalyst.framework.core.Module checks =
-        new io.flowcatalyst.framework.core.Module() {
-          @Override
-          public String id() {
-            return "checks";
-          }
-
-          @Override
-          public void boot(App app) {
-            app.health().add("bad", () -> {
-              throw new IllegalStateException("db unreachable");
-            });
-            app.health().add("slow", () -> Thread.sleep(5000));
-            app.health().add("good", () -> {});
-          }
-        };
-    try (App app = Apps.start(dir, Apps.env("APP_HEALTH_TIMEOUT", "200ms"), r -> {}, checks)) {
+    try (var app =
+        Apps.start(
+            dir,
+            Apps.env("APP_HEALTH_TIMEOUT", "200ms"),
+            r -> {},
+            (boot, http) -> {
+              boot.health()
+                  .add(
+                      "bad",
+                      () -> {
+                        throw new IllegalStateException("db unreachable");
+                      });
+              boot.health().add("slow", () -> Thread.sleep(5000));
+              boot.health().add("good", () -> {});
+            })) {
       HttpResponse<String> r = get(app, "/health/ready");
       assertThat(r.statusCode()).isEqualTo(503);
       JsonNode body = json(r);
@@ -337,26 +330,18 @@ class VertxHttpModuleTest {
 
   @Test
   void readyIs200AndDegradedWhenOnlyAnInformationalCheckIsDown() throws Exception {
-    io.flowcatalyst.framework.core.Module checks =
-        new io.flowcatalyst.framework.core.Module() {
-          @Override
-          public String id() {
-            return "checks";
-          }
-
-          @Override
-          public void boot(App app) {
-            app.health()
-                .add(
-                    "platform",
-                    () -> {
-                      throw new IllegalStateException("platform unreachable");
-                    },
-                    io.flowcatalyst.framework.core.Criticality.INFORMATIONAL);
-            app.health().add("good", () -> {});
-          }
+    java.util.function.BiConsumer<io.flowcatalyst.framework.core.Boot, Http.Server> checks =
+        (boot, http) -> {
+          boot.health()
+              .add(
+                  "platform",
+                  () -> {
+                    throw new IllegalStateException("platform unreachable");
+                  },
+                  Criticality.INFORMATIONAL);
+          boot.health().add("good", () -> {});
         };
-    try (App app = Apps.start(dir, Apps.env(), r -> {}, checks)) {
+    try (var app = Apps.start(dir, Apps.env(), r -> {}, checks)) {
       HttpResponse<String> r = get(app, "/health/ready");
       assertThat(r.statusCode()).isEqualTo(200);
       assertThat(r.body())
@@ -366,8 +351,7 @@ class VertxHttpModuleTest {
                   + "\"good\":{\"status\":\"UP\"}}}");
     }
     // The same check made critical by configuration takes the application out of rotation.
-    try (App app =
-        Apps.start(dir, Apps.env("APP_HEALTH_CRITICAL", "platform"), r -> {}, checks)) {
+    try (var app = Apps.start(dir, Apps.env("APP_HEALTH_CRITICAL", "platform"), r -> {}, checks)) {
       HttpResponse<String> r = get(app, "/health/ready");
       assertThat(r.statusCode()).isEqualTo(503);
       JsonNode body = json(r);
@@ -378,25 +362,16 @@ class VertxHttpModuleTest {
 
   @Test
   void healthNeedsNoAuthenticationEvenWhenAResolverThrows() throws Exception {
-    io.flowcatalyst.framework.core.Module resolver =
-        new io.flowcatalyst.framework.core.Module() {
-          @Override
-          public String id() {
-            return "auth";
-          }
-
-          @Override
-          public void register(io.flowcatalyst.framework.core.AppBuilder app) {
-            app.provide(
-                io.flowcatalyst.framework.http.ContextResolver.class,
-                l ->
+    try (var app =
+        Apps.start(
+            dir,
+            Apps.env(),
+            r -> r.get("/secure", req -> Response.noContent(), RouteOptions.requiresContext()),
+            (boot, http) ->
+                http.contextResolver(
                     r -> {
-                      throw new io.flowcatalyst.framework.http.HttpException(401, "UNAUTHENTICATED", "no");
-                    });
-          }
-        };
-    try (App app =
-        Apps.start(dir, Apps.env(), r -> r.get("/secure", req -> Response.noContent(), RouteOptions.requiresContext()), resolver)) {
+                      throw new HttpException(401, "UNAUTHENTICATED", "no");
+                    }))) {
       assertThat(get(app, "/health/ready").statusCode()).isEqualTo(200);
       assertThat(get(app, "/secure").statusCode()).isEqualTo(401);
     }
@@ -447,8 +422,8 @@ class VertxHttpModuleTest {
 
   @Test
   void routesCannotBeRegisteredOnceListening() throws Exception {
-    try (App app = Apps.start(dir, Apps.env(), r -> {})) {
-      Routes routes = app.get(Routes.class);
+    try (var app = Apps.start(dir, Apps.env(), r -> {})) {
+      Routes routes = app.services().routes();
       assertThatIllegalStateException().isThrownBy(() -> routes.get("/late", req -> Response.noContent()));
     }
   }
@@ -463,7 +438,7 @@ class VertxHttpModuleTest {
 
   @Test
   void aValidationErrorFromAHandlerIsAnEnvelopeOverTheWire() throws Exception {
-    try (App app =
+    try (var app =
         Apps.start(
             dir,
             Apps.env(),
@@ -481,8 +456,8 @@ class VertxHttpModuleTest {
 
   @Test
   void readTimeoutAppliesToASilentClient() throws Exception {
-    try (App app = Apps.start(dir, Apps.env("HTTP_REQUEST_TIMEOUT", "300ms"), r -> r.post("/in", req -> Response.ok(Map.of("n", req.bodyBytes().length))));
-        RawHttp raw = new RawHttp(app.get(HttpServer.class).port())) {
+    try (var app = Apps.start(dir, Apps.env("HTTP_REQUEST_TIMEOUT", "300ms"), r -> r.post("/in", req -> Response.ok(Map.of("n", req.bodyBytes().length))));
+        RawHttp raw = new RawHttp(app.services().port())) {
       raw.send("POST /in HTTP/1.1\r\nHost: l\r\nContent-Length: 10\r\n\r\nabc"); // promises 10, sends 3
       long start = System.nanoTime();
       boolean closed;
@@ -499,14 +474,14 @@ class VertxHttpModuleTest {
 
   @Test
   void theMetricsEndpointIsOffByDefault() throws Exception {
-    try (App app = Apps.start(dir, Apps.env(), r -> {})) {
+    try (var app = Apps.start(dir, Apps.env(), r -> {})) {
       assertThat(get(app, "/metrics").statusCode()).isEqualTo(404);
     }
   }
 
   @Test
   void theMetricsEndpointServesRealRequestMetricsBehindItsToken() throws Exception {
-    try (App app =
+    try (var app =
         Apps.start(
             dir,
             Apps.env(
@@ -540,13 +515,13 @@ class VertxHttpModuleTest {
                         Apps.env("HTTP_METRICS_ENABLED", "true", "HTTP_METRICS_PATH", "/m/{x}"),
                         r -> {})
                     .close());
-    assertThat(t).isInstanceOf(io.flowcatalyst.framework.core.StartupException.class);
+    assertThat(t).isInstanceOf(StartupException.class);
     assertThat(t.getMessage()).contains("http.metrics.path");
   }
 
   // ---- CORS from http.cors.* ----------------------------------------------------------------
 
-  private HttpResponse<String> withOrigin(App app, String method, String path, String origin, String... headers) throws Exception {
+  private HttpResponse<String> withOrigin(Running<Http.Server> app, String method, String path, String origin, String... headers) throws Exception {
     HttpRequest.Builder b =
         HttpRequest.newBuilder(URI.create(Apps.url(app, path))).method(method, HttpRequest.BodyPublishers.noBody()).header("Origin", origin);
     for (int i = 0; i < headers.length; i += 2) {
@@ -557,7 +532,7 @@ class VertxHttpModuleTest {
 
   @Test
   void corsIsOffByDefault() throws Exception {
-    try (App app = Apps.start(dir, Apps.env(), r -> r.get("/ping", req -> Response.text(200, "pong")))) {
+    try (var app = Apps.start(dir, Apps.env(), r -> r.get("/ping", req -> Response.text(200, "pong")))) {
       HttpResponse<String> r = withOrigin(app, "GET", "/ping", "https://app.example.com");
       assertThat(r.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
     }
@@ -565,7 +540,7 @@ class VertxHttpModuleTest {
 
   @Test
   void corsFollowsTheHttpCorsSettings() throws Exception {
-    try (App app =
+    try (var app =
         Apps.start(
             dir,
             Apps.env(
@@ -613,7 +588,7 @@ class VertxHttpModuleTest {
         dir.resolve("application.yaml"),
         "http:\n  port: 0\n  max-body-bytes: 100\n  request-timeout: 30s\n  shutdown-grace: 1s\n"
             + "  metrics: { enabled: true, bearer-token: t }\n");
-    try (App app = Apps.start(dir, Map.of(), r -> r.post("/in", req -> Response.ok(Map.of("n", req.bodyBytes().length))))) {
+    try (var app = Apps.start(dir, Map.of(), r -> r.post("/in", req -> Response.ok(Map.of("n", req.bodyBytes().length))))) {
       HttpResponse<String> r =
           client.send(
               HttpRequest.newBuilder(URI.create(Apps.url(app, "/in"))).POST(HttpRequest.BodyPublishers.ofString("z".repeat(101))).build(),
@@ -626,7 +601,7 @@ class VertxHttpModuleTest {
 
   @Test
   void theDefaultBodyLimitIsFiveMebibytes() throws Exception {
-    try (App app = Apps.start(dir, Apps.env(), r -> r.post("/in", req -> Response.ok(Map.of("n", req.bodyBytes().length))))) {
+    try (var app = Apps.start(dir, Apps.env(), r -> r.post("/in", req -> Response.ok(Map.of("n", req.bodyBytes().length))))) {
       for (int size : new int[] {5_242_880, 5_242_881}) {
         HttpResponse<String> r =
             client.send(
@@ -658,7 +633,7 @@ class VertxHttpModuleTest {
 
   @Test
   void theRequestCarriesThePeerAddressNeverAForwardedHeader() throws Exception {
-    try (App app =
+    try (var app =
         Apps.start(
             dir, Apps.env(), r -> r.get("/peer", req -> Response.text(200, String.valueOf(req.remoteAddress()))))) {
       HttpResponse<String> answer =

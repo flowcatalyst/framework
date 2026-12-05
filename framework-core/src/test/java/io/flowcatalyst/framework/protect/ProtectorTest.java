@@ -17,18 +17,19 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.LogCapture;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.locks.AcquireResult;
 import io.flowcatalyst.framework.locks.LockKey;
-import io.flowcatalyst.framework.locks.LockStores;
-import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.secrets.CachePolicy;
 import io.flowcatalyst.framework.secrets.MemorySecretStore;
 import io.flowcatalyst.framework.secrets.SecretRef;
+import io.flowcatalyst.framework.secrets.SecretResolver;
 import io.flowcatalyst.framework.secrets.SecretStores;
-import io.flowcatalyst.framework.secrets.SecretsModule;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -45,7 +46,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The data-protection contract, through the built module: sealing, keys, erasure, rotation, search, start-up. */
+/** The data-protection contract, through the built protector: sealing, keys, erasure, rotation, search, start-up. */
 class ProtectorTest {
 
   static final String NUMBER = "8001015009087";
@@ -373,7 +374,7 @@ class ProtectorTest {
   void aStoreThatCannotBeWrittenToIsProvisionedByHand() {
     Fleet.Setup s = new Fleet.Setup();
     s.env.put("CLIENT_SECRET_GLOBEX__DATA_KEY", "k1:" + TEST_KEY_1);
-    s.store = SecretStores.env("CLIENT_SECRET_");
+    s.store = SecretStores.env("CLIENT_SECRET_")::create;
     s.lock = false; // no lock is needed: nothing is ever created
     Fleet.Replica r = f.replica(s);
 
@@ -580,24 +581,22 @@ class ProtectorTest {
         .contains("the label 'customer..name' must match")
         .contains("at most 100 characters")
         .contains("can be written to")
-        .contains("ProtectModule.builder().locks()");
+        .contains("Protector.builder(...).locks(lockStore)");
     assertThat(e.problems()).filteredOn(p -> "protect".equals(p.module())).hasSize(6);
 
-    // no secrets module: a key reference that names a store the resolver does not have
+    // a key reference that names a store the resolver does not have
     Fleet.Setup vault = new Fleet.Setup();
     vault.options = b -> b.keyRef(SecretRef.parse("vault:data-key"));
     assertThatThrownBy(() -> f.start(vault))
         .isInstanceOf(StartupException.class)
-        .hasMessageContaining("no secrets module for the clients' keys")
+        .hasMessageContaining("no secrets store for the clients' keys")
         .hasMessageContaining("vault");
-    // no secrets module at all
+    // no secret store configured at all
     Fleet.Setup none = new Fleet.Setup();
     none.secrets = false;
-    assertThatThrownBy(() -> f.start(none)).isInstanceOf(StartupException.class).hasMessageContaining("no secrets module");
-    // a lock store that is not there
-    Fleet.Setup noStore = new Fleet.Setup();
-    noStore.options = b -> b.locks("nowhere");
-    assertThatThrownBy(() -> f.start(noStore)).isInstanceOf(StartupException.class).hasMessageContaining("nowhere");
+    assertThatThrownBy(() -> f.start(none))
+        .isInstanceOf(StartupException.class)
+        .hasMessageContaining("no secrets store");
   }
 
   @Test
@@ -609,8 +608,7 @@ class ProtectorTest {
     assertThat(f.keys.memory.lookup(ACME, "customer-data-key")).isPresent();
     assertThat(f.keys.ring(ACME)).isEmpty();
     r.mustOpen(ACME, IDENTITY_NUMBER, sealed, "opened:" + NUMBER);
-    assertThat(ProtectModule.builder().fields(IDENTITY_NUMBER, EMAIL).build().fields())
-        .containsExactly("customer.identity-number", "customer.email");
+    assertThat(r.p.toString()).contains("3 fields").contains("keys:customer-data-key");
   }
 
   // ---- an application's own tests ----------------------------------------------------------------------
@@ -622,22 +620,32 @@ class ProtectorTest {
   @Test
   void anApplicationTestsItsProtectedFieldsWithTheMemoryStores() {
     MemorySecretStore keys = new MemorySecretStore();
-    try (App app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of("APP_ENV", "test"))
-            .module(SecretsModule.builder().store("keys", SecretStores.memory(keys)).build())
-            .module(LocksModule.builder().store("main", LockStores.memory()).build())
-            .module(ProtectModule.builder().field(IDENTITY_NUMBER).field(EMAIL).locks().build())
-            .start()) {
-      Protector protector = app.get(Protector.class);
+    FwApp app =
+        FwApp.create(
+            "app-protect",
+            AppOptions.builder().configDirectory(dir).environment(Map.of("APP_ENV", "test")).build());
+    SecretResolver.declare(app);
+    Locks.declare(app);
+    Protector.declare(app);
+    try (Running<Protector> running =
+        app.start(
+            b -> {
+              SecretResolver resolver = SecretResolver.builder(b).store("keys", SecretStores.memory(keys)).build();
+              Locks locks = Locks.of(Locks.memory(b));
+              return Protector.builder(b, resolver)
+                  .field(IDENTITY_NUMBER)
+                  .field(EMAIL)
+                  .locks(locks.defaultInstance())
+                  .build();
+            })) {
+      Protector protector = running.services();
       Context cx = Context.of(ACME);
 
       String sealed = protector.seal(cx, IDENTITY_NUMBER, ProtectedValue.of(NUMBER));
       // the test reads what the code under test stored: one key for the client
-      assertThat(keys.lookup(ACME, ProtectModule.DEFAULT_KEY_NAME)).isPresent();
+      assertThat(keys.lookup(ACME, Protector.DEFAULT_KEY_NAME)).isPresent();
       // and plays the operator: a client whose key is gone reads as erased
-      keys.delete(ACME, ProtectModule.DEFAULT_KEY_NAME);
+      keys.delete(ACME, Protector.DEFAULT_KEY_NAME);
       assertThat(protector.open(cx, IDENTITY_NUMBER, sealed)).isInstanceOf(Opening.Erased.class);
     }
   }

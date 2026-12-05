@@ -3,12 +3,13 @@ package io.flowcatalyst.framework.metering;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.core.Unavailability;
+import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
-import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
 import io.flowcatalyst.framework.usecase.AggregateId;
 import io.flowcatalyst.framework.usecase.Authorize;
@@ -18,10 +19,8 @@ import io.flowcatalyst.framework.usecase.DomainEvent;
 import io.flowcatalyst.framework.usecase.EventMetadata;
 import io.flowcatalyst.framework.usecase.EventType;
 import io.flowcatalyst.framework.usecase.Events;
-import io.flowcatalyst.framework.usecase.OutboxModule;
 import io.flowcatalyst.framework.usecase.Plan;
 import io.flowcatalyst.framework.usecase.UseCase;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
 import io.flowcatalyst.framework.usecase.UseCases;
 import java.io.IOException;
@@ -36,6 +35,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import javax.sql.DataSource;
+import org.jspecify.annotations.Nullable;
 
 /** One application with the metering module over a PostgreSQL of the test class's. */
 final class Rig implements AutoCloseable {
@@ -53,35 +53,48 @@ final class Rig implements AutoCloseable {
 
   record Dispatched(EventMetadata metadata, String shipmentId) implements DomainEvent {}
 
+  record Spec(List<Meter> meters, @Nullable MeteringPlatform platform) {}
+
+  record Services(
+      Database db,
+      Meters meters,
+      UseCases useCases,
+      Events events,
+      Unavailability unavailability) {}
+
   final AtomicReference<Instant> now;
-  final App app;
+  final Running<Services> app;
   final Meters meters;
   final DataSource dataSource;
   final UseCases useCases;
   final Events events;
+  final Unavailability unavailability;
   final Context cx = Context.of(new ClientId("acme")).withPrincipal(new PrincipalId("usr_1"));
 
-  Rig(App app, AtomicReference<Instant> now) {
+  Rig(Running<Services> app, AtomicReference<Instant> now) {
+    Services s = app.services();
     this.app = app;
     this.now = now;
-    this.meters = app.get(Meters.class);
-    this.dataSource = app.get(Databases.class).defaultInstance().dataSource();
-    this.useCases = app.get(UseCases.class);
-    this.events = app.get(Events.class);
+    this.meters = s.meters();
+    this.dataSource = s.db().dataSource();
+    this.useCases = s.useCases();
+    this.events = s.events();
+    this.unavailability = s.unavailability();
   }
 
-  /** Starts an application; the module built from {@code module}. */
-  static Rig start(PostgresFixture pg, Path dir, Map<String, String> env, MeteringModule module) throws IOException {
+  /** Starts an application; the meters built from {@code spec}. */
+  static Rig start(PostgresFixture pg, Path dir, Map<String, String> env, Spec spec) throws IOException {
     AtomicReference<Instant> now = new AtomicReference<>(NOW);
-    return start(pg, dir, env, module, now);
+    return start(pg, dir, env, spec, now);
   }
 
-  static Rig start(PostgresFixture pg, Path dir, Map<String, String> env, MeteringModule module, AtomicReference<Instant> now)
+  static Rig start(PostgresFixture pg, Path dir, Map<String, String> env, Spec spec, AtomicReference<Instant> now)
       throws IOException {
-    return new Rig(builder(pg, dir, env, module, () -> now.get()).start(), now);
+    return new Rig(boot(pg, dir, env, spec, () -> now.get()), now);
   }
 
-  static AppBuilder builder(PostgresFixture pg, Path dir, Map<String, String> env, MeteringModule module, InstantSource clock)
+  static Running<Services> boot(
+      PostgresFixture pg, Path dir, Map<String, String> env, Spec spec, InstantSource clock)
       throws IOException {
     Files.writeString(
         dir.resolve("application.yaml"),
@@ -93,19 +106,29 @@ final class Rig implements AutoCloseable {
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
     Map<String, String> all = new HashMap<>(Map.of("APP_ENV", "test"));
     all.putAll(env);
-    return App.builder()
-        .name("orders")
-        .configDirectory(dir)
-        .environment(all)
-        .instantSource(clock)
-        .module(new DatabaseModule())
-        .module(new OutboxModule())
-        .module(new UseCaseModule())
-        .module(module);
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(all)
+                .instantSource(clock)
+                .build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
+    Meters.Declared md = Meters.declare(fw, spec.meters());
+    return fw.start(
+        b -> {
+          Database db = Databases.build(b).defaultInstance();
+          UseCases useCases = UseCases.build(b, db);
+          Events events = Events.create(b);
+          Meters meters = Meters.builder(b, md, db).platform(spec.platform()).build();
+          return new Services(db, meters, useCases, events, b.unavailability());
+        });
   }
 
-  static MeteringModule module(MeteringTestPlatform platform) {
-    return MeteringModule.builder().meter(DISPATCHED).meter(RENDERED).platform(platform.factory()).build();
+  static Spec module(MeteringTestPlatform platform) {
+    return new Spec(List.of(DISPATCHED, RENDERED), platform);
   }
 
   Dispatched dispatched(Context c, String id) {
@@ -129,7 +152,7 @@ final class Rig implements AutoCloseable {
 
   /** The value of one series of the application's metrics; 0 when there is none. */
   double metric(String name, String... labels) {
-    MetricsSnapshot snapshot = app.get(Metrics.class).snapshot();
+    MetricsSnapshot snapshot = app.metrics().snapshot();
     for (MetricsSnapshot.Family f : snapshot.families()) {
       if (!f.name().equals(name)) {
         continue;

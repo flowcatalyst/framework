@@ -8,26 +8,24 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
-import io.flowcatalyst.framework.http.ContextResolver;
-import io.flowcatalyst.framework.http.ResourceAudience;
-import io.flowcatalyst.framework.http.Request;
-import io.flowcatalyst.framework.http.ResourceResolver;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.Outcome;
 import io.flowcatalyst.framework.http.PathParam;
+import io.flowcatalyst.framework.http.Request;
+import io.flowcatalyst.framework.http.ResourceAudience;
+import io.flowcatalyst.framework.http.ResourceResolver;
 import io.flowcatalyst.framework.http.Routes;
+import io.flowcatalyst.framework.http.openapi.OpenApi;
+import io.flowcatalyst.framework.mcp.Mcp;
+import io.flowcatalyst.framework.mcp.McpTool;
 import io.flowcatalyst.framework.validate.Rules;
 import io.flowcatalyst.framework.validate.Validator;
-import io.flowcatalyst.framework.http.vertx.HttpServer;
-import io.flowcatalyst.framework.http.vertx.VertxHttpModule;
-import io.flowcatalyst.framework.http.openapi.OpenApi;
-import io.flowcatalyst.framework.mcp.McpModule;
-import io.flowcatalyst.framework.mcp.McpTool;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
@@ -94,62 +92,54 @@ class OfficialClientTest {
         }
       };
 
-  static Module things() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "things";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        OpenApi.declare(app, GET, RENAME);
-        app.provide(ContextResolver.class, lookup -> RESOLVER);
-      }
-
-      @Override
-      public void boot(App app) {
-        Routes rt = app.get(Routes.class).forModule(id());
-        rt.bind(
-            GET,
-            r ->
-                r.path(THING_ID).equals("missing")
-                    ? Outcome.failed(404, "NOT_FOUND", "there is no such thing")
-                    : Outcome.ok(new Thing(r.path(THING_ID), "A thing")));
-        rt.bind(RENAME, r -> Outcome.ok(new Thing(r.path(THING_ID), r.body().name())));
-      }
-    };
-  }
-
   @TempDir static Path dir;
-  static App app;
+  static Running<Http.Server> app;
   static String base;
 
   @BeforeAll
   static void serve() {
+    FwApp fw =
+        FwApp.create(
+            "things",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(
+                    Map.of(
+                        "APP_ENV", "test",
+                        "HTTP_HOST", "127.0.0.1",
+                        "HTTP_PORT", "0",
+                        "MCP_ENABLED", "true",
+                        "MCP_PUBLIC_URL", "https://things.example.com/mcp",
+                        "MCP_AUTHORIZATION_SERVER", "https://platform.example.com"))
+                .build());
+    OpenApi.declare(fw.module("things"), GET, RENAME);
+    Http.declare(fw);
+    Mcp.Declared mcp =
+        Mcp.declare(
+            fw,
+            new ApplicationCode("things"),
+            McpTool.of(GET, "get_thing", "Read one thing by its id."),
+            McpTool.of(RENAME, "rename_thing", "Rename a thing.").writes().idempotent());
     app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(
-                Map.of(
-                    "APP_ENV", "test",
-                    "HTTP_HOST", "127.0.0.1",
-                    "HTTP_PORT", "0",
-                    "MCP_ENABLED", "true",
-                    "MCP_PUBLIC_URL", "https://things.example.com/mcp",
-                    "MCP_AUTHORIZATION_SERVER", "https://platform.example.com"))
-            .module(things())
-            .module(new VertxHttpModule())
-            .module(
-                McpModule.builder(new ApplicationCode("things"))
-                    .instructions("Things, for a test.")
-                    .tools(
-                        McpTool.of(GET, "get_thing", "Read one thing by its id."),
-                        McpTool.of(RENAME, "rename_thing", "Rename a thing.").writes().idempotent())
-                    .limit((request, next) -> next.handle(request))
-                    .build())
-            .start();
-    base = "http://127.0.0.1:" + app.get(HttpServer.class).port();
+        fw.start(
+            boot -> {
+              Http.Server http = Http.build(boot);
+              http.contextResolver(RESOLVER);
+              Routes rt = http.routes().forModule("things");
+              rt.bind(
+                  GET,
+                  r ->
+                      r.path(THING_ID).equals("missing")
+                          ? Outcome.failed(404, "NOT_FOUND", "there is no such thing")
+                          : Outcome.ok(new Thing(r.path(THING_ID), "A thing")));
+              rt.bind(RENAME, r -> Outcome.ok(new Thing(r.path(THING_ID), r.body().name())));
+              Mcp.builder(boot, mcp)
+                  .instructions("Things, for a test.")
+                  .limit((request, next) -> next.handle(request))
+                  .mount(http.routes());
+              return http;
+            });
+    base = "http://127.0.0.1:" + app.services().port();
   }
 
   @AfterAll

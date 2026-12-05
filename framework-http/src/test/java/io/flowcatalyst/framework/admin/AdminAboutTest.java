@@ -3,8 +3,8 @@ package io.flowcatalyst.framework.admin;
 import static io.flowcatalyst.framework.admin.AdminFixture.CONSOLE;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Criticality;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.TestResponse;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -12,13 +12,13 @@ import tools.jackson.databind.JsonNode;
 /** The about operation (admin contract section 4.2). */
 class AdminAboutTest {
 
-  TestResponse about(App app, String perms) {
+  TestResponse about(Running<AdminFixture.Services> app, String perms) {
     return AdminFixture.client(app).get("/api/admin/about").header("X-Perms", perms).send();
   }
 
   @Test
   void aboutReportsTheApplicationTheEnvironmentTheStartTimeAndEveryCheck() {
-    try (App app = AdminFixture.start()) {
+    try (var app = AdminFixture.start()) {
       app.health().add("up-check", () -> {});
       app.health().add("slow-info", () -> {
         throw new IllegalStateException("jdbc:postgresql://secret-host/db");
@@ -40,7 +40,7 @@ class AdminAboutTest {
 
   @Test
   void aCriticalFailureMakesItNotReady() {
-    try (App app = AdminFixture.start()) {
+    try (var app = AdminFixture.start()) {
       app.health().add("db", () -> {
         throw new IllegalStateException("down");
       });
@@ -51,7 +51,7 @@ class AdminAboutTest {
 
   @Test
   void aboutNeedsTheConsolePermission() {
-    try (App app = AdminFixture.start()) {
+    try (var app = AdminFixture.start()) {
       assertThat(about(app, "acme:admin:users:view").status()).isEqualTo(403);
     }
   }

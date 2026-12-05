@@ -1,6 +1,8 @@
 package io.flowcatalyst.framework.http.openapi;
 
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Declarations;
+import io.flowcatalyst.framework.core.FwApp;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -44,11 +46,21 @@ public final class OpenApiTesting {
    * @throws AssertionError with every problem
    */
   public static void assertBuilds(AppBuilder app) {
-    written(app);
+    written(app.declarations());
   }
 
-  private static String written(AppBuilder app) {
-    return switch (OpenApi.document(app.declarations())) {
+  /** Fails unless the OpenAPI document declared on {@code app} can be written. */
+  public static void assertBuilds(FwApp app) {
+    written(app.declarations());
+  }
+
+  /** Fails unless the OpenAPI document in {@code declarations} can be written. */
+  public static void assertBuilds(Declarations declarations) {
+    written(declarations);
+  }
+
+  private static String written(Declarations declarations) {
+    return switch (OpenApi.document(declarations)) {
       case OpenApiDocument.Refused refused ->
           throw new AssertionError(
               "the OpenAPI document cannot be written:\n  - " + String.join("\n  - ", refused.problems()));
@@ -64,7 +76,17 @@ public final class OpenApiTesting {
    * @throws AssertionError with every problem, or with a line diff
    */
   public static void assertCommitted(AppBuilder app, Path committed) {
-    String json = written(app);
+    assertCommitted(app.declarations(), committed);
+  }
+
+  /** Fails unless the committed document equals the one declared on {@code app}. */
+  public static void assertCommitted(FwApp app, Path committed) {
+    assertCommitted(app.declarations(), committed);
+  }
+
+  /** Fails unless the committed document equals the one in {@code declarations}. */
+  public static void assertCommitted(Declarations declarations, Path committed) {
+    String json = written(declarations);
     try {
       if (Boolean.getBoolean("openapi.update")) {
         Path parent = committed.toAbsolutePath().getParent();

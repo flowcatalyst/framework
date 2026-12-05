@@ -2,9 +2,9 @@ package io.flowcatalyst.framework.http.vertx;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.Unavailability;
+import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.concurrency.ConcurrencyLimit;
 import io.flowcatalyst.framework.http.concurrency.ConcurrencyLimiter;
@@ -29,13 +29,13 @@ class ResilienceOverVertxTest {
 
   private final HttpClient client = HttpClient.newHttpClient();
 
-  private CompletableFuture<HttpResponse<String>> send(App app, String method, String path) {
+  private CompletableFuture<HttpResponse<String>> send(Running<Http.Server> app, String method, String path) {
     return client.sendAsync(
         HttpRequest.newBuilder(URI.create(Apps.url(app, path))).method(method, HttpRequest.BodyPublishers.noBody()).build(),
         HttpResponse.BodyHandlers.ofString());
   }
 
-  private HttpResponse<String> get(App app, String path) throws Exception {
+  private HttpResponse<String> get(Running<Http.Server> app, String path) throws Exception {
     return send(app, "GET", path).get(10, TimeUnit.SECONDS);
   }
 
@@ -54,7 +54,7 @@ class ResilienceOverVertxTest {
     ConcurrencyLimiter limiter = ConcurrencyLimiter.create("api", ConcurrencyPolicy.withoutQueue(1));
     CountDownLatch entered = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
-    try (App app =
+    try (var app =
         Apps.start(
             dir,
             Apps.env("HTTP_METRICS_ENABLED", "true"),
@@ -88,7 +88,7 @@ class ResilienceOverVertxTest {
     ConcurrencyLimiter limiter = ConcurrencyLimiter.create("api", new ConcurrencyPolicy(1, 2, Duration.ofSeconds(30)));
     CountDownLatch entered = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
-    App app =
+    Running<Http.Server> app =
         Apps.start(
             dir,
             Apps.env("HTTP_SHUTDOWN_GRACE", "20s"),
@@ -133,20 +133,7 @@ class ResilienceOverVertxTest {
 
   @Test
   void aDetectorRegisteredInBootMakesAnUncaughtFailure503WithRetryAfter() throws Exception {
-    Module detector =
-        new Module() {
-          @Override
-          public String id() {
-            return "detector";
-          }
-
-          @Override
-          public void boot(App app) {
-            app.get(Unavailability.class)
-                .add(t -> t instanceof DownstreamDown ? new Unavailability.Result(Duration.ofMillis(1200)) : null);
-          }
-        };
-    try (App app =
+    try (var app =
         Apps.start(
             dir,
             Apps.env(),
@@ -158,7 +145,9 @@ class ResilienceOverVertxTest {
                 throw new IllegalStateException("a bug");
               });
             },
-            detector)) {
+            (boot, http) ->
+                boot.unavailability()
+                    .add(t -> t instanceof DownstreamDown ? new Unavailability.Result(Duration.ofMillis(1200)) : null))) {
       HttpResponse<String> down = get(app, "/down");
       assertThat(down.statusCode()).isEqualTo(503);
       assertThat(down.body()).isEqualTo("{\"error\":\"UNAVAILABLE\",\"message\":\"a service this request needs is unavailable\"}");

@@ -4,29 +4,29 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import io.flowcatalyst.framework.clientlifecycle.ClientLifecycleModule;
+import io.flowcatalyst.framework.clientlifecycle.ClientLifecycle;
 import io.flowcatalyst.framework.clientlifecycle.ClientRegistry;
 import io.flowcatalyst.framework.clientlifecycle.ClientState;
 import io.flowcatalyst.framework.clientlifecycle.PurgeRecord;
 import io.flowcatalyst.framework.context.ClientId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
-import io.flowcatalyst.framework.locks.LockStores;
-import io.flowcatalyst.framework.locks.LocksModule;
-import io.flowcatalyst.framework.longrun.LongRunModule;
+import io.flowcatalyst.framework.locks.LockStore;
+import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.longrun.LongRuns;
-import io.flowcatalyst.framework.partitions.PartitionsModule;
+import io.flowcatalyst.framework.partitions.Partitions;
 import io.flowcatalyst.framework.partitions.Retention;
-import io.flowcatalyst.framework.usecase.OutboxModule;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
+import io.flowcatalyst.framework.usecase.Events;
+import io.flowcatalyst.framework.usecase.UseCases;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
@@ -71,7 +71,9 @@ class ClientLifecycleReceiverTest {
   /** The signing secret of this test, made now: never a literal in the repository. */
   String secret;
 
-  final List<App> apps = new ArrayList<>();
+  record Rig(FlowCatalyst.Service fc, ClientRegistry registry, Routes routes) {}
+
+  final List<Running<Rig>> apps = new ArrayList<>();
 
   @BeforeAll
   static void startPostgres() {
@@ -93,7 +95,7 @@ class ClientLifecycleReceiverTest {
 
   @AfterEach
   void tearDown() {
-    for (App a : apps.reversed()) {
+    for (Running<Rig> a : apps.reversed()) {
       a.close();
     }
     platform.close();
@@ -117,10 +119,10 @@ class ClientLifecycleReceiverTest {
   final Set<String> delivered = new HashSet<>();
   int seq;
   String database = "";
-  App app;
+  Running<Rig> app;
   TestClient receivers;
 
-  App start(Consumer<ClientLifecycleModule.Builder> options) throws Exception {
+  Running<Rig> start(Consumer<ClientLifecycle.Builder> options) throws Exception {
     String name = "cl_" + DATABASES.incrementAndGet();
     pg.createDatabase(name);
     database = pg.jdbcUrl(name);
@@ -143,42 +145,62 @@ class ClientLifecycleReceiverTest {
             "LONGRUN_REPAIR_INTERVAL", "0s",
             "CLIENT_LIFECYCLE_MIN_WAIT", "0s",
             "CLIENT_LIFECYCLE_PURGE_LEAD", "1h");
-    ClientLifecycleModule.Builder lifecycle = ClientLifecycleModule.builder();
-    options.accept(lifecycle);
-    AppBuilder b =
-        App.builder()
-            .name("orders")
-            .configDirectory(appDir)
-            .environment(env)
-            .instantSource(clock)
-            .shutdownHook(false)
-            .module(Receiving.routes())
-            .module(new DatabaseModule())
-            .module(new OutboxModule())
-            .module(new UseCaseModule())
-            .module(LocksModule.builder().store("main", LockStores.memory()).build())
-            .module(PartitionsModule.builder().table(LongRunModule.table(Retention.dropAfter(Duration.ofDays(90)))).build())
-            .module(LongRunModule.builder().build())
-            .module(lifecycle.build())
-            .module(new LongRunReceiverModule())
-            .module(new ClientLifecycleReceiverModule())
-            .module(
-                Receiving.handlers(
-                    r ->
-                        r.onDispatch(
-                            "orders:sales:order:*",
-                            (cx, d) -> {
-                              ran.incrementAndGet();
-                              return DispatchResult.ack();
-                            })))
-            .module(new FlowCatalystModule());
-    App started = b.start();
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(appDir)
+                .environment(env)
+                .instantSource(clock)
+                .shutdownHook(false)
+                .build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
+    Locks.declare(fw);
+    Partitions.declare(fw);
+    LongRuns.Declared lrDecl = LongRuns.declare(fw);
+    ClientLifecycle.Declared clDecl = ClientLifecycle.declare(fw).register();
+    LongRunReceiverModule.declare(fw);
+    ClientLifecycleReceiverModule.declare(fw);
+    FlowCatalyst.declare(fw);
+    Running<Rig> started =
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              Databases dbs = Databases.build(b);
+              Database db = dbs.defaultInstance();
+              UseCases useCases = UseCases.build(b, db);
+              Events events = Events.create(b);
+              LockStore lockStore = Locks.memory(b);
+              Locks locks = Locks.builder().store("main", lockStore).build();
+              Partitions partitions =
+                  Partitions.builder(b, dbs)
+                      .table(LongRuns.table(Retention.dropAfter(Duration.ofDays(90))))
+                      .build();
+              LongRuns runs = LongRuns.builder(b, lrDecl, db, partitions).locks(lockStore).mount(routes);
+              ClientLifecycle.Builder clb =
+                  ClientLifecycle.builder(b, clDecl, db, runs, useCases, events);
+              options.accept(clb);
+              ClientRegistry registry = clb.mount(routes);
+              FlowCatalyst.Service fc =
+                  FlowCatalyst.builder(b).routes(routes).database(db).locks(locks).build();
+              fc.serveLongRuns(runs);
+              fc.serveClientLifecycle(registry);
+              fc.receivers()
+                  .onDispatch(
+                      "orders:sales:order:*",
+                      (cx, d) -> {
+                        ran.incrementAndGet();
+                        return DispatchResult.ack();
+                      });
+              return new Rig(fc, registry, routes);
+            });
     apps.add(started);
     app = started;
     // the receivers' routes need no context; the long runs' routes do, and are not called here
     receivers =
         TestClient.of(
-            started.get(Routes.class),
+            started.services().routes(),
             req -> {
               throw new HttpException(401, "UNAUTHENTICATED", "sign in");
             });
@@ -237,7 +259,7 @@ class ClientLifecycleReceiverTest {
   }
 
   ClientState state(String client) throws Exception {
-    return app.get(ClientRegistry.class).state(new ClientId(client)).orElseThrow().state();
+    return app.services().registry().state(new ClientId(client)).orElseThrow().state();
   }
 
   @Test
@@ -279,7 +301,7 @@ class ClientLifecycleReceiverTest {
     assertThat(reports).hasSize(1);
     assertThat(reports.get(0).keyDestroyedAt()).isNull();
     assertThat(reports.get(0).noCopyAfter()).isEqualTo(reports.get(0).purgedAt().plus(Duration.ofDays(30)));
-    List<PurgeRecord> proofs = app.get(ClientRegistry.class).proofs(new ClientId("acme"));
+    List<PurgeRecord> proofs = app.services().registry().proofs(new ClientId("acme"));
     assertThat(proofs).hasSize(1);
     assertThat(proofs.get(0).reportedAt()).isNotNull();
     assertThat(announce("clt_0ACME").body()).isEqualTo("{\"ack\":true}");
@@ -287,7 +309,7 @@ class ClientLifecycleReceiverTest {
     assertThat(order("acme").body()).as("a purged client's delivery").isEqualTo("{\"ack\":true}");
     assertThat(ran.get()).isEqualTo(1);
 
-    app.get(DefinitionSync.class).run(DefinitionSync.Mode.APPLY);
+    app.services().fc().sync().run(DefinitionSync.Mode.APPLY);
     FakePlatform.Recorded subs = platform.syncRequests().stream().filter(r -> r.isSyncOf("subscriptions")).findFirst().orElseThrow();
     assertThat(subs.body())
         .contains("\"code\":\"client-lifecycle\"")

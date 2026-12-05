@@ -1,10 +1,14 @@
 package io.flowcatalyst.framework.push;
 
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
+import io.flowcatalyst.framework.partitions.Partitions;
 import java.util.List;
 import java.util.Map;
 import javax.sql.DataSource;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Where a test's nodes keep the log: the contract tests of push contract section 14 run once per
@@ -24,12 +28,17 @@ interface LogBackend extends AutoCloseable {
   }
 
   /**
-   * Modules a node lists before the push module: A1 lists the partition manager with the log's
-   * table ({@link PushModule#logTable()}), which the postgres driver requires; A2 lists Redis and no
-   * partition manager.
+   * Declares backend dependencies on the application before push: A1 declares the partition
+   * manager; A2 declares Redis.
    */
-  default List<Module> modules() {
-    return List.of();
+  default void declare(FwApp app) {}
+
+  /**
+   * Builds backend dependencies and wires them onto {@link Pushes.Builder}; returns the built
+   * {@link Partitions} if any.
+   */
+  default @Nullable Partitions build(Boot boot, Databases dbs, Pushes.Builder builder) {
+    return null;
   }
 
   /**
@@ -39,9 +48,6 @@ interface LogBackend extends AutoCloseable {
    * database.
    */
   default void prepare(PostgresFixture pg) {}
-
-  /** Hands the driver to the push module's builder. */
-  default void builder(PushModule.Builder builder) {}
 
   /** A log on the backend without an application around it (the relay tests). */
   Log bare(DataSource database);

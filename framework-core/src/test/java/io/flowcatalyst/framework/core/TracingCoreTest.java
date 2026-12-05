@@ -1,7 +1,6 @@
 package io.flowcatalyst.framework.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.sun.net.httpserver.HttpServer;
@@ -11,7 +10,6 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.ContextPlacement;
 import io.flowcatalyst.framework.context.PerClient;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
 import io.flowcatalyst.framework.trace.Attr;
 import io.flowcatalyst.framework.trace.CollectingExporter;
@@ -56,20 +54,24 @@ class TracingCoreTest {
     System.setProperty("org.slf4j.simpleLogger.log.io.flowcatalyst.framework.tracing", "debug");
   }
 
-  private AppBuilder builder(Map<String, String> env) {
+  private AppOptions.Builder options(Map<String, String> env) {
     Map<String, String> all = new HashMap<>(env);
     all.putIfAbsent("APP_ENV", "test");
-    return App.builder().name("demo").configDirectory(dir).environment(all);
+    return AppOptions.builder().configDirectory(dir).environment(all);
   }
 
-  private static List<Problem> problems(AppBuilder b) {
-    Throwable t = catchThrowable(b::start);
+  private FwApp createApp(Map<String, String> env) {
+    return FwApp.create("demo", options(env).build());
+  }
+
+  private static List<Problem> problems(FwApp app) {
+    Throwable t = catchThrowable(() -> app.startAction(b -> {}));
     assertThat(t).isInstanceOf(StartupException.class);
     return ((StartupException) t).problems();
   }
 
-  private static double counter(App app, String name, String label) {
-    for (MetricsSnapshot.Family f : app.get(Metrics.class).snapshot().families()) {
+  private static double counter(Running<?> running, String name, String label) {
+    for (MetricsSnapshot.Family f : running.metrics().snapshot().families()) {
       if (f.name().equals(name)) {
         for (MetricsSnapshot.Sample s : f.samples()) {
           if (s.labelValues().equals(List.of(label))) {
@@ -83,36 +85,40 @@ class TracingCoreTest {
 
   @Test
   void withoutAnExporterIdsAreMadeAndNothingIsRecorded() {
-    App app = builder(Map.of()).start();
-    Tracer tracer = app.get(Tracer.class);
-    Span root = tracer.root(Kind.SERVER, "GET /orders", Origin.none());
-    assertThat(root.call(Trace::context)).as("ids without an exporter").isPresent();
-    root.fail(new IllegalStateException("boom"));
-    root.end();
-    assertThat(app.health().check().results()).doesNotContainKey("tracing");
-    assertThat(counter(app, "fw_tracing_parts_total", "error")).isZero();
-    assertThat(app.name()).contains("demo");
-    app.close();
+    try (Running<?> running = createApp(Map.of()).startAction(b -> {})) {
+      Tracer tracer = running.tracer();
+      Span root = tracer.root(Kind.SERVER, "GET /orders", Origin.none());
+      assertThat(root.call(Trace::context)).as("ids without an exporter").isPresent();
+      root.fail(new IllegalStateException("boom"));
+      root.end();
+      assertThat(running.health().check().results()).doesNotContainKey("tracing");
+      assertThat(counter(running, "fw_tracing_parts_total", "error")).isZero();
+      assertThat(running.name()).isEqualTo("demo");
+    }
   }
 
   @Test
   void keptSpansReachAnExporterGivenInCode() {
     CollectingExporter exporter = new CollectingExporter();
-    App app = builder(Map.of("TRACING_SAMPLE_RATIO", "0")).traceExporter(exporter).start();
-    Tracer tracer = app.get(Tracer.class);
+    FwApp app =
+        FwApp.create("demo", options(Map.of("TRACING_SAMPLE_RATIO", "0")).traceExporter(exporter).build());
+    Running<?> running = app.startAction(b -> {});
+    Tracer tracer = running.tracer();
     tracer.root(Kind.SERVER, "GET /orders", Origin.none()).end();
     Span failed = tracer.root(Kind.SERVER, "POST /orders", Origin.none());
     failed.run(() -> Trace.run("usecase place-order", inner -> inner.fail(new IllegalStateException("boom"))));
     failed.end();
-    assertThat(app.health().check().results().get("tracing")).isInstanceOf(HealthResult.Up.class);
-    assertThat(app.health().criticality("tracing")).isEqualTo(Criticality.INFORMATIONAL);
-    app.close();
-    assertThat(exporter.names()).as("the failed part's two, sent at shutdown").containsExactly("usecase place-order", "POST /orders");
+    assertThat(running.health().check().results().get("tracing")).isInstanceOf(HealthResult.Up.class);
+    assertThat(running.health().criticality("tracing")).isEqualTo(Criticality.INFORMATIONAL);
+    running.close();
+    assertThat(exporter.names())
+        .as("the failed part's two, sent at shutdown")
+        .containsExactly("usecase place-order", "POST /orders");
     assertThat(exporter.shut()).isTrue();
-    assertThat(counter(app, "fw_tracing_parts_total", "error")).isEqualTo(1);
-    assertThat(counter(app, "fw_tracing_parts_total", "no")).isEqualTo(1);
-    assertThat(counter(app, "fw_tracing_spans_total", "exported")).isEqualTo(2);
-    assertThat(counter(app, "fw_tracing_spans_total", "not_kept")).isEqualTo(1);
+    assertThat(counter(running, "fw_tracing_parts_total", "error")).isEqualTo(1);
+    assertThat(counter(running, "fw_tracing_parts_total", "no")).isEqualTo(1);
+    assertThat(counter(running, "fw_tracing_spans_total", "exported")).isEqualTo(2);
+    assertThat(counter(running, "fw_tracing_spans_total", "not_kept")).isEqualTo(1);
   }
 
   @Test
@@ -140,9 +146,10 @@ class TracingCoreTest {
       env.put("TRACING_OTLP_ENDPOINT", "http://127.0.0.1:" + collector.getAddress().getPort());
       env.put("TRACING_OTLP_HEADERS", "X-Collector-Key=k1, X-Other=o");
       env.put("TRACING_SAMPLE_RATIO", "1");
-      App app = builder(env).version("1.4.2").start();
-      app.get(Tracer.class).root(Kind.SERVER, "GET /orders", Origin.none()).end();
-      app.close();
+      FwApp app = FwApp.create("demo", options(env).version("1.4.2").build());
+      try (Running<?> running = app.startAction(b -> {})) {
+        running.tracer().root(Kind.SERVER, "GET /orders", Origin.none()).end();
+      }
       synchronized (bodies) {
         assertThat(bodies).hasSize(1);
         assertThat(key.get()).isEqualTo("k1");
@@ -162,12 +169,15 @@ class TracingCoreTest {
   @Test
   void theLogExporterWritesADebugLinePerSpan() {
     try (LogCapture log = LogCapture.start()) {
-      App app = builder(Map.of("TRACING_EXPORTER", "log", "TRACING_SAMPLE_RATIO", "1")).start();
-      Span root =
-          app.get(Tracer.class)
-              .root(Kind.SERVER, "GET /orders", Origin.none(), Attr.integer("http.response.status_code", 200));
-      root.end();
-      app.close();
+      Span root;
+      try (Running<?> running =
+          createApp(Map.of("TRACING_EXPORTER", "log", "TRACING_SAMPLE_RATIO", "1")).startAction(b -> {})) {
+        root =
+            running
+                .tracer()
+                .root(Kind.SERVER, "GET /orders", Origin.none(), Attr.integer("http.response.status_code", 200));
+        root.end();
+      }
       List<String> lines = log.lines("span=GET /orders");
       assertThat(lines).hasSize(1);
       assertThat(lines.get(0))
@@ -210,39 +220,43 @@ class TracingCoreTest {
     cases.put("a slow threshold over a day", new Case(Map.of("TRACING_SLOW_THRESHOLD", "2d"), "tracing.slow-threshold", "must be 0s to 1d"));
     cases.forEach(
         (name, c) -> {
-          List<Problem> found = problems(builder(c.env()));
+          List<Problem> found = problems(createApp(c.env()));
           assertThat(found).as(name).hasSize(1);
           assertThat(found.get(0).key()).as(name).isEqualTo(c.key());
           assertThat(found.get(0).message()).as(name).isEqualTo(c.message());
         });
     for (String ratio : List.of("2", "-0.1", "half", "NaN", "0x1p-1", "0.5f")) {
-      List<Problem> found = problems(builder(Map.of("TRACING_SAMPLE_RATIO", ratio)));
+      List<Problem> found = problems(createApp(Map.of("TRACING_SAMPLE_RATIO", ratio)));
       assertThat(found).as(ratio).hasSize(1);
       assertThat(found.get(0).key()).isEqualTo("tracing.sample-ratio");
       assertThat(found.get(0).message()).isEqualTo("must be a number from 0 to 1, was " + ratio);
     }
     // a header's value is never repeated in a problem
-    List<Problem> secret = problems(builder(Map.of("TRACING_EXPORTER", "otlp", "TRACING_OTLP_ENDPOINT", "http://collector:4318", "TRACING_OTLP_HEADERS", "hunter2")));
+    List<Problem> secret =
+        problems(
+            createApp(
+                Map.of(
+                    "TRACING_EXPORTER", "otlp",
+                    "TRACING_OTLP_ENDPOINT", "http://collector:4318",
+                    "TRACING_OTLP_HEADERS", "hunter2")));
     assertThat(secret.toString()).doesNotContain("hunter2");
   }
 
   @Test
-  void theOtlpExporterNeedsTheApplicationsName() {
-    List<Problem> found =
-        problems(
-            App.builder()
-                .configDirectory(dir)
-                .environment(Map.of("APP_ENV", "test", "TRACING_EXPORTER", "otlp", "TRACING_OTLP_ENDPOINT", "http://collector:4318")));
+  void anInvalidApplicationNameFailsStartUp() {
+    FwApp bad =
+        FwApp.create(
+            "Not A Code",
+            options(Map.of("TRACING_EXPORTER", "otlp", "TRACING_OTLP_ENDPOINT", "http://collector:4318")).build());
+    List<Problem> found = problems(bad);
     assertThat(found).hasSize(1);
-    assertThat(found.get(0).key()).isEqualTo("tracing.exporter");
-    assertThat(found.get(0).message()).startsWith("otlp needs the application's name");
-    assertThatThrownBy(() -> App.builder().name("Not A Code")).isInstanceOf(IllegalArgumentException.class);
+    assertThat(found.get(0).message()).contains("application name must match");
   }
 
   @Test
   void aMisspeltTracingKeyInAFileFailsStartUp() throws Exception {
     java.nio.file.Files.writeString(dir.resolve("application.yaml"), "tracing:\n  exportr: otlp\n");
-    List<Problem> found = problems(builder(Map.of()));
+    List<Problem> found = problems(createApp(Map.of()));
     assertThat(found).hasSize(1);
     assertThat(found.get(0).key()).isEqualTo("tracing.exportr");
   }
@@ -250,8 +264,10 @@ class TracingCoreTest {
   @Test
   void placingAContextSetsItsAttributesItsLogFieldsAndAppliesTheCaptureSwitch() {
     CollectingExporter exporter = new CollectingExporter();
-    App app = builder(Map.of("TRACING_SAMPLE_RATIO", "0")).traceExporter(exporter).start();
-    Tracer tracer = app.get(Tracer.class);
+    FwApp app =
+        FwApp.create("demo", options(Map.of("TRACING_SAMPLE_RATIO", "0")).traceExporter(exporter).build());
+    Running<?> running = app.startAction(b -> {});
+    Tracer tracer = running.tracer();
     tracer.captureWhen(client -> client.equals("acme"));
     for (String client : List.of("acme", "globex")) {
       Context cx =
@@ -272,14 +288,14 @@ class TracingCoreTest {
     }
     ContextPlacement.place(Context.of(new ClientId("acme"))); // outside a trace: nothing happens
     assertThat(MDC.get("client")).isNull();
-    app.close();
+    running.close();
     assertThat(exporter.names()).as("only the client capturing is on for").containsExactly("GET /orders acme");
     SpanData s = exporter.spans().get(0);
     assertThat(TraceRig.str(s, "fw.client")).isEqualTo("acme");
     assertThat(TraceRig.str(s, "fw.principal")).isEqualTo("usr_1");
     assertThat(TraceRig.str(s, "fw.application")).isEqualTo("orders");
     assertThat(TraceRig.str(s, "fw.correlation_id")).isNotEmpty();
-    assertThat(counter(app, "fw_tracing_parts_total", "capture")).isEqualTo(1);
+    assertThat(counter(running, "fw_tracing_parts_total", "capture")).isEqualTo(1);
   }
 
   @Test
@@ -301,27 +317,31 @@ class TracingCoreTest {
             return new Ran();
           }
         };
-    Mod m =
-        Mod.of("m")
-            .boot(
-                a ->
-                    a.get(Background.class)
-                        .loop(
-                            "sweep",
-                            LoopOptions.every(Duration.ofMillis(10)).gatedBy(gate).downAfterFailures(1000),
-                            tick -> {
-                              if (tick.run() > 3) {
-                                return;
-                              }
-                              seen.add(Trace.context().orElseThrow().traceId().toString());
-                              if (tick.run() == 3) {
-                                three.countDown();
-                                throw new IllegalStateException("the ledger of client acme at 10.1.2.3 is locked");
-                              }
-                            }));
-    App app = builder(Map.of("TRACING_SAMPLE_RATIO", "1", "APP_SHUTDOWN_DRAIN", "2s")).traceExporter(exporter).module(m).start();
-    assertThat(three.await(10, TimeUnit.SECONDS)).isTrue();
-    app.close();
+    FwApp app =
+        FwApp.create(
+            "demo",
+            options(Map.of("TRACING_SAMPLE_RATIO", "1", "APP_SHUTDOWN_DRAIN", "2s"))
+                .traceExporter(exporter)
+                .build());
+    try (Running<?> running =
+        app.startAction(
+            b ->
+                b.background()
+                    .loop(
+                        "sweep",
+                        LoopOptions.every(Duration.ofMillis(10)).gatedBy(gate).downAfterFailures(1000),
+                        tick -> {
+                          if (tick.run() > 3) {
+                            return;
+                          }
+                          seen.add(Trace.context().orElseThrow().traceId().toString());
+                          if (tick.run() == 3) {
+                            three.countDown();
+                            throw new IllegalStateException("the ledger of client acme at 10.1.2.3 is locked");
+                          }
+                        }))) {
+      assertThat(three.await(10, TimeUnit.SECONDS)).isTrue();
+    }
     List<SpanData> spans = exporter.spans().stream().filter(s -> seen.contains(s.traceId().toString())).toList();
     assertThat(spans).as("a span for each run of the task, none for the skipped run").hasSize(2);
     for (int i = 0; i < 2; i++) {
@@ -345,36 +365,36 @@ class TracingCoreTest {
     CountDownLatch ran = new CountDownLatch(1);
     Map<String, String> spanOfLine = new java.util.concurrent.ConcurrentHashMap<>();
     Map<String, String> clientOfLine = new java.util.concurrent.ConcurrentHashMap<>();
-    Mod m =
-        Mod.of("m")
-            .boot(
-                a -> {
-                  a.get(Tracer.class).captureWhen(client -> client.equals("acme"));
-                  a.get(Background.class)
-                        .loop(
-                            "sweep",
-                            LoopOptions.every(Duration.ofHours(1)),
-                            tick -> {
-                              if (tick.run() > 1) {
-                                return;
+    FwApp app =
+        FwApp.create("demo", options(Map.of("TRACING_SAMPLE_RATIO", "0")).traceExporter(exporter).build());
+    try (Running<?> running =
+        app.startAction(
+            b -> {
+              b.tracer().captureWhen(client -> client.equals("acme"));
+              b.background()
+                  .loop(
+                      "sweep",
+                      LoopOptions.every(Duration.ofHours(1)),
+                      tick -> {
+                        if (tick.run() > 1) {
+                          return;
+                        }
+                        PerClient.each(
+                            Context.of(new ClientId("platform")),
+                            List.of(new ClientId("globex"), new ClientId("acme")),
+                            cx -> {
+                              spanOfLine.put(cx.client().value(), String.valueOf(MDC.get("span_id")));
+                              clientOfLine.put(cx.client().value(), String.valueOf(MDC.get("client")));
+                              if (cx.client().value().equals("globex")) {
+                                throw new IllegalStateException("globex's ledger at 10.1.2.3 is locked");
                               }
-                              PerClient.each(
-                                  Context.of(new ClientId("platform")),
-                                  List.of(new ClientId("globex"), new ClientId("acme")),
-                                  cx -> {
-                                    spanOfLine.put(cx.client().value(), String.valueOf(MDC.get("span_id")));
-                                    clientOfLine.put(cx.client().value(), String.valueOf(MDC.get("client")));
-                                    if (cx.client().value().equals("globex")) {
-                                      throw new IllegalStateException("globex's ledger at 10.1.2.3 is locked");
-                                    }
-                                    return 1;
-                                  });
-                              ran.countDown();
+                              return 1;
                             });
-                });
-    App app = builder(Map.of("TRACING_SAMPLE_RATIO", "0")).traceExporter(exporter).module(m).start();
-    assertThat(ran.await(10, TimeUnit.SECONDS)).isTrue();
-    app.close();
+                        ran.countDown();
+                      });
+            })) {
+      assertThat(ran.await(10, TimeUnit.SECONDS)).isTrue();
+    }
     SpanData root = exporter.spans().stream().filter(s -> s.name().equals("loop sweep")).findFirst().orElseThrow();
     assertThat(root.parent()).as("the run capturing is on for was kept as a root").isNull();
     Map<String, SpanData> turns = new HashMap<>();

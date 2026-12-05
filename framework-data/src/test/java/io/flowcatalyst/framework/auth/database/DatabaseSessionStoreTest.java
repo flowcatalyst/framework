@@ -24,7 +24,7 @@ class DatabaseSessionStoreTest extends SessionStoreContract {
   static void startPostgres() throws Exception {
     pg = PostgresFixture.start();
     String ddl;
-    try (var in = AuthDatabaseModule.class.getResourceAsStream("/db/migration/auth/V0001__create_session_table.sql")) {
+    try (var in = DatabaseSessionStore.class.getResourceAsStream("/db/migration/auth/V0001__create_session_table.sql")) {
       ddl = new String(in.readAllBytes(), StandardCharsets.UTF_8);
     }
     pg.execute(ddl);

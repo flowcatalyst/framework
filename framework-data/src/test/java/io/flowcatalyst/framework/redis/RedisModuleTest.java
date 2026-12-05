@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.HealthResult;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -44,8 +46,11 @@ class RedisModuleTest {
     Files.writeString(dir.resolve("application.yaml"), text);
   }
 
-  private App start(Map<String, String> env) {
-    return App.builder().configDirectory(dir).environment(env).module(new RedisModule()).start();
+  private Running<RedisConnections> start(Map<String, String> env) {
+    FwApp app =
+        FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(env).build());
+    RedisConnections.declare(app);
+    return app.start(RedisConnections::build);
   }
 
   private StartupException failure(Map<String, String> env) {
@@ -57,8 +62,8 @@ class RedisModuleTest {
   @Test
   void startsPingsAndExposesAWorkingClient() throws IOException {
     yaml("redis:\n  default: default\n  instances:\n    default: { url: \"" + plain.url() + "\", timeout: 2s }\n");
-    try (App app = start(Map.of())) {
-      RedisConnection c = app.get(RedisConnections.class).defaultInstance();
+    try (Running<RedisConnections> app = start(Map.of())) {
+      RedisConnection c = app.services().defaultInstance();
       assertThat(c.name()).isEqualTo("default");
       c.client().set("k", "v");
       assertThat(c.client().get("k")).isEqualTo("v");
@@ -69,8 +74,8 @@ class RedisModuleTest {
   @Test
   void aSingleInstanceIsTheDefault() throws IOException {
     yaml("redis:\n  instances:\n    only: { url: \"" + plain.url() + "\" }\n");
-    try (App app = start(Map.of())) {
-      assertThat(app.get(RedisConnections.class).defaultInstance().name()).isEqualTo("only");
+    try (Running<RedisConnections> app = start(Map.of())) {
+      assertThat(app.services().defaultInstance().name()).isEqualTo("only");
     }
   }
 
@@ -79,8 +84,8 @@ class RedisModuleTest {
     yaml(
         "redis:\n  default: a\n  instances:\n    a: { url: \"redis://%s:%d/1\" }\n    b: { url: \"redis://%s:%d/2\" }\n"
             .formatted(plain.host(), plain.port(), plain.host(), plain.port()));
-    try (App app = start(Map.of())) {
-      RedisConnections r = app.get(RedisConnections.class);
+    try (Running<RedisConnections> app = start(Map.of())) {
+      RedisConnections r = app.services();
       r.get("a").client().set("only-in-1", "x");
       assertThat(r.get("b").client().get("only-in-1")).isNull();
       assertThat(r.get("a").client().get("only-in-1")).isEqualTo("x");
@@ -92,8 +97,8 @@ class RedisModuleTest {
     yaml(
         "redis:\n  instances:\n    s: { url: \"redis://:s3cret-pw@%s:%d/0\" }\n"
             .formatted(secured.host(), secured.port()));
-    try (App app = start(Map.of())) {
-      assertThat(app.get(RedisConnections.class).defaultInstance().client().ping()).isEqualTo("PONG");
+    try (Running<RedisConnections> app = start(Map.of())) {
+      assertThat(app.services().defaultInstance().client().ping()).isEqualTo("PONG");
     }
   }
 
@@ -102,16 +107,16 @@ class RedisModuleTest {
     yaml(
         "redis:\n  instances:\n    s: { url: \"redis://:wrong@%s:%d/0\", password: s3cret-pw }\n"
             .formatted(secured.host(), secured.port()));
-    try (App app = start(Map.of())) {
-      assertThat(app.get(RedisConnections.class).defaultInstance().client().ping()).isEqualTo("PONG");
+    try (Running<RedisConnections> app = start(Map.of())) {
+      assertThat(app.services().defaultInstance().client().ping()).isEqualTo("PONG");
     }
   }
 
   @Test
   void passwordCanComeFromTheEnvironment() throws IOException {
     yaml("redis:\n  instances:\n    s: { url: \"%s\" }\n".formatted(secured.url()));
-    try (App app = start(Map.of("REDIS_INSTANCES_S_PASSWORD", "s3cret-pw"))) {
-      assertThat(app.get(RedisConnections.class).defaultInstance().client().ping()).isEqualTo("PONG");
+    try (Running<RedisConnections> app = start(Map.of("REDIS_INSTANCES_S_PASSWORD", "s3cret-pw"))) {
+      assertThat(app.services().defaultInstance().client().ping()).isEqualTo("PONG");
     }
   }
 
@@ -160,8 +165,8 @@ class RedisModuleTest {
 
   @Test
   void noInstancesIsValid() {
-    try (App app = start(Map.of())) {
-      RedisConnections r = app.get(RedisConnections.class);
+    try (Running<RedisConnections> app = start(Map.of())) {
+      RedisConnections r = app.services();
       assertThat(r.names()).isEmpty();
       assertThatIllegalStateException().isThrownBy(r::defaultInstance);
       assertThatIllegalArgumentException().isThrownBy(() -> r.get("x"));
@@ -171,8 +176,8 @@ class RedisModuleTest {
   @Test
   void closingTheApplicationClosesThePool() throws IOException {
     yaml("redis:\n  instances:\n    a: { url: \"" + plain.url() + "\" }\n");
-    App app = start(Map.of());
-    RedisConnection c = app.get(RedisConnections.class).defaultInstance();
+    Running<RedisConnections> app = start(Map.of());
+    RedisConnection c = app.services().defaultInstance();
     app.close();
     assertThat(catchThrowable(c::ping)).isNotNull();
   }
@@ -210,9 +215,9 @@ class RedisModuleTest {
             + "\", timeout: 300ms, pool: { max: 1 } }\n    b: { url: \""
             + plain.url()
             + "\", pool: { max: 2 } }\n  default: a\n");
-    try (App app = start(Map.of())) {
+    try (Running<RedisConnections> app = start(Map.of())) {
       for (String name : new String[] {"a", "b"}) {
-        RedisConnection c = app.get(RedisConnections.class).get(name);
+        RedisConnection c = app.services().get(name);
         CompletableFuture<Object> holder =
             CompletableFuture.supplyAsync(() -> c.client().blpop(2, "nothing-" + name));
         Thread.sleep(300); // the holder has the connection

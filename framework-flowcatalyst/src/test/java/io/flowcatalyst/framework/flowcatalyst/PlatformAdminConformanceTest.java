@@ -1,10 +1,10 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
-import io.flowcatalyst.framework.admin.AdminModule;
+import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.conformance.Conformance;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.http.ContextResolver;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
@@ -108,10 +108,21 @@ class PlatformAdminConformanceTest {
     try (FakePlatform platform = FakePlatform.start()) {
       platformAnswers.forEach((path, body) -> platform.respondGet(path, 200, body.toString()));
       Map<String, String> env = new java.util.HashMap<>(Receiving.env(platform));
-      AppBuilder b = App.builder().configDirectory(dir).environment(env);
-      b.module(PlatformAdminTest.http()).module(AdminModule.of(PlatformAdminTest.APP)).module(PlatformAdminModule.of(PlatformAdminTest.APP)).module(new FlowCatalystModule());
-      try (App app = b.start()) {
-        TestClient client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
+      FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+      PlatformAdminTest.declareHttp(fw);
+      var admin = Admin.declare(fw, PlatformAdminTest.APP);
+      var pa = PlatformAdmin.declareEventTypesAndRoles(fw, PlatformAdminTest.APP);
+      FlowCatalyst.declare(fw);
+      try (Running<Routes> app =
+          fw.start(
+              b -> {
+                Routes routes = PlatformAdminTest.buildRoutes(b);
+                admin.mount(b, routes);
+                FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+                pa.mount(routes, fc.client());
+                return routes;
+              })) {
+        TestClient client = TestClient.of(app.services(), PlatformAdminTest.permsResolver());
         for (Case c : cases()) {
           if (c.override() != null) {
             platform.respondGet(c.override()[0], Integer.parseInt(c.override()[1]), c.override()[2]);

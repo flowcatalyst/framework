@@ -6,10 +6,10 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.DatabaseModule;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import java.io.IOException;
@@ -52,7 +52,9 @@ class ModuleStepTest {
   final InstantSource clock = () -> NOW;
   final ThingRepository repo = new ThingRepository();
 
-  App app;
+  record Services(Database db, UseCases useCases, Events events) {}
+
+  Running<Services> app;
   Database db;
   UseCases useCases;
   Events events;
@@ -78,19 +80,26 @@ class ModuleStepTest {
             main: { url: %s, username: %s, password: %s }
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    FwApp fw =
+        FwApp.create(
+            "app",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of())
+                .instantSource(clock)
+                .build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
     app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .instantSource(clock)
-            .module(new DatabaseModule())
-            .module(new OutboxModule())
-            .module(new UseCaseModule())
-            .start();
-    db = app.get(Databases.class).defaultInstance();
+        fw.start(
+            b -> {
+              Database d = Databases.build(b).defaultInstance();
+              return new Services(d, UseCases.build(b, d), Events.create(b));
+            });
+    db = app.services().db();
     pg.execute(ThingRepository.DDL);
-    useCases = app.get(UseCases.class);
-    events = app.get(Events.class);
+    useCases = app.services().useCases();
+    events = app.services().events();
   }
 
   @AfterEach
@@ -347,7 +356,7 @@ class ModuleStepTest {
 
   @Test
   void writeItemWritesTheRowOfAnItemInTheCallersTransaction() throws Exception {
-    OutboxWriter writer = new OutboxWriter(app.get(Ids.class), clock);
+    OutboxWriter writer = new OutboxWriter(app.ids(), clock);
     OutboxItem item = new OutboxItem(OutboxItem.Type.MAIL, "0ABCDEFGHJKMW", "{\"id\":\"0ABCDEFGHJKMW\"}");
     try (Connection c = db.dataSource().getConnection()) {
       c.setAutoCommit(false);

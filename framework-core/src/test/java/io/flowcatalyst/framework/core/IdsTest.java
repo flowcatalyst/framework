@@ -127,13 +127,16 @@ class IdsTest {
 
   @Test
   void theFrameworkProvidesIdsFromTheInjectedClock() {
-    try (App app =
-        App.builder()
-            .configDirectory(java.nio.file.Path.of("no-such-dir"))
-            .environment(java.util.Map.of())
-            .instantSource(new Manual(1_700_000_000_000L))
-            .start()) {
-      long value = Ids.toLong(app.get(Ids.class).generate()).orElseThrow();
+    FwApp app =
+        FwApp.create(
+            "ids-test",
+            AppOptions.builder()
+                .configDirectory(java.nio.file.Path.of("no-such-dir"))
+                .environment(java.util.Map.of())
+                .instantSource(new Manual(1_700_000_000_000L))
+                .build());
+    try (Running<?> running = app.startAction(b -> {})) {
+      long value = Ids.toLong(running.ids().generate()).orElseThrow();
       assertThat(value >>> 22).isEqualTo(1_700_000_000_000L);
     }
   }

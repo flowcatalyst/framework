@@ -3,8 +3,9 @@ package io.flowcatalyst.framework.http.vertx;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.http.Http;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.Spa;
 import java.io.IOException;
@@ -48,7 +49,7 @@ class SpaOverVertxTest {
     Files.writeString(tmp.resolve("app/secret.txt"), SECRET);
   }
 
-  App start(Map<String, String> env, Spa spa) {
+  Running<Http.Server> start(Map<String, String> env, Spa spa) {
     return Apps.start(
         config,
         env,
@@ -68,8 +69,8 @@ class SpaOverVertxTest {
 
   @Test
   void localWithoutTheBuildStartsAndSaysSo() throws Exception {
-    try (App app = start(Apps.env(), Spa.directory(tmp.resolve("nope")).build());
-        RawHttp http = new RawHttp(app.get(HttpServer.class).port())) {
+    try (var app = start(Apps.env(), Spa.directory(tmp.resolve("nope")).build());
+        RawHttp http = new RawHttp(app.services().port())) {
       http.get("/");
       RawHttp.Reply r = http.read();
       assertThat(r.status()).isEqualTo(404);
@@ -90,8 +91,8 @@ class SpaOverVertxTest {
       }
     }
     try (URLClassLoader loader = new URLClassLoader(new URL[] {jar.toUri().toURL()}, null);
-        App app = start(Apps.env("APP_ENV", "production"), Spa.classpath("fw-spa", loader).build());
-        RawHttp http = new RawHttp(app.get(HttpServer.class).port())) {
+        var app = start(Apps.env("APP_ENV", "production"), Spa.classpath("fw-spa", loader).build());
+        RawHttp http = new RawHttp(app.services().port())) {
       http.get("/orders/7");
       RawHttp.Reply r = http.read();
       assertThat(r.status()).isEqualTo(200);
@@ -115,8 +116,8 @@ class SpaOverVertxTest {
 
   @Test
   void headCarriesTheContentLengthOfGetAndNoBody() throws Exception {
-    try (App app = start(Apps.env(), Spa.directory(dist).build());
-        RawHttp http = new RawHttp(app.get(HttpServer.class).port())) {
+    try (var app = start(Apps.env(), Spa.directory(dist).build());
+        RawHttp http = new RawHttp(app.services().port())) {
       for (String path : List.of("/", "/assets/index-abc123.js", "/assets/missing.js", "/api/nope", "/api/v1/orders")) {
         http.get(path);
         RawHttp.Reply get = http.read();
@@ -136,8 +137,8 @@ class SpaOverVertxTest {
 
   @Test
   void rangeIsIgnoredAndNotModifiedHasNoBody() throws Exception {
-    try (App app = start(Apps.env(), Spa.directory(dist).build());
-        RawHttp http = new RawHttp(app.get(HttpServer.class).port())) {
+    try (var app = start(Apps.env(), Spa.directory(dist).build());
+        RawHttp http = new RawHttp(app.services().port())) {
       http.send("GET /assets/index-abc123.js HTTP/1.1\r\nHost: localhost\r\nRange: bytes=0-3\r\n\r\n");
       RawHttp.Reply ranged = http.read();
       assertThat(ranged.status()).isEqualTo(200);
@@ -157,8 +158,8 @@ class SpaOverVertxTest {
 
   @Test
   void pathsVertxParsesNeverLeaveTheIndex() throws Exception {
-    try (App app = start(Apps.env(), Spa.directory(dist).build())) {
-      int port = app.get(HttpServer.class).port();
+    try (var app = start(Apps.env(), Spa.directory(dist).build())) {
+      int port = app.services().port();
       for (String path :
           List.of(
               "/../secret.txt",
@@ -197,8 +198,8 @@ class SpaOverVertxTest {
 
   @Test
   void vertxsOwnAnswersCarryNosniff() throws Exception {
-    try (App app = start(Apps.env(), Spa.directory(dist).build())) {
-      int port = app.get(HttpServer.class).port();
+    try (var app = start(Apps.env(), Spa.directory(dist).build())) {
+      int port = app.services().port();
       try (RawHttp http = new RawHttp(port)) {
         http.send("BREW / HTTP/1.1\r\nHost: localhost\r\n\r\n");
         RawHttp.Reply r = http.read();

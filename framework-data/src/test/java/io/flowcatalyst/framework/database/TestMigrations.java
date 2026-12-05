@@ -1,7 +1,6 @@
 package io.flowcatalyst.framework.database;
 
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.FwApp;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -9,8 +8,8 @@ import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** A module contributing migration files written into a temporary directory. */
-final class TestMigrations implements Module {
+/** A helper contributing migration files written into a temporary directory. */
+final class TestMigrations {
 
   private final String id;
   private final URLClassLoader loader;
@@ -35,13 +34,11 @@ final class TestMigrations implements Module {
     Files.writeString(root.resolve("migrations").resolve(fileName), sql);
   }
 
-  @Override
-  public String id() {
+  String id() {
     return id;
   }
 
-  @Override
-  public void register(AppBuilder app) {
-    app.contribute(MigrationSet.class, new MigrationSet(id, loader, "migrations"));
+  void declare(FwApp app) {
+    app.module(id).contribute(MigrationSet.class, new MigrationSet(id, loader, "migrations"));
   }
 }

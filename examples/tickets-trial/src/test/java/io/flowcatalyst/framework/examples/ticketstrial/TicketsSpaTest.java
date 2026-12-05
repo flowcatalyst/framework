@@ -28,7 +28,7 @@ class TicketsSpaTest {
   private static TestClient client() {
     Routes routes = new Routes("test");
     routes.forModule("api").get("/api/tickets", r -> Response.noContent());
-    routes.forModule(TicketsSpaModule.ID).spa(TicketsSpaModule.spa());
+    routes.forModule("tickets-spa").spa(TicketsWeb.spa());
     return TestClient.of(routes);
   }
 

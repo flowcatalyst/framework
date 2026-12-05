@@ -1,22 +1,24 @@
 package io.flowcatalyst.framework.objectstore.routes;
 
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
-import io.flowcatalyst.framework.http.vertx.HttpServer;
-import io.flowcatalyst.framework.http.vertx.VertxHttpModule;
-import io.flowcatalyst.framework.objectstore.ObjectStoreFactory;
-import io.flowcatalyst.framework.objectstore.ObjectStoresModule;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.http.Http;
+import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
+import io.flowcatalyst.framework.objectstore.ObjectStores;
 import java.nio.file.Path;
 import java.time.InstantSource;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /** Starts an application with one store, the signed routes and a real server on port 0. */
 final class RoutedStores {
 
   /** The public base URL the tests sign with; requests go to the real server instead. */
   static final String PUBLIC = "http://objects.example.test";
+
+  record Services(ObjectStores stores, Http.Server http) {}
 
   private RoutedStores() {}
 
@@ -36,29 +38,68 @@ final class RoutedStores {
     return env;
   }
 
-  static App start(Path config, String store, ObjectStoreFactory factory, Map<String, String> env) {
-    return start(config, store, factory, env, InstantSource.system());
+  static Running<Services> start(
+      Path config, String store, ObjectStoreFactories.MemoryStore factory, Map<String, String> env) {
+    return start(config, store, factory::create, env, InstantSource.system(), fw -> {});
   }
 
-  static App start(Path config, String store, ObjectStoreFactory factory, Map<String, String> env, InstantSource clock) {
-    return App.builder()
-        .configDirectory(config)
-        .environment(env)
-        .instantSource(clock)
-        .module(ObjectStoresModule.builder().store(store, factory).build())
-        .module(new ObjectRoutesModule())
-        .module(new VertxHttpModule())
-        .start();
+  static Running<Services> start(
+      Path config,
+      String store,
+      ObjectStoreFactories.MemoryStore factory,
+      Map<String, String> env,
+      InstantSource clock) {
+    return start(config, store, factory::create, env, clock, fw -> {});
   }
 
-  /** The same with one more module, registered before the routes. */
-  static App start(Path config, String store, ObjectStoreFactory factory, Map<String, String> env, Module more) {
-    AppBuilder b = App.builder().configDirectory(config).environment(env).module(ObjectStoresModule.builder().store(store, factory).build());
-    return b.module(more).module(new ObjectRoutesModule()).module(new VertxHttpModule()).start();
+  static Running<Services> start(
+      Path config,
+      String store,
+      ObjectStoreFactories.MemoryStore factory,
+      Map<String, String> env,
+      Consumer<FwApp> more) {
+    return start(config, store, factory::create, env, InstantSource.system(), more);
+  }
+
+  static Running<Services> start(
+      Path config, String store, ObjectStoreFactories.FolderStore factory, Map<String, String> env) {
+    return start(config, store, factory::create, env, InstantSource.system(), fw -> {});
+  }
+
+  static Running<Services> start(
+      Path config, String store, ObjectStores.BootFactory factory, Map<String, String> env) {
+    return start(config, store, factory, env, InstantSource.system(), fw -> {});
+  }
+
+  static Running<Services> start(
+      Path config,
+      String store,
+      ObjectStores.BootFactory factory,
+      Map<String, String> env,
+      InstantSource clock,
+      Consumer<FwApp> more) {
+    FwApp fw =
+        FwApp.create(
+            "object-stores-test",
+            AppOptions.builder()
+                .configDirectory(config)
+                .environment(env)
+                .instantSource(clock)
+                .build());
+    ObjectStores.declare(fw);
+    more.accept(fw);
+    Http.declare(fw);
+    return fw.start(
+        boot -> {
+          ObjectStores stores = ObjectStores.builder(boot).storeFactory(store, factory).build();
+          Http.Server http = Http.build(boot);
+          ObjectRoutes.mount(stores, http.routes());
+          return new Services(stores, http);
+        });
   }
 
   /** The URL rewritten to reach the application's server. */
-  static String local(App app, String url) {
-    return url.replace(PUBLIC, "http://127.0.0.1:" + app.get(HttpServer.class).port());
+  static String local(Running<Services> app, String url) {
+    return url.replace(PUBLIC, "http://127.0.0.1:" + app.services().http().port());
   }
 }

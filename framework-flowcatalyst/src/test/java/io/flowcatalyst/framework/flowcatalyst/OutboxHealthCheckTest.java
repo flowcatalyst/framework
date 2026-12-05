@@ -3,16 +3,18 @@ package io.flowcatalyst.framework.flowcatalyst;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Criticality;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.HealthReport;
 import io.flowcatalyst.framework.core.HealthResult;
 import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
-import io.flowcatalyst.framework.usecase.OutboxModule;
+import io.flowcatalyst.framework.usecase.OutboxWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -79,19 +81,26 @@ class OutboxHealthCheckTest {
     return env;
   }
 
-  private App start(boolean withDatabase, boolean withOutbox, Map<String, String> env) {
-    AppBuilder b = App.builder().configDirectory(dir).environment(env).instantSource(() -> NOW);
+  private Running<FlowCatalyst.Service> start(boolean withDatabase, boolean withOutbox, Map<String, String> env) {
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder().configDirectory(dir).environment(env).instantSource(() -> NOW).build());
     if (withDatabase) {
-      b.module(new DatabaseModule());
+      Databases.declare(fw);
     }
     if (withOutbox) {
-      b.module(new OutboxModule());
+      OutboxWriter.declare(fw);
     }
-    b.module(new FlowCatalystModule());
-    return b.start();
+    FlowCatalyst.declare(fw);
+    return fw.start(
+        b -> {
+          Database db = withDatabase ? Databases.build(b).defaultInstance() : null;
+          return FlowCatalyst.builder(b).database(db).build();
+        });
   }
 
-  private App start() {
+  private Running<FlowCatalyst.Service> start() {
     return start(true, true, env());
   }
 
@@ -102,20 +111,20 @@ class OutboxHealthCheckTest {
                 .formatted(id, status, createdAt, createdAt));
   }
 
-  private static HealthResult outbox(App app) {
+  private static HealthResult outbox(Running<?> app) {
     return app.health().check().results().get("outbox");
   }
 
   @Test
   void anEmptyOutboxIsUp() {
-    try (App app = start()) {
+    try (Running<FlowCatalyst.Service> app = start()) {
       assertThat(outbox(app)).isEqualTo(new HealthResult.Up());
     }
   }
 
   @Test
   void aPendingRowYoungerThanTheLimitIsUp() {
-    try (App app = start()) {
+    try (Running<FlowCatalyst.Service> app = start()) {
       insert("r1", 0, NOW.minus(Duration.ofMinutes(4)));
       assertThat(outbox(app)).isEqualTo(new HealthResult.Up());
     }
@@ -123,7 +132,7 @@ class OutboxHealthCheckTest {
 
   @Test
   void aPendingRowExactlyAtTheLimitIsUp() {
-    try (App app = start()) {
+    try (Running<FlowCatalyst.Service> app = start()) {
       insert("r1", 0, NOW.minus(Duration.ofMinutes(5)));
       assertThat(outbox(app)).isEqualTo(new HealthResult.Up());
     }
@@ -131,7 +140,7 @@ class OutboxHealthCheckTest {
 
   @Test
   void aPendingRowOlderThanTheLimitIsDownAndSaysWhy() {
-    try (App app = start()) {
+    try (Running<FlowCatalyst.Service> app = start()) {
       insert("young", 0, NOW.minusSeconds(10));
       insert("old", 0, NOW.minus(Duration.ofMinutes(5)).minusSeconds(1));
       HealthResult result = outbox(app);
@@ -145,14 +154,14 @@ class OutboxHealthCheckTest {
 
   @Test
   void aStaleBacklogIsInformationalByDefaultAndCriticalWhenConfigured() {
-    try (App app = start()) {
+    try (Running<FlowCatalyst.Service> app = start()) {
       insert("old", 0, NOW.minus(Duration.ofHours(1)));
       HealthReport report = app.health().check();
       assertThat(report.criticality("outbox")).isEqualTo(Criticality.INFORMATIONAL);
       assertThat(report.results().get("outbox")).isInstanceOf(HealthResult.Down.class);
       assertThat(report.isReady()).isTrue();
     }
-    try (App app = start(true, true, env("APP_HEALTH_CRITICAL", "outbox"))) {
+    try (Running<FlowCatalyst.Service> app = start(true, true, env("APP_HEALTH_CRITICAL", "outbox"))) {
       HealthReport report = app.health().check();
       assertThat(report.criticality("outbox")).isEqualTo(Criticality.CRITICAL);
       assertThat(report.isReady()).isFalse();
@@ -161,7 +170,7 @@ class OutboxHealthCheckTest {
 
   @Test
   void anInProgressRowCountsAsUndelivered() {
-    try (App app = start()) {
+    try (Running<FlowCatalyst.Service> app = start()) {
       insert("claimed", 9, NOW.minus(Duration.ofMinutes(30)));
       assertThat(outbox(app)).isInstanceOf(HealthResult.Down.class);
     }
@@ -169,7 +178,7 @@ class OutboxHealthCheckTest {
 
   @Test
   void terminallyFailedRowsAreNotABacklog() {
-    try (App app = start()) {
+    try (Running<FlowCatalyst.Service> app = start()) {
       for (int status : new int[] {1, 2, 3, 4, 5, 6}) {
         insert("failed-" + status, status, NOW.minus(Duration.ofDays(2)));
       }
@@ -179,7 +188,7 @@ class OutboxHealthCheckTest {
 
   @Test
   void theLimitIsASetting() {
-    try (App app = start(true, true, env("FLOWCATALYST_OUTBOX_STALE_AFTER", "30s"))) {
+    try (Running<FlowCatalyst.Service> app = start(true, true, env("FLOWCATALYST_OUTBOX_STALE_AFTER", "30s"))) {
       insert("r1", 0, NOW.minusSeconds(31));
       assertThat(outbox(app)).isInstanceOf(HealthResult.Down.class);
     }
@@ -187,7 +196,7 @@ class OutboxHealthCheckTest {
 
   @Test
   void theCheckOnlyReads() {
-    try (App app = start()) {
+    try (Running<FlowCatalyst.Service> app = start()) {
       insert("old", 0, NOW.minus(Duration.ofHours(1)));
       insert("claimed", 9, NOW.minus(Duration.ofHours(1)));
       String before = pg.query("SELECT string_agg(id || ':' || status || ':' || updated_at, ',' ORDER BY id) FROM outbox_messages");
@@ -200,7 +209,7 @@ class OutboxHealthCheckTest {
 
   @Test
   void withoutTheTableThereIsNoCheck() {
-    try (App app = start(true, false, env())) {
+    try (Running<FlowCatalyst.Service> app = start(true, false, env())) {
       assertThat(app.health().check().results())
           .containsKey("database:main")
           .doesNotContainKey("outbox");
@@ -209,7 +218,7 @@ class OutboxHealthCheckTest {
 
   @Test
   void withoutADatabaseThereIsNoCheck() {
-    try (App app = start(false, false, env())) {
+    try (Running<FlowCatalyst.Service> app = start(false, false, env())) {
       assertThat(app.health().check().results())
           .containsKey("flowcatalyst")
           .doesNotContainKey("outbox");
@@ -218,14 +227,14 @@ class OutboxHealthCheckTest {
 
   @Test
   void aDisabledModuleAddsNoCheck() {
-    try (App app = start(true, true, Map.of("FLOWCATALYST_ENABLED", "false"))) {
+    try (Running<FlowCatalyst.Service> app = start(true, true, Map.of("FLOWCATALYST_ENABLED", "false"))) {
       assertThat(app.health().check().results()).doesNotContainKey("outbox");
     }
   }
 
   @Test
   void theDatabaseGoingAwayIsDownNotUp() {
-    try (App app = start()) {
+    try (Running<FlowCatalyst.Service> app = start()) {
       pg.execute("ALTER TABLE outbox_messages RENAME TO outbox_messages_gone");
       HealthResult result = outbox(app);
       assertThat(result).isInstanceOf(HealthResult.Down.class);

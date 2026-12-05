@@ -5,10 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.DatabaseModule;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.trace.Attr;
@@ -77,7 +77,9 @@ class UseCaseTracingTest {
   final ThingRepository repo = new ThingRepository();
   final Context cx = Context.of(acme).withPrincipal(new PrincipalId("usr_1"));
 
-  App app;
+  record Services(Database db, OutboxWriter outbox) {}
+
+  Running<Services> app;
   Database db;
   UseCases useCases;
   Events events;
@@ -104,18 +106,23 @@ class UseCaseTracingTest {
             main: { url: %s, username: %s, password: %s }
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
+    FwApp fw =
+        FwApp.create(
+            "app",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of())
+                .instantSource(clock)
+                .build());
+    Databases.declare(fw);
+    OutboxWriter.declare(fw);
     app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .instantSource(clock)
-            .module(new DatabaseModule())
-            .module(new OutboxModule())
-            .start();
-    db = app.get(Databases.class).defaultInstance();
+        fw.start(
+            b -> new Services(Databases.build(b).defaultInstance(), OutboxWriter.create(b)));
+    db = app.services().db();
     pg.execute(ThingRepository.DDL);
-    useCases = new UseCases(db, app.get(OutboxWriter.class), clock, d -> {});
-    events = new Events(clock, app.get(Ids.class));
+    useCases = new UseCases(db, app.services().outbox(), clock, d -> {});
+    events = new Events(clock, app.ids());
   }
 
   @AfterEach

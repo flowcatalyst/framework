@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.ratelimit.Decision;
 import io.flowcatalyst.framework.http.ratelimit.RateLimitPolicy;
 import io.flowcatalyst.framework.http.ratelimit.RateLimitStoreException;
@@ -12,7 +14,6 @@ import io.flowcatalyst.framework.http.ratelimit.RateLimiter;
 import io.flowcatalyst.framework.redis.RedisConnection;
 import io.flowcatalyst.framework.redis.RedisConnections;
 import io.flowcatalyst.framework.redis.RedisFixture;
-import io.flowcatalyst.framework.redis.RedisModule;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,7 +47,7 @@ class RedisRateLimiterTest {
   }
 
   /** Only the connection is configuration; the limiters are built in code. */
-  App start(RedisFixture fixture) throws IOException {
+  Running<RedisConnections> start(RedisFixture fixture) throws IOException {
     Files.writeString(
         dir.resolve("application.yaml"),
         """
@@ -55,20 +56,22 @@ class RedisRateLimiterTest {
             default: { url: "%s" }
         """
             .formatted(fixture.url()));
-    return App.builder().configDirectory(dir).environment(Map.of()).module(new RedisModule()).start();
+    FwApp fw = FwApp.create("app", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    RedisConnections.declare(fw);
+    return fw.start(RedisConnections::build);
   }
 
-  RedisConnection connection(App app) {
-    return app.get(RedisConnections.class).defaultInstance();
+  RedisConnection connection(Running<RedisConnections> app) {
+    return app.services().defaultInstance();
   }
 
-  RedisClient client(App app) {
+  RedisClient client(Running<RedisConnections> app) {
     return connection(app).client();
   }
 
   @Test
   void aBurstIsAllowedThenLimitedWithTheServersArithmetic() throws Exception {
-    try (App app = start(redis)) {
+    try (Running<RedisConnections> app = start(redis)) {
       RateLimiter login = RedisRateLimiter.create("login", connection(app), RateLimitPolicy.of(3, Duration.ofMinutes(1)), "t1:");
       assertThat(login.policy()).isEqualTo(RateLimitPolicy.of(3, Duration.ofMinutes(1)));
       Decision first = login.acquire("ip:1.2.3.4", 1);
@@ -90,8 +93,8 @@ class RedisRateLimiterTest {
   @Test
   void replicasShareOneBudget() throws Exception {
     RateLimitPolicy policy = new RateLimitPolicy(10, Duration.ofHours(1), 10);
-    try (App one = start(redis);
-        App two = start(redis)) {
+    try (Running<RedisConnections> one = start(redis);
+        Running<RedisConnections> two = start(redis)) {
       RateLimiter a = RedisRateLimiter.create("login", connection(one), policy, "t2:");
       RateLimiter b = RedisRateLimiter.create("login", connection(two), policy, "t2:");
       AtomicInteger allowed = new AtomicInteger();
@@ -123,7 +126,7 @@ class RedisRateLimiterTest {
 
   @Test
   void aForgottenScriptIsLoadedAgain() throws Exception {
-    try (App app = start(redis)) {
+    try (Running<RedisConnections> app = start(redis)) {
       RateLimiter login = RedisRateLimiter.create("login", connection(app), RateLimitPolicy.of(5, Duration.ofMinutes(1)), "t3:");
       assertThat(login.acquire("k", 1)).isInstanceOf(Decision.Allowed.class);
       client(app).scriptFlush();
@@ -134,7 +137,7 @@ class RedisRateLimiterTest {
   @Test
   void aStoreThatGoesAwayIsAStoreException() throws Exception {
     RedisFixture own = RedisFixture.start();
-    try (App app = start(own)) {
+    try (Running<RedisConnections> app = start(own)) {
       RateLimiter login = RedisRateLimiter.create("login", connection(app), RateLimitPolicy.of(5, Duration.ofMinutes(1)));
       assertThat(login.acquire("k", 1)).isInstanceOf(Decision.Allowed.class);
       own.close();
@@ -144,7 +147,7 @@ class RedisRateLimiterTest {
 
   @Test
   void aKeysPolicyChangesFromItsNextRequestOnTheServersClock() throws Exception {
-    try (App app = start(redis)) {
+    try (Running<RedisConnections> app = start(redis)) {
       // 3 per minute: T 20 s, window 60 s
       RateLimiter ingest = RedisRateLimiter.create("ingest", connection(app), RateLimitPolicy.of(3, Duration.ofMinutes(1)), "t5:");
       assertThat(ingest.supportsPerRequestPolicy()).isTrue();
@@ -177,7 +180,7 @@ class RedisRateLimiterTest {
 
   @Test
   void namesAreChecked() throws Exception {
-    try (App app = start(redis)) {
+    try (Running<RedisConnections> app = start(redis)) {
       RateLimitPolicy p = RateLimitPolicy.of(1, Duration.ofSeconds(1));
       assertThat(RedisRateLimiter.create("login", connection(app), p).name()).isEqualTo("login");
       for (String bad : new String[] {"", "Login", "a:b"}) {

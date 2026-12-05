@@ -4,9 +4,10 @@ import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.NoBody;
@@ -18,11 +19,13 @@ import io.flowcatalyst.framework.http.openapi.OpenApi;
 import io.flowcatalyst.framework.http.openapi.SecurityScheme;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
-/** An application with the admin module and one data section ("things"), served in process. */
+/** An application with the admin area and one data section ("things"), served in process. */
 final class AdminFixture {
 
   static final ApplicationCode APP = new ApplicationCode("acme");
@@ -31,6 +34,12 @@ final class AdminFixture {
   static final String USERS_VIEW = "acme:admin:users:view";
 
   record ThingList(List<String> things) {}
+
+  record Services(Routes routes, ContextResolver resolver, AdminRegistry registry) {
+    TestClient client() {
+      return TestClient.of(routes, resolver);
+    }
+  }
 
   static final Operation<NoBody, ThingList> LIST_THINGS =
       Operation.get("/api/admin/things", ThingList.class)
@@ -45,106 +54,108 @@ final class AdminFixture {
 
   private AdminFixture() {}
 
-  /** Routes that know the declared operations, and a context from the X-Perms header (401 without it) and the X-Tier header (none without it). */
-  static Module http() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "http";
+  /** A context from the X-Perms header (401 without it) and the X-Tier header (none without it). */
+  static ContextResolver resolver() {
+    return request -> {
+      String perms = request.header("X-Perms");
+      if (perms == null) {
+        throw new HttpException(401, "UNAUTHENTICATED", "sign in");
       }
-
-      @Override
-      public void register(AppBuilder app) {
-        OpenApi.info(app, "acme", "1");
-        OpenApi.securityScheme(app, "session", SecurityScheme.cookie("__Host-fw_session"));
-        app.provide(
-            Routes.class,
-            lookup -> {
-              Routes routes = new Routes();
-              routes.declare(OpenApi.operations(lookup));
-              return routes;
-            });
-        app.provide(
-            ContextResolver.class,
-            lookup ->
-                request -> {
-                  String perms = request.header("X-Perms");
-                  if (perms == null) {
-                    throw new HttpException(401, "UNAUTHENTICATED", "sign in");
-                  }
-                  Context context =
-                      Context.of(new ClientId("acme"))
-                          .withPrincipal(new PrincipalId("usr_1"))
-                          .withPermissions(perms.isEmpty() ? Set.of() : Set.of(perms.split(",")));
-                  String tier = request.header("X-Tier");
-                  return tier == null || tier.isEmpty() ? context : context.withTier(tier);
-                });
-      }
+      Context context =
+          Context.of(new ClientId("acme"))
+              .withPrincipal(new PrincipalId("usr_1"))
+              .withPermissions(perms.isEmpty() ? Set.of() : Set.of(perms.split(",")));
+      String tier = request.header("X-Tier");
+      return tier == null || tier.isEmpty() ? context : context.withTier(tier);
     };
   }
 
-  /** A module registering sections and binding the things operation. */
-  static Module sections(AdminSection... sections) {
-    return new Module() {
-      @Override
-      public String id() {
-        return "things";
-      }
+  static final class Setup {
+    private final FwApp app;
+    private final Admin.Declared admin;
+    private final List<AdminSection> extraSections = new ArrayList<>();
 
-      @Override
-      public void register(AppBuilder app) {
-        Admin.section(app, sections);
-      }
-
-      @Override
-      public void boot(App app) {
-        for (AdminSection s : sections) {
-          if (s.operations().contains(LIST_THINGS)) {
-            app.get(Routes.class).forModule("things").bind(LIST_THINGS, r -> Outcome.ok(new ThingList(List.of("a", "b"))));
-          }
-        }
-      }
-    };
-  }
-
-  static AppBuilder builder(Module... extra) {
-    return builder(Map.of("APP_ENV", "test"), extra);
-  }
-
-  static AppBuilder builder(Map<String, String> environment, Module... extra) {
-    AppBuilder b =
-        App.builder()
-            .configDirectory(Path.of("no-such-config"))
-            .environment(environment)
-            .instantSource(() -> Instant.parse("2026-10-16T08:00:00Z"))
-            .module(http())
-            .module(AdminModule.of(APP));
-    for (Module m : extra) {
-      b.module(m);
+    private Setup(Map<String, String> environment, AdminModule.Option... options) {
+      this.app =
+          FwApp.create(
+              "acme",
+              AppOptions.builder()
+                  .configDirectory(Path.of("no-such-config"))
+                  .environment(environment)
+                  .instantSource(() -> Instant.parse("2026-10-16T08:00:00Z"))
+                  .build());
+      Declarer http = app.module("http");
+      OpenApi.info(http, "acme", "1");
+      OpenApi.securityScheme(http, "session", SecurityScheme.cookie("__Host-fw_session"));
+      this.admin = Admin.declare(app, APP, options);
     }
-    return b;
+
+    Setup sections(AdminSection... sections) {
+      Declarer things = app.module("things");
+      Admin.section(things, sections);
+      extraSections.addAll(List.of(sections));
+      return this;
+    }
+
+    Setup config() {
+      admin.config();
+      return this;
+    }
+
+    Setup configWithoutValues() {
+      admin.configWithoutValues();
+      return this;
+    }
+
+    Setup declare(String moduleId, Consumer<Declarer> fn) {
+      fn.accept(app.module(moduleId));
+      return this;
+    }
+
+    FwApp app() {
+      return app;
+    }
+
+    Running<Services> start() {
+      return app.start(
+          boot -> {
+            Routes routes = new Routes();
+            routes.declare(OpenApi.operations(boot));
+            AdminRegistry registry = admin.mount(boot, routes);
+            for (AdminSection s : extraSections) {
+              if (s.operations().contains(LIST_THINGS)) {
+                routes
+                    .forModule("things")
+                    .bind(LIST_THINGS, r -> Outcome.ok(new ThingList(List.of("a", "b"))));
+              }
+            }
+            return new Services(routes, resolver(), registry);
+          });
+    }
   }
 
-  static App start(Module... extra) {
-    return builder(extra).start();
+  static Setup setup() {
+    return new Setup(Map.of("APP_ENV", "test"));
+  }
+
+  static Setup setup(Map<String, String> environment) {
+    return new Setup(environment);
   }
 
   /** The same application with the admin area declared for platform operators only. */
-  static AppBuilder areaBuilder(Module... extra) {
-    AppBuilder b =
-        App.builder()
-            .configDirectory(Path.of("no-such-config"))
-            .environment(Map.of("APP_ENV", "test"))
-            .instantSource(() -> Instant.parse("2026-10-16T08:00:00Z"))
-            .module(http())
-            .module(AdminModule.of(APP, AdminModule.Option.OPERATORS_ONLY));
-    for (Module m : extra) {
-      b.module(m);
-    }
-    return b;
+  static Setup areaSetup() {
+    return new Setup(Map.of("APP_ENV", "test"), AdminModule.Option.OPERATORS_ONLY);
   }
 
-  static TestClient client(App app) {
-    return TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
+  static Running<Services> start(AdminSection... sections) {
+    Setup s = setup();
+    if (sections.length > 0) {
+      s.sections(sections);
+    }
+    return s.start();
+  }
+
+  static TestClient client(Running<Services> app) {
+    return app.services().client();
   }
 }

@@ -2,7 +2,6 @@ package io.flowcatalyst.framework.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.conformance.Conformance;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.Problem;
@@ -109,11 +108,11 @@ class McpResourceTest {
   void theProtectedResourceToSync() {
     ApplicationCode things = new ApplicationCode("things");
     try (Rig r = Rig.start(dir, new Rig.Options().env("MCP_PUBLIC_URL", "https://Things.Example.com:443/mcp"))) {
-      assertThat(McpModule.protectedResource(r.app.get(Config.class), things))
+      assertThat(McpModule.protectedResource(r.app.config(), things))
           .isEqualTo(new McpModule.Resource("https://things.example.com/mcp", "things tools"));
     }
     try (Rig r = Rig.start(dir, new Rig.Options().limit(null).env("MCP_ENABLED", "false", "MCP_PUBLIC_URL", ""))) {
-      assertThat(McpModule.protectedResource(r.app.get(Config.class), things)).isEqualTo(new McpModule.Off());
+      assertThat(McpModule.protectedResource(r.app.config(), things)).isEqualTo(new McpModule.Off());
     }
   }
 }

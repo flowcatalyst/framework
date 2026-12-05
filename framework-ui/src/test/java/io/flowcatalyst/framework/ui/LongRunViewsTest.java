@@ -6,10 +6,11 @@ import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.HttpSettings;
@@ -17,20 +18,17 @@ import io.flowcatalyst.framework.http.Outcome;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
-import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.locks.LockStore;
 import io.flowcatalyst.framework.locks.database.DatabaseLockStores;
-import io.flowcatalyst.framework.locks.database.LocksDatabaseModule;
 import io.flowcatalyst.framework.longrun.Kind;
-import io.flowcatalyst.framework.longrun.LongRunModule;
 import io.flowcatalyst.framework.longrun.LongRunTestPlatform;
 import io.flowcatalyst.framework.longrun.LongRuns;
 import io.flowcatalyst.framework.longrun.Progress;
 import io.flowcatalyst.framework.longrun.RunView;
 import io.flowcatalyst.framework.longrun.Starting;
 import io.flowcatalyst.framework.longrun.State;
-import io.flowcatalyst.framework.partitions.PartitionsModule;
+import io.flowcatalyst.framework.partitions.Partitions;
 import io.flowcatalyst.framework.partitions.Retention;
-import io.flowcatalyst.framework.push.PushModule;
 import io.flowcatalyst.framework.push.Pushes;
 import io.flowcatalyst.framework.ui.kit.Markup;
 import io.flowcatalyst.framework.ui.kit.Props;
@@ -40,9 +38,7 @@ import io.flowcatalyst.framework.usecase.DomainEvent;
 import io.flowcatalyst.framework.usecase.EventMetadata;
 import io.flowcatalyst.framework.usecase.EventType;
 import io.flowcatalyst.framework.usecase.Events;
-import io.flowcatalyst.framework.usecase.OutboxModule;
 import io.flowcatalyst.framework.usecase.UseCase;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
 import io.flowcatalyst.framework.usecase.UseCases;
 import java.net.URI;
@@ -137,8 +133,10 @@ class LongRunViewsTest {
     }
   }
 
+  record Rig(LongRuns runs, Pushes pushes, Events events, UseCases useCases, Routes routes) {}
+
   @TempDir Path dir;
-  private App app;
+  private Running<Rig> app;
   private LongRuns runs;
   private LongRunTestPlatform platform;
   private LongRunViews runViews;
@@ -173,36 +171,67 @@ class LongRunViewsTest {
     // one step per delivery and a push for every step, so each delivery is one change on the page
     env.put("LONGRUN_DELIVERY_BUDGET", "0s");
     env.put("LONGRUN_PROGRESS_INTERVAL", "0s");
-    AppBuilder builder =
-        App.builder()
-            .name("orders")
-            .configDirectory(dir)
-            .environment(env)
-            .instantSource(InstantSource.system())
-            .shutdownHook(false)
-            .module(routesModule())
-            .module(new DatabaseModule())
-            .module(new OutboxModule())
-            .module(
-                PartitionsModule.builder()
-                    .table(LongRunModule.table(Retention.dropAfter(Duration.ofDays(90))))
-                    .table(PushModule.logTable())
-                    .build())
-            .module(LocksModule.builder().store("main", DatabaseLockStores.database()).build())
-            .module(new LocksDatabaseModule())
-            .module(new UseCaseModule())
-            .module(
-                PushModule.builder()
-                    .application(new ApplicationCode("orders"))
-                    .topic(LongRuns.ownTopicPattern("orders"))
-                    .topic(LongRuns.anyTopicPattern("orders"), READ_ALL)
-                    .build())
-            .module(LongRunModule.builder().readAll(READ_ALL).cancelAll(CANCEL_ALL).pushes().build())
-            .module(appModule());
-    app = builder.start();
-    runs = app.get(LongRuns.class);
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(env)
+                .instantSource(InstantSource.system())
+                .shutdownHook(false)
+                .build());
+    fw.module("http").declare(HttpSettings.SSE_HEARTBEAT);
+    Databases.declare(fw);
+    UseCases.declare(fw);
+    Partitions.declare(fw);
+    DatabaseLockStores.declare(fw);
+    Pushes.declare(fw);
+    LongRuns.Declared longRunsDecl = LongRuns.declare(fw);
+    app =
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              Databases dbs = Databases.build(b);
+              Database db = dbs.defaultInstance();
+              LockStore lockStore = DatabaseLockStores.store(db, b);
+              Partitions partitions =
+                  Partitions.builder(b, dbs)
+                      .table(LongRuns.table(Retention.dropAfter(Duration.ofDays(90))))
+                      .table(Pushes.logTable())
+                      .build();
+              UseCases useCases = UseCases.build(b, db);
+              Events events = Events.create(b);
+              Pushes pushes =
+                  Pushes.builder(b, db, lockStore)
+                      .application(new ApplicationCode("orders"))
+                      .partitions(partitions)
+                      .useCases(useCases)
+                      .topic(LongRuns.ownTopicPattern("orders"))
+                      .topic(LongRuns.anyTopicPattern("orders"), READ_ALL)
+                      .mount(routes, null);
+              LongRuns all =
+                  LongRuns.builder(b, longRunsDecl, db, partitions)
+                      .readAll(READ_ALL)
+                      .cancelAll(CANCEL_ALL)
+                      .pushes(pushes)
+                      .mount(routes);
+              all.handle(
+                  ORDERS_EXPORT,
+                  (c, s) -> {
+                    ExportCheckpoint at = s.checkpointOr(new ExportCheckpoint(0));
+                    int next = at.page() + 1;
+                    if (next >= s.params().pages()) {
+                      return s.done(new ExportResult(next));
+                    }
+                    return s.continueWith(new ExportCheckpoint(next), Progress.of(next, s.params().pages()));
+                  });
+              all.deliverTo("orders", URI.create("https://orders.example.com/fc/dispatch/long-runs"));
+              return new Rig(all, pushes, events, useCases, routes);
+            });
+    Rig rig = app.services();
+    runs = rig.runs();
     platform = LongRunTestPlatform.of(runs, InstantSource.system());
-    Events events = app.get(Events.class);
+    Events events = rig.events();
     export =
         UseCase.named("request-orders-export", RequestExport.class, ExportRequested.class)
             .authorize(Authorize.PUBLIC)
@@ -215,11 +244,11 @@ class LongRunViewsTest {
     Views views = Views.builder(UiAssets.load()).build();
     runViews =
         LongRunViews.builder(views, runs)
-            .pushes(app.get(Pushes.class))
+            .pushes(rig.pushes())
             .title(kind -> kind.equals("orders-export") ? "Orders export" : "")
             .live(PushLive.Options.defaults().withDebounce(Duration.ofMillis(20)).withFallbackPoll(Duration.ZERO))
             .build();
-    Routes routes = app.get(Routes.class);
+    Routes routes = rig.routes();
     runViews.routes(routes);
     client = TestClient.of(routes, HEADERS);
   }
@@ -231,48 +260,8 @@ class LongRunViewsTest {
     }
   }
 
-  static Module routesModule() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "http";
-      }
-
-      @Override
-      public void register(AppBuilder builder) {
-        builder.declare(HttpSettings.SSE_HEARTBEAT);
-        builder.provide(Routes.class, lookup -> new Routes());
-      }
-    };
-  }
-
-  static Module appModule() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "orders";
-      }
-
-      @Override
-      public void boot(App started) {
-        LongRuns all = started.get(LongRuns.class);
-        all.handle(
-            ORDERS_EXPORT,
-            (c, s) -> {
-              ExportCheckpoint at = s.checkpointOr(new ExportCheckpoint(0));
-              int next = at.page() + 1;
-              if (next >= s.params().pages()) {
-                return s.done(new ExportResult(next));
-              }
-              return s.continueWith(new ExportCheckpoint(next), Progress.of(next, s.params().pages()));
-            });
-        all.deliverTo("orders", URI.create("https://orders.example.com/fc/dispatch/long-runs"));
-      }
-    };
-  }
-
   private String startExport(Context starter, int pages) {
-    UseCaseResult<ExportRequested> result = app.get(UseCases.class).run(export, starter, new RequestExport(pages));
+    UseCaseResult<ExportRequested> result = app.services().useCases().run(export, starter, new RequestExport(pages));
     assertThat(result).isInstanceOf(UseCaseResult.Committed.class);
     return ((UseCaseResult.Committed<ExportRequested>) result).event().run();
   }

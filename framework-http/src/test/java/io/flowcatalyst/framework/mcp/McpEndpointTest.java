@@ -2,7 +2,7 @@ package io.flowcatalyst.framework.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.core.Launch;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.LogCapture;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
@@ -12,7 +12,6 @@ import io.flowcatalyst.framework.http.ratelimit.KeyResolvers;
 import io.flowcatalyst.framework.http.ratelimit.MemoryRateLimiter;
 import io.flowcatalyst.framework.http.ratelimit.RateLimit;
 import io.flowcatalyst.framework.http.ratelimit.RateLimitPolicy;
-import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.PrometheusText;
 import io.flowcatalyst.framework.pipeline.Middleware;
 import io.flowcatalyst.framework.trace.Attr;
@@ -123,14 +122,14 @@ class McpEndpointTest {
   @Test
   void theToolsCommandPrintsWhatACallerWithEveryPermissionIsListed() throws Exception {
     Path out = dir.resolve("out/mcp-tools.json");
-    Launch launch =
-        Rig.builder(
-                dir,
-                new Rig.Options().env("MCP_ENABLED", "false"),
-                new Things.Handlers(0),
-                new CollectingExporter())
-            .launch("mcp-tools", "--out", out.toString());
-    assertThat(launch).isEqualTo(new Launch.Ran(0));
+    var launch =
+        Rig.declare(dir, new Rig.Options().env("MCP_ENABLED", "false"), new CollectingExporter())
+            .launchAction(
+                new String[] {"mcp-tools", "--out", out.toString()},
+                boot -> {
+                  throw new IllegalStateException("must not boot");
+                });
+    assertThat(launch).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
     String printed = Files.readString(out, StandardCharsets.UTF_8);
     assertThat(printed).startsWith("{\n\t\"tools\": [\n").endsWith("}\n");
     JsonNode tools = Rig.JSON.readTree(printed).path("tools");
@@ -139,8 +138,7 @@ class McpEndpointTest {
       assertThat(tools.size()).isEqualTo(5);
       assertThat(JsonOut.compact(tools)).isEqualTo(JsonOut.compact(listed));
     }
-    assertThat(McpTesting.toolsDocument(
-            Rig.builder(dir, new Rig.Options(), new Things.Handlers(0), new CollectingExporter())))
+    assertThat(McpTesting.toolsDocument(Rig.declare(dir, new Rig.Options(), new CollectingExporter())))
         .isEqualTo(printed);
   }
 
@@ -537,7 +535,7 @@ class McpEndpointTest {
     try (r) {
       r.call("reader", "get_thing", "{\"thingId\":\"th_1\"}");
       r.call("reader", "get_thing", "{\"thingId\":\"missing\"}");
-      metrics = PrometheusText.write(r.app.get(Metrics.class).snapshot());
+      metrics = PrometheusText.write(r.app.metrics().snapshot());
     }
     List<SpanData> spans = r.exporter.spans();
     SpanData server = spans.stream().filter(s -> s.name().equals("POST /mcp")).findFirst().orElseThrow();
@@ -607,7 +605,7 @@ class McpEndpointTest {
                 .limit(null)
                 .env("MCP_PUBLIC_URL", "", "MCP_AUTHORIZATION_SERVER", "http://platform.example.com"));
     assertThat(got)
-        .contains("the MCP endpoint needs a rate limit (McpModule.Builder.limit)", "mcp.public-url", "is required when mcp.enabled is true");
+        .contains("the MCP endpoint needs a rate limit (Mcp.Builder.limit)", "mcp.public-url", "is required when mcp.enabled is true");
     got = problems(new Rig.Options().env("APP_ENV", "production", "MCP_AUTHORIZATION_SERVER", "http://platform.example.com"));
     assertThat(got).contains("mcp.authorization-server", "must be https");
   }

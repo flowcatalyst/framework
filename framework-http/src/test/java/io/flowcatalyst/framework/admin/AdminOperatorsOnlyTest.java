@@ -8,8 +8,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
@@ -133,7 +134,7 @@ class AdminOperatorsOnlyTest {
 
   // ---- the area ----------------------------------------------------------------------------------
 
-  static TestResponse get(App app, String target, String perms, String tier) {
+  static TestResponse get(Running<AdminFixture.Services> app, String target, String perms, String tier) {
     var call = AdminFixture.client(app).get(target);
     if (perms != null) {
       call = call.header("X-Perms", perms);
@@ -146,8 +147,8 @@ class AdminOperatorsOnlyTest {
 
   @Test
   void theSkeletonsOperationsOfAnOperatorsOnlyAreaNeedAnAnchorAfterThePermission() {
-    try (App app = AdminFixture.areaBuilder().start()) {
-      assertThat(app.get(AdminRegistry.class).operatorsOnlyArea()).isTrue();
+    try (var app = AdminFixture.areaSetup().start()) {
+      assertThat(app.services().registry().operatorsOnlyArea()).isTrue();
       String view = "acme:admin:console:view";
       String wild = "acme:admin:*:*";
       for (String target : new String[] {"/api/admin/navigation", "/api/admin/about"}) {
@@ -175,8 +176,8 @@ class AdminOperatorsOnlyTest {
 
   @Test
   void withoutTheOptionTheSkeletonIsOpenToAnyTier() {
-    try (App app = AdminFixture.start()) {
-      assertThat(app.get(AdminRegistry.class).operatorsOnlyArea()).isFalse();
+    try (var app = AdminFixture.start()) {
+      assertThat(app.services().registry().operatorsOnlyArea()).isFalse();
       assertThat(get(app, "/api/admin/about", "acme:admin:console:view", "CLIENT").status()).isEqualTo(200);
       assertThat(get(app, "/api/admin/navigation", "acme:admin:console:view", null).status()).isEqualTo(200);
     }
@@ -189,7 +190,7 @@ class AdminOperatorsOnlyTest {
 
   @Test
   void anOperatorsOnlyAreaRefusesASectionThatIsNot() {
-    assertThatThrownBy(() -> AdminFixture.areaBuilder(AdminFixture.sections(reports("reports", true), reports("users", false))).start())
+    assertThatThrownBy(() -> AdminFixture.areaSetup().sections(reports("reports", true), reports("users", false)).start())
         .isInstanceOfSatisfying(
             StartupException.class,
             e -> {
@@ -201,19 +202,19 @@ class AdminOperatorsOnlyTest {
               assertThat(e.problems()).extracting(Problem::module).containsOnly("admin");
             });
     // an area of operators-only sections builds, and an operator sees them
-    try (App app = AdminFixture.areaBuilder(AdminFixture.sections(reports("reports", true))).start()) {
+    try (var app = AdminFixture.areaSetup().sections(reports("reports", true)).start()) {
       assertThat(AdminSectionIds.of(get(app, "/api/admin/navigation", "acme:admin:*:*", "ANCHOR"))).containsExactly("about", "reports");
       assertThat(AdminSectionIds.of(get(app, "/api/admin/navigation", "acme:admin:*:*", "ANCHOR"))).doesNotContain("users");
     }
     // without the option the same sections build
-    try (App app = AdminFixture.builder(AdminFixture.sections(reports("reports", true), reports("users", false))).start()) {
+    try (var app = AdminFixture.setup().sections(reports("reports", true), reports("users", false)).start()) {
       assertThat(AdminSectionIds.of(get(app, "/api/admin/navigation", "acme:admin:*:*", "CLIENT"))).containsExactly("about", "users");
     }
   }
 
   @Test
   void theConfigSectionCannotBePartOfAnOperatorsOnlyArea() {
-    assertThatThrownBy(() -> AdminFixture.areaBuilder(AdminConfigModule.of(APP)).start())
+    assertThatThrownBy(() -> AdminFixture.areaSetup().config().start())
         .isInstanceOf(StartupException.class)
         .hasMessageContaining("admin section 'config' is not operators-only");
   }
@@ -221,7 +222,7 @@ class AdminOperatorsOnlyTest {
   @Test
   void theOpenApiDocumentMarksTheSkeletonOnlyInAnOperatorsOnlyArea() {
     for (boolean only : new boolean[] {true, false}) {
-      var declarations = (only ? AdminFixture.areaBuilder() : AdminFixture.builder()).declarations();
+      var declarations = (only ? AdminFixture.areaSetup() : AdminFixture.setup()).app().declarations();
       String json =
           switch (OpenApi.document(declarations)) {
             case OpenApiDocument.Written w -> w.json();
@@ -237,8 +238,8 @@ class AdminOperatorsOnlyTest {
 
   @Test
   void theAreaIsReadableByASectionModule() {
-    assertThat(AdminModule.of(APP, AdminModule.Option.OPERATORS_ONLY).operatorsOnly()).isTrue();
-    assertThat(AdminModule.of(APP).operatorsOnly()).isFalse();
+    assertThat(Admin.declare(FwApp.create("acme"), APP, AdminModule.Option.OPERATORS_ONLY).operatorsOnly()).isTrue();
+    assertThat(Admin.declare(FwApp.create("acme"), APP).operatorsOnly()).isFalse();
   }
 
   /** The section ids of a navigation answer. */

@@ -5,40 +5,36 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
+import io.flowcatalyst.framework.doclinks.DocumentLinks;
 import io.flowcatalyst.framework.http.Routes;
-import io.flowcatalyst.framework.locks.LockStores;
-import io.flowcatalyst.framework.locks.LocksModule;
-import io.flowcatalyst.framework.doclinks.DocumentLinksModule;
 import io.flowcatalyst.framework.http.ratelimit.KeyResolvers;
 import io.flowcatalyst.framework.http.ratelimit.MemoryRateLimiter;
 import io.flowcatalyst.framework.http.ratelimit.RateLimit;
 import io.flowcatalyst.framework.http.ratelimit.RateLimitPolicy;
-import io.flowcatalyst.framework.longrun.LongRunModule;
+import io.flowcatalyst.framework.locks.LockStore;
+import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.longrun.LongRuns;
 import io.flowcatalyst.framework.objectstore.ListOptions;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
 import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilities;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
 import io.flowcatalyst.framework.objectstore.ObjectStores;
-import io.flowcatalyst.framework.objectstore.ObjectStoresModule;
 import io.flowcatalyst.framework.objectstore.Page;
 import io.flowcatalyst.framework.partitions.Partitions;
-import io.flowcatalyst.framework.partitions.PartitionsModule;
 import io.flowcatalyst.framework.partitions.Retention;
-import io.flowcatalyst.framework.protect.ProtectModule;
 import io.flowcatalyst.framework.protect.ProtectedField;
 import io.flowcatalyst.framework.protect.ProtectedValue;
 import io.flowcatalyst.framework.protect.Protector;
 import io.flowcatalyst.framework.secrets.MemorySecretStore;
+import io.flowcatalyst.framework.secrets.SecretResolver;
 import io.flowcatalyst.framework.secrets.SecretStores;
-import io.flowcatalyst.framework.secrets.SecretsModule;
-import io.flowcatalyst.framework.usecase.OutboxModule;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
+import io.flowcatalyst.framework.usecase.Events;
+import io.flowcatalyst.framework.usecase.UseCases;
 import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -114,8 +110,16 @@ final class Rig implements AutoCloseable {
     }
   }
 
+  record Services(
+      Database db,
+      Partitions partitions,
+      ObjectStores stores,
+      Protector protector,
+      LongRuns runs,
+      ClientRegistry registry) {}
+
   final TestClock clock = new TestClock(T0);
-  final App app;
+  final Running<Services> app;
   final ClientRegistry registry;
   final LongRuns runs;
   final ObjectStores stores;
@@ -150,185 +154,170 @@ final class Rig implements AutoCloseable {
     env.put("LONGRUN_REPAIR_INTERVAL", "0s");
     env.put("DOCUMENT_LINKS_PUBLIC_BASE_URL", "https://app.example.test");
     env.putAll(o.env());
-    ClientLifecycleModule.Builder cl =
-        ClientLifecycleModule.builder().exportPermission(EXPORT_PERM).protector().objectStores();
     Function<ClientId, String> prefix = o.prefix() == null ? c -> "clients/" + c.value() + "/" : o.prefix();
-    cl.purgePrefix("files", prefix);
-    if (!o.noExport()) {
-      cl.exportStore("exports");
-    }
     List<ClientId> statics = o.statics();
-    if (statics != null) {
-      cl.staticClients(statics.toArray(ClientId[]::new));
-    }
-    if (o.adopt()) {
-      cl.adoptExisting();
-    }
-    AppBuilder b =
-        App.builder()
-            .name("orders")
-            .configDirectory(dir)
-            .environment(env)
-            .instantSource(clock)
-            .shutdownHook(false)
-            .module(routesModule())
-            .module(new DatabaseModule())
-            .module(new OutboxModule())
-            .module(new UseCaseModule())
-            .module(
-                PartitionsModule.builder()
-                    .table(LongRunModule.table(Retention.dropAfter(Duration.ofDays(90))))
-                    .table(DocumentLinksModule.table())
-                    .build())
-            .module(
-                ObjectStoresModule.builder()
-                    .store("exports", ObjectStoreFactories.memory())
-                    .store("files", ObjectStoreFactories.memory())
-                    .defaultStore("files")
-                    .build())
-            .module(SecretsModule.builder().store("keys", SecretStores.memory(new MemorySecretStore())).build())
-            .module(LocksModule.builder().store("main", LockStores.memory()).build())
-            .module(ProtectModule.builder().field(NOTE).locks().build())
-            .module(LongRunModule.builder().objectStores().build())
-            .module(cl.build())
-            // document links, gated by the registry as the module's documentation shows
-            .module(
-                DocumentLinksModule.builder()
-                    .limit(
-                        RateLimit.by(
-                                MemoryRateLimiter.create("document-links", new RateLimitPolicy(100, Duration.ofMinutes(1), 100)),
-                                KeyResolvers.clientAddress())
-                            .build())
-                    .clientGate(lookup -> lookup.get(ClientRegistry.class)::onlyActive)
-                    .build());
-    if (!o.noHooks()) {
-      b.module(hooksModule(!o.noExport()));
-    }
     AtomicReference<ClientLifecycleTestPlatform> connected = new AtomicReference<>();
-    if (statics == null) {
-      // connected while the application boots, as the receiving module does, before the loops run
-      b.module(platformModule(connected));
-    }
-    this.app = b.start();
-    this.registry = app.get(ClientRegistry.class);
-    this.runs = app.get(LongRuns.class);
-    this.stores = app.get(ObjectStores.class);
-    this.protector = app.get(Protector.class);
-    this.dataSource = app.get(Databases.class).defaultInstance().dataSource();
+
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(env)
+                .instantSource(clock)
+                .shutdownHook(false)
+                .build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
+    Partitions.declare(fw);
+    ObjectStores.declare(fw);
+    SecretResolver.declare(fw);
+    Locks.declare(fw);
+    Protector.declare(fw);
+    LongRuns.Declared lrDecl = LongRuns.declare(fw);
+    ClientLifecycle.Declared clDecl = ClientLifecycle.declare(fw).exportPermission(EXPORT_PERM).register();
+    DocumentLinks.declare(fw);
+
+    this.app =
+        fw.start(
+            b -> {
+              Routes routes = new Routes(b.config().environment());
+              Databases dbs = Databases.build(b);
+              Database db = dbs.defaultInstance();
+              UseCases useCases = UseCases.build(b, db);
+              Events events = Events.create(b);
+              Partitions partitions =
+                  Partitions.builder(b, dbs)
+                      .table(LongRuns.table(Retention.dropAfter(Duration.ofDays(90))))
+                      .table(DocumentLinks.table())
+                      .build();
+              ObjectStores stores =
+                  ObjectStores.builder(b)
+                      .store("exports", ObjectStoreFactories.memory())
+                      .store("files", ObjectStoreFactories.memory())
+                      .defaultStore("files")
+                      .build();
+              SecretResolver secrets =
+                  SecretResolver.builder(b)
+                      .store("keys", SecretStores.memory(new MemorySecretStore()))
+                      .build();
+              LockStore lockStore = Locks.memory(b);
+              Protector prot = Protector.builder(b, secrets).field(NOTE).locks(lockStore).build();
+              LongRuns runs =
+                  LongRuns.builder(b, lrDecl, db, partitions).objectStores(stores).mount(routes);
+              ClientLifecycle.Builder clb =
+                  ClientLifecycle.builder(b, clDecl, db, runs, useCases, events)
+                      .objectStores(stores)
+                      .protector(prot)
+                      .locks(lockStore)
+                      .purgePrefix("files", prefix);
+              if (!o.noExport()) {
+                clb.exportStore("exports");
+              }
+              if (statics != null) {
+                clb.staticClients(statics.toArray(ClientId[]::new));
+              }
+              if (o.adopt()) {
+                clb.adoptExistingClients();
+              }
+              ClientRegistry registry = clb.mount(routes);
+              DocumentLinks.builder(b, db, partitions, stores)
+                  .limit(
+                      RateLimit.by(
+                              MemoryRateLimiter.create(
+                                  "document-links",
+                                  new RateLimitPolicy(100, Duration.ofMinutes(1), 100)),
+                              KeyResolvers.clientAddress())
+                          .build())
+                  .clientGate(registry::onlyActive)
+                  .mount(routes);
+              if (!o.noHooks()) {
+                registerHooks(registry, prot, !o.noExport());
+              }
+              if (statics == null) {
+                runs.deliverTo("orders", URI.create("https://orders.test/fc/dispatch/long-runs"));
+                connected.set(
+                    ClientLifecycleTestPlatform.of(
+                        registry, runs, db.dataSource(), clock, "orders"));
+              }
+              return new Services(db, partitions, stores, prot, runs, registry);
+            });
+    Services s = app.services();
+    this.registry = s.registry();
+    this.runs = s.runs();
+    this.stores = s.stores();
+    this.protector = s.protector();
+    this.dataSource = s.db().dataSource();
     this.platform = connected.get();
-  }
-
-  private Module platformModule(AtomicReference<ClientLifecycleTestPlatform> connected) {
-    return new Module() {
-      @Override
-      public String id() {
-        return "platform";
-      }
-
-      @Override
-      public void boot(App app) {
-        LongRuns lr = app.get(LongRuns.class);
-        lr.deliverTo("orders", URI.create("https://orders.test/fc/dispatch/long-runs"));
-        connected.set(
-            ClientLifecycleTestPlatform.of(
-                app.get(ClientRegistry.class), lr, app.get(Databases.class).defaultInstance().dataSource(), clock, "orders"));
-      }
-    };
   }
 
   static Rig start(Options o, Path dir) throws Exception {
     return new Rig(o, dir);
   }
 
-  static Module routesModule() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "http";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        app.provide(Routes.class, lookup -> new Routes());
-      }
-    };
-  }
-
   record None() {}
 
-  private Module hooksModule(boolean export) {
-    return new Module() {
-      @Override
-      public String id() {
-        return "orders";
-      }
-
-      @Override
-      public void boot(App app) {
-        ClientRegistry r = app.get(ClientRegistry.class);
-        Protector prot = app.get(Protector.class);
-        r.onOnboard(
-            "welcome-ticket",
-            None.class,
-            (cx, s) -> {
-              if (failOn.get()) {
-                return s.fail("WELCOME_FAILED", "The welcome ticket could not be written.");
+  private void registerHooks(ClientRegistry r, Protector prot, boolean export) {
+    r.onOnboard(
+        "welcome-ticket",
+        None.class,
+        (cx, s) -> {
+          if (failOn.get()) {
+            return s.fail("WELCOME_FAILED", "The welcome ticket could not be written.");
+          }
+          String sealed = prot.seal(cx, NOTE, ProtectedValue.of("welcome"));
+          try (PreparedStatement ps =
+              s.tx().connection().prepareStatement("INSERT INTO tickets (client_id, id, note) VALUES (?, 1, ?) ON CONFLICT DO NOTHING")) {
+            ps.setString(1, cx.client().value());
+            ps.setString(2, sealed);
+            ps.executeUpdate();
+          }
+          onboarded.incrementAndGet();
+          return s.done(1);
+        });
+    r.onSuspend(
+        "count-suspension",
+        None.class,
+        (cx, s) -> {
+          suspended.incrementAndGet();
+          return s.done(0);
+        });
+    r.onResume(
+        "count-return",
+        None.class,
+        (cx, s) -> {
+          resumed.incrementAndGet();
+          return s.done(0);
+        });
+    if (export) {
+      r.onExport(
+          "tickets",
+          None.class,
+          (cx, s, files) -> {
+            if (failExport.get()) {
+              return s.fail("EXPORT_FAILED", "The tickets could not be exported.");
+            }
+            long n;
+            try (PreparedStatement ps = s.tx().connection().prepareStatement("SELECT count(*) FROM tickets WHERE client_id = ?")) {
+              ps.setString(1, cx.client().value());
+              try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                n = rs.getLong(1);
               }
-              String sealed = prot.seal(cx, NOTE, ProtectedValue.of("welcome"));
-              try (PreparedStatement ps =
-                  s.tx().connection().prepareStatement("INSERT INTO tickets (client_id, id, note) VALUES (?, 1, ?) ON CONFLICT DO NOTHING")) {
-                ps.setString(1, cx.client().value());
-                ps.setString(2, sealed);
-                ps.executeUpdate();
-              }
-              onboarded.incrementAndGet();
-              return s.done(1);
-            });
-        r.onSuspend(
-            "count-suspension",
-            None.class,
-            (cx, s) -> {
-              suspended.incrementAndGet();
-              return s.done(0);
-            });
-        r.onResume(
-            "count-return",
-            None.class,
-            (cx, s) -> {
-              resumed.incrementAndGet();
-              return s.done(0);
-            });
-        if (export) {
-          r.onExport(
-              "tickets",
-              None.class,
-              (cx, s, files) -> {
-                if (failExport.get()) {
-                  return s.fail("EXPORT_FAILED", "The tickets could not be exported.");
-                }
-                long n;
-                try (PreparedStatement ps = s.tx().connection().prepareStatement("SELECT count(*) FROM tickets WHERE client_id = ?")) {
-                  ps.setString(1, cx.client().value());
-                  try (ResultSet rs = ps.executeQuery()) {
-                    rs.next();
-                    n = rs.getLong(1);
-                  }
-                }
-                files.write("tickets.csv", "text/csv", new ByteArrayInputStream(("tickets\n" + n + "\n").getBytes(StandardCharsets.UTF_8)));
-                return s.done(n);
-              });
-        }
-        r.onPurge(
-            "tickets",
-            None.class,
-            (cx, s) -> {
-              try (PreparedStatement ps = s.tx().connection().prepareStatement("DELETE FROM tickets WHERE client_id = ?")) {
-                ps.setString(1, cx.client().value());
-                return s.done(ps.executeUpdate());
-              }
-            });
-      }
-    };
+            }
+            files.write("tickets.csv", "text/csv", new ByteArrayInputStream(("tickets\n" + n + "\n").getBytes(StandardCharsets.UTF_8)));
+            return s.done(n);
+          });
+    }
+    r.onPurge(
+        "tickets",
+        None.class,
+        (cx, s) -> {
+          try (PreparedStatement ps = s.tx().connection().prepareStatement("DELETE FROM tickets WHERE client_id = ?")) {
+            ps.setString(1, cx.client().value());
+            return s.done(ps.executeUpdate());
+          }
+        });
   }
 
   // ---- helpers -------------------------------------------------------------------------------
@@ -362,7 +351,7 @@ final class Rig implements AutoCloseable {
   /** Sets the clock and makes the partitions a service running then would have. */
   void at(Instant t) {
     clock.set(t);
-    app.get(Partitions.class).pass();
+    app.services().partitions().pass();
   }
 
   Client state(ClientId c) throws SQLException {

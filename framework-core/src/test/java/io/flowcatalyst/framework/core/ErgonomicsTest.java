@@ -51,31 +51,34 @@ class ErgonomicsTest {
   }
 
   @Test
-  void builtInListAndConfigSchemaCommandsRunAtDeclarationPhase() throws Exception {
-    Module orders =
-        Module.of(
-            "orders",
-            app -> app.declare(Setting.secret("orders.api-key").asRequired().describedAs("API key")));
-
+  void builtInListAndConfigSchemaCommandsRunAtDeclarationPhase() {
     ByteArrayOutputStream listOut = new ByteArrayOutputStream();
-    Launch listResult =
-        App.builder()
-            .module(orders)
-            .output(new PrintStream(listOut, true, StandardCharsets.UTF_8))
-            .launch("list");
-    assertThat(listResult).isEqualTo(new Launch.Ran(0));
+    FwApp listApp =
+        FwApp.create(
+            "orders",
+            AppOptions.builder()
+                .environment(java.util.Map.of())
+                .output(new PrintStream(listOut, true, StandardCharsets.UTF_8))
+                .build());
+    listApp.module("orders").declare(Setting.secret("orders.api-key").asRequired().describedAs("API key"));
+    FwApp.LaunchResult<?> listResult = listApp.launchAction(new String[] {"list"}, b -> {});
+    assertThat(listResult).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
     assertThat(listOut.toString(StandardCharsets.UTF_8))
         .contains("serve")
         .contains("list")
         .contains("config-schema");
 
     ByteArrayOutputStream schemaOut = new ByteArrayOutputStream();
-    Launch schemaResult =
-        App.builder()
-            .module(orders)
-            .output(new PrintStream(schemaOut, true, StandardCharsets.UTF_8))
-            .launch("config-schema");
-    assertThat(schemaResult).isEqualTo(new Launch.Ran(0));
+    FwApp schemaApp =
+        FwApp.create(
+            "orders",
+            AppOptions.builder()
+                .environment(java.util.Map.of())
+                .output(new PrintStream(schemaOut, true, StandardCharsets.UTF_8))
+                .build());
+    schemaApp.module("orders").declare(Setting.secret("orders.api-key").asRequired().describedAs("API key"));
+    FwApp.LaunchResult<?> schemaResult = schemaApp.launchAction(new String[] {"config-schema"}, b -> {});
+    assertThat(schemaResult).isEqualTo(new FwApp.LaunchResult.Ran<>(0));
     assertThat(schemaOut.toString(StandardCharsets.UTF_8))
         .contains("orders.api-key")
         .contains("ORDERS_API_KEY")

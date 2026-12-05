@@ -8,7 +8,6 @@ import io.flowcatalyst.framework.core.HealthResult;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
-import io.flowcatalyst.framework.objectstore.ObjectStores;
 import io.flowcatalyst.framework.objectstore.StoredObject;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -445,7 +444,7 @@ class PartitionsLifecycleTest extends PartitionsTestBase {
     s.ps().pass();
     assertThat(parts("readings")).as("the archived partition was dropped").doesNotContain("readings_p20260501");
 
-    ObjectStore store = s.app().get(ObjectStores.class).get("archive");
+    ObjectStore store = s.stores().get("archive");
     record M(int part, int rows, int bytes, String sha, String key) {}
     List<M> manifest = new ArrayList<>();
     try (Connection c = DriverManager.getConnection(pg.jdbcUrl(), pg.username(), pg.password());
@@ -500,7 +499,7 @@ class PartitionsLifecycleTest extends PartitionsTestBase {
     ensureMay(s);
     s.ps().pass();
     assertThat(count("SELECT count(*) FROM fw_partition_archives WHERE partition_name = 'readings_p20260501' AND row_count = 0")).isEqualTo(1);
-    ObjectStore store = s.app().get(ObjectStores.class).get("archive");
+    ObjectStore store = s.stores().get("archive");
     assertThat(gunzipLines(store.read(Partitions.archiveKey("public", "readings", "readings_p20260501")).orElseThrow().content())).isEmpty();
   }
 
@@ -575,7 +574,7 @@ class PartitionsLifecycleTest extends PartitionsTestBase {
     s.ps().pass();
     assertThat(insertError.get()).as("an insert into the range of a detached partition fails loudly").isNotNull();
     assertThat(updated.get()).as("an update through the parent finds no row").isZero();
-    ObjectStore archive = s.app().get(ObjectStores.class).get("archive");
+    ObjectStore archive = s.stores().get("archive");
     Map<String, String> got = archivedRows(archive, List.of(Partitions.archiveKey("public", "readings", "readings_p20260501")));
     assertThat(got).isEqualTo(want);
     assertThat(count("SELECT count(*) FROM pg_class WHERE relname = 'readings_p20260501'")).isZero();

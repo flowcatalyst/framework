@@ -5,25 +5,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.MonotonicClock;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.locks.LockDriver;
 import io.flowcatalyst.framework.locks.LockStore;
 import io.flowcatalyst.framework.locks.LockStoreUnavailableException;
-import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.locks.MemoryLockDriver;
-import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.MetricsSnapshot;
 import io.flowcatalyst.framework.secrets.CachePolicy;
 import io.flowcatalyst.framework.secrets.MemorySecretStore;
+import io.flowcatalyst.framework.secrets.SecretResolver;
 import io.flowcatalyst.framework.secrets.SecretResult;
 import io.flowcatalyst.framework.secrets.SecretStore;
 import io.flowcatalyst.framework.secrets.SecretStoreException;
-import io.flowcatalyst.framework.secrets.SecretStoreFactory;
 import io.flowcatalyst.framework.secrets.SecretStores;
 import io.flowcatalyst.framework.secrets.SecretWriter;
-import io.flowcatalyst.framework.secrets.SecretsModule;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -40,7 +39,7 @@ import java.util.function.UnaryOperator;
 
 /**
  * What the replicas of one service share in the tests: the secret store, the lock store and the
- * time. Each replica is an application with the secrets, locks and protect modules.
+ * time. Each replica is an application with secrets, locks and protect capabilities.
  */
 final class Fleet implements AutoCloseable {
 
@@ -54,7 +53,7 @@ final class Fleet implements AutoCloseable {
   static final ClientId GLOBEX = new ClientId("globex");
 
   /** The secret a client's key ring lies in. */
-  static final String KEY_NAME = ProtectModule.DEFAULT_KEY_NAME;
+  static final String KEY_NAME = Protector.DEFAULT_KEY_NAME;
 
   /** The test keys of conformance/protect: obviously not random, never configured anywhere real. */
   static final String TEST_KEY_1 = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"; // 0x00 to 0x1f
@@ -72,7 +71,7 @@ final class Fleet implements AutoCloseable {
   final FailingLockDriver lockDriver = new FailingLockDriver(new MemoryLockDriver(monotonic::nanos));
   final LockStore locks = new LockStore(lockDriver, monotonic);
   private final Path dir;
-  private final List<App> apps = new ArrayList<>();
+  private final List<Running<Protector>> apps = new ArrayList<>();
 
   Fleet(Path dir) {
     this.dir = dir;
@@ -160,32 +159,46 @@ final class Fleet implements AutoCloseable {
   static final class Setup {
     Map<String, String> env = new HashMap<>(Map.of("APP_ENV", "test"));
     List<ProtectedField> fields = List.of(IDENTITY_NUMBER, EMAIL, NAME);
-    SecretStoreFactory store;
+    SecretResolver.BootFactory store;
     CachePolicy cache = CachePolicy.none();
     boolean lock = true;
-    UnaryOperator<ProtectModule.Builder> options = b -> b;
+    UnaryOperator<Protector.Builder> options = b -> b;
     boolean secrets = true;
   }
 
-  App start(Setup s) {
-    SecretStoreFactory store = s.store != null ? s.store : (name, lookup) -> SecretStores.cached(keys, s.cache, lookup);
-    ProtectModule.Builder pb = ProtectModule.builder().fields(s.fields.toArray(ProtectedField[]::new));
-    if (s.lock) {
-      pb.locks();
-    }
-    AppBuilder b =
-        App.builder()
-            .configDirectory(dir)
-            .environment(s.env)
-            .instantSource(clock)
-            .monotonicClock(monotonic)
-            .module(LocksModule.builder().store("main", (name, lookup) -> locks).build());
-    if (s.secrets) {
-      b.module(SecretsModule.builder().store("keys", store).build());
-    }
-    App app = b.module(s.options.apply(pb).build()).start();
-    apps.add(app);
-    return app;
+  Running<Protector> start(Setup s) {
+    SecretResolver.BootFactory store =
+        s.store != null ? s.store : (name, boot) -> SecretStores.cached(keys, s.cache, boot);
+    FwApp app =
+        FwApp.create(
+            "protect-test",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(s.env)
+                .instantSource(clock)
+                .monotonicClock(monotonic)
+                .build());
+    Locks.declare(app);
+    SecretResolver.declare(app);
+    Protector.declare(app);
+
+    Running<Protector> running =
+        app.start(
+            b -> {
+              Locks builtLocks = Locks.builder().store("main", locks).build();
+              SecretResolver resolver =
+                  s.secrets
+                      ? SecretResolver.builder(b).storeFactory("keys", store).build()
+                      : SecretResolver.builder(b).build();
+              Protector.Builder pb =
+                  Protector.builder(b, resolver).fields(s.fields.toArray(ProtectedField[]::new));
+              if (s.lock) {
+                pb.locks(builtLocks.defaultInstance());
+              }
+              return s.options.apply(pb).build();
+            });
+    apps.add(running);
+    return running;
   }
 
   Replica replica(Setup s) {
@@ -198,17 +211,17 @@ final class Fleet implements AutoCloseable {
 
   @Override
   public void close() {
-    apps.forEach(App::close);
+    apps.forEach(Running::close);
   }
 
-  /** One running application with the module built. */
+  /** One running application with the protector built. */
   static final class Replica {
-    final App app;
+    final Running<Protector> running;
     final Protector p;
 
-    Replica(App app) {
-      this.app = app;
-      this.p = app.get(Protector.class);
+    Replica(Running<Protector> running) {
+      this.running = running;
+      this.p = running.services();
     }
 
     String seal(ClientId client, ProtectedField f, String plaintext) {
@@ -229,7 +242,7 @@ final class Fleet implements AutoCloseable {
 
     /** fw_protect_operations_total{op,outcome}. */
     double count(String op, String outcome) {
-      for (MetricsSnapshot.Family fam : app.get(Metrics.class).snapshot().families()) {
+      for (MetricsSnapshot.Family fam : running.metrics().snapshot().families()) {
         if (!fam.name().equals("fw_protect_operations_total")) {
           continue;
         }

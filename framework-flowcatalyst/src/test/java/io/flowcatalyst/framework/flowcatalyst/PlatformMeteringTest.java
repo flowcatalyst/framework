@@ -5,14 +5,18 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.Databases;
+import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.flowcatalyst.CategoryResult.Outcome;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Category;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Mode;
 import io.flowcatalyst.framework.metering.Answer;
 import io.flowcatalyst.framework.metering.Meter;
-import io.flowcatalyst.framework.metering.MeteringModule;
 import io.flowcatalyst.framework.metering.Meters;
 import io.flowcatalyst.framework.metering.WhenUnavailable;
 import io.flowcatalyst.framework.metering.Window;
@@ -23,6 +27,8 @@ import io.flowcatalyst.framework.trace.SpanContext;
 import io.flowcatalyst.framework.trace.SpanData;
 import io.flowcatalyst.framework.trace.Status;
 import io.flowcatalyst.framework.trace.TraceRig;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -30,7 +36,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -47,18 +55,40 @@ class PlatformMeteringTest {
       new Meter("orders:fulfilment:shipment:dispatched", "count", "Shipments dispatched", "One per shipment handed to a carrier.");
   static final Meter RENDERED = new Meter("orders:documents:document:pages-rendered", "pages", "Pages rendered", "");
 
+  record Rig(FlowCatalyst.Service fc, Meters meters) {}
+
+  static PostgresFixture pg;
+
   @TempDir Path dir;
 
   FakePlatform platform;
   final AtomicReference<FakePlatform.Reply> answer =
       new AtomicReference<>(new FakePlatform.Reply(200, "{\"outcome\":\"ALLOWED\",\"remaining\":null}"));
 
+  @BeforeAll
+  static void startPostgres() {
+    pg = PostgresFixture.start();
+  }
+
+  @AfterAll
+  static void stopPostgres() {
+    pg.close();
+  }
+
   @BeforeEach
-  void start() {
+  void start() throws IOException {
     platform = FakePlatform.start();
     platform.route("POST", PlatformMetering.CHECK_PATH, r -> answer.get());
     platform.respond(
         "meters", 200, "{\"created\":1,\"updated\":1,\"deleted\":0,\"syncedCodes\":[\"orders:fulfilment:shipment:dispatched\",\"orders:documents:document:pages-rendered\"]}");
+    Files.writeString(
+        dir.resolve("application.yaml"),
+        """
+        database:
+          instances:
+            main: { url: %s, username: %s, password: %s }
+        """
+            .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
   }
 
   @AfterEach
@@ -66,16 +96,23 @@ class PlatformMeteringTest {
     platform.close();
   }
 
-  App app(Map<String, String> extra, Meter... meters) {
+  Running<Rig> app(Map<String, String> extra, Meter... meters) {
     Map<String, String> env = new HashMap<>(Contributor.env(platform));
     env.put("APP_ENV", "test");
-    env.put("METERING_REFUSALS_INTERVAL", "0s"); // no database here: the loop reads the outbox
+    env.put("METERING_REFUSALS_INTERVAL", "0s");
     env.putAll(extra);
-    MeteringModule.Builder metering = MeteringModule.builder().platform(PlatformMetering.platform());
-    for (Meter m : meters) {
-      metering.meter(m);
-    }
-    return App.builder().configDirectory(dir).environment(env).module(new FlowCatalystModule()).module(metering.build()).start();
+    FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+    Databases.declare(fw);
+    FlowCatalyst.Declared fcDecl = FlowCatalyst.declare(fw);
+    Meters.Declared md = Meters.declare(fw, meters);
+    PlatformMetering.declare(fcDecl.declarer(), md.meters());
+    return fw.start(
+        b -> {
+          Database db = Databases.build(b).defaultInstance();
+          FlowCatalyst.Service fc = FlowCatalyst.builder(b).database(db).build();
+          Meters m = Meters.builder(b, md, db).platform(PlatformMetering.platform(fc.client())).build();
+          return new Rig(fc, m);
+        });
   }
 
   List<FakePlatform.Recorded> checks() {
@@ -86,8 +123,8 @@ class PlatformMeteringTest {
 
   @Test
   void aCheckAsksThePlatformWithTheMeterTheQuantityAndTheClient() {
-    try (App app = app(Map.of(), DISPATCHED)) {
-      Answer a = app.get(Meters.class).check(ACME, DISPATCHED, 3, WhenUnavailable.REFUSE);
+    try (Running<Rig> app = app(Map.of(), DISPATCHED)) {
+      Answer a = app.services().meters().check(ACME, DISPATCHED, 3, WhenUnavailable.REFUSE);
       assertThat(a).isEqualTo(new Answer.Allowed(false, 0, null, null, false, false));
       List<FakePlatform.Recorded> checks = checks();
       assertThat(checks).hasSize(1);
@@ -101,8 +138,8 @@ class PlatformMeteringTest {
   @Test
   void theAnswersAreRead() {
     answer.set(new FakePlatform.Reply(200, "{\"outcome\":\"ALLOWED\",\"remaining\":41,\"window\":\"MONTH\",\"windowEndsAt\":\"2027-01-01T00:00:00Z\"}"));
-    try (App app = app(Map.of("METERING_CHECK_CACHE_TTL", "0s"), DISPATCHED)) {
-      Meters meters = app.get(Meters.class);
+    try (Running<Rig> app = app(Map.of("METERING_CHECK_CACHE_TTL", "0s"), DISPATCHED)) {
+      Meters meters = app.services().meters();
       assertThat(meters.check(ACME, DISPATCHED, 1, WhenUnavailable.REFUSE))
           .isEqualTo(new Answer.Allowed(true, 41, Window.MONTH, Instant.parse("2027-01-01T00:00:00Z"), false, false));
       answer.set(
@@ -121,8 +158,8 @@ class PlatformMeteringTest {
 
   @Test
   void anAnswerThatCannotBeReadIsUnavailable() {
-    try (App app = app(Map.of("METERING_CHECK_CACHE_TTL", "0s"), DISPATCHED)) {
-      Meters meters = app.get(Meters.class);
+    try (Running<Rig> app = app(Map.of("METERING_CHECK_CACHE_TTL", "0s"), DISPATCHED)) {
+      Meters meters = app.services().meters();
       for (String body :
           List.of(
               "{\"outcome\":\"MAYBE\"}",
@@ -140,9 +177,9 @@ class PlatformMeteringTest {
   @Test
   void aPlatformRefusalIsUnavailableAndLoggedWithItsCode() {
     answer.set(new FakePlatform.Reply(404, "{\"error\":\"METER_NOT_FOUND\",\"message\":\"no meter\"}"));
-    try (App app = app(Map.of(), DISPATCHED);
+    try (Running<Rig> app = app(Map.of(), DISPATCHED);
         LogCapture logs = LogCapture.start()) {
-      assertThat(app.get(Meters.class).check(ACME, DISPATCHED, 1, WhenUnavailable.ALLOW))
+      assertThat(app.services().meters().check(ACME, DISPATCHED, 1, WhenUnavailable.ALLOW))
           .isEqualTo(new Answer.Allowed(false, 0, null, null, true, false));
       assertThat(logs.text()).contains("ERROR").contains("code=METER_NOT_FOUND").contains("status=404");
     }
@@ -151,9 +188,9 @@ class PlatformMeteringTest {
   @Test
   void aServerErrorIsUnavailable() {
     answer.set(new FakePlatform.Reply(503, "{\"error\":\"UNAVAILABLE\"}"));
-    try (App app = app(Map.of(), DISPATCHED);
+    try (Running<Rig> app = app(Map.of(), DISPATCHED);
         LogCapture logs = LogCapture.start()) {
-      assertThat(app.get(Meters.class).check(ACME, DISPATCHED, 1, WhenUnavailable.REFUSE)).isEqualTo(new Answer.Unavailable(DISPATCHED.code()));
+      assertThat(app.services().meters().check(ACME, DISPATCHED, 1, WhenUnavailable.REFUSE)).isEqualTo(new Answer.Unavailable(DISPATCHED.code()));
       assertThat(logs.text()).contains("WARN").contains("usage check unavailable");
     }
   }
@@ -171,8 +208,8 @@ class PlatformMeteringTest {
           }
           return answer.get();
         });
-    try (App app = app(Map.of("METERING_CHECK_TIMEOUT", "100ms"), DISPATCHED)) {
-      Meters meters = app.get(Meters.class);
+    try (Running<Rig> app = app(Map.of("METERING_CHECK_TIMEOUT", "100ms"), DISPATCHED)) {
+      Meters meters = app.services().meters();
       meters.check(ACME, DISPATCHED, 1, WhenUnavailable.ALLOW); // fetches the token outside the measurement
       long start = System.nanoTime();
       assertThat(meters.check(Context.of(new ClientId("globex")), DISPATCHED, 1, WhenUnavailable.REFUSE))
@@ -185,8 +222,8 @@ class PlatformMeteringTest {
   void aCheckIsOneClientSpanAndCarriesItsTraceparent() {
     TraceRig rig = TraceRig.keepingAll();
     SpanContext caller = SpanContext.parse("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01").orElseThrow();
-    try (App app = app(Map.of(), DISPATCHED)) {
-      Meters meters = app.get(Meters.class);
+    try (Running<Rig> app = app(Map.of(), DISPATCHED)) {
+      Meters meters = app.services().meters();
       Span root = rig.tracer().root(Kind.SERVER, "POST /shipments", Origin.childOf(caller, true));
       root.run(() -> meters.check(ACME, DISPATCHED, 1, WhenUnavailable.REFUSE));
       root.end();
@@ -216,8 +253,8 @@ class PlatformMeteringTest {
 
   @Test
   void theSyncSendsTheMetersAfterTheFlags() {
-    try (App app = app(Map.of(), DISPATCHED, RENDERED)) {
-      SyncReport report = app.get(DefinitionSync.class).run(Mode.APPLY);
+    try (Running<Rig> app = app(Map.of(), DISPATCHED, RENDERED)) {
+      SyncReport report = app.services().fc().sync().run(Mode.APPLY);
       CategoryResult meters = report.of(Category.METERS);
       assertThat(meters.outcome()).isEqualTo(Outcome.SYNCED);
       assertThat(meters.sent()).isEqualTo(2);
@@ -238,14 +275,14 @@ class PlatformMeteringTest {
 
   @Test
   void aDryRunSendsNothingAndNoMeterSendsNothing() {
-    try (App app = app(Map.of(), DISPATCHED)) {
-      SyncReport report = app.get(DefinitionSync.class).run(Mode.DRY_RUN);
+    try (Running<Rig> app = app(Map.of(), DISPATCHED)) {
+      SyncReport report = app.services().fc().sync().run(Mode.DRY_RUN);
       assertThat(report.of(Category.METERS).outcome()).isEqualTo(Outcome.WOULD_SYNC);
       assertThat(report.of(Category.METERS).codes()).containsExactly(DISPATCHED.code());
       assertThat(platform.syncRequests()).isEmpty();
     }
-    try (App app = app(Map.of())) {
-      SyncReport report = app.get(DefinitionSync.class).run(Mode.APPLY);
+    try (Running<Rig> app = app(Map.of())) {
+      SyncReport report = app.services().fc().sync().run(Mode.APPLY);
       assertThat(report.categories()).extracting(CategoryResult::category).doesNotContain(Category.METERS);
       assertThat(platform.syncRequests()).noneMatch(r -> r.isSyncOf("meters"));
     }
@@ -254,8 +291,8 @@ class PlatformMeteringTest {
   @Test
   void aRefusedSyncFailsTheCategory() {
     platform.respond("meters", 400, "{\"error\":\"METER_INVALID\",\"message\":\"bad unit\"}");
-    try (App app = app(Map.of(), DISPATCHED)) {
-      Throwable thrown = catchThrowable(() -> app.get(DefinitionSync.class).run(Mode.APPLY));
+    try (Running<Rig> app = app(Map.of(), DISPATCHED)) {
+      Throwable thrown = catchThrowable(() -> app.services().fc().sync().run(Mode.APPLY));
       assertThat(thrown).isInstanceOf(SyncException.class);
       CategoryResult meters = ((SyncException) thrown).report().of(Category.METERS);
       assertThat(meters.outcome()).isEqualTo(Outcome.FAILED);
@@ -268,14 +305,20 @@ class PlatformMeteringTest {
     Map<String, String> env = new HashMap<>(Map.of("APP_ENV", "test", "FLOWCATALYST_ENABLED", "false", "METERING_REFUSALS_INTERVAL", "0s"));
     Throwable thrown =
         catchThrowable(
-            () ->
-                App.builder()
-                    .configDirectory(dir)
-                    .environment(env)
-                    .module(new FlowCatalystModule())
-                    .module(MeteringModule.builder().meter(DISPATCHED).platform(PlatformMetering.platform()).build())
-                    .start()
-                    .close());
+            () -> {
+              FwApp fw = FwApp.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+              Databases.declare(fw);
+              FlowCatalyst.Declared fcDecl = FlowCatalyst.declare(fw);
+              Meters.Declared md = Meters.declare(fw, DISPATCHED);
+              PlatformMetering.declare(fcDecl.declarer(), md.meters());
+              fw.start(
+                      b -> {
+                        Database db = Databases.build(b).defaultInstance();
+                        FlowCatalyst.Service fc = FlowCatalyst.builder(b).database(db).build();
+                        return Meters.builder(b, md, db).platform(PlatformMetering.platform(fc.client())).build();
+                      })
+                  .close();
+            });
     assertThat(thrown).isInstanceOf(StartupException.class).hasMessageContaining("the platform driver needs the FlowCatalyst module, enabled");
   }
 }

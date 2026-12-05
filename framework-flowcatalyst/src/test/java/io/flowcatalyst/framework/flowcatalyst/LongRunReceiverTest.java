@@ -6,26 +6,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
-import io.flowcatalyst.framework.locks.LockStores;
-import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.locks.LockStore;
+import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.longrun.Kind;
-import io.flowcatalyst.framework.longrun.LongRunModule;
 import io.flowcatalyst.framework.longrun.LongRuns;
 import io.flowcatalyst.framework.longrun.Progress;
 import io.flowcatalyst.framework.longrun.Run;
 import io.flowcatalyst.framework.longrun.Starting;
 import io.flowcatalyst.framework.longrun.State;
-import io.flowcatalyst.framework.partitions.PartitionsModule;
+import io.flowcatalyst.framework.partitions.Partitions;
 import io.flowcatalyst.framework.partitions.Retention;
 import io.flowcatalyst.framework.usecase.Authorize;
 import io.flowcatalyst.framework.usecase.Decision;
@@ -33,9 +33,7 @@ import io.flowcatalyst.framework.usecase.DomainEvent;
 import io.flowcatalyst.framework.usecase.EventMetadata;
 import io.flowcatalyst.framework.usecase.EventType;
 import io.flowcatalyst.framework.usecase.Events;
-import io.flowcatalyst.framework.usecase.OutboxModule;
 import io.flowcatalyst.framework.usecase.UseCase;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
 import io.flowcatalyst.framework.usecase.UseCases;
 import java.nio.file.Files;
@@ -99,7 +97,9 @@ class LongRunReceiverTest {
   /** The signing secret of this test, made now: never a literal in the repository. */
   String secret;
 
-  private final List<App> apps = new ArrayList<>();
+  record Rig(FlowCatalyst.Service fc, LongRuns runs, Events events, UseCases useCases, Routes routes) {}
+
+  private final List<Running<Rig>> apps = new ArrayList<>();
 
   @BeforeAll
   static void startPostgres() {
@@ -121,7 +121,7 @@ class LongRunReceiverTest {
 
   @AfterEach
   void tearDown() {
-    for (App a : apps.reversed()) {
+    for (Running<Rig> a : apps.reversed()) {
       a.close();
     }
     platform.close();
@@ -142,7 +142,7 @@ class LongRunReceiverTest {
   }
 
   /** What a test adds to the application. */
-  record Extra(Consumer<LongRunModule.Builder> runs, @Nullable Consumer<Definitions> define, @Nullable Consumer<Receivers> register) {
+  record Extra(Consumer<LongRuns.Builder> runs, @Nullable Consumer<Definitions> define, @Nullable Consumer<Receivers> register) {
     static Extra none() {
       return new Extra(b -> {}, null, null);
     }
@@ -150,7 +150,7 @@ class LongRunReceiverTest {
 
   /** An application with the FlowCatalyst module and long-running operations, on a database. */
   final class Lr {
-    final App app;
+    final Running<Rig> app;
     final Clock clock;
     final String database;
     final LongRuns runs;
@@ -160,12 +160,12 @@ class LongRunReceiverTest {
     /** The outbox jobs this test has had acknowledged. */
     Set<String> delivered = new HashSet<>();
 
-    Lr(App app, Clock clock, String database) {
+    Lr(Running<Rig> app, Clock clock, String database) {
       this.app = app;
       this.clock = clock;
       this.database = database;
-      this.runs = app.get(LongRuns.class);
-      Events events = app.get(Events.class);
+      this.runs = app.services().runs();
+      Events events = app.services().events();
       this.request =
           UseCase.named("request-orders-export", LrParams.class, LrRequested.class)
               .authorize(Authorize.PUBLIC)
@@ -178,7 +178,7 @@ class LongRunReceiverTest {
       // one client for both: the receivers' routes need no context, the runs' routes do
       this.api =
           TestClient.of(
-              app.get(Routes.class),
+              app.services().routes(),
               req -> {
                 String client = req.header("X-Client");
                 if (client == null) {
@@ -190,7 +190,7 @@ class LongRunReceiverTest {
     }
 
     UseCaseResult<LrRequested> tryStart(int pages) {
-      return app.get(UseCases.class).run(request, ANN, new LrParams(pages));
+      return app.services().useCases().run(request, ANN, new LrParams(pages));
     }
 
     String start(int pages) {
@@ -289,71 +289,69 @@ class LongRunReceiverTest {
         });
     Map<String, String> env = Receiving.env(platform, pairs.toArray(String[]::new));
     Clock clock = new Clock();
-    LongRunModule.Builder runs = LongRunModule.builder();
-    extra.runs().accept(runs);
-    AppBuilder b =
-        io.flowcatalyst.framework.core.App.builder()
-            .name("orders")
-            .configDirectory(appDir)
-            .environment(env)
-            .instantSource(clock)
-            .shutdownHook(false)
-            .module(Receiving.routes())
-            .module(new DatabaseModule())
-            .module(new OutboxModule())
-            .module(new UseCaseModule())
-            .module(LocksModule.builder().store("main", LockStores.memory()).build())
-            .module(PartitionsModule.builder().table(LongRunModule.table(Retention.dropAfter(Duration.ofDays(90)))).build())
-            .module(runs.build())
-            .module(new LongRunReceiverModule())
-            .module(application(clock, extra))
-            .module(new FlowCatalystModule());
-    App app = b.start();
+    FwApp fw =
+        FwApp.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(appDir)
+                .environment(env)
+                .instantSource(clock)
+                .shutdownHook(false)
+                .build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
+    Locks.declare(fw);
+    Partitions.declare(fw);
+    LongRuns.Declared lrDecl = LongRuns.declare(fw);
+    LongRunReceiverModule.declare(fw);
+    if (extra.define() != null) {
+      extra.define().accept(Definitions.in(fw.module("orders")));
+    }
+    FlowCatalyst.declare(fw);
+    Running<Rig> app =
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              Databases dbs = Databases.build(b);
+              Database db = dbs.defaultInstance();
+              UseCases useCases = UseCases.build(b, db);
+              Events events = Events.create(b);
+              LockStore lockStore = Locks.memory(b);
+              Locks locks = Locks.builder().store("main", lockStore).build();
+              Partitions partitions =
+                  Partitions.builder(b, dbs)
+                      .table(LongRuns.table(Retention.dropAfter(Duration.ofDays(90))))
+                      .build();
+              LongRuns.Builder lrb = LongRuns.builder(b, lrDecl, db, partitions).locks(lockStore);
+              extra.runs().accept(lrb);
+              LongRuns runs = lrb.mount(routes);
+              FlowCatalyst.Service fc =
+                  FlowCatalyst.builder(b).routes(routes).database(db).locks(locks).build();
+              fc.serveLongRuns(runs);
+              runs.handle(
+                  EXPORT,
+                  (cx, s) -> {
+                    LrCheckpoint at = s.checkpointOr(new LrCheckpoint(0));
+                    try (PreparedStatement ps = s.tx().connection().prepareStatement("INSERT INTO exported_pages (run, page) VALUES (?, ?)")) {
+                      ps.setString(1, s.run());
+                      ps.setInt(2, at.page());
+                      ps.executeUpdate();
+                    }
+                    clock.advance(Duration.ofSeconds(4));
+                    LrCheckpoint next = new LrCheckpoint(at.page() + 1);
+                    if (next.page() >= s.params().pages()) {
+                      return s.done(new LrResult(next.page()));
+                    }
+                    return s.continueWith(next, Progress.of(next.page(), s.params().pages()));
+                  });
+              Consumer<Receivers> register = extra.register();
+              if (register != null) {
+                register.accept(fc.receivers());
+              }
+              return new Rig(fc, runs, events, useCases, routes);
+            });
     apps.add(app);
     return new Lr(app, clock, database);
-  }
-
-  /** The kind's step: one page a step, written in the step's transaction; a step takes four seconds. */
-  static Module application(Clock clock, Extra extra) {
-    return new Module() {
-      @Override
-      public String id() {
-        return "orders";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        Consumer<Definitions> define = extra.define();
-        if (define != null) {
-          define.accept(Definitions.in(app));
-        }
-      }
-
-      @Override
-      public void boot(App app) {
-        app.get(LongRuns.class)
-            .handle(
-                EXPORT,
-                (cx, s) -> {
-                  LrCheckpoint at = s.checkpointOr(new LrCheckpoint(0));
-                  try (PreparedStatement ps = s.tx().connection().prepareStatement("INSERT INTO exported_pages (run, page) VALUES (?, ?)")) {
-                    ps.setString(1, s.run());
-                    ps.setInt(2, at.page());
-                    ps.executeUpdate();
-                  }
-                  clock.advance(Duration.ofSeconds(4));
-                  LrCheckpoint next = new LrCheckpoint(at.page() + 1);
-                  if (next.page() >= s.params().pages()) {
-                    return s.done(new LrResult(next.page()));
-                  }
-                  return s.continueWith(next, Progress.of(next.page(), s.params().pages()));
-                });
-        Consumer<Receivers> register = extra.register();
-        if (register != null) {
-          register.accept(app.get(Receivers.class));
-        }
-      }
-    };
   }
 
   static List<String> problems(StartupException e) {
@@ -534,9 +532,9 @@ class LongRunReceiverTest {
                         })));
     // the receiving half put the event type among the definitions, and the sync sends it
     List<String> codes = new ArrayList<>();
-    lr.app.get(DefinitionCatalog.class).eventTypes().forEach(e -> codes.add(e.code()));
+    lr.app.services().fc().catalog().eventTypes().forEach(e -> codes.add(e.code()));
     assertThat(codes).containsExactly("orders:long-run:run:ended");
-    lr.app.get(DefinitionSync.class).run(DefinitionSync.Mode.APPLY);
+    lr.app.services().fc().sync().run(DefinitionSync.Mode.APPLY);
     FakePlatform.Recorded sent =
         platform.syncRequests().stream().filter(r -> r.isSyncOf("event-types")).findFirst().orElseThrow();
     JsonNode et = sent.json().path("eventTypes").get(0);
@@ -586,7 +584,7 @@ class LongRunReceiverTest {
   void aLocalDriverIsRefusedBesideThePlatformsReceiverAndDeliversWhenThePlatformIsOff() throws Exception {
     // the platform is on and the receiver would deliver the runs' jobs: the local driver beside it is refused
     try {
-      start(newDatabase(), Map.of(), new Extra(LongRunModule.Builder::localDelivery, null, null));
+      start(newDatabase(), Map.of(), new Extra(LongRuns.Builder::localDelivery, null, null));
       throw new AssertionError("the local driver started beside the receiver");
     } catch (StartupException e) {
       assertThat(String.join("\n", problems(e))).contains("localDelivery()").contains("cannot be used together with the platform's receiver");
@@ -595,7 +593,7 @@ class LongRunReceiverTest {
     // the platform is off (APP_ENV is test): the local driver is the one deliverer, and a run started
     // by the use case runs to its end with nothing delivered by hand
     try (LogCapture logs = LogCapture.start()) {
-      Lr off = start(newDatabase(), Map.of("FLOWCATALYST_ENABLED", "false"), new Extra(LongRunModule.Builder::localDelivery, null, null));
+      Lr off = start(newDatabase(), Map.of("FLOWCATALYST_ENABLED", "false"), new Extra(LongRuns.Builder::localDelivery, null, null));
       String id = off.start(3);
       long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
       while (off.run(id).state() != State.SUCCEEDED && System.nanoTime() < deadline) {
@@ -606,7 +604,7 @@ class LongRunReceiverTest {
       assertThat(run.steps()).isEqualTo(3);
       assertThat(run.result()).isEqualTo("{\"pages\":3}");
       assertThat(off.pages(id)).isEqualTo(3);
-      assertThat(logs.text()).doesNotContain("a run cannot be started").contains("delivered in this process (LongRunModule.builder().localDelivery())");
+      assertThat(logs.text()).doesNotContain("a run cannot be started").contains("delivered in this process (LongRuns.builder(...).localDelivery())");
     }
   }
 }
