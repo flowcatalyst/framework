@@ -1,0 +1,288 @@
+package com.example.samplegroup;
+
+import com.example.samplegroup.SampleItemUseCases.CloseSampleItem;
+import com.example.samplegroup.SampleItemUseCases.OpenSampleItem;
+import com.example.samplegroup.SampleItemsApi.Page;
+import com.example.samplegroup.SampleItemsApi.SampleItemView;
+import com.example.samplegroup.SampleItemsApi.SampleItemsOverview;
+import io.flowcatalyst.framework.admin.Admin;
+import io.flowcatalyst.framework.auth.Auth;
+import io.flowcatalyst.framework.auth.PermissionMapper;
+import io.flowcatalyst.framework.auth.SessionStore;
+import io.flowcatalyst.framework.auth.database.DatabaseSessionStore;
+import io.flowcatalyst.framework.context.ApplicationCode;
+import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.Databases;
+import io.flowcatalyst.framework.database.MigrationSet;
+import io.flowcatalyst.framework.flowcatalyst.Definitions;
+import io.flowcatalyst.framework.flowcatalyst.FlowCatalyst;
+import io.flowcatalyst.framework.http.Http;
+import io.flowcatalyst.framework.http.Outcome;
+import io.flowcatalyst.framework.http.Routes;
+import io.flowcatalyst.framework.http.openapi.OpenApi;
+import io.flowcatalyst.framework.usecase.Events;
+import io.flowcatalyst.framework.usecase.UseCaseError;
+import io.flowcatalyst.framework.usecase.UseCases;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Sample Title ({@code sample-app}): linear {@code App.create} -> declarations -> {@code Boot} ->
+ * {@code Running<Services>} assembly and {@link App#launch} entry point.
+ */
+public final class Application {
+
+  /** The application code on the FlowCatalyst platform. */
+  public static final ApplicationCode APPLICATION = new ApplicationCode("sample-app");
+
+  /** The aggregate's migration module id. */
+  public static final String MODULE_ID = "sample-items";
+
+  /**
+   * Running services constructed during boot.
+   *
+   * @param databases database registry
+   * @param db default database instance
+   * @param useCases use-case runner
+   * @param sampleItems sample item use cases
+   * @param http HTTP server
+   * @param auth authentication service
+   * @param sessions session store
+   * @param flowCatalyst FlowCatalyst platform integration
+   */
+  public record Services(
+      Databases databases,
+      Database db,
+      UseCases useCases,
+      SampleItemUseCases sampleItems,
+      Http.Server http,
+      Auth.Service auth,
+      SessionStore sessions,
+      FlowCatalyst.Service flowCatalyst) {}
+
+  private record Declared(App app, Admin.Declared admin) {}
+
+  private Application() {}
+
+  /**
+   * Declares the application without starting it (for OpenAPI generation and verification).
+   *
+   * @return the declared application
+   */
+  public static App declare() {
+    return declareAll(AppOptions.defaults()).app();
+  }
+
+  private static Declared declareAll(AppOptions options) {
+    App app = App.create("sample-app", options);
+    Databases.declare(app);
+    UseCases.declare(app);
+
+    Declarer domain = app.module(MODULE_ID);
+    MigrationSet.contribute(domain, Application.class, "db/migration/sample-items");
+    Definitions.in(domain)
+        .eventType(
+            SampleItemEvents.OPENED,
+            "Sample item opened",
+            "A new sample item was opened.")
+        .eventType(
+            SampleItemEvents.CLOSED,
+            "Sample item closed",
+            "A sample item was closed.")
+        .permission(SampleItemsApi.READ, "List and read sample items.")
+        .permission(SampleItemsApi.MANAGE, "Open and close sample items.")
+        .permission(SampleItemsApi.ADMIN_VIEW, "Read the sample items admin overview.")
+        .role("viewer", SampleItemsApi.READ)
+        .role("editor", SampleItemsApi.READ, SampleItemsApi.MANAGE);
+
+    Http.Declared http = Http.declare(app);
+    DatabaseSessionStore.declare(app);
+    Auth.declare(app);
+    OpenApi.declare(
+        http.declarer(),
+        SampleItemsApi.LIST,
+        SampleItemsApi.GET,
+        SampleItemsApi.OPEN,
+        SampleItemsApi.CLOSE);
+    OpenApi.info(http.declarer(), "sample-app", "1");
+
+    Admin.Declared admin = Admin.declare(app, APPLICATION);
+    FlowCatalyst.declare(app);
+    admin.config();
+    admin.section(SampleItemsApi.ADMIN_SECTION);
+
+    return new Declared(app, admin);
+  }
+
+  /**
+   * Starts the service with the given options.
+   *
+   * @param options startup options
+   * @return the running service handle
+   */
+  public static Running<Services> start(AppOptions options) {
+    Declared declared = declareAll(options);
+    return declared.app().start(boot -> build(boot, declared));
+  }
+
+  private static Services build(Boot boot, Declared declared) {
+    Databases databases = Databases.build(boot);
+    Database db = databases.defaultInstance();
+    UseCases useCases = UseCases.build(boot, db);
+    Events events = Events.create(boot);
+    SampleItemRepository repository = new SampleItemRepository();
+    SampleItemUseCases sampleItems =
+        new SampleItemUseCases(repository, db, events, boot.ids(), boot.clock());
+
+    Http.Server http = Http.build(boot);
+    Routes routes = http.routes();
+    DatabaseSessionStore sessions = DatabaseSessionStore.build(boot, db);
+    PermissionMapper permissions = permissionMapper();
+    Auth.Service auth =
+        Auth.builder(boot)
+            .sessions(sessions)
+            .application(APPLICATION)
+            .permissions(permissions)
+            .build()
+            .mount(http);
+
+    bindApi(routes, db, useCases, repository, sampleItems);
+    declared.admin().mount(boot, routes);
+    FlowCatalyst.Service fc =
+        FlowCatalyst.builder(boot)
+            .database(db)
+            .routes(routes)
+            .permissionMapping(permissions)
+            .build();
+    bindAdmin(routes, db, repository);
+
+    return new Services(databases, db, useCases, sampleItems, http, auth, sessions, fc);
+  }
+
+  private static PermissionMapper permissionMapper() {
+    return PermissionMapper.scopes()
+        .and(
+            PermissionMapper.byRole(
+                Map.of(
+                    "sample-app:viewer", Set.of(SampleItemsApi.READ),
+                    "sample-app:editor", Set.of(SampleItemsApi.READ, SampleItemsApi.MANAGE),
+                    "sample-app:admin", Set.of("sample-app:admin:*:*"))));
+  }
+
+  private static void bindApi(
+      Routes allRoutes,
+      Database db,
+      UseCases useCases,
+      SampleItemRepository repository,
+      SampleItemUseCases sampleItems) {
+    Routes routes = allRoutes.forModule("sample-items-api");
+
+    routes.bind(
+        SampleItemsApi.LIST,
+        r -> {
+          SampleItemStatus status = r.query(SampleItemsApi.STATUS);
+          String after = r.query(SampleItemsApi.AFTER);
+          int limit = Math.max(1, Math.min(r.query(SampleItemsApi.LIMIT), 200));
+          List<SampleItemView> filtered =
+              repository.list(db, r.context().client()).stream()
+                  .filter(item -> status == null || item.status() == status)
+                  .filter(item -> after == null || item.id().value().compareTo(after) > 0)
+                  .map(SampleItemView::of)
+                  .toList();
+          List<SampleItemView> page = filtered.subList(0, Math.min(limit, filtered.size()));
+          String nextCursor = filtered.size() > limit ? page.getLast().id() : null;
+          return Outcome.ok(new Page<>(page, nextCursor));
+        });
+
+    routes.bind(
+        SampleItemsApi.GET,
+        r -> view(repository, db, r.context(), r.path(SampleItemsApi.SAMPLE_ITEM_ID)));
+
+    routes.bind(
+        SampleItemsApi.OPEN,
+        r -> {
+          Context context = r.context();
+          Outcome<SampleItemView> out =
+              useCases
+                  .run(
+                      sampleItems.openSampleItem(),
+                      context,
+                      new OpenSampleItem(r.body().title()))
+                  .fold(
+                      opened -> view(repository, db, context, opened.sampleItemId()),
+                      Outcome::failed);
+          return out instanceof Outcome.Ok<SampleItemView> ok
+              ? ok.header("Location", "/api/sample-items/" + ok.value().id())
+              : out;
+        });
+
+    routes.bind(
+        SampleItemsApi.CLOSE,
+        r -> {
+          Context context = r.context();
+          String id = r.path(SampleItemsApi.SAMPLE_ITEM_ID);
+          return useCases
+              .run(sampleItems.closeSampleItem(), context, new CloseSampleItem(id))
+              .fold(
+                  closed -> view(repository, db, context, id),
+                  reason -> view(repository, db, context, id),
+                  Outcome::failed);
+        });
+  }
+
+  private static Outcome<SampleItemView> view(
+      SampleItemRepository repository, Database db, Context context, String id)
+      throws SQLException {
+    Optional<SampleItem> found = repository.find(db, context.client(), new SampleItemId(id));
+    return found
+        .<Outcome<SampleItemView>>map(item -> Outcome.ok(SampleItemView.of(item)))
+        .orElseGet(
+            () ->
+                Outcome.failed(
+                    UseCaseError.notFound(
+                        "SAMPLE_ITEM_NOT_FOUND", "There is no such sample item.")));
+  }
+
+  private static void bindAdmin(
+      Routes allRoutes, Database db, SampleItemRepository repository) {
+    allRoutes
+        .forModule("sample-items-admin")
+        .bind(
+            SampleItemsApi.ADMIN_OVERVIEW,
+            r -> {
+              int open = 0;
+              int closed = 0;
+              for (SampleItem item : repository.list(db, r.context().client())) {
+                if (item.isOpen()) {
+                  open++;
+                } else {
+                  closed++;
+                }
+              }
+              return Outcome.ok(new SampleItemsOverview(open, closed));
+            });
+  }
+
+  /**
+   * Serves the application or runs a framework CLI command ({@code openapi}, {@code list}, {@code
+   * config-schema}, {@code sync}).
+   *
+   * @param args CLI arguments
+   */
+  public static void main(String[] args) {
+    Declared declared = declareAll(AppOptions.builder().shutdownHook(true).build());
+    switch (declared.app().launch(args, boot -> build(boot, declared))) {
+      case App.LaunchResult.Ran<?> ran -> System.exit(ran.exitCode());
+      case App.LaunchResult.Started<?> started -> {}
+    }
+  }
+}

@@ -18,9 +18,11 @@ const (
 	repoRoot  = "../../.."
 	goRoot    = "../.."
 	skillsDir = repoRoot + "/skills"
-	// templateDir is the application template's files (go/fwcli): its AGENTS.md and README.md are
+	// templateDir is the Go application template's files (go/fwcli): its AGENTS.md and README.md are
 	// read as a skill is.
 	templateDir = goRoot + "/fwcli/_template/go-service"
+	// javaTemplateDir is the Java application template's files (go/fwcli).
+	javaTemplateDir = goRoot + "/fwcli/_template/java-service"
 	// embeddedSkills is the copy of the skills fw embeds.
 	embeddedSkills = goRoot + "/fwcli/skills"
 	// docsPages is the docs site's sources, a sibling repository. The link check is skipped when
@@ -437,37 +439,42 @@ func TestTheTemplatesRulesFileAndReadmeNameOnlyWhatExists(t *testing.T) {
 	api := readGoAPI(t)
 	javaTypes := readJavaTypes(t)
 	_, statErr := os.Stat(docsPages)
-	for _, f := range []string{"AGENTS.md", "README.md"} {
-		t.Run(f, func(t *testing.T) {
-			raw, err := os.ReadFile(filepath.Join(templateDir, f))
-			if err != nil {
-				t.Fatal(err)
-			}
-			text := string(raw)
-			if strings.Contains(text, "\u2014") {
-				t.Error("an em dash: write the sentence with a colon, a comma or two sentences")
-			}
-			checkGoReferences(t, api, text)
-			checkTypeReferences(t, api, javaTypes, text)
-			for _, ref := range skillName.FindAllString(text, -1) {
-				if !slices.Contains(names, ref) && !slices.Contains(notSkills, ref) {
-					t.Errorf("refers to the skill %s, which does not exist", ref)
+	for _, tpl := range []struct{ name, dir string }{
+		{"go-service", templateDir},
+		{"java-service", javaTemplateDir},
+	} {
+		for _, f := range []string{"AGENTS.md", "README.md"} {
+			t.Run(tpl.name+"/"+f, func(t *testing.T) {
+				raw, err := os.ReadFile(filepath.Join(tpl.dir, f))
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			if f == "AGENTS.md" {
-				if n := strings.Count(text, "\n"); n > 80 {
-					t.Errorf("%d lines: the rules file is read on every task, keep it under about 80", n)
+				text := string(raw)
+				if strings.Contains(text, "\u2014") {
+					t.Error("an em dash: write the sentence with a colon, a comma or two sentences")
 				}
-				for _, name := range names {
-					if !strings.Contains(text, "`"+name+"`") {
-						t.Errorf("does not list the skill %s, which fw new copies into the service", name)
+				checkGoReferences(t, api, text)
+				checkTypeReferences(t, api, javaTypes, text)
+				for _, ref := range skillName.FindAllString(text, -1) {
+					if !slices.Contains(names, ref) && !slices.Contains(notSkills, ref) {
+						t.Errorf("refers to the skill %s, which does not exist", ref)
 					}
 				}
-			}
-			if statErr == nil {
-				checkLinks(t, text)
-			}
-		})
+				if f == "AGENTS.md" {
+					if n := strings.Count(text, "\n"); n > 80 {
+						t.Errorf("%d lines: the rules file is read on every task, keep it under about 80", n)
+					}
+					for _, name := range names {
+						if !strings.Contains(text, "`"+name+"`") {
+							t.Errorf("does not list the skill %s, which fw new copies into the service", name)
+						}
+					}
+				}
+				if statErr == nil {
+					checkLinks(t, text)
+				}
+			})
+		}
 	}
 	for _, name := range names {
 		src, err := os.ReadFile(filepath.Join(skillsDir, name, "SKILL.md"))

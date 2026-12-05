@@ -1,0 +1,3 @@
+# Secrets: written by fcdev init --framework, never committed.
+config/secrets.local.yaml
+target/

@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.flowcatalyst.framework</groupId>
+    <artifactId>framework-app-parent</artifactId>
+    <version>0.4.1</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>com.example.samplegroup</groupId>
+  <artifactId>sample-app</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <name>Sample Title</name>
+
+  <repositories>
+    <repository>
+      <id>github</id>
+      <name>GitHub Packages: flowcatalyst/framework</name>
+      <url>https://maven.pkg.github.com/flowcatalyst/framework</url>
+      <snapshots>
+        <enabled>false</enabled>
+      </snapshots>
+    </repository>
+  </repositories>
+
+  <pluginRepositories>
+    <pluginRepository>
+      <id>github</id>
+      <name>GitHub Packages: flowcatalyst/framework</name>
+      <url>https://maven.pkg.github.com/flowcatalyst/framework</url>
+      <snapshots>
+        <enabled>false</enabled>
+      </snapshots>
+    </pluginRepository>
+  </pluginRepositories>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-flowcatalyst</artifactId>
+    </dependency>
+    <!-- An application chooses its logging backend; libraries bring none. -->
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-simple</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-testing</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <!--
+        Checked SQL: src/main/sql/**/*.sql is described against the migrated schema and the typed
+        Java in src/main/java-generated is committed. add-source puts that directory on the
+        compile path; check (in verify) fails when the committed code is stale.
+      -->
+      <plugin>
+        <groupId>io.flowcatalyst.framework</groupId>
+        <artifactId>framework-sql-maven-plugin</artifactId>
+        <configuration>
+          <migrations>
+            <migration>
+              <moduleId>outbox</moduleId>
+              <location>db/migration/outbox</location>
+            </migration>
+            <migration>
+              <moduleId>sample-items</moduleId>
+              <location>db/migration/sample-items</location>
+            </migration>
+          </migrations>
+        </configuration>
+        <executions>
+          <execution>
+            <id>add-generated-source</id>
+            <goals>
+              <goal>add-source</goal>
+            </goals>
+          </execution>
+          <execution>
+            <id>check-sql</id>
+            <goals>
+              <goal>check</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+
+  <profiles>
+    <!-- Regenerate checked SQL: ./mvnw -Pgenerate-sql -DskipTests package -->
+    <profile>
+      <id>generate-sql</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>io.flowcatalyst.framework</groupId>
+            <artifactId>framework-sql-maven-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>generate-sql</id>
+                <goals>
+                  <goal>generate</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
+</project>

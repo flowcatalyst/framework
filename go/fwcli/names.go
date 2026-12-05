@@ -11,10 +11,20 @@ import (
 	"unicode"
 )
 
+// Supported service languages for fw new --lang.
+const (
+	LangGo   = "go"
+	LangJava = "java"
+)
+
 // Answers are what fw new is asked (contract section 4.1). Every one is a flag.
 type Answers struct {
-	// Module is the Go module path of the new service.
-	Module string `json:"module"`
+	// Lang is the service language: "go" (or empty, the default) or "java".
+	Lang string `json:"lang,omitempty"`
+	// Module is the Go module path of the new service (Go only).
+	Module string `json:"module,omitempty"`
+	// Group is the Maven groupId and base Java package (Java only).
+	Group string `json:"group,omitempty"`
 	// App is the application's code on the platform ([a-z][a-z0-9-]*).
 	App string `json:"app"`
 	// Title is the application's name as people read it.
@@ -28,12 +38,29 @@ type Answers struct {
 	Port int `json:"port"`
 }
 
+func (a Answers) isJava() bool { return a.Lang == LangJava }
+
+func defaultJavaGroup(app string) string {
+	return "com.example." + strings.ReplaceAll(app, "-", "")
+}
+
 // DefaultPort is the local HTTP port when --port is not given.
 const DefaultPort = 8092
 
-// The template's literal tokens: the template is this service, and fw replaces these values.
+// The templates' literal tokens: each template is this service, and fw replaces these values.
 var sample = Answers{
 	Module:    "example.com/sample/service",
+	App:       "sample-app",
+	Title:     "Sample Title",
+	Aggregate: "sample-item",
+	Plural:    "sample-items",
+	Subdomain: "sample-domain",
+	Port:      18091,
+}
+
+var sampleJava = Answers{
+	Lang:      LangJava,
+	Group:     "com.example.samplegroup",
 	App:       "sample-app",
 	Title:     "Sample Title",
 	Aggregate: "sample-item",
@@ -49,7 +76,19 @@ var (
 	segment = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 	// moduleElem is one element of a module path.
 	moduleElem = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~-]*$`)
+	// javaPkgElem is one dot-separated segment of a Java package / Maven groupId.
+	javaPkgElem = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
+
+// javaKeywords are reserved words that may not appear as a Java package segment or identifier.
+var javaKeywords = []string{
+	"abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
+	"continue", "default", "do", "double", "else", "enum", "extends", "false", "final", "finally",
+	"float", "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long",
+	"native", "new", "null", "package", "private", "protected", "public", "return", "short",
+	"static", "strictfp", "super", "switch", "synchronized", "this", "throw", "throws", "transient",
+	"true", "try", "void", "volatile", "while", "_",
+}
 
 // maxName bounds an aggregate's name: its plural with "-review" must stay a dispatch endpoint
 // name (64 bytes), and its snake form with an index suffix a PostgreSQL identifier (63 bytes).
@@ -81,7 +120,7 @@ type forms struct {
 	answers Answers
 	appSnake,
 	aggKebab, aggPascal, aggCamel, aggSnake, aggUpper, aggJoined, aggWords, aggSentence,
-	plKebab, plPascal, plCamel, plSnake, plJoined, plWords, plSentence string
+	plKebab, plPascal, plCamel, plSnake, plUpper, plJoined, plWords, plSentence string
 }
 
 func formsOf(a Answers) forms {
@@ -89,6 +128,7 @@ func formsOf(a Answers) forms {
 	f.aggKebab, f.aggPascal, f.aggCamel, f.aggSnake, f.aggJoined, f.aggWords, f.aggSentence = nameForms(a.Aggregate)
 	f.aggUpper = strings.ToUpper(f.aggSnake)
 	f.plKebab, f.plPascal, f.plCamel, f.plSnake, f.plJoined, f.plWords, f.plSentence = nameForms(a.Plural)
+	f.plUpper = strings.ToUpper(f.plSnake)
 	return f
 }
 
@@ -124,9 +164,12 @@ type literal struct {
 // tokens pairs the template's literals with the answers' forms, longest literal first, so that
 // one pass replaces "sample-items" before it could see "sample-item".
 func tokens(a Answers) []literal {
-	s, t := formsOf(sample), formsOf(a)
+	base := sample
+	if a.isJava() {
+		base = sampleJava
+	}
+	s, t := formsOf(base), formsOf(a)
 	out := []literal{
-		{"module", s.answers.Module, t.answers.Module},
 		{"title", s.answers.Title, t.answers.Title},
 		{"subdomain", s.answers.Subdomain, t.answers.Subdomain},
 		{"app", s.answers.App, t.answers.App},
@@ -148,6 +191,15 @@ func tokens(a Answers) []literal {
 		{"plural words", s.plWords, t.plWords},
 		{"Plural words", s.plSentence, t.plSentence},
 	}
+	if a.isJava() {
+		out = append(out,
+			literal{"group", s.answers.Group, t.answers.Group},
+			literal{"group_path", strings.ReplaceAll(s.answers.Group, ".", "/"), strings.ReplaceAll(t.answers.Group, ".", "/")},
+			literal{"PLURAL_UPPER", s.plUpper, t.plUpper},
+		)
+	} else {
+		out = append(out, literal{"module", s.answers.Module, t.answers.Module})
+	}
 	slices.SortStableFunc(out, func(x, y literal) int { return cmp.Compare(len(y.from), len(x.from)) })
 	return out
 }
@@ -162,14 +214,28 @@ func replacer(a Answers) *strings.Replacer {
 }
 
 // Check reports every problem with the answers at once. templateNames are the top-level names the
-// template's aggregate package declares that are not tokens: the aggregate's Go names may not be
-// one of them.
+// template declares that are not tokens: the aggregate's names may not be one of them.
 func (a Answers) Check(templateNames []string) error {
 	var problems []string
 	bad := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
-	if err := checkModule(a.Module); err != nil {
-		bad("--module: %v", err)
+	switch a.Lang {
+	case "", LangGo:
+		if a.Group != "" {
+			bad("--group is only used with --lang java")
+		}
+		if err := checkModule(a.Module); err != nil {
+			bad("--module: %v", err)
+		}
+	case LangJava:
+		if a.Module != "" {
+			bad("--module is only used with --lang go (use --group for Java Maven groupId)")
+		}
+		if err := checkGroup(a.Group); err != nil {
+			bad("--group: %v", err)
+		}
+	default:
+		bad("--lang %q: must be go or java", a.Lang)
 	}
 	switch {
 	case !appCode.MatchString(a.App):
@@ -208,7 +274,11 @@ func (a Answers) checkNames(templateNames []string) []string {
 	if f.aggKebab == f.plKebab || f.aggJoined == f.plJoined {
 		problems = append(problems, fmt.Sprintf("--plural %q must differ from --aggregate %q", a.Plural, a.Aggregate))
 	}
-	if slices.Contains(reservedPackages, f.aggJoined) {
+	if a.isJava() {
+		if slices.Contains(javaKeywords, f.aggJoined) {
+			problems = append(problems, fmt.Sprintf("--aggregate %q: %s is a Java keyword", a.Aggregate, f.aggJoined))
+		}
+	} else if slices.Contains(reservedPackages, f.aggJoined) {
 		problems = append(problems, fmt.Sprintf("--aggregate %q: its package would be named %s, which the service already uses", a.Aggregate, f.aggJoined))
 	}
 	for _, name := range []string{f.aggPascal, f.plPascal} {
@@ -220,6 +290,28 @@ func (a Answers) checkNames(templateNames []string) []string {
 		problems = append(problems, fmt.Sprintf("--plural %q: the table %s would be the framework's", a.Plural, f.plSnake))
 	}
 	return problems
+}
+
+func checkGroup(group string) error {
+	if group == "" {
+		return errors.New("a Maven groupId / Java package prefix (e.g. com.example.orders) is required")
+	}
+	if group == "io.flowcatalyst.framework" || strings.HasPrefix(group, "io.flowcatalyst.framework.") {
+		return errors.New("the service's groupId may not be inside io.flowcatalyst.framework")
+	}
+	elems := strings.Split(group, ".")
+	if len(elems) < 2 {
+		return fmt.Errorf("%q: use at least two dot-separated lowercase segments (com.example.orders)", group)
+	}
+	for _, e := range elems {
+		if !javaPkgElem.MatchString(e) {
+			return fmt.Errorf("%q: segment %q must match [a-z][a-z0-9_]* (a valid Java package segment)", group, e)
+		}
+		if slices.Contains(javaKeywords, e) {
+			return fmt.Errorf("%q: segment %q is a Java keyword", group, e)
+		}
+	}
+	return nil
 }
 
 func checkModule(path string) error {

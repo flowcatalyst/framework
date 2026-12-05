@@ -1,0 +1,28 @@
+# What `./mvnw verify` runs, on every push and pull request. PostgreSQL is the embedded server
+# PostgresFixture and framework-sql-maven-plugin start (no service container, no Docker).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          server-id: github
+          server-username: ${{ github.actor }}
+          server-password: ${{ secrets.GITHUB_TOKEN }}
+      - run: ./mvnw -B verify
+      - run: cmp AGENTS.md CLAUDE.md

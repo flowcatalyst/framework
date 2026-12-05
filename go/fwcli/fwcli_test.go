@@ -399,17 +399,226 @@ func TestSortOpenAPI(t *testing.T) {
 
 // walkFS calls f with every template file's path (relative to root) and content.
 func walkFS(root string, f func(rel string, data []byte)) error {
-	return fs.WalkDir(templateFS, root, func(p string, d fs.DirEntry, err error) error {
+	return walkEmbed(templateFS, root, f)
+}
+
+func walkEmbed(efs fs.ReadFileFS, root string, f func(rel string, data []byte)) error {
+	return fs.WalkDir(efs, root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		data, err := templateFS.ReadFile(p)
+		data, err := efs.ReadFile(p)
 		if err != nil {
 			return err
 		}
 		f(strings.TrimPrefix(p, root+"/"), data)
 		return nil
 	})
+}
+
+var (
+	plainJava = Answers{
+		Lang: LangJava, Group: "com.acme.orders", App: "orders", Title: "Orders",
+		Aggregate: "order", Plural: "orders", Subdomain: "orders", Port: DefaultPort,
+	}
+	twoWordsJava = Answers{
+		Lang: LangJava, Group: "net.example.field", App: "field-people", Title: "Field People",
+		Aggregate: "repair-person", Plural: "repair-people", Subdomain: "staff", Port: 8092,
+	}
+)
+
+func TestJavaTemplatesOwnTokensWriteTheTemplate(t *testing.T) {
+	files, err := render(sampleJava)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]file{}
+	for _, f := range files {
+		if _, dup := out[f.path]; dup {
+			t.Fatalf("%s is written twice", f.path)
+		}
+		out[f.path] = f
+	}
+	n := 0
+	err = walkEmbed(javaTemplateFS, javaTemplateRoot, func(rel string, data []byte) {
+		n++
+		if !bytes.Equal(out[rel].data, data) {
+			t.Errorf("%s: generating with the Java template's tokens changed it", rel)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 20 {
+		t.Fatalf("only %d Java template files", n)
+	}
+	if !bytes.Equal(out["CLAUDE.md"].data, out["AGENTS.md"].data) {
+		t.Error("CLAUDE.md is not a copy of AGENTS.md")
+	}
+	if out["mvnw"].mode != 0o755 {
+		t.Errorf("mvnw mode = %o, want 755", out["mvnw"].mode)
+	}
+}
+
+func TestNoJavaTemplateWordSurvives(t *testing.T) {
+	idCardsJava := Answers{
+		Lang: LangJava, Group: "com.acme.cards", App: "id-cards", Title: "ID Cards",
+		Aggregate: "id-card", Plural: "id-cards", Subdomain: "cards", Port: 9000,
+	}
+	for _, a := range []Answers{plainJava, twoWordsJava, idCardsJava} {
+		for p, data := range rendered(t, a) {
+			if strings.HasPrefix(p, ".agents/") || strings.HasPrefix(p, ".claude/") || p == "mvnw" || p == "mvnw.cmd" {
+				continue
+			}
+			for _, word := range []string{"sample", "Sample", "SAMPLE", "18091"} {
+				if i := bytes.Index(data, []byte(word)); i >= 0 {
+					t.Errorf("%s (%s): %q is left at %q", p, a.Aggregate, word, excerpt(data, i))
+				}
+			}
+			if strings.Contains(strings.ToLower(p), "sample") {
+				t.Errorf("the path %s keeps the template's name", p)
+			}
+		}
+	}
+}
+
+func TestJavaAnswersAreChecked(t *testing.T) {
+	names := javaTemplateNames()
+	for _, a := range []Answers{
+		plainJava,
+		twoWordsJava,
+		{Lang: LangJava, Group: "com.example.idcards", App: "id-cards", Title: "ID cards", Aggregate: "id-card", Plural: "id-cards", Subdomain: "cards", Port: 9000},
+	} {
+		if err := a.Check(names); err != nil {
+			t.Errorf("%+v refused: %v", a, err)
+		}
+	}
+	refused := map[string]func(a *Answers){
+		"unknown lang":              func(a *Answers) { a.Lang = "rust" },
+		"module with java":          func(a *Answers) { a.Module = "example.com/acme/orders" },
+		"group with go":             func(a *Answers) { a.Lang = LangGo; a.Module = "example.com/acme/orders"; a.Group = "com.acme.orders" },
+		"empty group":               func(a *Answers) { a.Group = "" },
+		"single-segment group":      func(a *Answers) { a.Group = "orders" },
+		"uppercase group":           func(a *Answers) { a.Group = "com.Acme.orders" },
+		"hyphenated group":          func(a *Answers) { a.Group = "com.my-org.orders" },
+		"keyword in group":          func(a *Answers) { a.Group = "com.example.default" },
+		"framework group":           func(a *Answers) { a.Group = "io.flowcatalyst.framework.orders" },
+		"java keyword aggregate":    func(a *Answers) { a.Aggregate, a.Plural = "class", "classes" },
+		"template class collision":  func(a *Answers) { a.Aggregate, a.Plural = "application", "applications" },
+		"page class collision":      func(a *Answers) { a.Aggregate, a.Plural = "page", "pages" },
+		"same plural":               func(a *Answers) { a.Plural = a.Aggregate },
+		"framework table":           func(a *Answers) { a.Aggregate, a.Plural = "fw-lock", "fw-locks" },
+		"fcdev port":                func(a *Answers) { a.Port = 8080 },
+	}
+	for name, change := range refused {
+		a := plainJava
+		change(&a)
+		if err := a.Check(names); err == nil {
+			t.Errorf("%s: accepted %+v", name, a)
+		}
+	}
+}
+
+func TestNewJavaService(t *testing.T) {
+	t.Run("default group", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "svc")
+		var stdout, stderr bytes.Buffer
+		args := []string{
+			"new", target, "--lang", "java",
+			"--app", "field-people", "--title", "Field People",
+			"--aggregate", "repair-person", "--plural", "repair-people",
+		}
+		if code := Main(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("fw new --lang java: %d %s", code, stderr.String())
+		}
+		wantFiles := []string{
+			"pom.xml",
+			".mvn/jvm.config",
+			".mvn/wrapper/maven-wrapper.properties",
+			"mvnw",
+			"AGENTS.md",
+			"CLAUDE.md",
+			"README.md",
+			"config/application.yaml",
+			"web/openapi.json",
+			"src/main/resources/db/migration/repair-people/V0001__create_repair_people.sql",
+			"src/main/sql/com/example/fieldpeople/RepairPersonSql.sql",
+			"src/main/java-generated/com/example/fieldpeople/RepairPersonSql.java",
+			"src/main/java/com/example/fieldpeople/Application.java",
+			"src/main/java/com/example/fieldpeople/RepairPerson.java",
+			"src/main/java/com/example/fieldpeople/RepairPeopleApi.java",
+			"src/test/java/com/example/fieldpeople/ApplicationTest.java",
+			".agents/skills/flowcatalyst-use-case/SKILL.md",
+			".claude/skills/flowcatalyst-schema/SKILL.md",
+		}
+		for _, p := range wantFiles {
+			if _, err := os.Stat(filepath.Join(target, p)); err != nil {
+				t.Errorf("%s was not written: %v", p, err)
+			}
+		}
+		info, err := os.Stat(filepath.Join(target, "mvnw"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0o111 == 0 {
+			t.Errorf("mvnw is not executable: %v", info.Mode())
+		}
+		pom, err := os.ReadFile(filepath.Join(target, "pom.xml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(pom), "<groupId>com.example.fieldpeople</groupId>") ||
+			!strings.Contains(string(pom), "<artifactId>field-people</artifactId>") ||
+			!strings.Contains(string(pom), "<version>0.4.1</version>") ||
+			!strings.Contains(string(pom), "https://maven.pkg.github.com/flowcatalyst/framework") {
+			t.Errorf("pom.xml:\n%s", pom)
+		}
+		if !strings.Contains(stdout.String(), "./mvnw verify") || !strings.Contains(stdout.String(), "fcdev init --framework --code field-people") {
+			t.Errorf("next steps:\n%s", stdout.String())
+		}
+		var r Record
+		raw, err := os.ReadFile(filepath.Join(target, recordPath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.Template != "java-service" || r.Answers.Group != "com.example.fieldpeople" || r.Modules[javaFrameworkParent] != "0.4.1" {
+			t.Errorf("record %+v", r)
+		}
+	})
+
+	t.Run("explicit group and unknown lang rejected", func(t *testing.T) {
+		target := filepath.Join(t.TempDir(), "orders")
+		var stdout, stderr bytes.Buffer
+		args := []string{
+			"new", target, "--lang", "java", "--group", "com.acme.orders",
+			"--app", "orders", "--title", "Orders",
+			"--aggregate", "order", "--plural", "orders",
+		}
+		if code := Main(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("fw new --lang java --group: %d %s", code, stderr.String())
+		}
+		if _, err := os.Stat(filepath.Join(target, "src/main/java/com/acme/orders/Order.java")); err != nil {
+			t.Errorf("expected com/acme/orders/Order.java: %v", err)
+		}
+		stderr.Reset()
+		badArgs := []string{
+			"new", filepath.Join(t.TempDir(), "bad"), "--lang", "python",
+			"--app", "orders", "--title", "Orders", "--aggregate", "order", "--plural", "orders",
+		}
+		if code := Main(badArgs, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "must be go or java") {
+			t.Errorf("unknown --lang: code=%d stderr=%s", code, stderr.String())
+		}
+	})
+}
+
+func TestJavaTemplatePinsAppParentVersion(t *testing.T) {
+	set := javaModuleSet()
+	if set[javaFrameworkParent] != "0.4.1" {
+		t.Errorf("java parent version = %q, want 0.4.1", set[javaFrameworkParent])
+	}
 }
 
 func TestSortModels(t *testing.T) {

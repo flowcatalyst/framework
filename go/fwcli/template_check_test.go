@@ -65,6 +65,48 @@ func TestTheGeneratedServicePassesItsOwnCheck(t *testing.T) {
 	}
 }
 
+// TestTheGeneratedJavaServicePassesMavenVerify generates Java services with each answer set and
+// runs ./mvnw -B verify (Java 25, Error Prone, NullAway, all five framework-errorprone checkers,
+// embedded PostgreSQL JUnit tests, OpenAPI drift check, and framework-sql-maven-plugin:check).
+// In worktree mode it swaps the parent version from 0.4.1 to 0.1.0-SNAPSHOT (installed locally via
+// ./mvnw -q install -DskipTests).
+func TestTheGeneratedJavaServicePassesMavenVerify(t *testing.T) {
+	mode := os.Getenv("FW_TEMPLATE_CHECK")
+	if mode != "worktree" && mode != "release" {
+		t.Skip("set FW_TEMPLATE_CHECK=worktree or release to generate and verify the Java service")
+	}
+	idCardsJava := Answers{
+		Lang: LangJava, Group: "com.acme.cards", App: "id-cards", Title: "ID Cards",
+		Aggregate: "id-card", Plural: "id-cards", Subdomain: "cards", Port: 9000,
+	}
+	for _, a := range []Answers{plainJava, twoWordsJava, idCardsJava} {
+		t.Run(a.Aggregate, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "svc")
+			if err := Generate(dir, a); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "worktree" {
+				pomPath := filepath.Join(dir, "pom.xml")
+				raw, err := os.ReadFile(pomPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				updated := strings.Replace(string(raw), "<version>0.4.1</version>", "<version>0.1.0-SNAPSHOT</version>", 1)
+				if err := os.WriteFile(pomPath, []byte(updated), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.CommandContext(t.Context(), "./mvnw", "-B", "verify")
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("./mvnw -B verify failed for %s: %v\n%s", a.Aggregate, err, out)
+			}
+			t.Logf("./mvnw -B verify passed for %s (%s)", a.Aggregate, mode)
+		})
+	}
+}
+
 // goDirective is the go line of a go.mod.
 func goDirective(t *testing.T, path string) string {
 	t.Helper()

@@ -3,6 +3,7 @@ package fwcli
 import (
 	"embed"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -16,11 +17,14 @@ import (
 	"strings"
 )
 
-// The template, the pinned lint tools and the skills, embedded. go.mod and go.sum are stored as
+// The templates, the pinned lint tools and the skills, embedded. go.mod and go.sum are stored as
 // *.tmpl: //go:embed does not reach into a directory that holds another module's go.mod.
 //
 //go:embed all:_template/go-service
 var templateFS embed.FS
+
+//go:embed all:_template/java-service
+var javaTemplateFS embed.FS
 
 //go:embed lint-tools/go.mod.tmpl lint-tools/go.sum.tmpl
 var lintFS embed.FS
@@ -29,8 +33,9 @@ var lintFS embed.FS
 var skillsFS embed.FS
 
 const (
-	templateRoot = "_template/go-service"
-	// aggregateDir is the template's aggregate package, which fw renames.
+	templateRoot     = "_template/go-service"
+	javaTemplateRoot = "_template/java-service"
+	// aggregateDir is the Go template's aggregate package, which fw renames.
 	aggregateDir = "sampleitem"
 	// recordPath is the record of a generation, read by fw skills update.
 	recordPath = ".fw/template.json"
@@ -54,6 +59,9 @@ type file struct {
 
 // render returns every file fw new writes for the answers, in path order.
 func render(a Answers) ([]file, error) {
+	if a.isJava() {
+		return renderJava(a)
+	}
 	rep := replacer(a)
 	var out []file
 	err := fs.WalkDir(templateFS, templateRoot, func(p string, d fs.DirEntry, err error) error {
@@ -108,6 +116,56 @@ func render(a Answers) ([]file, error) {
 	out = append(out, skills...)
 	record, err := json.MarshalIndent(Record{
 		Template: "go-service", FW: Version(), Modules: moduleSet(), Answers: a, Skills: Version(),
+	}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, file{recordPath, append(record, '\n'), 0o644})
+	slices.SortFunc(out, func(x, y file) int { return strings.Compare(x.path, y.path) })
+	return out, nil
+}
+
+// renderJava returns every file fw new --lang java writes for the answers, in path order.
+func renderJava(a Answers) ([]file, error) {
+	rep := replacer(a)
+	var out []file
+	err := fs.WalkDir(javaTemplateFS, javaTemplateRoot, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := javaTemplateFS.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel := strings.TrimPrefix(p, javaTemplateRoot+"/")
+		if rel == "mvnw" || rel == "mvnw.cmd" {
+			mode := fs.FileMode(0o644)
+			if rel == "mvnw" {
+				mode = 0o755
+			}
+			out = append(out, file{rel, data, mode})
+			return nil
+		}
+		text := rep.Replace(string(data))
+		if rel == "AGENTS.md" {
+			out = append(out, file{"CLAUDE.md", []byte(text), 0o644})
+		}
+		if rel == openAPIPath {
+			text = sortOpenAPI(text)
+		}
+		out = append(out, file{rep.Replace(rel), []byte(text), 0o644})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	skills, err := skillFiles()
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, skills...)
+	record, err := json.MarshalIndent(Record{
+		Template: "java-service", FW: Version(), Modules: javaModuleSet(), Answers: a, Skills: Version(),
 	}, "", "  ")
 	if err != nil {
 		return nil, err
@@ -228,12 +286,24 @@ func declaredNames(f *ast.File) []string {
 	return out
 }
 
+// javaTemplateNames are the fixed top-level class names declared by the Java template that are not
+// derived from the aggregate tokens.
+func javaTemplateNames() []string {
+	return []string{"Application", "Page"}
+}
+
 // Generate writes the service into dir, which must not exist or be empty. It writes nothing when
 // the answers are refused.
 func Generate(dir string, a Answers) error {
-	names, err := templateNames()
-	if err != nil {
-		return err
+	var names []string
+	if a.isJava() {
+		names = javaTemplateNames()
+	} else {
+		var err error
+		names, err = templateNames()
+		if err != nil {
+			return err
+		}
 	}
 	if err := a.Check(names); err != nil {
 		return err
@@ -289,3 +359,28 @@ func moduleSet() map[string]string {
 
 // frameworkModule is the core module's path, the prefix of the other three.
 const frameworkModule = "github.com/flowcatalyst/framework/go"
+
+// javaFrameworkParent is the Maven groupId:artifactId of the Java service parent POM.
+const javaFrameworkParent = "io.flowcatalyst.framework:framework-app-parent"
+
+// javaModuleSet is the Java parent POM coordinate and version read from the embedded pom.xml.
+func javaModuleSet() map[string]string {
+	raw, err := javaTemplateFS.ReadFile(path.Join(javaTemplateRoot, "pom.xml"))
+	if err != nil {
+		panic("fw: the embedded Java template has no pom.xml: " + err.Error())
+	}
+	var pom struct {
+		Parent struct {
+			GroupID    string `xml:"groupId"`
+			ArtifactID string `xml:"artifactId"`
+			Version    string `xml:"version"`
+		} `xml:"parent"`
+	}
+	if err := xml.Unmarshal(raw, &pom); err != nil {
+		panic("fw: cannot parse the embedded Java template's pom.xml: " + err.Error())
+	}
+	if pom.Parent.GroupID == "" || pom.Parent.ArtifactID == "" || pom.Parent.Version == "" {
+		panic("fw: the embedded Java template's pom.xml has no parent coordinates")
+	}
+	return map[string]string{pom.Parent.GroupID + ":" + pom.Parent.ArtifactID: pom.Parent.Version}
+}

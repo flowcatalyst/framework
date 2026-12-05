@@ -1,0 +1,72 @@
+# Sample Title
+
+Sample Title (`sample-app`) is a Java 25 service on the FlowCatalyst framework, made by
+`fw new --lang java`; its parent POM (`framework-app-parent`) in `pom.xml` pins the framework
+version, Error Prone, NullAway (`@NullMarked`), `framework-errorprone` guardrails and checked SQL.
+
+- `src/main/java/com/example/samplegroup/Application.java` runs linear assembly (`App.create` ->
+  declarations -> `Boot` -> `Running`) and `App.launch` (`serve`, `sync`, `openapi`, `list`,
+  `config-schema`).
+- `SampleItem`, `SampleItemEvents`, `SampleItemRepository`, `SampleItemUseCases` and
+  `SampleItemsApi` implement the aggregate, its use cases, typed operations and admin section.
+- `src/main/resources/db/migration/sample-items/` holds migrations; `src/main/sql/` holds checked
+  queries; `src/main/java-generated/` and `web/openapi.json` are generated and committed.
+- `config/` holds settings; secrets live in the git-ignored `config/secrets.local.yaml` or env vars.
+
+## Commands
+
+- `./mvnw verify` (or `make check`) before every commit: Java 25 compilation with Error Prone,
+  NullAway and all five `framework-errorprone` checkers, JUnit tests against embedded PostgreSQL,
+  OpenAPI drift check, and `framework-sql-maven-plugin:check`.
+- `./mvnw -Pgenerate-sql -DskipTests package` after changing a migration or `.sql` file; commit
+  `src/main/java-generated/`.
+- `./mvnw test -Dtest=ApplicationTest#theCommittedOpenApiDocumentIsCurrent -Dopenapi.update=true`
+  after changing an HTTP operation; commit `web/openapi.json`.
+- `make run` starts the service with `APP_ENV=local` on port `18091` (never use 8080 or 15432:
+  they belong to `fcdev`).
+
+## Rules for every change
+
+- Business data is written only by a use case (`UseCase.named`), so validation, authorization,
+  the event, the audit row and the outbox commit together or not at all.
+- Time comes from `Boot.clock()` and ids from `Boot.ids()`, so tests with a fixed clock control
+  every timestamp written.
+- The client comes from `Context`, never from a request body, path or query; every query on an
+  aggregate table filters on `client_id`.
+- A permission is declared on the `Operation` and checked again in the use case; roles are mapped
+  in `Application.java` and declared via `Definitions.in` for `sync`.
+- No secret in the repository: values come from environment variables or `config/secrets.local.yaml`
+  (read only when `APP_ENV` is `local` or `test`).
+- Never edit generated files (`src/main/java-generated/`, `web/openapi.json`) by hand. Never pass
+  `-Dfw.sql.skip=true` (it skips `add-source` and breaks compilation).
+- Tests run against real embedded PostgreSQL (`PostgresFixture` from `framework-testing`); do not
+  mock the database or repository.
+- A no-op returns `Decision.noChange`, never a business-rule error.
+
+## Skills
+
+The skills in `.agents/skills/` and `.claude/skills/` describe this framework version. Load the
+one the task needs:
+
+- `flowcatalyst-application-layout`: where a change goes; adding a second aggregate.
+- `flowcatalyst-use-case`: anything that writes business data.
+- `flowcatalyst-http-operation`: a JSON operation, its permission, validation and OpenAPI.
+- `flowcatalyst-events-and-dispatch`: events, receivers, named dispatch endpoints, durable timers.
+- `flowcatalyst-schema`: migrations, checked SQL, partitioned tables.
+- `flowcatalyst-testing`: the test kits and what a test must assert.
+- `flowcatalyst-admin-pages`: the admin area and a section of the application's own.
+- `flowcatalyst-ui-theme`: the UI kit's look and the application's theme.
+- `flowcatalyst-flags-and-settings`: feature flags, client settings, configuration, secrets.
+- `flowcatalyst-long-run`: work a caller waits minutes for.
+- `flowcatalyst-object-store`: files, signed URLs, uploads.
+- `flowcatalyst-protected-field`: personal data encrypted with a key per client.
+- `flowcatalyst-mcp-tool`: an operation offered to AI agents as a tool.
+- `flowcatalyst-metering`: counting what a client uses.
+- `flowcatalyst-mail`: mail through the platform, and its outcomes.
+- `flowcatalyst-document-link`: a link in a mail that gives a document without a sign-in.
+- `flowcatalyst-client-lifecycle`: clients that arrive, are held and leave.
+
+The `flowcatalyst-*` folders are replaced by `fw skills update`; never edit them. Keep `CLAUDE.md`
+identical to `AGENTS.md`. A rule of this application goes below.
+
+## This application's rules
