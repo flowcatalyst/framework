@@ -43,7 +43,7 @@ Each row maps one option value to the classes (or attributes) it adds. Exactly o
 | Option | Element | Classes added |
 |---|---|---|
 | dense | `<table>` | `[&_td]:py-[0.4rem] [&_td]:px-3 [&_th]:px-3` |
-| caps header | `<thead>` | `bg-subtle [&_th]:h-9 [&_th]:text-[12px] [&_th]:font-semibold [&_th]:tracking-wider [&_th]:text-subtle-foreground [&_th]:uppercase` |
+| caps header (the list header: a subtle fill and small muted headings in sentence case. The name is from its capitals, which went with the look of 2026-12-05; the prop keeps it) | `<thead>` | `bg-subtle [&_th]:h-9 [&_th]:text-[12px] [&_th]:font-semibold [&_th]:text-muted-foreground` |
 | striped rows | `<tbody>` | `[&_tr:nth-child(even)]:bg-subtle` |
 | static header row (no hover) | header `<tr>` | `hover:bg-transparent` |
 | clickable row | `<tr>` | `cursor-pointer` |

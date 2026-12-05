@@ -21,8 +21,8 @@
 
 @layer base {
   html {
-    /* The SPA's 12.6px base (the token --fc-font-size-root): every rem shrinks
-       with it, as PrimeVue's rem tokens do there. */
+    /* The size every rem follows (the token --fc-font-size-root, 14px by
+       default): a theme sets the density of the whole kit with it. */
     font-size: var(--fc-font-size-root);
     scrollbar-gutter: stable;
   }

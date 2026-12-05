@@ -1,8 +1,9 @@
 /* The hand-built `.fc-*` component classes, carried over from fc-web's
-   styles.css. Selectors and geometry are unchanged. Every colour, shadow and
-   the radii are tokens from tokens.css (the contract's list: tokens.json),
-   with the light and dark values the rules had, so a theme reaches them; the
-   login-page block was not carried over.
+   styles.css. Selectors are unchanged, and so is the geometry except where
+   the look of 2026-12-05 moved it (the tag is a pill; control and table text
+   read `--text-sm`). Every colour, shadow and the radii are tokens from
+   tokens.css (the contract's list: tokens.json), so a theme reaches them;
+   the login-page block was not carried over.
    The `.fc-btn*` classes are the older hand-built button; the Topcoat-based
    `button` component is the preferred one (see components/button.md). */
 
@@ -49,7 +50,7 @@
     padding: 0.4rem 0.625rem;
     border: 1px solid transparent;
     border-radius: var(--fc-radius-control);
-    font-size: 1rem;
+    font-size: var(--text-sm);
     font-weight: 500;
     line-height: 1.25;
     white-space: nowrap;
@@ -68,7 +69,7 @@
   }
   .fc-btn-sm {
     padding: 0.3rem 0.5rem;
-    font-size: 0.875rem;
+    font-size: var(--text-xs);
   }
   .fc-btn-block {
     width: 100%;
@@ -203,19 +204,21 @@
   .fc-tag {
     display: inline-flex;
     align-items: center;
-    padding: 0.2rem 0.45rem;
-    border-radius: var(--fc-radius-control);
+    padding: 0.15rem 0.6rem;
+    border-radius: var(--fc-radius-tag);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
     line-height: 1.2;
     white-space: nowrap;
   }
-  .fc-tag-success { background: var(--fc-success); color: var(--fc-on-solid); }
-  .fc-tag-info { background: var(--fc-info); color: var(--fc-on-solid); }
-  .fc-tag-warn { background: var(--fc-warn); color: var(--fc-on-solid); }
-  .fc-tag-danger { background: var(--fc-danger); color: var(--fc-on-solid); }
+  /* A status is a tint with a darker text of its hue (the --fc-tag-* pairs),
+     not white on a saturated fill. */
+  .fc-tag-success { background: var(--fc-tag-success-bg); color: var(--fc-tag-success-fg); }
+  .fc-tag-info { background: var(--fc-tag-info-bg); color: var(--fc-tag-info-fg); }
+  .fc-tag-warn { background: var(--fc-tag-warn-bg); color: var(--fc-tag-warn-fg); }
+  .fc-tag-danger { background: var(--fc-tag-danger-bg); color: var(--fc-tag-danger-fg); }
   .fc-tag-secondary { background: var(--fc-secondary-bg); color: var(--fc-secondary-fg); }
-  .fc-tag-primary { background: var(--primary); color: var(--fc-on-solid); }
+  .fc-tag-primary { background: var(--fc-tag-primary-bg); color: var(--fc-tag-primary-fg); }
 
   /* --------------------------------------------------------- form fields */
   .fc-label {
@@ -231,7 +234,7 @@
     background: var(--fc-surface);
     border: 1px solid var(--field-border);
     border-radius: var(--fc-radius-control);
-    font-size: 1rem;
+    font-size: var(--text-sm);
     color: var(--foreground);
     outline: none;
     transition: border-color 0.15s, box-shadow 0.15s;
@@ -300,11 +303,12 @@
   .fc-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 1rem;
+    font-size: var(--text-sm);
   }
   .fc-table thead th {
     background: var(--subtle);
-    color: var(--fc-text);
+    color: var(--muted-foreground);
+    font-size: var(--text-xs);
     font-weight: 600;
     text-align: left;
     padding: 0.5rem 0.75rem;
@@ -436,7 +440,7 @@
     gap: 4px;
     padding: 0.5rem 1rem;
     border-top: 1px solid var(--border);
-    font-size: 1rem;
+    font-size: var(--text-sm);
     color: var(--muted-foreground);
   }
   .fc-page-link {
@@ -1561,7 +1565,7 @@
     padding: 2px 4px;
     border: 0;
     background: transparent;
-    font-size: 1rem;
+    font-size: var(--text-sm);
     color: var(--foreground);
     outline: none;
   }
@@ -1647,7 +1651,7 @@
     color: var(--primary-foreground);
   }
   .fc-step-text { display: flex; flex-direction: column; min-width: 0; }
-  .fc-step-title { font-size: 1rem; font-weight: 600; color: var(--fc-text); }
+  .fc-step-title { font-size: var(--text-sm); font-weight: 600; color: var(--fc-text); }
   .fc-step[data-state="complete"] .fc-step-title,
   .fc-step[data-state="current"] .fc-step-title { color: var(--fc-text-strong); }
   .fc-step-description { font-size: 12px; color: var(--muted-foreground); }
@@ -1685,7 +1689,7 @@
     gap: 6px;
     padding: 4px 8px;
     border-radius: var(--fc-radius-chip);
-    font-size: 1rem;
+    font-size: var(--text-sm);
     color: var(--fc-text);
     text-decoration: none;
   }
@@ -1834,9 +1838,9 @@
   .fc-timeline-item[data-tone="warn"] > .fc-timeline-marker { background: var(--warning); color: var(--warning-foreground); }
   .fc-timeline-item[data-tone="danger"] > .fc-timeline-marker { background: var(--destructive); color: var(--destructive-foreground); }
   .fc-timeline-content { min-width: 0; padding-top: 2px; }
-  .fc-timeline-title { margin: 0; font-size: 1rem; font-weight: 600; color: var(--fc-text-strong); }
+  .fc-timeline-title { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--fc-text-strong); }
   .fc-timeline-meta { margin: 0; font-size: 12px; color: var(--muted-foreground); }
-  .fc-timeline-description { margin: 4px 0 0; font-size: 1rem; color: var(--fc-text); }
+  .fc-timeline-description { margin: 4px 0 0; font-size: var(--text-sm); color: var(--fc-text); }
   .fc-timeline-body { margin-top: 6px; }
 
   /* ---------------------------------------------- calendar (calendar.md) */
@@ -1873,7 +1877,7 @@
     width: 2.5rem;
     height: 2.5rem;
     border-radius: var(--fc-radius-popover);
-    font-size: 1rem;
+    font-size: var(--text-sm);
     color: var(--fc-text-strong);
     text-decoration: none;
     cursor: pointer;
@@ -2008,7 +2012,7 @@
     justify-content: space-between;
     gap: 8px;
   }
-  .fc-long-run-title { min-width: 0; font-size: 1rem; font-weight: 600; color: var(--fc-text-strong); }
+  .fc-long-run-title { min-width: 0; font-size: var(--text-sm); font-weight: 600; color: var(--fc-text-strong); }
   .fc-long-run-count {
     margin: 0;
     font-size: 12px;

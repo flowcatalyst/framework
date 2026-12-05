@@ -44,6 +44,12 @@ UiAssets assets = UiAssets.load().withFile("app-theme.css", bytes);
 Views views = Views.builder(assets).theme("app-theme.css").build();
 ```
 
+A theme that changes the primary colour sets its companions with it: `--primary-hover`,
+`--primary-foreground`, `--ring`, `--fc-primary-tint`, and the primary tag's pair `--fc-tag-primary-bg` and
+`--fc-tag-primary-fg` (a tint and a darker text of the same hue; the example file sets them all). The kit's
+defaults keep white text on a solid colour at 4.5:1 or better and a field's border at 3:1: check your own
+values the same way.
+
 The document links it right after the kit's stylesheet. Start-up fails, naming the line and the rule, when the
 file breaks the grammar (Go `theme.CheckFile`, Java `ThemeFile.check`).
 

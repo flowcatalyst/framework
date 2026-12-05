@@ -42,14 +42,20 @@ public final class Classes {
           "icon", "size-9 rounded-lg");
 
   private static final Map<String, String> BADGE_VARIANTS =
-      Map.of(
-          "primary", "border-transparent bg-primary text-primary-foreground",
-          "secondary", "border-transparent bg-foreground/5 text-foreground",
-          "outline", "border-border text-foreground",
-          "destructive", "border-transparent bg-destructive text-destructive-foreground",
-          "success", "border-transparent bg-success text-success-foreground",
-          "info", "border-transparent bg-info text-info-foreground",
-          "warn", "border-transparent bg-warning text-warning-foreground");
+      Map.ofEntries(
+          Map.entry("primary", "border-transparent bg-tag-primary text-tag-primary-foreground"),
+          Map.entry("secondary", "border-transparent bg-foreground/5 text-foreground"),
+          Map.entry("outline", "border-border text-foreground"),
+          Map.entry("destructive", "border-transparent bg-tag-danger text-tag-danger-foreground"),
+          Map.entry("success", "border-transparent bg-tag-success text-tag-success-foreground"),
+          Map.entry("info", "border-transparent bg-tag-info text-tag-info-foreground"),
+          Map.entry("warn", "border-transparent bg-tag-warn text-tag-warn-foreground"),
+          Map.entry("primary-solid", "border-transparent bg-primary text-primary-foreground"),
+          Map.entry(
+              "destructive-solid", "border-transparent bg-destructive text-destructive-foreground"),
+          Map.entry("success-solid", "border-transparent bg-success text-success-foreground"),
+          Map.entry("info-solid", "border-transparent bg-info text-info-foreground"),
+          Map.entry("warn-solid", "border-transparent bg-warning text-warning-foreground"));
 
   private static final Map<String, String> ALERT_VARIANTS =
       Map.of(

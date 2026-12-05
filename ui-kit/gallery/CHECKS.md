@@ -143,7 +143,7 @@ override had outweighed a rule by specificity, against the light look, and now d
 The gallery's "Example theme" switch (or `?example-theme`) links `theme/example-theme.css` after the kit: checked
 in Chromium, `--primary` is the theme's in light and dark, the radii follow, no console error.
 
-## Gallery layout and the proposed look (2026-12-05)
+## Gallery layout (2026-12-05)
 
 The gallery's chrome changed (a top bar, a sidebar of sections with the current section's examples, a box that finds
 an example by name, a wider page column, a link on every example); the component markup and its order did not. Checked
@@ -153,13 +153,40 @@ by hand in Chrome at 1728px, with Datastar 1.0.5, not with the Playwright suite 
 |---|---|
 | PASS | the sidebar marks the section in view while the page scrolls, and lists that section's examples |
 | PASS | the find box shows only the sections and examples whose name contains the text; "No example has that name." when none does; clearing it restores the list |
-| PASS | Dark, Example theme and Proposed look switch the page; `?theme=dark` and `?proposed-look` set them on load |
-| PASS | the two shells in their iframes follow Dark and Proposed look |
+| PASS | Dark and Example theme switch the page; `?theme=dark` and `?example-theme` set them on load |
+| PASS | the two shells in their iframes follow Dark |
 | PASS | list page: a click on a row opens the drawer over the page and the top bar; Escape closes it |
 | PASS | dialog (frosted): opens as a modal above the chrome; Escape closes |
 | PASS | at 420px the page does not scroll sideways: the switches wrap to a second row, the sections become a strip above the page, a wide table scrolls inside its card |
 | PASS | browser console: no errors |
 
-`gallery/proposed-look.css` is a proposal to look at, linked only by that switch. Its first part sets listed tokens
-only; its second part holds rules that stand for changes to `fc-components.css` or to markup, which have not been made.
+## The kit's own look (2026-12-05)
 
+The default token values changed (contract section 18 rule 4a), with the tag, the badge and the list header. This is a
+change of look, so the comparison of 2026-12-04 (equal computed styles before and after) does not apply: what was
+checked is that the new values arrive. In Chrome, from `dist/kit.css` rebuilt by `./build.sh`, light and dark
+(computed styles read with `getComputedStyle`; a control's colours read after its 0.15s transition):
+
+| Result | Check |
+|---|---|
+| PASS | `html` is 14px; the body is `--background` and `--foreground` in both modes (`#f6f8fb` and `#1c3148`; `#0b1a2a` and `#dfe7ef`) |
+| PASS | a control's text is 13px: the button, the input and the hand-built `fc-btn` and `fc-input` (`--text-sm`); the primary button is 28px high, a 6px radius, white on `#0967d2` |
+| PASS | `fc-input` and the input's border are `--field-border` and `--input` (`#748ca4`), a 6px radius |
+| PASS | `fc-tag-success`: the tint and the text of `--fc-tag-success-*` in both modes, a pill (`--fc-radius-tag`), semibold, 12px |
+| PASS | the badge's `destructive` variant: `--fc-tag-danger-bg` and `--fc-tag-danger-fg`, a pill; `success-solid`: white on `--success` (light), `--success-foreground` on `--success` (dark) |
+| PASS | the list header (the data table's head): 12px, `--muted-foreground`, no capitals, no letter spacing |
+| PASS | a dialog opens with a 12px radius and its shadow; the sidebar and the app shell are flat navy in their iframes, in both modes |
+| PASS | Example theme, light and dark: `--primary` and the primary tag's pair are the theme's (`#818cf8` and `#a5b4fc` in dark), the tag's radius follows (3px) |
+| PASS | the page is as wide as the window (no sideways scroll); browser console: no errors |
+
+Contrast of the default values, computed (WCAG 2.x relative luminance), not measured in the browser: white on
+`--primary`, `--success`, `--info`, `--warning` and `--destructive` in the light mode is 5.41, 4.99, 5.59, 4.60 and
+5.54; the dark mode's foregrounds on the same five fills are 6.12, 6.91, 7.03, 6.32 and 5.97; each tag pair is 5.75 or
+better in the light mode and 6.2 or better on the card in the dark mode; `--muted-foreground` is 5.16 on the card,
+4.85 on the page and 4.66 on a hovered row (light); `--field-border` is 3.48 on the card and 3.27 on the page (light),
+3.53 and 3.93 (dark). Not better than before: the hand-built solid buttons in the dark mode (`--fc-success`,
+`--fc-info`, `--fc-warn`, `--fc-danger` under white text) read 3.5 to 3.9, and the filter count (`fc-badge`: white on
+the dark mode's `--primary`) 2.6.
+
+Not run again: the Playwright interaction suite at the top of this file, and the screenshots in `gallery/screenshots/`,
+which still show the look before this change.

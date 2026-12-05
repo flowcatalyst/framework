@@ -1,0 +1,9 @@
+{
+  "props": {
+    "variant": "success-solid"
+  },
+  "slots": {
+    "default": "Success solid"
+  },
+  "source": "gallery/index.html: element starting with '<span class=\"inline-flex w-fit shrink-0 items-center justify-center gap-1 rounded-[var(--fc-radius-tag)] border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap border-transparent bg-success text-success-foreground\">Success solid'"
+}

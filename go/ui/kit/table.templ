@@ -13,7 +13,7 @@ const (
 	tableClasses          = "w-full caption-bottom border-collapse text-sm"
 	tableDense            = "[&_td]:py-[0.4rem] [&_td]:px-3 [&_th]:px-3"
 	theadClasses          = "[&_tr]:border-b"
-	theadCaps             = "bg-subtle [&_th]:h-9 [&_th]:text-[12px] [&_th]:font-semibold [&_th]:tracking-wider [&_th]:text-subtle-foreground [&_th]:uppercase"
+	theadCaps             = "bg-subtle [&_th]:h-9 [&_th]:text-[12px] [&_th]:font-semibold [&_th]:text-muted-foreground"
 	tbodyClasses          = "[&_tr:last-child]:border-0"
 	tbodyStriped          = "[&_tr:nth-child(even)]:bg-subtle"
 	tfootClasses          = "border-t border-border bg-foreground/5 font-medium [&>tr]:last:border-b-0"
@@ -62,7 +62,8 @@ templ Table(p TableProps) {
 
 // THeadProps mirrors table.md's table_header.
 type THeadProps struct {
-	// Caps is the users-list uppercase header on a subtle fill.
+	// Caps is the list header: a subtle fill and small muted headings in sentence case
+	// (the name is from its capitals, which went with the look of 2026-12-05).
 	Caps bool `json:"caps"`
 }
 

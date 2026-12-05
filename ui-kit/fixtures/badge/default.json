@@ -3,5 +3,5 @@
   "slots": {
     "default": "Primary"
   },
-  "source": "gallery/index.html: element starting with '<span class=\"inline-flex w-fit shrink-0 items-center justify-center gap-1 rounded-md border px-2 py-0.5 text-xs font-bold whitespace-nowrap border-transparent bg-primary text-primary-foreground\">Primary'"
+  "source": "gallery/index.html: element starting with '<span class=\"inline-flex w-fit shrink-0 items-center justify-center gap-1 rounded-[var(--fc-radius-tag)] border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap border-transparent bg-tag-primary text-tag-primary-foreground\">Primary'"
 }

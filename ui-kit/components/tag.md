@@ -5,7 +5,7 @@
 
 ## Purpose
 
-A PrimeVue `Tag` with a severity. In fc-web's newer sections this role is played by `badge`; `tag` remains for the older hand-built sections.
+A label with a severity: a tint with a darker text of its hue, as a pill. In fc-web's newer sections this role is played by `badge`; `tag` remains for the older hand-built sections.
 
 ## Structure
 
@@ -17,7 +17,7 @@ A PrimeVue `Tag` with a severity. In fc-web's newer sections this role is played
 
 | Part | Element | Classes / attributes | Role |
 |---|---|---|---|
-| Root | `<span>` | `.fc-tag` (12px, bold, 2px radius, `padding .2rem .45rem`) + severity |  |
+| Root | `<span>` | `.fc-tag` (12px, semibold, `--fc-radius-tag`, `padding .15rem .6rem`) + severity |  |
 
 ## Options
 
@@ -25,14 +25,14 @@ Each row maps one option value to the classes (or attributes) it adds. Exactly o
 
 ### severity
 
-| Value | Class | Fill |
-|---|---|---|
-| success | fc-tag-success | #16a34a |
-| info | fc-tag-info | #0284c7 |
-| warn | fc-tag-warn | #ea580c |
-| danger | fc-tag-danger | #dc2626 |
-| secondary | fc-tag-secondary | `--fc-secondary-bg` |
-| primary | fc-tag-primary | `--primary` |
+| Value | Class | Background | Text |
+|---|---|---|---|
+| success | fc-tag-success | `--fc-tag-success-bg` | `--fc-tag-success-fg` |
+| info | fc-tag-info | `--fc-tag-info-bg` | `--fc-tag-info-fg` |
+| warn | fc-tag-warn | `--fc-tag-warn-bg` | `--fc-tag-warn-fg` |
+| danger | fc-tag-danger | `--fc-tag-danger-bg` | `--fc-tag-danger-fg` |
+| secondary | fc-tag-secondary | `--fc-secondary-bg` | `--fc-secondary-fg` |
+| primary | fc-tag-primary | `--fc-tag-primary-bg` | `--fc-tag-primary-fg` |
 
 ## Props
 
@@ -53,4 +53,4 @@ None.
 
 ## Notes for a template author
 
-Parameters: label, severity. See `badge.md` for the Tailwind equivalent (`success|info|warn|destructive|secondary|primary|outline`).
+Parameters: label, severity. See `badge.md` for the Tailwind equivalent (`success|info|warn|destructive|secondary|primary|outline`, and the `*-solid` fills, which the tag does not have).

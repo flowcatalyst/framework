@@ -301,7 +301,9 @@ public final class Props {
   /**
    * badge.md.
    *
-   * @param variant primary, secondary, outline, destructive, success, info, warn
+   * @param variant primary, secondary, outline, destructive, success, info, warn (a status is a
+   *     soft pill), or primary-solid, destructive-solid, success-solid, info-solid, warn-solid
+   *     (the saturated fills)
    * @param href renders a link
    * @param cls extra classes
    * @param attrs extra attributes

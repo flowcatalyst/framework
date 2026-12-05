@@ -20,7 +20,7 @@ A non-modal right panel over a list (the SPA's `EntityDrawer`): no mask, the lis
         <h2 class="fc-drawer-title" data-text="$selUser"></h2>
         <p class="fc-drawer-subtitle" data-text="$selEmail"></p>
       </div>
-      <div class="flex shrink-0 items-center gap-2"><span class="inline-flex w-fit shrink-0 items-center justify-center gap-1 rounded-md border px-2 py-0.5 text-xs font-bold whitespace-nowrap border-transparent bg-success text-success-foreground">Active</span></div>
+      <div class="flex shrink-0 items-center gap-2"><span class="inline-flex w-fit shrink-0 items-center justify-center gap-1 rounded-[var(--fc-radius-tag)] border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap border-transparent bg-tag-success text-tag-success-foreground">Active</span></div>
     </div>
   </header>
   <div class="fc-drawer-body">

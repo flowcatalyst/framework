@@ -387,16 +387,20 @@ theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
 2. **Groups.** `semantic`: what a business theme normally sets (surfaces and text, `--primary` and the severity
    colours with their foregrounds, borders, `--input`, `--ring`, `--subtle`). `components`: the colours of the
    hand-built `fc-*` classes (`--fc-*`: buttons, tags, inputs, menus, flash and banner messages, code chips and
-   the code block, the empty state, the password meter). `shell`: the sidebar and top bar (`--sidebar-*` of the
+   the code block, the empty state, the password meter). A status tag and a soft badge take a pair each, a tint
+   and a text of its hue: `--fc-tag-success-bg` and `--fc-tag-success-fg`, and the same for `info`, `warn`,
+   `danger` and `primary` (the secondary tag takes `--fc-secondary-bg` and `--fc-secondary-fg`); a theme that
+   sets `--primary` sets the `primary` pair with it. `shell`: the sidebar and top bar (`--sidebar-*` of the
    Topcoat sidebar, `--fc-sidebar-background`, `--fc-topbar-background`, `--fc-sidebar-accent`,
    `--fc-sidebar-ink` (the colour of the sidebar's text, rules and hover washes, mixed with transparency by
    `color-mix`), `--fc-avatar-background`). `charts`: `--fc-chart-1` to `--fc-chart-8` (section 16 rule 4).
    `shadows`: `--shadow-xs`, `--shadow-sm` and the `--fc-shadow-*` of popovers, menus, dialogs, the command
    palette, the drawer, the narrow-screen sidebar, a pressed choice and a flash message. `shape`: `--radius-sm`,
    `--radius-md`, `--radius-lg`, `--radius-xl` (the Tailwind utilities' radii) and `--fc-radius-control`,
-   `--fc-radius-card`, `--fc-radius-popover`, `--fc-radius-chip` (the hand-built classes'; the first two default
-   to `var(--radius-md)` and `var(--radius-xl)`). `type`: `--font-sans`, `--font-mono`, `--fc-font-size-root`
-   (the size of `html`, which every `rem` follows; 12.6px), and `--text-xs`, `--text-sm`, `--text-base`,
+   `--fc-radius-card`, `--fc-radius-popover`, `--fc-radius-chip`, `--fc-radius-tag` (the hand-built classes'; the
+   first two default to `var(--radius-md)` and `var(--radius-xl)`; the last is the tag's and the badge's, a pill
+   by default). `type`: `--font-sans`, `--font-mono`, `--fc-font-size-root`
+   (the size of `html`, which every `rem` follows; 14px), and `--text-xs`, `--text-sm`, `--text-base`,
    `--text-lg` with their `--line-height` companions. `spacing`: `--spacing`, the step of the Tailwind spacing
    utilities. `focus`: `--fc-focus-ring` (the hand-built buttons', inputs' and menu items' focus outline, default
    `var(--primary)`) and `--fc-focus-width` (2px, every hand-built focus outline); the utilities' focus ring and
@@ -417,6 +421,20 @@ theme is one CSS file of token values. Option 1 (rule 13) is planned, not built.
    danger row action and the pressed theme choice no longer take the hover colours in dark mode. The fonts moved
    from Tailwind's `@theme inline` to `@theme`, so the utilities and the body read `var(--font-sans)` and an
    override reaches them.
+4a. **The default look of 2026-12-05** (owner decision; rule 6 allows it, and this is its release note). The
+   default values changed, the names did not: the brand's blue (`#0967d2`) is the primary colour in place of
+   emerald and its navy the text, in both modes; the root is 14px with controls and table text at 13px
+   (`--text-sm`); controls are 6px, cards 12px, tags and badges pills; the shell is flat navy; shadows are two
+   soft layers. Every solid colour carries white text at 4.5:1 or better in the light mode, and `--field-border`
+   and `--input` read 3:1 or better against the card and the page in both modes. Eleven tokens were added
+   (the five `--fc-tag-*` pairs and `--fc-radius-tag`). Three things changed beside values: the tag classes
+   (`fc-tag-*`) and the badge's status variants are soft (a tint and a darker text; the fills remain as the
+   badge's `*-solid` variants), the badge is semibold with the tag's radius, and the list header (the table's
+   `caps` option and the data table's head) is in sentence case in `--muted-foreground` (the option keeps its
+   name). The hand-built classes' `font-size: 1rem` reads `--text-sm`, so their text stayed the size of the
+   utilities'. An application's theme and a client's override keep working: they set tokens by name. One that
+   set only `--primary` gets its own colour on buttons and the kit's blue on a primary tag until it sets the
+   `primary` pair.
 5. **Not tokens before option 1** (they keep their look and do not follow a theme): the utilities written into
    templates with a fixed colour (`text-red-600` and `text-amber-600` on the confirm dialog's and the error
    summary's icons, `bg-yellow-500/15 text-yellow-600` and `bg-red-500/15 text-red-600` in the permission-denied

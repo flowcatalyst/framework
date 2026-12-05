@@ -31,8 +31,8 @@ Each row maps one option value to the classes (or attributes) it adds. Exactly o
 
 | Value | Class | Look |
 |---|---|---|
-| primary | fc-btn-primary | emerald fill |
-| primary-outline | fc-btn-primary-outline | emerald outline |
+| primary | fc-btn-primary | primary fill |
+| primary-outline | fc-btn-primary-outline | primary outline |
 | secondary | fc-btn-secondary | grey fill |
 | outline | fc-btn-outline | grey outline |
 | warn-outline | fc-btn-warn-outline | orange outline |
@@ -40,7 +40,7 @@ Each row maps one option value to the classes (or attributes) it adds. Exactly o
 | danger | fc-btn-danger | red fill |
 | warn | fc-btn-warn | orange fill |
 | text | fc-btn-text | grey text |
-| text-primary | fc-btn-text-primary | emerald text |
+| text-primary | fc-btn-text-primary | primary text |
 | link | fc-btn-link | link style, no side padding |
 
 ### size / layout

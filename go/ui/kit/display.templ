@@ -19,18 +19,29 @@ const (
 	BadgeSuccess     BadgeVariant = "success"
 	BadgeInfo        BadgeVariant = "info"
 	BadgeWarn        BadgeVariant = "warn"
+	// The saturated fills, for a count or the one label that must stand out.
+	BadgePrimarySolid     BadgeVariant = "primary-solid"
+	BadgeDestructiveSolid BadgeVariant = "destructive-solid"
+	BadgeSuccessSolid     BadgeVariant = "success-solid"
+	BadgeInfoSolid        BadgeVariant = "info-solid"
+	BadgeWarnSolid        BadgeVariant = "warn-solid"
 )
 
-const badgeBase = "inline-flex w-fit shrink-0 items-center justify-center gap-1 rounded-md border px-2 py-0.5 text-xs font-bold whitespace-nowrap"
+const badgeBase = "inline-flex w-fit shrink-0 items-center justify-center gap-1 rounded-[var(--fc-radius-tag)] border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap"
 
 var badgeVariants = map[BadgeVariant]string{
-	BadgePrimary:     "border-transparent bg-primary text-primary-foreground",
-	BadgeSecondary:   "border-transparent bg-foreground/5 text-foreground",
-	BadgeOutline:     "border-border text-foreground",
-	BadgeDestructive: "border-transparent bg-destructive text-destructive-foreground",
-	BadgeSuccess:     "border-transparent bg-success text-success-foreground",
-	BadgeInfo:        "border-transparent bg-info text-info-foreground",
-	BadgeWarn:        "border-transparent bg-warning text-warning-foreground",
+	BadgePrimary:          "border-transparent bg-tag-primary text-tag-primary-foreground",
+	BadgeSecondary:        "border-transparent bg-foreground/5 text-foreground",
+	BadgeOutline:          "border-border text-foreground",
+	BadgeDestructive:      "border-transparent bg-tag-danger text-tag-danger-foreground",
+	BadgeSuccess:          "border-transparent bg-tag-success text-tag-success-foreground",
+	BadgeInfo:             "border-transparent bg-tag-info text-tag-info-foreground",
+	BadgeWarn:             "border-transparent bg-tag-warn text-tag-warn-foreground",
+	BadgePrimarySolid:     "border-transparent bg-primary text-primary-foreground",
+	BadgeDestructiveSolid: "border-transparent bg-destructive text-destructive-foreground",
+	BadgeSuccessSolid:     "border-transparent bg-success text-success-foreground",
+	BadgeInfoSolid:        "border-transparent bg-info text-info-foreground",
+	BadgeWarnSolid:        "border-transparent bg-warning text-warning-foreground",
 }
 
 // BadgeProps mirrors badge.md's Props table.
@@ -42,7 +53,8 @@ type BadgeProps struct {
 	Attrs templ.Attributes `json:"attrs"`
 }
 
-// Badge is badge.md (the PrimeVue Tag equivalent). Slot: the label.
+// Badge is badge.md: a status as a soft pill (a tint and a darker text of its hue), or a
+// saturated fill with a *Solid variant. Slot: the label.
 templ Badge(p BadgeProps) {
 	if p.Href != "" {
 		<a href={ SafeURL(p.Href) } class={ cx(badgeBase, pick("badge variant", badgeVariants, p.Variant, BadgePrimary), p.Class) } { Attrs(p.Attrs)... }>

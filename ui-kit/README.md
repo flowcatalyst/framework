@@ -23,14 +23,13 @@ A language-neutral port of the FlowCatalyst server-rendered UI components (the T
 | `theme/tokens.css` | The design tokens' defaults: CSS custom properties (light + dark), Tailwind `@theme`, radius/type scale |
 | `theme/tokens.json` | The design tokens' stable list (name, kind, group): the contract, `docs/contracts/server-rendered-ui.md` section 18; both implementations read it |
 | `theme/example-theme.css` | An example application theme (token values only); the gallery's "Example theme" switch links it |
-| `theme/fc-components.css` | The hand-built `.fc-*` classes (carried over from fc-web) |
+| `theme/fc-components.css` | The hand-built `.fc-*` classes (carried over from fc-web; every colour, shadow and radius is a token) |
 | `theme/kit.css` | Tailwind entry file (imports the two above, scans `gallery/` and `components/`) |
 | `build.sh` | Builds `dist/kit.css` with the Tailwind standalone CLI |
 | `dist/kit.css` | Build output (gitignored) |
 | `icons/` | Lucide sprite (90 icons), its licence, the icon list and `build-sprite.sh` (rebuilds the sprite from the pinned lucide-static release) |
 | `gallery/index.html` | Every component, every variant and state, light and dark, interactive. A sidebar lists the sections and, for the one in view, its examples; the box above it finds an example by name; every example has a link of its own (`#ex-...`) |
 | `gallery/gallery.css` | The gallery's own chrome (top bar, sidebar, page column). Not part of the kit: its elements carry `data-g`, its sizes are in px so a theme's `--fc-font-size-root` does not resize it |
-| `gallery/proposed-look.css` | A **proposal** for the kit's look, not the kit's look: the gallery's "Proposed look" switch (or `?proposed-look`) links it after the kit to compare. Part 1 is token values only; part 2 marks what would need a change to the kit. Nothing else reads it |
 | `gallery/sidebar.html`, `gallery/app-shell.html` | The two shells, embedded in the gallery as iframes |
 | `gallery/CHECKS.md` | Result of the scripted interaction checks (69 pass) |
 | `gallery/screenshots/` | Desktop screenshots, light and dark, plus open overlays |
@@ -48,7 +47,7 @@ python3 -m http.server 8099     # any static server rooted at ui-kit/
 open http://localhost:8099/gallery/index.html
 ```
 
-The switches in the top bar: **Dark** (also `?theme=dark`), **Example theme** (`?example-theme`, `theme/example-theme.css`) and **Proposed look** (`?proposed-look`, `gallery/proposed-look.css`). The component markup and its order are the reference and are not the chrome's to change: a new example goes inside a section's grid as before, and gets its entry in the sidebar by hand (an `id="ex-{section}-{name}"` on its card and a link in the section's `g-kids` list).
+The switches in the top bar: **Dark** (also `?theme=dark`) and **Example theme** (`?example-theme`, `theme/example-theme.css`). The component markup and its order are the reference and are not the chrome's to change: a new example goes inside a section's grid as before, and gets its entry in the sidebar by hand (an `id="ex-{section}-{name}"` on its card and a link in the section's `g-kids` list).
 
 It must be served over http(s): the icon sprite is referenced with `<use href>` (blocked on `file://`) and the shell iframes talk to the page with `postMessage`. `./build.sh --watch` rebuilds on change. The only network dependencies are the Tailwind download (once) and the Datastar CDN script (the gallery needs it to be interactive; the markup still renders without it).
 
@@ -57,7 +56,7 @@ It must be served over http(s): the icon sprite is referenced with `<use href>` 
 1. **Prefer the browser.** `<details>`, `<dialog>`, `popover`, native inputs, links and forms, CSS `:hover`/`:has()`. Topcoat does the same.
 2. **Datastar only where state is needed**: selected tab, sidebar collapse, drawer record, client filter/sort, dirty form, pick list, dialog open/close handlers. Server round trips (mechanism **c**) are `@get/@post/@delete` actions whose replies are SSE `datastar-patch-elements` events.
 3. **Dialogs open with Datastar, not `commandfor`.** `commandfor`/`command` is Chrome 135+, Firefox 144+, Safari 26.2+ (not yet universal), so the default is `data-on:click="document.getElementById('id').showModal()"` and `el.closest('dialog').close()`. The native alternative is noted in `components/dialog.md`.
-4. **Markup and classes are the themed fc-web copies, unchanged**, except where listed in `PORTING-NOTES.md` (dark mode tokens, `aria-describedby` on tooltips, light dismiss, ...).
+4. **Markup and classes are the themed fc-web copies, unchanged**, except where listed in `PORTING-NOTES.md` (dark mode tokens, `aria-describedby` on tooltips, light dismiss, the look of 2026-12-05, ...). The look itself is the kit's own since 2026-12-05 (`theme/tokens.css`), no longer fc-web's.
 5. **No JavaScript files, no Node, no npm.** All behaviour is attributes. (See PORTING-NOTES for the few inline expressions that are real JavaScript.)
 6. **Accessibility did not regress**: roles, labels, focus order and keyboard operation are kept; additions are listed.
 7. Signals are page-global: give every stateful component instance its own signal name.
