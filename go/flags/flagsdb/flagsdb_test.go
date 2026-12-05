@@ -72,7 +72,7 @@ func TestPostgresStoreSyncOverridesOrphansAndNotify(t *testing.T) {
 
 	acme := fw.MustClientID("acme")
 	beta := fw.MustClientID("beta")
-	opCtx := fw.ContextFor(fw.PlatformClient).WithTier(fw.TierAnchor)
+	opCtx := fw.ContextFor(fw.PlatformClient).WithPrincipal(fw.MustPrincipalID("prn_op")).WithTier(fw.TierAnchor)
 
 	if _, err := store.SetClientOverride(ctx, opCtx, flagSamples.Key(), acme.String(), flags.ClientOverrideInput{
 		Value: true, SetValue: true,

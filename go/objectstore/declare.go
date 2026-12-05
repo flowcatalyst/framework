@@ -191,6 +191,15 @@ func (s *Stores) Default() (Store, bool) {
 	return x, ok
 }
 
+// RequireDefault returns the default store, or an error when no object store is configured.
+func (s *Stores) RequireDefault() (Store, error) {
+	x, ok := s.Default()
+	if !ok {
+		return nil, fmt.Errorf("no default object store is configured")
+	}
+	return x, nil
+}
+
 // Names returns the stores' names in the order they were given.
 func (s *Stores) Names() []string { return slices.Clone(s.names) }
 
@@ -265,6 +274,14 @@ func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*
 	if len(problems) > 0 {
 		_ = out.Close() // start-up is failing anyway; the problems are what matters
 		return nil, errors.Join(problems...)
+	}
+	obs, err := newStoreMetrics(b)
+	if err != nil {
+		_ = out.Close()
+		return nil, err
+	}
+	for _, n := range out.names {
+		out.byName[n] = wrapStore(out.byName[n], obs)
 	}
 	out.cleanUploads(b, d)
 	b.OnShutdown(ModuleID, func(context.Context) error { return out.Close() })
@@ -360,7 +377,12 @@ func (s *Stores) cleanUploads(b *fw.Boot, d *Declared) {
 	var cleaned []Multiparter
 	var names []string
 	for _, n := range s.names {
-		if m, ok := s.byName[n].(Multiparter); ok && m.CleansUploads() {
+		st, ok := s.byName[n]
+		if !ok || st == nil {
+			continue
+		}
+		inner, _ := unwrapStore(st)
+		if m, ok := inner.(Multiparter); ok && m.CleansUploads() {
 			cleaned = append(cleaned, m)
 			names = append(names, n)
 		}

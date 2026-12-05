@@ -269,7 +269,8 @@ func (r *Registry) bindAdmin(rt *httpfw.Routes, o *adminOperations) {
 			return longrun.RunView{}, err
 		}
 		r.forget(client)
-		return r.runs.Accepted(ctx, ocx, in.Header, committed.Event().ExportRunID)
+		ev, _ := committed.Event()
+		return r.runs.Accepted(ctx, ocx, in.ResponseHeader, ev.ExportRunID)
 	}))
 	rt.Bind(httpfw.Handle(o.readExportOp, func(ctx context.Context, cx fw.Context, in httpfw.In[httpfw.NoBody]) (ExportView, error) {
 		ocx, _, err := operatorFor(cx, in.Params)
@@ -307,7 +308,7 @@ func (r *Registry) bindAdmin(rt *httpfw.Routes, o *adminOperations) {
 			return httpfw.Forbidden("FORBIDDEN", "this is for platform operators with "+perm.String())
 		}
 		client, err := fw.ParseClientID(req.PathValue("client"))
-		if err != nil {
+		if err != nil || client == fw.PlatformClient {
 			return httpfw.NotFound("There is no such client.")
 		}
 		return r.redirectToFile(w, req, cx.ForClient(client), req.PathValue("hook"), req.PathValue("name"))
@@ -340,7 +341,11 @@ func (r *Registry) PurgeWithoutExport(ctx context.Context, cx fw.Context, client
 	if err != nil {
 		return err
 	}
-	err = r.startPurge(ctx, base(), client, committed.Event().OffboardingID, "operator", "")
+	ev, ok := committed.Event()
+	if !ok {
+		return nil
+	}
+	err = r.startPurge(ctx, base(), client, ev.OffboardingID, "operator", "")
 	if errors.Is(err, errBusy) || isUnavailable(err) {
 		return nil // the timer or the reconcile starts it
 	}
@@ -355,5 +360,6 @@ func (r *Registry) StartExport(ctx context.Context, cx fw.Context) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return committed.Event().ExportRunID, nil
+	ev, _ := committed.Event()
+	return ev.ExportRunID, nil
 }

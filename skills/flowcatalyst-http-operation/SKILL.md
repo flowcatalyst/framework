@@ -50,7 +50,7 @@ AddOrderLineOp = httpfw.Post[AddLineBody, OrderView]("/api/orders/{orderId}/line
 |---|---|---|
 | Describe | `httpfw.Get`, `Post`, `Put`, `Patch`, `Delete`, `PostNoBody` | `Operation.get`, `post`, `put`, `patch`, `delete` |
 | Declare, before configuration is read | `web.Operations(...)` on the `*httpfw.Declared` | `OpenApi.declare(app, ...)` in `register` |
-| Bind the handler | `rt.Bind(httpfw.Handle(op, handler))` in the build function | `routes.bind(op, handler)` in `boot` |
+| Bind the handler | `rt.Bind(httpfw.Handle(op, handler))` in the build function (`web.AddRoutes(rt)` merges tables automatically) | `routes.bind(op, handler)` in `boot` |
 | Read the request | `in.Body`, `param.Value(in.Params)`, the `fw.Context` | `r.body()`, `r.path(P)`, `r.query(P)`, `r.context()` |
 | Answer | the response value, or an error | `Outcome.ok(v)`, `Outcome.noContent()`, `Outcome.failed(...)` |
 
@@ -87,14 +87,15 @@ A request is checked in a fixed order before the handler runs: the context (`401
 - **The client comes from the `Context`**, never from the path, the query or the body, and every
   query filters on it. Answer another client's record as not found, so that its existence does not
   leak.
-- **In Go, name a validated field with `validate.FieldOf`**
-  (`validate.FieldOf(func(b *Body) *string { return &b.Name }, rules...)`), which takes the name
-  from the field. `validate.Field` writes the name as text beside a getter, and a copied line can
-  then check one field and report another: keep it for a converted or computed value. One spec per
-  field, in both languages: a second one with the same name is refused when the validator is
-  declared. In Java the name is text, so read it against the method reference beside it.
+- **In Go, name validated fields with `validate.For` or `validate.FieldOf`**:
+  `validate.For(func(v *validate.Validator[Body], b *Body) { validate.Bind(v, &b.Name, ...) })`
+  (or `validate.BindOptional` for pointer fields) takes the JSON name from the field pointer.
+  `validate.Field` writes the name as text beside a getter, so keep it for converted or computed
+  values. One spec per field in both languages. In Java `Validator` lives in
+  `io.flowcatalyst.framework.validate` and `framework-errorprone` checks field names at compile time.
 - **Constraints live in the body's validator and nowhere else.** The document and the browser's form
-  read the same rules, so a second copy drifts.
+  read the same rules, so a second copy drifts. Share expected errors across use case and operation
+  with Go `usecase.ErrorSpec` + `ErrorSpec(...)` on the operation builder.
 - **Give the API its own view types.** Never return an aggregate: the document refuses types it
   cannot describe, and internal fields would reach the wire. In Go use `int32`, `int64` and
   `float64`, and a pointer with `omitzero` for an optional field. In Java `@Nullable` means "may be

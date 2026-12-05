@@ -213,6 +213,16 @@ func (b *Boot) command(name string) (CommandFunc, bool) {
 	return c, ok
 }
 
+func (b *Boot) commandNames() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	names := make([]string, 0, len(b.commands))
+	for name := range b.commands {
+		names = append(names, name)
+	}
+	return names
+}
+
 // newBoot configures the application: it reads every source, resolves every declared setting
 // and instance section, and builds the core services. Every configuration problem is returned
 // at once.

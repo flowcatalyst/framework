@@ -27,7 +27,7 @@ import (
 // The browser end-to-end launcher: `tickets-trial e2e <app-port> <control-port> [--dist <dir>] [<public-origin>]`.
 //
 // It is the Go counterpart of the Java TicketsE2e (examples/tickets-trial, test sources) on the shared
-// kit (docs/guide/e2e-kit.md): the real application serving the built single-page application, on an
+// kit (https://docs.flowcatalyst.tech/framework/testing/e2e-kit/): the real application serving the built single-page application, on an
 // embedded PostgreSQL 18 (never 15432), with authtest.Provider standing in for the platform's sign-in,
 // a fake platform for the service account and the job-completion calls, and a fake notification
 // service; and the kit's control endpoints, plus the service's own: empty the data, move the clock and

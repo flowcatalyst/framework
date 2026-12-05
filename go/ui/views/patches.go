@@ -98,5 +98,9 @@ func (p *Patches) Flash(kind look.FlashKind, summary, detail string) error {
 // signal).
 func (p *Patches) Signals(signals map[string]any) error { return p.sse.PatchSignals(signals) }
 
+// Ping writes an SSE comment (": ping\n\n") to keep an idle stream open through proxies and load
+// balancers and detect disconnected clients.
+func (p *Patches) Ping() error { return p.sse.Ping() }
+
 // SSE is the underlying stream, for what [Patches] does not cover (patch options, signals options).
 func (p *Patches) SSE() *ds.SSE { return p.sse }

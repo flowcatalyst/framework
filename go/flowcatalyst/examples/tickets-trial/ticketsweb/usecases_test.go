@@ -107,7 +107,8 @@ func (r *rig) open(client fw.ClientID, p domain.Priority) string {
 	if err != nil {
 		r.t.Fatalf("open: %v", err)
 	}
-	return done.Event().TicketID
+	ev, _ := done.Event()
+	return ev.TicketID
 }
 
 func must(t *testing.T, err error) {
@@ -351,7 +352,7 @@ func TestAUseCaseChecksTheCallersPermissionAndTheKindOfPrincipalItNeeds(t *testi
 	}
 	// the sweep's use case is the service's only: not even an agent may flag a ticket
 	_, err = r.built.Service.FlagSLABreach.Run(r.ctx, agent(acme), tickets.FlagSLABreachCmd{TicketID: tid})
-	if ue := failed(t, err); ue.Code() != "NOT_A_SERVICE" {
+	if ue := failed(t, err); ue.Code() != usecase.ServiceRequired.String() {
 		t.Errorf("agent flags: %s", ue.Code())
 	}
 	if n := r.count("SELECT count(*) FROM outbox_messages"); n != outbox {
@@ -444,9 +445,8 @@ func TestATicketPastItsDeadlineIsFlaggedOnceAndOnlyWhileSomeoneStillOwesAnAnswer
 	must(t, r.assign(agent(acme), resolved, "agent_1"))
 	must(t, r.change(agent(acme), resolved, domain.Start, nil))
 	must(t, r.change(agent(acme), resolved, domain.Resolve, new("Done in time")))
-	flag := func(cx fw.Context, tid string) error {
-		_, err := r.built.Service.FlagSLABreach.Run(r.ctx, cx, tickets.FlagSLABreachCmd{TicketID: tid})
-		return err
+	flag := func(cx fw.Context, tid string) (usecase.Committed[tickets.TicketBreached], error) {
+		return r.built.Service.FlagSLABreach.Run(r.ctx, cx, tickets.FlagSLABreachCmd{TicketID: tid})
 	}
 	clientsOf := func() []fw.ClientID {
 		cs, err := tickets.OverdueClients(r.ctx, r.built.DB, r.clock.Now())
@@ -459,8 +459,8 @@ func TestATicketPastItsDeadlineIsFlaggedOnceAndOnlyWhileSomeoneStillOwesAnAnswer
 	if cs := clientsOf(); len(cs) != 0 {
 		t.Errorf("clients before the deadline: %v", cs)
 	}
-	if ue := failed(t, flag(service(acme), acmeUrgent)); ue.Code() != "NOT_OVERDUE" {
-		t.Errorf("before the deadline: %s", ue.Code())
+	if done, err := flag(service(acme), acmeUrgent); err != nil || done.Changed() || done.NoChangeReason() != "not overdue" {
+		t.Errorf("before the deadline: changed=%v reason=%q err=%v", done.Changed(), done.NoChangeReason(), err)
 	}
 
 	r.clock.Set(start.Add(61 * time.Minute))
@@ -501,11 +501,11 @@ func TestATicketPastItsDeadlineIsFlaggedOnceAndOnlyWhileSomeoneStillOwesAnAnswer
 	if cs := clientsOf(); len(cs) != 0 {
 		t.Errorf("clients after the sweep: %v", cs)
 	}
-	if ue := failed(t, flag(service(acme), acmeUrgent)); ue.Code() != "NOT_OVERDUE" {
-		t.Errorf("twice: %s", ue.Code())
+	if done, err := flag(service(acme), acmeUrgent); err != nil || done.Changed() || done.NoChangeReason() != "not overdue" {
+		t.Errorf("twice: changed=%v reason=%q err=%v", done.Changed(), done.NoChangeReason(), err)
 	}
-	if ue := failed(t, flag(service(globex), acmeUrgent)); ue.Code() != "TICKET_NOT_FOUND" {
-		t.Errorf("another client's ticket: %s", ue.Code())
+	if _, err := flag(service(globex), acmeUrgent); failed(t, err).Code() != "TICKET_NOT_FOUND" {
+		t.Errorf("another client's ticket: %v", err)
 	}
 	if n := r.count("SELECT count(*) FROM outbox_messages WHERE payload::jsonb ->> 'type' = 'tickets-trial:support:ticket:sla-breached'"); n != 2 {
 		t.Errorf("breach events %d", n)

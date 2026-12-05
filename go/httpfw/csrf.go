@@ -61,7 +61,7 @@ func (g *CSRFGuard) Check(r *http.Request) error {
 	}
 	if !allowed {
 		if st, ok := r.Context().Value(stateKey{}).(*reqState); ok {
-			st.logger.Info("refused a cross-origin request", slog.String("method", r.Method),
+			st.logger.InfoContext(r.Context(), "refused a cross-origin request", slog.String("method", r.Method),
 				slog.String("path", r.URL.Path), slog.String("sec_fetch_site", logSafe(site)), slog.String("origin", logSafe(sent)))
 		}
 		return NewError(http.StatusForbidden, "CROSS_ORIGIN_REQUEST", "cross-origin requests are not allowed here")

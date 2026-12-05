@@ -115,13 +115,14 @@ func atLeastOne(v int) string {
 	return ""
 }
 
+// DeclareWith is a deprecated alias for [Declare], which now accepts options directly.
+func DeclareWith(app *fw.App, opts ...DeclareOption) *Declared { return Declare(app, opts...) }
+
 // Declare declares the push module (push contract section 10): the settings push.*, the claim on
 // the configuration component "push" (a misspelt key under it fails start-up) and the migration set
-// (module push, applied to the default database instance).
-func Declare(app *fw.App) *Declared { return DeclareWith(app) }
-
-// DeclareWith is [Declare] with options: [ExternalMigrations], [OptionalTicketKey].
-func DeclareWith(app *fw.App, opts ...DeclareOption) *Declared {
+// (module push, applied to the default database instance). Options such as [ExternalMigrations] and
+// [OptionalTicketKey] may be passed directly.
+func Declare(app *fw.App, opts ...DeclareOption) *Declared {
 	var do declareOptions
 	for _, f := range opts {
 		f(&do)

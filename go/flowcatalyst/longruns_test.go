@@ -223,7 +223,8 @@ func (lr *lrRig) start(pages int) string {
 	if err != nil {
 		lr.t.Fatalf("start: %v", err)
 	}
-	return committed.Event().Run
+	ev, _ := committed.Event()
+	return ev.Run
 }
 
 // lrJob is a dispatch job of a run as it lies in the outbox.

@@ -49,24 +49,29 @@ type Dispatcher struct {
 // ServeHTTP implements http.Handler.
 func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	st := &reqState{correlation: correlationOf(r), maxBody: d.opts.maxBody, logger: d.opts.logger, draining: d.opts.drain, dispatcher: d}
-	caller, _ := trace.Extract(r.Header)
-	origin := trace.ChildOf(caller, false)
-	if written, ok := trace.WrittenAt(caller.State); ok && d.opts.clock.Now().Sub(written) > trace.LateAfter {
-		origin = trace.LinkedTo(caller, false) // a delivery long after its row was written: a new trace that links back
+	bypass := d.bypass[r.Method+" "+r.URL.Path]
+	ctx := r.Context()
+	if !bypass {
+		caller, _ := trace.Extract(r.Header)
+		origin := trace.ChildOf(caller, false)
+		if written, ok := trace.WrittenAt(caller.State); ok && d.opts.clock.Now().Sub(written) > trace.LateAfter {
+			origin = trace.LinkedTo(caller, false) // a delivery long after its row was written: a new trace that links back
+		}
+		var span *trace.Span
+		ctx, span = d.opts.tracer.Root(ctx, trace.Server, r.Method+" "+unmatched, origin)
+		st.span, st.sampled = span, caller.Sampled
 	}
-	ctx, span := d.opts.tracer.Root(r.Context(), trace.Server, r.Method+" "+unmatched, origin)
-	st.span, st.sampled = span, caller.Sampled
 	r = r.WithContext(context.WithValue(ctx, stateKey{}, st))
 	h := w.Header()
 	h.Set(correlationHeader, st.correlation.String())
-	if c := span.Context(); c.IsValid() {
+	if c := st.span.Context(); c.IsValid() {
 		h.Set(trace.HeaderTraceparent, c.Traceparent())
 	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	rec := &recorder{ResponseWriter: w, head: r.Method == http.MethodHead}
 
 	pipeline := d.route
-	if !d.bypass[r.Method+" "+r.URL.Path] {
+	if !bypass {
 		for _, mw := range slices.Backward(d.global) {
 			pipeline = mw(pipeline)
 		}
@@ -84,6 +89,9 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // 5xx is an error: a 4xx is an outcome. The message is the status and never the error's text, which
 // the log line carries beside the trace id.
 func (d *Dispatcher) endSpan(st *reqState, rec *recorder, r *http.Request) {
+	if st.span == nil {
+		return
+	}
 	status := http.StatusOK
 	if rec.wrote {
 		status = rec.status

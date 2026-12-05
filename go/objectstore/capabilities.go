@@ -232,12 +232,20 @@ func unsupported(s Store, what string) error {
 	return fmt.Errorf("%w: object store '%s' cannot %s", ErrUnsupported, s.Name(), what)
 }
 
+func storeNameOf(s Store) string {
+	if s == nil {
+		return ""
+	}
+	return s.Name()
+}
+
 // ReadURL returns a signed URL that answers GET with the value of key until it expires. (The
 // application's signed routes also answer HEAD; S3 signs the method, so its URL does not.) It does
 // not check that the value exists: the URL answers 404 when it does not. The caller has already
 // decided that whoever gets the URL may read the value.
 func ReadURL(ctx context.Context, s Store, key string, o ReadURLOptions) (SignedURL, error) {
-	p, ok := s.(Presigner)
+	inner, obs := unwrapStore(s)
+	p, ok := inner.(Presigner)
 	if !ok {
 		return SignedURL{}, unsupported(s, "sign URLs")
 	}
@@ -251,7 +259,13 @@ func ReadURL(ctx context.Context, s Store, key string, o ReadURLOptions) (Signed
 	if o.Expires, err = checkExpiry(o.Expires); err != nil {
 		return SignedURL{}, err
 	}
-	return p.PresignRead(ctx, key, o)
+	var out SignedURL
+	err = observeOp(ctx, storeNameOf(inner), "presign_read", obs, func(ctx context.Context) error {
+		var err error
+		out, err = p.PresignRead(ctx, key, o)
+		return err
+	})
+	return out, err
 }
 
 // WriteURL returns a signed URL that accepts one shape of PUT until it expires: this key, exactly
@@ -259,7 +273,8 @@ func ReadURL(ctx context.Context, s Store, key string, o ReadURLOptions) (Signed
 // value. The caller has already decided that whoever gets the URL may write the value, and how
 // large it may be.
 func WriteURL(ctx context.Context, s Store, key string, o WriteURLOptions) (SignedURL, error) {
-	p, ok := s.(Presigner)
+	inner, obs := unwrapStore(s)
+	p, ok := inner.(Presigner)
 	if !ok {
 		return SignedURL{}, unsupported(s, "sign URLs")
 	}
@@ -277,20 +292,36 @@ func WriteURL(ctx context.Context, s Store, key string, o WriteURLOptions) (Sign
 		return SignedURL{}, err
 	}
 	o.ContentType = ContentTypeOrDefault(o.ContentType)
-	return p.PresignWrite(ctx, key, o)
+	var out SignedURL
+	err = observeOp(ctx, storeNameOf(inner), "presign_write", obs, func(ctx context.Context) error {
+		var err error
+		out, err = p.PresignWrite(ctx, key, o)
+		return err
+	})
+	return out, err
 }
 
 // Open opens the value of key for reading, whatever its size: false (with a nil error) when there
 // is none. Close the Stream's Body.
 func Open(ctx context.Context, s Store, key string) (Stream, bool, error) {
-	st, ok := s.(Streamer)
+	inner, obs := unwrapStore(s)
+	st, ok := inner.(Streamer)
 	if !ok {
 		return Stream{}, false, unsupported(s, "stream values")
 	}
 	if err := CheckKey(key); err != nil {
 		return Stream{}, false, err
 	}
-	return st.OpenStream(ctx, key)
+	var (
+		stream Stream
+		found  bool
+	)
+	err := observeOp(ctx, storeNameOf(inner), "open_stream", obs, func(ctx context.Context) error {
+		var err error
+		stream, found, err = st.OpenStream(ctx, key)
+		return err
+	})
+	return stream, found, err
 }
 
 // Write stores what r yields under key, replacing any earlier value completely and atomically for
@@ -298,7 +329,8 @@ func Open(ctx context.Context, s Store, key string) (Stream, bool, error) {
 // the store's stream limit, or a reader that does not yield exactly o.Size bytes when that is
 // given, is an error wrapping [ErrInvalidArgument] and nothing is stored.
 func Write(ctx context.Context, s Store, key string, r io.Reader, o WriteOptions) error {
-	st, ok := s.(Streamer)
+	inner, obs := unwrapStore(s)
+	st, ok := inner.(Streamer)
 	if !ok {
 		return unsupported(s, "stream values")
 	}
@@ -314,13 +346,16 @@ func Write(ctx context.Context, s Store, key string, r io.Reader, o WriteOptions
 	if r == nil {
 		return fmt.Errorf("%w: no reader", ErrInvalidArgument)
 	}
-	return st.WriteStream(ctx, key, r, o)
+	return observeOp(ctx, storeNameOf(inner), "write_stream", obs, func(ctx context.Context) error {
+		return st.WriteStream(ctx, key, r, o)
+	})
 }
 
 // List returns one page of the store's keys that start with o.Prefix and are greater than o.After,
 // in ascending order. Pass the page's Next as After to read on; an empty Next ends the listing.
 func List(ctx context.Context, s Store, o ListOptions) (Page, error) {
-	l, ok := s.(Lister)
+	inner, obs := unwrapStore(s)
+	l, ok := inner.(Lister)
 	if !ok {
 		return Page{}, unsupported(s, "list keys")
 	}
@@ -338,13 +373,20 @@ func List(ctx context.Context, s Store, o ListOptions) (Page, error) {
 	case o.Limit < 1 || o.Limit > MaxListLimit:
 		return Page{}, fmt.Errorf("%w: a listing's limit is 1 to %d, was %d", ErrInvalidArgument, MaxListLimit, o.Limit)
 	}
-	return l.ListPage(ctx, o)
+	var out Page
+	err := observeOp(ctx, storeNameOf(inner), "list", obs, func(ctx context.Context) error {
+		var err error
+		out, err = l.ListPage(ctx, o)
+		return err
+	})
+	return out, err
 }
 
 // StartUpload begins a multipart upload to key. Nothing is readable under key until
 // [CompleteUpload]; an earlier value stays until then.
 func StartUpload(ctx context.Context, s Store, key string, o UploadOptions) (Upload, error) {
-	m, ok := s.(Multiparter)
+	inner, obs := unwrapStore(s)
+	m, ok := inner.(Multiparter)
 	if !ok {
 		return Upload{}, unsupported(s, "take multipart uploads")
 	}
@@ -355,14 +397,21 @@ func StartUpload(ctx context.Context, s Store, key string, o UploadOptions) (Upl
 		return Upload{}, err
 	}
 	o.ContentType = ContentTypeOrDefault(o.ContentType)
-	return m.StartUpload(ctx, key, o)
+	var out Upload
+	err := observeOp(ctx, storeNameOf(inner), "start_upload", obs, func(ctx context.Context) error {
+		var err error
+		out, err = m.StartUpload(ctx, key, o)
+		return err
+	})
+	return out, err
 }
 
 // PartURL returns a signed URL that accepts a PUT of exactly o.Size bytes as one part of the
 // upload. The answer to that PUT carries the part's tag in its ETag header, which the client
 // reports for [CompleteUpload].
 func PartURL(ctx context.Context, s Store, up Upload, part int, o PartURLOptions) (SignedURL, error) {
-	m, ok := s.(Multiparter)
+	inner, obs := unwrapStore(s)
+	m, ok := inner.(Multiparter)
 	if !ok {
 		return SignedURL{}, unsupported(s, "take multipart uploads")
 	}
@@ -373,14 +422,21 @@ func PartURL(ctx context.Context, s Store, up Upload, part int, o PartURLOptions
 	if o.Expires, err = checkExpiry(o.Expires); err != nil {
 		return SignedURL{}, err
 	}
-	return m.PresignPart(ctx, up, part, o)
+	var out SignedURL
+	err = observeOp(ctx, storeNameOf(inner), "presign_part", obs, func(ctx context.Context) error {
+		var err error
+		out, err = m.PresignPart(ctx, up, part, o)
+		return err
+	})
+	return out, err
 }
 
 // WritePart stores exactly size bytes of r as one part of the upload and returns it with its tag,
 // for an application that sends a part itself. The s3 driver holds the part in memory unless r can
 // seek (an *os.File, a *bytes.Reader).
 func WritePart(ctx context.Context, s Store, up Upload, part int, r io.Reader, size int64) (Part, error) {
-	m, ok := s.(Multiparter)
+	inner, obs := unwrapStore(s)
+	m, ok := inner.(Multiparter)
 	if !ok {
 		return Part{}, unsupported(s, "take multipart uploads")
 	}
@@ -390,7 +446,13 @@ func WritePart(ctx context.Context, s Store, up Upload, part int, r io.Reader, s
 	if r == nil {
 		return Part{}, fmt.Errorf("%w: no reader", ErrInvalidArgument)
 	}
-	return m.WritePart(ctx, up, part, r, size)
+	var out Part
+	err := observeOp(ctx, storeNameOf(inner), "write_part", obs, func(ctx context.Context) error {
+		var err error
+		out, err = m.WritePart(ctx, up, part, r, size)
+		return err
+	})
+	return out, err
 }
 
 // CompleteUpload makes the parts the value of the upload's key, atomically for readers, and returns
@@ -399,7 +461,8 @@ func WritePart(ctx context.Context, s Store, up Upload, part int, r io.Reader, s
 // error wrapping [ErrInvalidArgument] and the upload stays open; a total over the store's stream
 // limit is the same error and the upload is aborted. An unknown upload wraps [ErrUploadNotFound].
 func CompleteUpload(ctx context.Context, s Store, up Upload, parts []Part) (int64, error) {
-	m, ok := s.(Multiparter)
+	inner, obs := unwrapStore(s)
+	m, ok := inner.(Multiparter)
 	if !ok {
 		return 0, unsupported(s, "take multipart uploads")
 	}
@@ -422,31 +485,47 @@ func CompleteUpload(ctx context.Context, s Store, up Upload, parts []Part) (int6
 		}
 		last = p.Number
 	}
-	return m.CompleteUpload(ctx, up, parts)
+	var size int64
+	err := observeOp(ctx, storeNameOf(inner), "complete_upload", obs, func(ctx context.Context) error {
+		var err error
+		size, err = m.CompleteUpload(ctx, up, parts)
+		return err
+	})
+	return size, err
 }
 
 // AbortUpload discards the upload and its parts. Aborting an upload that does not exist is not an
 // error.
 func AbortUpload(ctx context.Context, s Store, up Upload) error {
-	m, ok := s.(Multiparter)
+	inner, obs := unwrapStore(s)
+	m, ok := inner.(Multiparter)
 	if !ok {
 		return unsupported(s, "take multipart uploads")
 	}
 	if err := checkUpload(up); err != nil {
 		return err
 	}
-	return m.AbortUpload(ctx, up)
+	return observeOp(ctx, storeNameOf(inner), "abort_upload", obs, func(ctx context.Context) error {
+		return m.AbortUpload(ctx, up)
+	})
 }
 
 // AbortUploadsBefore aborts every unfinished upload of the store that was started before the
 // moment, and returns how many. The module's clean-up loop calls it; an application needs it only
 // for a clean-up of its own.
 func AbortUploadsBefore(ctx context.Context, s Store, before time.Time) (int, error) {
-	m, ok := s.(Multiparter)
+	inner, obs := unwrapStore(s)
+	m, ok := inner.(Multiparter)
 	if !ok {
 		return 0, unsupported(s, "take multipart uploads")
 	}
-	return m.AbortUploadsBefore(ctx, before)
+	var n int
+	err := observeOp(ctx, storeNameOf(inner), "abort_uploads_before", obs, func(ctx context.Context) error {
+		var err error
+		n, err = m.AbortUploadsBefore(ctx, before)
+		return err
+	})
+	return n, err
 }
 
 // checkExpiry returns the expiry to sign: the default for zero, else d when it is in range.

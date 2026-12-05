@@ -23,13 +23,14 @@ import (
 // timeouts, the health and metrics endpoints and a graceful drain. [NewServer] makes one; it is
 // the application's [fw.Serve].
 type Server struct {
-	dispatcher *Dispatcher
-	srv        *http.Server
-	log        *slog.Logger
-	host       string
-	port       int
-	grace      time.Duration
-	boot       *fw.Boot
+	dispatcher     *Dispatcher
+	srv            *http.Server
+	log            *slog.Logger
+	host           string
+	port           int
+	maxConnections int
+	grace          time.Duration
+	boot           *fw.Boot
 
 	listener net.Listener
 	started  atomic.Bool
@@ -47,8 +48,19 @@ type Server struct {
 // result to Launch as the application's Serve.
 func NewServer(b *fw.Boot, d *Declared, tables []*Routes, opts ...Option) (*Server, error) {
 	log := b.Logger(ModuleID)
+	maxConns := d.maxConnections.Get(b)
+	if maxConns > 0 {
+		if raw, ok := b.ConfigValue("push.max-streams"); ok {
+			if maxStreams, ok := raw.(int); ok && maxConns < maxStreams {
+				return nil, &fw.StartupError{Problems: []fw.Problem{{
+					Module: ModuleID, Key: d.maxConnections.Setting().Key(),
+					Message: fmt.Sprintf("must be at least push.max-streams (%d) when non-zero, was %d", maxStreams, maxConns),
+				}}}
+			}
+		}
+	}
 	s := &Server{
-		host: d.host.Get(b), port: d.port.Get(b), boot: b, log: log,
+		host: d.host.Get(b), port: d.port.Get(b), maxConnections: maxConns, boot: b, log: log,
 		grace: b.ShutdownDrain(), drain: make(chan struct{}),
 	}
 	if g, ok := d.shutdownGrace.Lookup(b); ok {
@@ -89,7 +101,14 @@ func NewServer(b *fw.Boot, d *Declared, tables []*Routes, opts ...Option) (*Serv
 		mountProfiling(own, t)
 		log.Warn("the profiling endpoints are enabled", slog.String("path", profilingPath))
 	}
-	all := append(append([]*Routes(nil), tables...), own)
+	all := d.Routes()
+	for _, t := range tables {
+		if t == nil || slices.Contains(all, t) {
+			continue
+		}
+		all = append(all, t)
+	}
+	all = append(all, own)
 	c := d.cors
 	crossOrigin := newCORS(c.origins.Get(b), c.methods.Get(b), c.headers.Get(b), c.exposed.Get(b), c.maxAge.Get(b))
 	base := []Option{
@@ -137,6 +156,9 @@ func (s *Server) listen(ctx context.Context) error {
 	ln, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("cannot listen on %s: %w", addr, err)
+	}
+	if s.maxConnections > 0 {
+		ln = newLimitListener(ln, s.maxConnections)
 	}
 	s.listener = ln
 	s.started.Store(true)

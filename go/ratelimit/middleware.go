@@ -181,7 +181,7 @@ func (m *mw) wrap(next httpfw.HandlerFunc) httpfw.HandlerFunc {
 			case problem != "":
 				m.policyFailures.Inc()
 				if m.warnPolicy.due(m.cfg.clock.Now()) {
-					m.cfg.log.Warn(fmt.Sprintf("rate limiter %s: %s; requests are %s", m.limiter.Name(), problem, m.failureVerb("decided with the default policy", "refused")))
+					m.cfg.log.WarnContext(r.Context(), fmt.Sprintf("rate limiter %s: %s; requests are %s", m.limiter.Name(), problem, m.failureVerb("decided with the default policy", "refused")))
 				}
 				if m.cfg.onFailure == Deny {
 					return httpfw.NewError(http.StatusServiceUnavailable, "UNAVAILABLE", "rate limiting is unavailable")
@@ -207,7 +207,7 @@ func (m *mw) wrap(next httpfw.HandlerFunc) httpfw.HandlerFunc {
 			}
 			m.storeFailures.Inc()
 			if m.warnStore.due(m.cfg.clock.Now()) {
-				m.cfg.log.Warn(fmt.Sprintf("rate limiter %s: the store failed (%v); requests are %s", m.limiter.Name(), err, m.failureVerb("let through", "refused")))
+				m.cfg.log.WarnContext(r.Context(), fmt.Sprintf("rate limiter %s: the store failed (%v); requests are %s", m.limiter.Name(), err, m.failureVerb("let through", "refused")))
 			}
 			if m.cfg.onFailure == Deny {
 				return httpfw.NewError(http.StatusServiceUnavailable, "UNAVAILABLE", "rate limiting is unavailable")

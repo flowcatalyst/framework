@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/flowcatalyst/framework/go/background"
+	"github.com/flowcatalyst/framework/go/errlog"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/trace"
 )
@@ -492,5 +493,121 @@ func TestAFieldTheLoggerWasDerivedWithIsNotRepeatedFromTheContext(t *testing.T) 
 	l := out.line(t, "derived and placed")
 	if n := strings.Count(l, `"client":"acme"`); n != 1 {
 		t.Errorf("the client appears %d times in %s", n, l)
+	}
+}
+
+func TestWarnAndErrorLogsAttachSafeEventsToActiveSpan(t *testing.T) {
+	t.Parallel()
+	e := &fakeExporter{}
+	r, _ := started(t, map[string]string{"TRACING_SAMPLE_RATIO": "1"}, fw.WithTraceExporter(e))
+	b := r.Boot()
+	ctx, root := b.Tracer().Root(t.Context(), trace.Server, "POST /orders")
+	log := b.Logger("orders")
+	log.InfoContext(ctx, "ordinary info", slog.String("email", "ada@example.com"))
+	log.WarnContext(ctx, "retrying upstream",
+		slog.String("email", "ada@example.com"),
+		slog.String(errlog.KeyCode, "UPSTREAM_BUSY"),
+		slog.String(errlog.KeyType, "*net.OpError"),
+		slog.String(errlog.KeyError, "dial tcp 10.0.0.5:443: hunter2"),
+	)
+	log.ErrorContext(ctx, "processing failed",
+		slog.String(errlog.KeyCode, "INTERNAL"),
+		slog.String("secret_hint", "never-on-span"),
+	)
+	root.End()
+	if err := r.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.spans) != 1 {
+		t.Fatalf("spans = %d, want 1", len(e.spans))
+	}
+	events := e.spans[0].Events
+	if len(events) != 2 {
+		t.Fatalf("events = %+v, want 2 (WARN and ERROR only)", events)
+	}
+	if events[0].Name != "log" || events[1].Name != "log" {
+		t.Fatalf("event names = %q, %q", events[0].Name, events[1].Name)
+	}
+	attrMap := func(ev trace.Event) map[string]string {
+		m := map[string]string{}
+		for _, a := range ev.Attrs {
+			m[a.Key] = a.Str()
+		}
+		return m
+	}
+	warnAttrs := attrMap(events[0])
+	if warnAttrs["log.severity"] != "WARN" || warnAttrs["log.message"] != "retrying upstream" ||
+		warnAttrs[errlog.KeyCode] != "UPSTREAM_BUSY" || warnAttrs[errlog.KeyType] != "*net.OpError" {
+		t.Errorf("warn event attrs = %v", warnAttrs)
+	}
+	for k, v := range warnAttrs {
+		if k == "email" || k == errlog.KeyError || strings.Contains(v, "ada@example.com") || strings.Contains(v, "hunter2") {
+			t.Errorf("warn event leaked unsafe attr %s=%q", k, v)
+		}
+	}
+	errAttrs := attrMap(events[1])
+	if errAttrs["log.severity"] != "ERROR" || errAttrs["log.message"] != "processing failed" || errAttrs[errlog.KeyCode] != "INTERNAL" {
+		t.Errorf("error event attrs = %v", errAttrs)
+	}
+	if _, leaked := errAttrs["secret_hint"]; leaked {
+		t.Errorf("error event leaked arbitrary attr: %v", errAttrs)
+	}
+}
+
+func TestTheOTLPExporterFallsBackToStandardEnvVars(t *testing.T) {
+	t.Parallel()
+	var (
+		mu    sync.Mutex
+		paths []string
+	)
+	collector := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		_, _ = io.ReadAll(req.Body)
+		mu.Lock()
+		paths = append(paths, req.URL.Path)
+		mu.Unlock()
+	}))
+	defer collector.Close()
+
+	// OTEL_EXPORTER_OTLP_ENDPOINT works when tracing.otlp.endpoint is unset.
+	r1, _ := started(t, map[string]string{
+		"TRACING_EXPORTER":            "otlp",
+		"OTEL_EXPORTER_OTLP_ENDPOINT": collector.URL,
+		"TRACING_SAMPLE_RATIO":        "1",
+	})
+	_, root1 := r1.Boot().Tracer().Root(t.Context(), trace.Server, "GET /fallback")
+	root1.End()
+	if err := r1.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+
+	// OTEL_EXPORTER_OTLP_TRACES_ENDPOINT takes precedence over OTEL_EXPORTER_OTLP_ENDPOINT.
+	r2, _ := started(t, map[string]string{
+		"TRACING_EXPORTER":                   "otlp",
+		"OTEL_EXPORTER_OTLP_ENDPOINT":        "http://127.0.0.1:1",
+		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": collector.URL + "/custom/traces",
+		"TRACING_SAMPLE_RATIO":               "1",
+	})
+	_, root2 := r2.Boot().Tracer().Root(t.Context(), trace.Server, "GET /traces-specific")
+	root2.End()
+	if err := r2.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(paths) != 2 || paths[0] != "/v1/traces" || paths[1] != "/custom/traces" {
+		t.Fatalf("received export paths = %v, want [/v1/traces /custom/traces]", paths)
+	}
+
+	// Invalid fallback URL fails startup cleanly on tracing.otlp.endpoint.
+	problems := startProblems(t, map[string]string{
+		"APP_ENV":                     "test",
+		"TRACING_EXPORTER":            "otlp",
+		"OTEL_EXPORTER_OTLP_ENDPOINT": "not-a-url",
+	})
+	if len(problems) != 1 || problems[0].Key != "tracing.otlp.endpoint" {
+		t.Fatalf("problems = %+v, want tracing.otlp.endpoint error", problems)
 	}
 }

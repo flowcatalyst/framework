@@ -149,9 +149,9 @@ func BuildWeb(d Declared, x Deps) fw.BuildFunc {
 		if err := database.Migrate(ctx, b, dbs); err != nil {
 			return nil, err
 		}
-		db, ok := dbs.Default()
-		if !ok {
-			return nil, fmt.Errorf("no database instance is configured")
+		db, err := dbs.RequireDefault()
+		if err != nil {
+			return nil, err
 		}
 		runner, err := usecase.NewRunner(b, d.outbox, db)
 		if err != nil {
@@ -239,9 +239,9 @@ func BuildScenario(d Declared, x Deps) fw.BuildFunc {
 		if err := database.Migrate(ctx, b, dbs); err != nil {
 			return nil, err
 		}
-		db, ok := dbs.Default()
-		if !ok {
-			return nil, fmt.Errorf("no database instance is configured")
+		db, err := dbs.RequireDefault()
+		if err != nil {
+			return nil, err
 		}
 		runner, err := usecase.NewRunner(b, d.outbox, db)
 		if err != nil {
@@ -281,7 +281,8 @@ func run(ctx context.Context, svc *orders.Service, db *database.DB, client fw.Cl
 	if err != nil {
 		return report, nil
 	}
-	orderID := placed.Event().OrderID
+	ev, _ := placed.Event()
+	orderID := ev.OrderID
 	add := func(sku string, qty, price int64) string {
 		cmd, err := orders.ParseAddLine(orderID, sku, qty, price)
 		if err != nil {

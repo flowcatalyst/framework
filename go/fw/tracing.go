@@ -45,7 +45,7 @@ func declareTracing(d *Declarer) tracingSettings {
 			"Where kept spans go: none (nothing is recorded), otlp, or log (local and test only).",
 			TraceNone, TraceOTLP, TraceLog).WithDefault(TraceNone)),
 		endpoint: config.Declare(d, config.URL("tracing.otlp.endpoint",
-			"The collector's http or https URL; /v1/traces is used when it has no path. Required by the otlp exporter.")),
+			"The collector's http or https URL; /v1/traces is used when it has no path. Required by the otlp exporter unless OTEL_EXPORTER_OTLP_TRACES_ENDPOINT or OTEL_EXPORTER_OTLP_ENDPOINT is set.")),
 		headers: config.Declare(d, config.SecretValue("tracing.otlp.headers",
 			"Headers sent with every export, as Name=value pairs separated by commas.")),
 		ratio: config.Declare(d, config.String("tracing.sample-ratio",
@@ -100,6 +100,22 @@ func parseHeaders(s string) (map[string]string, error) {
 
 func localOrTest(env string) bool { return env == "local" || env == "test" }
 
+// resolveOTLPEndpoint returns tracing.otlp.endpoint when set, else falls back to standard
+// OTEL_EXPORTER_OTLP_TRACES_ENDPOINT / OTEL_EXPORTER_OTLP_ENDPOINT environment variables.
+func (a *App) resolveOTLPEndpoint(b *Boot) (string, bool) {
+	if endpoint, ok := a.core.tracing.endpoint.Lookup(b); ok {
+		return endpoint.String(), true
+	}
+	for _, envKey := range []string{"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"} {
+		if raw, ok := b.LookupEnv(envKey); ok {
+			if trimmed := strings.TrimSpace(raw); trimmed != "" {
+				return trimmed, true
+			}
+		}
+	}
+	return "", false
+}
+
 // observabilityProblems checks the logging and tracing settings that depend on each other or on
 // the environment, so that they are reported with every other configuration problem.
 func (a *App) observabilityProblems(b *Boot) []Problem {
@@ -124,12 +140,12 @@ func (a *App) observabilityProblems(b *Boot) []Problem {
 			})
 		}
 	case TraceOTLP:
-		endpoint, ok := t.endpoint.Lookup(b)
+		endpoint, ok := a.resolveOTLPEndpoint(b)
 		if !ok {
 			out = append(out, Problem{Module: coreModule, Key: "tracing.otlp.endpoint", Message: "is required by tracing.exporter otlp"})
 			break
 		}
-		if _, err := trace.NewOTLP(trace.OTLPOptions{Endpoint: endpoint.String()}); err != nil {
+		if _, err := trace.NewOTLP(trace.OTLPOptions{Endpoint: endpoint}); err != nil {
 			out = append(out, Problem{Module: coreModule, Key: "tracing.otlp.endpoint", Message: strings.TrimPrefix(err.Error(), "trace: the OTLP endpoint ")})
 		}
 		if h, ok := t.headers.Lookup(b); ok {
@@ -168,8 +184,8 @@ func (a *App) exporter(b *Boot) (trace.Exporter, error) {
 		if a.opts.version != "" {
 			o.Resource = append(o.Resource, trace.String("service.version", a.opts.version))
 		}
-		if endpoint, ok := t.endpoint.Lookup(b); ok {
-			o.Endpoint = endpoint.String()
+		if endpoint, ok := a.resolveOTLPEndpoint(b); ok {
+			o.Endpoint = endpoint
 		}
 		if h, ok := t.headers.Lookup(b); ok {
 			headers, err := parseHeaders(h.Reveal())

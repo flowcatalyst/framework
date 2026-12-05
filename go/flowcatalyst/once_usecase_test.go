@@ -105,7 +105,8 @@ func TestAUseCaseJoinsOnceAndCommitsWithTheRecord(t *testing.T) {
 		if err != nil {
 			return "", err
 		}
-		return done.Event().ID, nil
+		ev, _ := done.Event()
+		return ev.ID, nil
 	})
 	if err != nil {
 		t.Fatal(err)

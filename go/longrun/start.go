@@ -92,27 +92,11 @@ type pending struct {
 // AuditEntity names the run for the audit row.
 func (p pending) AuditEntity() usecase.Entity { return usecase.Entity{Type: AuditEntityType, ID: p.id} }
 
-// starter is the repository of the start step. A run is only ever inserted by a plan: it is read
-// by [Runs.Read] and changed by the worker, never by a use case's Update or Delete.
+// starter is the inserter of the start step. A run is only ever inserted by a plan: it is read by
+// [Runs.Read] and changed by the worker, never by a use case's Update or Delete.
 type starter struct{}
 
-var (
-	_ usecase.Repository[pending, string] = starter{}
-
-	errNotByPlan = errors.New("longrun: a run is changed by its worker, not by a plan step")
-)
-
-func (starter) Find(context.Context, *database.DB, fw.ClientID, string) (usecase.Loaded[pending], bool, error) {
-	return usecase.Loaded[pending]{}, false, nil
-}
-
-func (starter) Update(context.Context, *database.Tx, fw.ClientID, pending, usecase.VersionCheck) (int64, error) {
-	return 0, errNotByPlan
-}
-
-func (starter) Delete(context.Context, *database.Tx, fw.ClientID, pending, usecase.VersionCheck) (int64, error) {
-	return 0, errNotByPlan
-}
+var _ usecase.Inserter[pending] = starter{}
 
 // Insert is the start step (contract section 5): the limit, the record, the two jobs.
 func (starter) Insert(ctx context.Context, tx *database.Tx, client fw.ClientID, p pending) error {

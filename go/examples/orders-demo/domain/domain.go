@@ -40,9 +40,17 @@ var (
 	QuantityInvalid  = usecase.MustErrorCode("QUANTITY_INVALID")
 	PriceInvalid     = usecase.MustErrorCode("PRICE_INVALID")
 	ReasonRequired   = usecase.MustErrorCode("REASON_REQUIRED")
+	ReasonTooLong    = usecase.MustErrorCode("REASON_TOO_LONG")
 )
 
-// CustomerName is trimmed, not blank and at most 100 characters.
+// The field length limits, shared with the HTTP API validators so wire and domain rules agree.
+const (
+	MaxCustomerLength = 200
+	MaxSKULength      = 64
+	MaxReasonLength   = 500
+)
+
+// CustomerName is trimmed, not blank and at most [MaxCustomerLength] characters.
 type CustomerName struct{ v string }
 
 // ParseCustomerName checks a customer name.
@@ -51,8 +59,8 @@ func ParseCustomerName(raw string) (CustomerName, error) {
 	switch {
 	case s == "":
 		return CustomerName{}, usecase.Validation(CustomerRequired, "A customer is required.")
-	case utf8.RuneCountInString(s) > 100:
-		return CustomerName{}, usecase.Validation(CustomerTooLong, "At most 100 characters.")
+	case utf8.RuneCountInString(s) > MaxCustomerLength:
+		return CustomerName{}, usecase.Validation(CustomerTooLong, "At most 200 characters.")
 	}
 	return CustomerName{v: s}, nil
 }
@@ -60,7 +68,7 @@ func ParseCustomerName(raw string) (CustomerName, error) {
 // String returns the name.
 func (c CustomerName) String() string { return c.v }
 
-// SKU is a stock-keeping unit: not blank, at most 20 characters.
+// SKU is a stock-keeping unit: not blank, at most [MaxSKULength] characters.
 type SKU struct{ v string }
 
 // ParseSKU checks a SKU.
@@ -68,8 +76,8 @@ func ParseSKU(raw string) (SKU, error) {
 	switch {
 	case strings.TrimSpace(raw) == "":
 		return SKU{}, usecase.Validation(SKURequired, "A sku is required.")
-	case utf8.RuneCountInString(raw) > 20:
-		return SKU{}, usecase.Validation(SKUTooLong, "At most 20 characters.")
+	case utf8.RuneCountInString(raw) > MaxSKULength:
+		return SKU{}, usecase.Validation(SKUTooLong, "At most 64 characters.")
 	}
 	return SKU{v: raw}, nil
 }
@@ -105,13 +113,16 @@ func NewCents(n int64) (Cents, error) {
 // Int returns the cents.
 func (c Cents) Int() int64 { return c.v }
 
-// CancelReason is not blank.
+// CancelReason is not blank and at most [MaxReasonLength] characters.
 type CancelReason struct{ v string }
 
 // ParseCancelReason checks a reason.
 func ParseCancelReason(raw string) (CancelReason, error) {
-	if strings.TrimSpace(raw) == "" {
+	switch {
+	case strings.TrimSpace(raw) == "":
 		return CancelReason{}, usecase.Validation(ReasonRequired, "A reason is required.")
+	case utf8.RuneCountInString(raw) > MaxReasonLength:
+		return CancelReason{}, usecase.Validation(ReasonTooLong, "At most 500 characters.")
 	}
 	return CancelReason{v: raw}, nil
 }

@@ -269,10 +269,18 @@ func (b *Bundle) lookup(locale, key string, args Args, strict bool) (string, boo
 }
 
 // Message is [Bundle.Lookup] without the flag: the key when nothing has it.
+// Multiple Args maps are merged in order, with later keys winning.
 func (b *Bundle) Message(locale, key string, args ...Args) string {
 	var a Args
-	if len(args) > 0 {
+	switch len(args) {
+	case 0:
+	case 1:
 		a = args[0]
+	default:
+		a = make(Args)
+		for _, m := range args {
+			maps.Copy(a, m)
+		}
 	}
 	s, _ := b.Lookup(locale, key, a)
 	return s

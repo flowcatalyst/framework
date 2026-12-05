@@ -272,15 +272,20 @@ func (l *Links) refuse(ctx context.Context, w http.ResponseWriter, r *http.Reque
 }
 
 // unavailableError is a failure of the database or the store: 503 UNAVAILABLE with Retry-After,
-// logged at WARN by the framework with this text, which holds no secret, key or reference.
-type unavailableError struct{ text string }
+// logged at WARN by the framework with fixed safe text (never raw database/network messages), while
+// keeping the cause unwrapped for trace.Span.Fail(err) scrubbing and error.type classification.
+type unavailableError struct {
+	text  string
+	cause error
+}
 
 func (e unavailableError) Error() string                    { return e.text }
+func (e unavailableError) Unwrap() error                    { return e.cause }
 func (unavailableError) Unavailable() (time.Duration, bool) { return time.Second, true }
 func (l *Links) fail(ctx context.Context, id, step string, err error) error {
 	l.requests.With(OutcomeFailed, "").Inc()
 	trace.SpanFromContext(ctx).SetAttr(trace.String("fw.document_link.outcome", OutcomeFailed))
-	return unavailableError{text: "doclinks: link " + id + ": the " + step + " failed, no use was spent: " + err.Error()}
+	return unavailableError{text: "doclinks: link " + id + ": the " + step + " failed, no use was spent", cause: err}
 }
 
 // language is the first tag of an Accept-Language header, lower case: "" when there is none or it

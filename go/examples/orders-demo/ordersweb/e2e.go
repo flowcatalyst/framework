@@ -28,7 +28,7 @@ import (
 // The browser end-to-end launcher: `orders-demo e2e <app-port> <control-port> [<public-origin>]`.
 //
 // It is the Go counterpart of the Java OrdersE2e (examples/orders-demo, test sources) on the shared
-// kit (docs/guide/e2e-kit.md): the real application serving the built single-page application, on an
+// kit (https://docs.flowcatalyst.tech/framework/testing/e2e-kit/): the real application serving the built single-page application, on an
 // embedded PostgreSQL 18 (never 15432), with authtest.Provider standing in for the platform's
 // sign-in, and the kit's control endpoints on the control port. Playwright's web server starts it
 // and waits for GET /control/ready; it prints READY and runs until SIGTERM or SIGINT.

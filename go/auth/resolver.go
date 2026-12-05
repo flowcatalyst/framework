@@ -83,10 +83,10 @@ func (c *ContextResolver) ResolveResource(r *http.Request, a httpfw.ResourceAudi
 		}
 		return c.contextOf(r, authenticated)
 	case Invalid:
-		c.log.Debug("refused a bearer token for a resource", "reason", res.Reason, "resource", a.Resource)
+		c.log.DebugContext(r.Context(), "refused a bearer token for a resource", "reason", res.Reason, "resource", a.Resource)
 		return fw.Context{}, unauthenticated()
 	case Unavailable:
-		c.log.Warn("a bearer token could not be checked", "reason", res.Reason)
+		c.log.WarnContext(r.Context(), "a bearer token could not be checked", "reason", res.Reason)
 		return fw.Context{}, httpfw.NewError(http.StatusServiceUnavailable, "UNAVAILABLE", "tokens cannot be checked right now; try again")
 	}
 	return fw.Context{}, unauthenticated()
@@ -120,10 +120,10 @@ func (c *ContextResolver) authenticate(r *http.Request) (Authenticated, error) {
 		case Valid:
 			return c.authorities.authenticate(res.Token.Principal, r, SourceBearer, res.Token.ExpiresAt, time.Time{}, time.Time{})
 		case Invalid:
-			c.log.Debug("refused a bearer token", "reason", res.Reason)
+			c.log.DebugContext(r.Context(), "refused a bearer token", "reason", res.Reason)
 			return Authenticated{}, unauthenticated()
 		case Unavailable:
-			c.log.Warn("a bearer token could not be checked", "reason", res.Reason)
+			c.log.WarnContext(r.Context(), "a bearer token could not be checked", "reason", res.Reason)
 			return Authenticated{}, httpfw.NewError(http.StatusServiceUnavailable, "UNAVAILABLE", "tokens cannot be checked right now; try again")
 		}
 	}
@@ -166,7 +166,7 @@ func (c *ContextResolver) authenticateField(r *http.Request, token string) (Auth
 	}
 	proofs := r.Header.Values("DPoP")
 	if len(proofs) > 1 {
-		c.log.Debug("refused a field credential", "reason", "invalid_proof")
+		c.log.DebugContext(r.Context(), "refused a field credential", "reason", "invalid_proof")
 		return invalid()
 	}
 	proof := ""
@@ -177,7 +177,7 @@ func (c *ContextResolver) authenticateField(r *http.Request, token string) (Auth
 	case FieldValid:
 		return c.authorities.fieldAuthenticated(r, res.Principal, c.field.permissions, c.log)
 	case FieldInvalid:
-		c.log.Debug("refused a field credential", "reason", res.Reason)
+		c.log.DebugContext(r.Context(), "refused a field credential", "reason", res.Reason)
 		if res.Reason == "pcr" {
 			return Authenticated{}, httpfw.Forbidden("PIN_CHANGE_REQUIRED", "the worker must change the PIN before using this application")
 		}
@@ -186,7 +186,7 @@ func (c *ContextResolver) authenticateField(r *http.Request, token string) (Auth
 		st.setHeader("WWW-Authenticate", `DPoP error="use_dpop_nonce"`)
 		return Authenticated{}, httpfw.NewError(http.StatusUnauthorized, "USE_DPOP_NONCE", "the proof needs a current DPoP-Nonce; retry with the one in the response")
 	case FieldUnavailable:
-		c.log.Warn("a field credential could not be checked", "reason", res.Reason)
+		c.log.WarnContext(r.Context(), "a field credential could not be checked", "reason", res.Reason)
 		return Authenticated{}, httpfw.NewError(http.StatusServiceUnavailable, "UNAVAILABLE", "tokens cannot be checked right now; try again")
 	}
 	return invalid()

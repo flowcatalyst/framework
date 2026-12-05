@@ -85,7 +85,7 @@ func (t *tracer) begin(ctx context.Context, conn *pgx.Conn, name, text string, e
 	if t.spans {
 		attrs := make([]trace.Attr, 0, 5+len(extra))
 		attrs = append(attrs, trace.String("db.system.name", "postgresql"), trace.String("fw.db.instance", t.database),
-			trace.String(trace.AttrQueryText, text))
+			trace.String(trace.AttrQueryText, scrubSQL(text)))
 		if cfg := conn.Config(); cfg != nil {
 			attrs = append(attrs, trace.String("db.namespace", cfg.Database), trace.String("server.address", cfg.Host))
 		}

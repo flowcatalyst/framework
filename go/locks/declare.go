@@ -88,13 +88,29 @@ func (l *Locks) Default() (*Lock, bool) {
 	return x, true
 }
 
+// RequireDefault returns the default instance, or an error when no lock store is configured.
+func (l *Locks) RequireDefault() (*Lock, error) {
+	x, ok := l.Default()
+	if !ok {
+		return nil, fmt.Errorf("no default lock store is configured")
+	}
+	return x, nil
+}
+
 // Names returns the instances' names in configuration order.
 func (l *Locks) Names() []string { return slices.Clone(l.names) }
 
 // Build makes the lock stores given in code. Names must be unique and match [a-z][a-z0-9-]*;
 // exactly one store is the default, several need [DefaultStore]; no store at all is allowed (an
 // empty [Locks]).
-func Build(ctx context.Context, b *fw.Boot, _ *Declared, opts ...BuildOption) (*Locks, error) {
+func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Locks, error) {
+	if d == nil {
+		return nil, &fw.StartupError{Problems: []fw.Problem{{
+			Module:  ModuleID,
+			Key:     "locks",
+			Message: "locks.Build called with a nil *Declared; call locks.Declare(app) before Launch",
+		}}}
+	}
 	var cfg buildConfig
 	for _, o := range opts {
 		o(&cfg)

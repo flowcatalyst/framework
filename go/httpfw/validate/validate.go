@@ -330,14 +330,135 @@ type Described interface {
 	Fields() []FieldRules
 }
 
-// FieldSpec is one validated field of a T, made by [FieldOf] or [Field].
+// FieldSpec is one validated field of a T, made by [FieldOf], [Field], or [For].
 type FieldSpec[T any] struct {
 	name string
 	typ  reflect.Type
 	desc []Constraint
-	// One of the two is set. byPointer is FieldOf's: it reads the field through its address.
+	// Exactly one of these is set: byValue (Field), byPointer (FieldOf), or byIndex (For).
 	byValue   func(root T, out *[]FieldError)
 	byPointer func(root *T, out *[]FieldError)
+	fieldIdx  int
+	byIndex   func(name string, field reflect.Value, out *[]FieldError)
+}
+
+// FieldRule is one field binding returned by the callback passed to [For], built with [Bind] or
+// [BindOptional].
+type FieldRule struct {
+	ptr      any
+	typ      reflect.Type
+	desc     []Constraint
+	checkVal func(name string, field reflect.Value, out *[]FieldError)
+}
+
+// Bind binds rules to a struct field inside [For] by passing the field's address (&b.Field).
+func Bind[V any](ptr *V, rules ...Rule[V]) FieldRule {
+	cloned := slices.Clone(rules)
+	return FieldRule{
+		ptr:  ptr,
+		typ:  reflect.TypeFor[V](),
+		desc: describe(cloned),
+		checkVal: func(name string, field reflect.Value, out *[]FieldError) {
+			v, _ := reflect.TypeAssert[V](field)
+			run(name, v, cloned, out)
+		},
+	}
+}
+
+// BindOptional binds rules to an optional pointer field inside [For] by passing the pointer
+// field's address (&b.Note where Note is *V). A nil pointer passes; a non-nil pointer is checked
+// against rules without repeating [Ptr].
+func BindOptional[V any](ptr **V, rules ...Rule[V]) FieldRule {
+	cloned := slices.Clone(rules)
+	return FieldRule{
+		ptr:  ptr,
+		typ:  reflect.TypeFor[*V](),
+		desc: describe(cloned),
+		checkVal: func(name string, field reflect.Value, out *[]FieldError) {
+			p, _ := reflect.TypeAssert[*V](field)
+			if p != nil {
+				run(name, *p, cloned, out)
+			}
+		},
+	}
+}
+
+// For builds a detached [Validator] for struct type T in a single scope: fn is called once at
+// declaration time on a zero *T, and each [Bind] / [BindOptional] identifies its field by address
+// (resolving its JSON name and struct index once). fn is never called again per request, so runtime
+// validation and OpenAPI constraints stay identical.
+func For[T any](fn func(*T) []FieldRule) *Validator[T] {
+	t := reflect.TypeFor[T]()
+	if t.Kind() != reflect.Struct {
+		panic(fmt.Sprintf("validate.For: %s is not a struct, so it has no field to name", t))
+	}
+	if fn == nil {
+		panic(fmt.Sprintf("validate.For: rule function for %s is nil", t))
+	}
+	root := new(T)
+	bound := rulesFrom(fn, root, t)
+	value := reflect.ValueOf(root).Elem()
+	specs := make([]FieldSpec[T], 0, len(bound))
+	for _, r := range bound {
+		if r.ptr == nil || reflect.ValueOf(r.ptr).IsNil() {
+			panic(fmt.Sprintf("validate.For: a binding of %s received a nil pointer; pass the address of a field, such as &b.Name", t))
+		}
+		name, idx := resolveBoundField(t, value, r.ptr, r.typ)
+		specs = append(specs, FieldSpec[T]{
+			name:     name,
+			typ:      r.typ,
+			desc:     r.desc,
+			fieldIdx: idx,
+			byIndex:  r.checkVal,
+		})
+	}
+	return Of(specs...)
+}
+
+func rulesFrom[T any](fn func(*T) []FieldRule, root *T, t reflect.Type) []FieldRule {
+	defer func() {
+		if r := recover(); r != nil {
+			panic(fmt.Sprintf("validate.For: the rule function of %s panicked on a zero value (%v); "+
+				"only take addresses of fields of the struct it is given, such as &b.Name", t, r))
+		}
+	}()
+	return fn(root)
+}
+
+func resolveBoundField(t reflect.Type, value reflect.Value, ptr any, typ reflect.Type) (string, int) {
+	var names []string
+	idx := -1
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if !f.IsExported() || f.Type != typ {
+			continue
+		}
+		if value.Field(i).Addr().Interface() != ptr {
+			continue
+		}
+		tag := f.Tag.Get("json")
+		if tag == "-" {
+			panic(fmt.Sprintf("validate.For: the field %s of %s is tagged json:\"-\", so it is not in the body and has no name", f.Name, t))
+		}
+		name, _, _ := strings.Cut(tag, ",")
+		if name == "" {
+			name = f.Name
+		}
+		names = append(names, name)
+		idx = i
+	}
+	switch len(names) {
+	case 1:
+		return names[0], idx
+	case 0:
+		panic(fmt.Sprintf("validate.For: a binding of %s does not point to one of its exported fields; "+
+			"pass &b.Field from the *%s argument, and validate nested structs with validate.Nested",
+			t, t.Name()))
+	default:
+		panic(fmt.Sprintf("validate.For: the address passed for %s is that of %d fields (%s): "+
+			"a field of size zero has no address of its own; name it with validate.Field",
+			t, len(names), strings.Join(names, ", ")))
+	}
 }
 
 // FieldOf validates one field of T, named by the field itself: get returns the address of a field
@@ -485,24 +606,44 @@ func Of[T any](fields ...FieldSpec[T]) *Validator[T] {
 // None returns a validator with no rules: for a body whose only checks are its types.
 func None[T any]() *Validator[T] { return &Validator[T]{} }
 
+// With returns a new validator combining v's fields with additional fields (for example, adding a
+// computed [Field] to a validator built with [For]). Panics on duplicate field names.
+func (v *Validator[T]) With(fields ...FieldSpec[T]) *Validator[T] {
+	combined := make([]FieldSpec[T], 0, len(v.fields)+len(fields))
+	combined = append(combined, v.fields...)
+	combined = append(combined, fields...)
+	return Of(combined...)
+}
+
 // Validate returns every error found, in field order; nil when the value is valid.
 func (v *Validator[T]) Validate(value T) []FieldError {
 	var out []FieldError
-	// FieldOf reads through the value's address. The value is copied to the heap once, and only
-	// when a field needs it, so a validator of Field specs alone costs what it did.
-	var at *T
+	// FieldOf and For read through the value's address. The value is copied to the heap once, and
+	// only when a field needs it, so a validator of Field specs alone costs what it did.
+	var (
+		at *T
+		rv reflect.Value
+	)
 	for _, f := range v.fields {
-		if f.byPointer == nil {
-			if f.byValue != nil {
-				f.byValue(value, &out)
+		switch {
+		case f.byIndex != nil:
+			if at == nil {
+				at = new(T)
+				*at = value
 			}
-			continue
+			if !rv.IsValid() {
+				rv = reflect.ValueOf(at).Elem()
+			}
+			f.byIndex(f.name, rv.Field(f.fieldIdx), &out)
+		case f.byPointer != nil:
+			if at == nil {
+				at = new(T)
+				*at = value
+			}
+			f.byPointer(at, &out)
+		case f.byValue != nil:
+			f.byValue(value, &out)
 		}
-		if at == nil {
-			at = new(T)
-			*at = value
-		}
-		f.byPointer(at, &out)
 	}
 	return out
 }

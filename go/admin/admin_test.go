@@ -35,7 +35,7 @@ func (permsResolver) Resolve(r *http.Request) (fw.Context, error) {
 			perms = append(perms, fw.MustPermission(p))
 		}
 	}
-	return fw.ContextFor(fw.MustClientID("demo")).WithPermissions(perms...), nil
+	return fw.ContextFor(fw.MustClientID("demo")).WithPrincipal(fw.MustPrincipalID("usr_demo")).WithPermissions(perms...), nil
 }
 
 type rig struct {
@@ -535,7 +535,7 @@ func TestVisibleToHidesAnOperatorsOnlySectionFromEveryoneButAnOperator(t *testin
 	}{
 		{"ANCHOR", []string{"things", "vault"}}, {"PARTNER", []string{"things"}}, {"CLIENT", []string{"things"}}, {"", []string{"things"}}, {"anchor", []string{"things"}},
 	} {
-		cx := fw.ContextFor(fw.MustClientID("demo")).WithPermissions(all)
+		cx := fw.ContextFor(fw.MustClientID("demo")).WithPrincipal(fw.MustPrincipalID("usr_op")).WithPermissions(all)
 		if c.tier != "" {
 			cx = cx.WithTier(c.tier)
 		}
@@ -548,7 +548,7 @@ func TestVisibleToHidesAnOperatorsOnlySectionFromEveryoneButAnOperator(t *testin
 		}
 	}
 	// without the permission an operator does not see it either
-	cx := fw.ContextFor(fw.MustClientID("demo")).WithPermissions(fw.MustPermission("acme:admin:things:view")).WithTier("ANCHOR")
+	cx := fw.ContextFor(fw.MustClientID("demo")).WithPrincipal(fw.MustPrincipalID("usr_op")).WithPermissions(fw.MustPermission("acme:admin:things:view")).WithTier("ANCHOR")
 	if got := admin.VisibleTo(opsSections(), cx); len(got) != 1 || got[0].ID != "things" {
 		t.Errorf("an operator without the permission sees %v", got)
 	}

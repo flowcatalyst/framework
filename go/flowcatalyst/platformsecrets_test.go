@@ -280,14 +280,10 @@ func TestNoCacheAsksThePlatformEveryTime(t *testing.T) {
 	}
 }
 
-func TestADisabledPlatformFailsStartUpAndTheCorePlaceholderPointsHere(t *testing.T) {
+func TestADisabledPlatformFailsStartUp(t *testing.T) {
 	t.Parallel()
 	_, err := startSecrets(t, map[string]string{"FLOWCATALYST_ENABLED": "false"}, defaultStore)
 	if err == nil || !strings.Contains(err.Error(), "flowcatalyst.enabled") {
 		t.Errorf("disabled: %v", err)
-	}
-	_, err = startSecrets(t, nil, func(*flowcatalyst.PlatformClient) secrets.StoreFactory { return secrets.Platform() })
-	if err == nil || !strings.Contains(err.Error(), "flowcatalyst.PlatformSecrets") {
-		t.Errorf("placeholder: %v", err)
 	}
 }

@@ -42,18 +42,21 @@ type UseCase[C any, E event.Event] interface {
 }
 ```
 
-`Authorize` returns `usecase.Require(cx, permission)`, or `usecase.Public()` for an operation that is
-open on purpose. `authorize` sees only the command and the caller. A rule that needs the stored
-record (only the owner may cancel) is the record-level check, which runs after the load and before
-`execute`: in Go a `usecase.LoadedUseCase` registered with `usecase.DefineLoaded`, whose
-`AuthorizeLoaded` method is that check; in Java the builder's `authorizeLoaded(...)`.
+`Authorize` returns `usecase.Require(cx, permission)`, `usecase.RequireService(cx)` for a receiver
+or scheduled job, or `usecase.Public()` for an operation that is open on purpose. In Go you can
+either implement `usecase.UseCase[C, E]` / `usecase.LoadedUseCase[C, A, E]` or pass a struct literal
+to `usecase.DefineSpec` (`usecase.Spec[C, E]`, with `usecase.ValidateWith` to reuse an HTTP
+validator) or `usecase.DefineLoadedSpec` (`usecase.LoadedSpec[C, A, E]`, with `usecase.NoRecordAuth`
+when permission suffices). In Java use `UseCase.builder(...).validate(validator)`, `CheckResult.allow()`
+/ `CheckResult.deny(...)`, `authorizeLoaded(...)`, `Context.requirePrincipal()`, and
+`UseCaseResult.fold(...)` at the HTTP boundary.
 
 ## Choosing the outcome of execute
 
 | The situation | Return |
 |---|---|
 | The change should happen | a plan: the aggregates to save, the event, and any dispatch jobs |
-| Nothing needs to change (already cancelled, a repeated delivery) | no change: Go `usecase.NoChange[E]()` or `NoChangeBecause[E](reason)`, Java `Decision.noChange()` |
+| Nothing needs to change (already cancelled, a repeated delivery) | no change: Go `usecase.NoChange[E]()` or `NoChangeBecause[E](reason)`, Java `Decision.noChange()` or `Decision.noChange(reason)` |
 | A business rule forbids it | a business-rule error with a stable code |
 
 Never report a no-op as a business-rule error. It pollutes the error metrics and makes a redelivery
@@ -64,10 +67,9 @@ fail where it should be acknowledged.
 - **No side effects in a use case.** No HTTP call, no mail sent, no message, no file write. A retried
   attempt runs all three phases again, and a rolled-back transaction does not unsend anything. Work
   for another system is a **dispatch job in the plan**, done later in a receiver. A mail is a step of
-  the plan too (Go: the step `mails.Mail(cx, m)` returns, for a message from `mail.New`, given to
-  `NewPlan`; Java not yet): the platform sends it once the transaction commits, and only when its
-  half of mail exists (the skill `flowcatalyst-mail`). Usage on a meter is recorded the same way
-  (the skill `flowcatalyst-metering`).
+  the plan too (Go: `mails.Mail(cx, m)` for a `mail.New` message; Java: `framework-mail`, skill
+  `flowcatalyst-mail`): the platform sends it once the transaction commits. Usage on a meter is
+  recorded the same way (the skill `flowcatalyst-metering`).
 - **No transaction of your own, and no write outside the plan.** A row written on the side has no
   version check, no event and no audit row.
 - **Every query on an aggregate's table names the client.** `find` and every write of the root row

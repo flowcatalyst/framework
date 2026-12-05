@@ -69,12 +69,29 @@ func TestTheSubjectNameDescribesThePrincipal(t *testing.T) {
 	if _, ok := named.WithPrincipalOfKind(fw.MustPrincipalID("prn_other"), fw.PrincipalUser).SubjectName(); ok {
 		t.Error("a new principal of a kind kept the old principal's name")
 	}
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Error("a blank subject name was accepted")
-			}
-		}()
-		base.WithSubjectName("  ")
-	}()
+	if _, ok := base.WithSubjectName("  ").SubjectName(); ok {
+		t.Error("a blank subject name should be ignored")
+	}
+	if _, ok := base.WithTier("  ").Tier(); ok {
+		t.Error("a blank tier should be ignored")
+	}
+	if _, ok := base.WithActor(fw.Actor{ID: "  "}).Actor(); ok {
+		t.Error("a blank actor id should be ignored")
+	}
+}
+
+func TestForClientReScopesContextAndLogFieldsTogether(t *testing.T) {
+	t.Parallel()
+	cx := fw.ContextFor(fw.MustClientID("acme")).WithPrincipal(fw.MustPrincipalID("prn_ann"))
+	ctx := fw.WithLogContext(t.Context(), cx)
+	ctx2, cx2 := fw.ForClient(ctx, cx, fw.MustClientID("globex"))
+	if cx2.Client().String() != "globex" {
+		t.Fatalf("cx2.Client() = %q, want globex", cx2.Client())
+	}
+	if cx.Client().String() != "acme" {
+		t.Fatalf("original cx mutated to %q", cx.Client())
+	}
+	if ctx2 == ctx {
+		t.Fatal("expected updated context with new log attributes")
+	}
 }

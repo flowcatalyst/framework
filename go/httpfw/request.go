@@ -62,9 +62,14 @@ var neverDraining = make(chan struct{})
 
 // Draining returns a channel that is closed when the server begins to shut down, before it waits for
 // the requests in flight ([Server.BeforeDrain]). A handler that keeps its response open (a stream)
-// selects on it and ends, so it does not hold the drain. Under a dispatcher that no [Server] runs it
-// is never closed.
-func Draining(r *http.Request) <-chan struct{} { return stateOf(r).draining }
+// selects on it and ends, so it does not hold the drain. Outside a [Server] (for example in a plain
+// httptest handler or a compiled dispatcher without a server) it is never closed.
+func Draining(r *http.Request) <-chan struct{} {
+	if st, ok := r.Context().Value(stateKey{}).(*reqState); ok && st.draining != nil {
+		return st.draining
+	}
+	return neverDraining
+}
 
 // RoutePattern returns the pattern of the matched route ("/orders/{id}"), "" when none matched.
 func RoutePattern(r *http.Request) string {

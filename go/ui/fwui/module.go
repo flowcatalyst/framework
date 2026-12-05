@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/flowcatalyst/framework/go/errlog"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/ui/assets"
@@ -137,7 +138,7 @@ func build(environment string, log *slog.Logger, opts []Option) (*Module, error)
 	}
 	if o.clientTheme != nil {
 		viewOpts = append(slices.Clone(viewOpts), views.WithClientTheme(clientThemeSource(o.clientTheme), func(r *http.Request, err error) {
-			log.WarnContext(r.Context(), "ui: the client theme is not applied", "error", err)
+			log.WarnContext(r.Context(), "ui: the client theme is not applied", errlog.Args(err)...)
 		}))
 	}
 	v, err := views.New(a, viewOpts...)

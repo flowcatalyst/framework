@@ -483,7 +483,8 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 			if err != nil {
 				return longrun.RunView{}, err
 			}
-			return runs.Accepted(ctx, cx, in.Header, committed.Event().Run)
+			ev, _ := committed.Event()
+			return runs.Accepted(ctx, cx, in.ResponseHeader, ev.Run)
 		}))
 		disp, err := httpfw.Compile([]*httpfw.Routes{runs.Routes(), own},
 			httpfw.WithResolver(headerResolver{}), httpfw.WithClock(r.clock))
@@ -535,7 +536,11 @@ func (r *rig) startExport(cx fw.Context, pages int) string {
 	if err != nil {
 		r.t.Fatalf("start: %v", err)
 	}
-	return committed.Event().Run
+	ev, ok := committed.Event()
+	if !ok {
+		r.t.Fatal("start: expected a committed event")
+	}
+	return ev.Run
 }
 
 // deliverAll delivers every due job until none is left and returns how many deliveries it took.

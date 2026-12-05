@@ -350,7 +350,12 @@ func (s *Stores) SignedPath() string { return s.signedPath }
 func (s *Stores) MaxSignedBody() int64 {
 	var most int64
 	for name := range s.routed {
-		if l, ok := s.byName[name].(routeSigned); ok {
+		st, ok := s.byName[name]
+		if !ok || st == nil {
+			continue
+		}
+		inner, _ := unwrapStore(st)
+		if l, ok := inner.(routeSigned); ok {
 			most = max(most, l.streamLimit())
 		}
 	}

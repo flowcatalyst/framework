@@ -290,6 +290,8 @@ type coreSettings struct {
 
 func declareCore(d *Declarer) coreSettings {
 	d.ClaimComponent("app")
+	d.DeclarationCommand("list", d.app.listCommand)
+	d.DeclarationCommand("config-schema", d.app.configSchemaCommand)
 	return coreSettings{
 		drain: config.Declare(d, config.Duration("app.shutdown.drain",
 			"Time each shutdown step may take before it is logged as overrun.").WithDefault(10*time.Second)),

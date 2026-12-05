@@ -223,7 +223,7 @@ func (p *Pushes) listen(w http.ResponseWriter, r *http.Request) error {
 		case last > op.latest:
 			top, err := p.log.Latest(r.Context())
 			if err != nil {
-				p.logger.Warn("push: reading the log's last id failed; ending the stream", slog.String("error", err.Error()))
+				p.logger.WarnContext(r.Context(), "push: reading the log's last id failed; ending the stream", slog.String("error", err.Error()))
 				return nil
 			}
 			if last > top {
@@ -255,7 +255,7 @@ func (p *Pushes) listen(w http.ResponseWriter, r *http.Request) error {
 			case errors.Is(err, errEnded): // the loop below sees why (auth-expired for a revocation)
 			case err != nil:
 				if r.Context().Err() == nil {
-					p.logger.Warn("push: the replay from the log failed; ending the stream", slog.String("error", err.Error()))
+					p.logger.WarnContext(r.Context(), "push: the replay from the log failed; ending the stream", slog.String("error", err.Error()))
 				}
 				return nil
 			case reset:

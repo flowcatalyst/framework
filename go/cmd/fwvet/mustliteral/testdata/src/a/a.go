@@ -1,6 +1,11 @@
 package a
 
-import "github.com/flowcatalyst/framework/go/fw"
+import (
+	"github.com/flowcatalyst/framework/go/fw"
+	"github.com/flowcatalyst/framework/go/money"
+	"github.com/flowcatalyst/framework/go/secrets"
+	"github.com/flowcatalyst/framework/go/units"
+)
 
 const goodClient = "acme"
 
@@ -13,6 +18,12 @@ var (
 	_ = fw.MustPermission("orders::write")     // want `MustPermission: invalid id`
 	_ = fw.MustIDPrefix("ord")
 	_ = fw.MustIDPrefix("or_d")                // want `MustIDPrefix: TSID prefix must match`
+	_ = secrets.MustParseRef("stripe:key")
+	_ = secrets.MustParseRef("BAD:key")        // want `MustParseRef: not a secret reference`
+	_ = money.MustParse("12.50", "ZAR")
+	_ = money.MustParse("12.50", "ZZZ")        // want `MustParse:`
+	_ = units.MustParseQuantity("10", "KGM")
+	_ = units.MustParseQuantity("10", "NOPE")  // want `MustParseQuantity:`
 )
 
 func dynamic(s string) fw.ClientID {

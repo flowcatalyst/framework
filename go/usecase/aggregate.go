@@ -26,8 +26,11 @@ type Fresh[A any] struct {
 	client fw.ClientID
 }
 
-// NewFresh wraps a new aggregate for the Context's client.
+// NewFresh wraps a new aggregate for the Context's client. It panics on the zero Context.
 func NewFresh[A any](cx fw.Context, a A) Fresh[A] {
+	if cx.IsZero() {
+		panic("usecase: NewFresh on the zero Context")
+	}
 	return Fresh[A]{value: a, client: cx.Client()}
 }
 
@@ -72,6 +75,25 @@ type VersionCheck struct {
 	Expected, Next int64
 }
 
+// Inserter stores a new aggregate at version 1. Any [Repository] implements it.
+type Inserter[A any] interface {
+	Insert(ctx context.Context, tx *database.Tx, client fw.ClientID, a A) error
+}
+
+// Updater writes a loaded aggregate with optimistic locking, matching id, client_id and version,
+// and returning the root row's affected row count (0: stale; above 1: a bug). Any [Repository]
+// implements it.
+type Updater[A any] interface {
+	Update(ctx context.Context, tx *database.Tx, client fw.ClientID, a A, v VersionCheck) (int64, error)
+}
+
+// Deleter deletes a loaded aggregate with optimistic locking, matching id, client_id and version,
+// and returning the root row's affected row count (0: stale; above 1: a bug). Any [Repository]
+// implements it.
+type Deleter[A any] interface {
+	Delete(ctx context.Context, tx *database.Tx, client fw.ClientID, a A, v VersionCheck) (int64, error)
+}
+
 // Repository reads and writes one aggregate type with explicit SQL (write-path contract
 // section 2). Find reads outside the transaction and filters by client; the writes run in the
 // attempt's transaction: Insert stores version 1, Update and Delete match id, client_id and
@@ -79,7 +101,7 @@ type VersionCheck struct {
 // package usecasetest check an implementation.
 type Repository[A any, I comparable] interface {
 	Find(ctx context.Context, db *database.DB, client fw.ClientID, id I) (Loaded[A], bool, error)
-	Insert(ctx context.Context, tx *database.Tx, client fw.ClientID, a A) error
-	Update(ctx context.Context, tx *database.Tx, client fw.ClientID, a A, v VersionCheck) (int64, error)
-	Delete(ctx context.Context, tx *database.Tx, client fw.ClientID, a A, v VersionCheck) (int64, error)
+	Inserter[A]
+	Updater[A]
+	Deleter[A]
 }

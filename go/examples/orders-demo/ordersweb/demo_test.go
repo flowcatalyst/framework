@@ -171,7 +171,8 @@ func TestConcurrencyUnderTheConflictPolicies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return done.Event().OrderID
+		ev, _ := done.Event()
+		return ev.OrderID
 	}
 	add := func(svc *orders.Service, o domain.OrderID, sku string) (usecase.Committed[orders.OrderLineAdded], error) {
 		cmd, err := orders.ParseAddLine(o, sku, 1, 10)
@@ -217,8 +218,9 @@ func TestConcurrencyUnderTheConflictPolicies(t *testing.T) {
 		}
 		close(g.proceed)
 		r := <-done
-		if r.err != nil || r.c.Event().LineCount != 3 {
-			t.Fatalf("slow add: %v, line count %d", r.err, r.c.Event().LineCount)
+		ev, ok := r.c.Event()
+		if r.err != nil || !ok || ev.LineCount != 3 {
+			t.Fatalf("slow add: %v, ok %v, line count %d", r.err, ok, ev.LineCount)
 		}
 		if got := state(o); got != "4:OPEN:FIRST,FROM-B,FROM-A" {
 			t.Errorf("order %s", got)

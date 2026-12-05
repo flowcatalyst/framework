@@ -60,21 +60,9 @@ func (m SlaMinutes) Check() (Problem, bool) {
 
 // SLA is the client's SLA (client-settings contract): defined here, in code; the values are rows of
 // fw_client_settings under the key tickets.sla.
-var SLA = mustSLA()
-
-func mustSLA() clientsettings.Setting[SlaMinutes] {
-	s, err := clientsettings.NewSetting("tickets.sla", DefaultSLA)
-	if err != nil {
-		panic(err)
+var SLA = clientsettings.MustSetting("tickets.sla", DefaultSLA).MustWithRule(func(m SlaMinutes) string {
+	if p, bad := m.Check(); bad {
+		return p.Message
 	}
-	s, err = s.WithRule(func(m SlaMinutes) string {
-		if p, bad := m.Check(); bad {
-			return p.Message
-		}
-		return ""
-	})
-	if err != nil {
-		panic(err)
-	}
-	return s
-}
+	return ""
+})

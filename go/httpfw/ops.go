@@ -327,10 +327,52 @@ func (b *Builder[B, R]) Permission(p fw.Permission) *Builder[B, R] { b.d.permiss
 // admin area's operators-only sections mark every operation with it.
 func (b *Builder[B, R]) OperatorsOnly() *Builder[B, R] { b.d.operatorsOnly = true; return b }
 
+// DocumentedError is a typed error specification accepted by [Builder.ErrorSpec] so OpenAPI
+// operation documentation and runtime error constructors share a single source of truth.
+// Both [ErrorSpec] and [usecase.ErrorSpec] implement this interface.
+type DocumentedError interface {
+	ErrorSpec() (status int, code, summary string)
+}
+
+// ErrorSpec declares an expected HTTP error once — its status, code, and summary — so
+// [Builder.ErrorSpec] and runtime handler errors ([ErrorSpec.New], [ErrorSpec.WithMessage]) cannot
+// drift apart.
+type ErrorSpec struct {
+	Status  int
+	Code    string
+	Summary string
+}
+
+// NewErrorSpec defines a shared HTTP error specification.
+func NewErrorSpec(status int, code, summary string) ErrorSpec {
+	return ErrorSpec{Status: status, Code: code, Summary: summary}
+}
+
+// ErrorSpec implements [DocumentedError].
+func (s ErrorSpec) ErrorSpec() (status int, code, summary string) {
+	return s.Status, s.Code, s.Summary
+}
+
+// New returns a [*Error] with the spec's status, code, and summary as its message.
+func (s ErrorSpec) New() *Error { return NewError(s.Status, s.Code, s.Summary) }
+
+// WithMessage returns a [*Error] with the spec's status and code and a custom safe message.
+func (s ErrorSpec) WithMessage(message string) *Error { return NewError(s.Status, s.Code, message) }
+
 // Error documents an expected failure: its status and code, and what it means.
 func (b *Builder[B, R]) Error(status int, code, message string) *Builder[B, R] {
 	b.d.errors = append(b.d.errors, openapi.DeclaredError{Status: status, Code: code, Message: message})
 	return b
+}
+
+// ErrorSpec documents an expected failure from a shared [DocumentedError] (such as [ErrorSpec] or
+// [usecase.ErrorSpec]).
+func (b *Builder[B, R]) ErrorSpec(spec DocumentedError) *Builder[B, R] {
+	if spec == nil {
+		return b
+	}
+	status, code, summary := spec.ErrorSpec()
+	return b.Error(status, code, summary)
 }
 
 // Build returns the immutable operation.
@@ -457,9 +499,9 @@ type In[B any] struct {
 	Body    B
 	Params  Params
 	Request *http.Request
-	// Header collects headers added to the success response; Add appends, so two Set-Cookies are
-	// fine.
-	Header http.Header
+	// ResponseHeader collects headers added to the success response; Add appends, so two
+	// Set-Cookies are fine. Read request headers from Request.Header.
+	ResponseHeader http.Header
 }
 
 // OperationHandler handles a typed operation. A returned [ServiceError] (a *usecase.Error passes
@@ -504,17 +546,17 @@ func Handle[B, R any](op Operation[B, R], h OperationHandler[B, R], opts ...Rout
 				return err
 			}
 		}
-		in := In[B]{Body: body, Params: params, Request: r, Header: http.Header{}}
+		in := In[B]{Body: body, Params: params, Request: r, ResponseHeader: http.Header{}}
 		out, err := h(r.Context(), cx, in)
 		if err != nil {
 			if se, ok := errors.AsType[ServiceError](err); ok && !d.documented[se.Status()] {
 				if _, seen := d.warned.LoadOrStore(se.Status(), true); !seen {
-					loggerOf(r).Warn("status is not in the document", "operation", d.label(), "status", se.Status())
+					loggerOf(r).WarnContext(r.Context(), "status is not in the document", "operation", d.label(), "status", se.Status())
 				}
 			}
 			return err
 		}
-		return writeResult(w, d, out, in.Header)
+		return writeResult(w, d, out, in.ResponseHeader)
 	}
 	var ro routeOptions
 	for _, o := range opts {

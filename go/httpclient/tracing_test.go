@@ -90,6 +90,9 @@ func TestAnAttemptIsAClientSpanAndCarriesItsTraceparent(t *testing.T) {
 			t.Errorf("attribute %s is %q, want %q", key, got, want)
 		}
 	}
+	if got := strAttr(s, "http.request.resend_count"); got != "" {
+		t.Errorf("first attempt should not set http.request.resend_count, got %q", got)
+	}
 	for _, a := range s.Attrs {
 		if strings.Contains(a.Str(), "ord_7") || strings.Contains(a.Str(), "s3cr3t") {
 			t.Errorf("attribute %s carries the path's value or the query: %q", a.Key, a.Str())
@@ -125,6 +128,13 @@ func TestARetriedCallIsSeveralSiblingSpansAndAServerErrorIsAnError(t *testing.T)
 	for i, s := range cs {
 		if s.Parent != root.SpanID || strAttr(s, "fw.http.attempt") != itoa(i+1) {
 			t.Errorf("attempt %d: parent %s, attempt attribute %q", i+1, s.Parent, strAttr(s, "fw.http.attempt"))
+		}
+		wantResend := ""
+		if i > 0 {
+			wantResend = itoa(i)
+		}
+		if got := strAttr(s, "http.request.resend_count"); got != wantResend {
+			t.Errorf("attempt %d: http.request.resend_count = %q, want %q", i+1, got, wantResend)
 		}
 		if wantError := i < 2; (s.Status == trace.Error) != wantError || (wantError && s.Message != "answered 503") {
 			t.Errorf("attempt %d: status %v, message %q", i+1, s.Status, s.Message)

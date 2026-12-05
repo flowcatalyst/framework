@@ -46,6 +46,42 @@ func PushMessageGroup(group string) PushOption { return func(p *pushStep) { p.gr
 // rows in concurrent batches, which is faster and keeps no order. For signal-only topics.
 func PushUngrouped() PushOption { return func(p *pushStep) { p.ungrouped = true } }
 
+// PushMsg is a validated push message created by [NewPush] and attached to a plan with [Plan.Push].
+// Prefer NewPush + plan.Push over [Push] when you want validation errors returned immediately
+// inside Execute rather than deferred to plan apply time.
+type PushMsg struct {
+	step pushStep
+}
+
+// NewPush validates and builds a push message to attach to a plan with [Plan.Push]. Unlike [Push],
+// invalid topics, types, payloads, or options return an error immediately.
+func NewPush(topic, typ string, data any, opts ...PushOption) (PushMsg, error) {
+	if err := pushrow.CheckTopic(topic); err != nil {
+		return PushMsg{}, err
+	}
+	if err := pushrow.CheckType(typ); err != nil {
+		return PushMsg{}, err
+	}
+	text, err := pushrow.Encode(data, pushrow.MaxDataBytes)
+	if err != nil {
+		return PushMsg{}, err
+	}
+	p := pushStep{topic: topic, typ: typ, data: text}
+	for _, o := range opts {
+		o(&p)
+	}
+	for _, check := range []func() error{
+		func() error { return checkIf(p.id, pushrow.CheckID) },
+		func() error { return checkIf(p.clientCode, pushrow.CheckClientCode) },
+		func() error { return pushrow.CheckGroup(p.group) },
+	} {
+		if err := check(); err != nil {
+			return PushMsg{}, err
+		}
+	}
+	return PushMsg{step: p}, nil
+}
+
 // Push adds a push to clients (push contract section 2): a small message to the browsers, apps and
 // devices listening on topic, written to fw_push_outbox in the attempt's transaction, in plan order,
 // for the Context's client. With push.driver=platform it is written as a PUSH row of the
@@ -59,30 +95,11 @@ func PushUngrouped() PushOption { return func(p *pushStep) { p.ungrouped = true 
 //	usecase.NewPlan(changed, usecase.Update(order, repo),
 //		usecase.Push("fulfil:order:"+id, "order.updated", map[string]any{"orderId": id, "version": v}))
 func Push(topic, typ string, data any, opts ...PushOption) Step {
-	if err := pushrow.CheckTopic(topic); err != nil {
-		return pushStep{err: err}
-	}
-	if err := pushrow.CheckType(typ); err != nil {
-		return pushStep{err: err}
-	}
-	text, err := pushrow.Encode(data, pushrow.MaxDataBytes)
+	msg, err := NewPush(topic, typ, data, opts...)
 	if err != nil {
 		return pushStep{err: err}
 	}
-	p := pushStep{topic: topic, typ: typ, data: text}
-	for _, o := range opts {
-		o(&p)
-	}
-	for _, check := range []func() error{
-		func() error { return checkIf(p.id, pushrow.CheckID) },
-		func() error { return checkIf(p.clientCode, pushrow.CheckClientCode) },
-		func() error { return pushrow.CheckGroup(p.group) },
-	} {
-		if err := check(); err != nil {
-			return pushStep{err: err}
-		}
-	}
-	return p
+	return msg.step
 }
 
 func checkIf(v string, check func(string) error) error {

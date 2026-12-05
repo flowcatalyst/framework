@@ -234,6 +234,34 @@ func TestLaunchExitCodes(t *testing.T) {
 	}
 }
 
+func TestUnknownCommandRefusesToStart(t *testing.T) {
+	t.Parallel()
+	var errOut bytes.Buffer
+	app := fw.New("demo", fw.WithEnvironment(map[string]string{}), fw.WithConfigDir(t.TempDir()), fw.WithOutput(&bytes.Buffer{}, &errOut))
+	ev := &events{}
+	code := app.Launch(t.Context(), []string{"snyc"}, func(_ context.Context, b *fw.Boot) (fw.Serve, error) {
+		b.OnStarted("never", func(context.Context) error { ev.add("started"); return nil })
+		b.OnShutdown("close", func(context.Context) error { ev.add("closed"); return nil })
+		b.Command("sync", func(context.Context, []string, io.Writer) int { return 0 })
+		return fw.ServeFunc(func(context.Context) error { ev.add("served"); return nil }), nil
+	})
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2 (stderr: %q)", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), `Unknown command "snyc"`) || !strings.Contains(errOut.String(), "sync") {
+		t.Errorf("stderr = %q, want unknown command and available commands", errOut.String())
+	}
+	if got := ev.list(); !slices.Equal(got, []string{"closed"}) {
+		t.Errorf("events %v, want only the shutdown action", got)
+	}
+	serveCode := newApp(t, nil).Launch(t.Context(), []string{"serve"}, func(context.Context, *fw.Boot) (fw.Serve, error) {
+		return fw.ServeFunc(func(context.Context) error { return nil }), nil
+	})
+	if serveCode != 0 {
+		t.Errorf("serve exit code = %d, want 0", serveCode)
+	}
+}
+
 func TestHealthCriticalityAndOverrides(t *testing.T) {
 	t.Parallel()
 	app := newApp(t, map[string]string{"APP_HEALTH_CRITICAL": "outbox", "APP_HEALTH_TIMEOUT": "50ms"})

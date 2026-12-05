@@ -124,10 +124,34 @@ func checkFrameworkVersion(dir string) error {
 
 // requiredVersion is the version go.mod requires of a module, "" when it requires none.
 func requiredVersion(mod, module string) string {
-	for line := range strings.SplitSeq(mod, "\n") {
-		fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "require "))
-		if len(fields) >= 2 && fields[0] == module {
-			return fields[1]
+	inRequire := false
+	for raw := range strings.SplitSeq(mod, "\n") {
+		line, _, _ := strings.Cut(raw, "//")
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if inRequire {
+			if line == ")" {
+				inRequire = false
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) >= 2 && fields[0] == module {
+				return fields[1]
+			}
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "require"); ok {
+			rest = strings.TrimSpace(rest)
+			if strings.HasPrefix(rest, "(") {
+				inRequire = true
+				continue
+			}
+			fields := strings.Fields(rest)
+			if len(fields) >= 2 && fields[0] == module {
+				return fields[1]
+			}
 		}
 	}
 	return ""

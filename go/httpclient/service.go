@@ -330,9 +330,14 @@ func (s *Service) execute(ctx context.Context, r *Request) (*Response, error) {
 		made++
 		// One CLIENT span per attempt, whose traceparent the attempt carries, so the service's own
 		// span is its child and a retried call is several sibling spans (tracing contract section 6).
-		actx, span := trace.StartKind(ctx, trace.Client, r.method+" "+s.name,
+		spanAttrs := []trace.Attr{
 			trace.String("http.request.method", r.method), trace.String("server.address", s.base.Host),
-			trace.String("fw.http.service", s.name), trace.String("fw.http.path", r.path.text), trace.Int("fw.http.attempt", int64(attempt)))
+			trace.String("fw.http.service", s.name), trace.String("fw.http.path", r.path.text), trace.Int("fw.http.attempt", int64(attempt)),
+		}
+		if attempt > 1 {
+			spanAttrs = append(spanAttrs, trace.Int("http.request.resend_count", int64(attempt-1)))
+		}
+		actx, span := trace.StartKind(ctx, trace.Client, r.method+" "+s.name, spanAttrs...)
 		carried := span.Context()
 		carried.State = trace.StateWithoutWrittenAt(carried.State)
 		trace.Inject(headers, carried)

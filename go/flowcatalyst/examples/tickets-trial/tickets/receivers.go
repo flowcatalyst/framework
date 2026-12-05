@@ -188,12 +188,14 @@ func (s *Sweeper) sweepClient(ctx context.Context, cx fw.Context) (counts, error
 			}
 			tried[o.ID.String()] = struct{}{}
 			progress = true
-			_, err := s.Service.FlagSLABreach.Run(ctx, cx, FlagSLABreachCmd{TicketID: o.ID.String()})
+			done, err := s.Service.FlagSLABreach.Run(ctx, cx, FlagSLABreachCmd{TicketID: o.ID.String()})
 			switch ue, isUseCase := usecase.AsError(err); {
-			case err == nil:
+			case err == nil && done.Changed():
 				c.flagged++
-			case isUseCase && (ue.Code() == NotOverdue.String() || ue.Code() == TicketNotFound.String()):
-				c.skipped++ // resolved or flagged since the query: nothing to do
+			case err == nil:
+				c.skipped++ // resolved or flagged since the query: idempotent no-op
+			case isUseCase && ue.Code() == TicketNotFound.String():
+				c.skipped++
 			default:
 				c.failed++
 				s.Log.ErrorContext(ctx, "flagging ticket failed", "ticket", o.ID.String(), "error", err)

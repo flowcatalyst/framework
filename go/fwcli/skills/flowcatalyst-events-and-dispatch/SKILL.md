@@ -42,7 +42,7 @@ registered for its code, as an event reaches the handler registered for its type
 | Part | Go | Java |
 |---|---|---|
 | Event type | `event.MustType("orders:sales:order:placed")` | `new EventType("orders", "sales", "order", "placed")` |
-| Its definition | `d.Definitions(module).EventTypeOf(type, name, description)` | `Definitions.in(app).eventType(code, name, description)` |
+| Its definition | `d.Definitions(module).EventTypeOf(type, name, description)` | `Definitions.in(app).eventType(type, name, description)` |
 | Job in a plan | `usecase.NewDispatchJob(code, targetURL, opts...)`, then `plan.Dispatch(job)` | `DispatchJob.builder(code, targetUrl)...build()`, then `plan.andDispatch(job)` |
 | Handler, default endpoint | `flowcatalyst.OnDispatch(fc.Receivers(), pattern, h)` | `receivers.onDispatch(pattern, h)` |
 | Handler, named endpoint | `flowcatalyst.OnDispatchNamed(fc.Receivers(), endpoint, pattern, h)` | `receivers.onDispatch(endpoint, pattern, h)` |
@@ -78,7 +78,8 @@ res, err := flowcatalyst.Once(t.Context(), deliveryMeta("dj_1"), r.db, "mark-pai
 	if err != nil {
 		return "", err
 	}
-	return done.Event().ID, nil
+	ev, _ := done.Event()
+	return ev.ID, nil
 })
 ```
 

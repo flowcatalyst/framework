@@ -82,16 +82,16 @@ func (m meteringPlatform) Check(ctx context.Context, q metering.Question) (meter
 	if err != nil {
 		if pe, ok := errors.AsType[*PlatformError](err); ok && pe.status >= 400 && pe.status < 500 {
 			span.SetAttr(trace.Int("http.response.status_code", int64(pe.status)))
-			span.FailWith("answered "+fmt.Sprint(pe.status), nil)
+			span.FailWith("answered "+fmt.Sprint(pe.status), pe)
 			return metering.Reply{}, &metering.RefusedError{Status: pe.status, Code: pe.code}
 		}
-		span.FailWith("the platform could not be asked", nil)
+		span.Fail(err)
 		return metering.Reply{}, err
 	}
 	span.SetAttr(trace.Int("http.response.status_code", http.StatusOK))
 	reply, err := parseCheck(raw)
 	if err != nil {
-		span.FailWith("the answer cannot be read", nil)
+		span.Fail(err)
 		return metering.Reply{}, err
 	}
 	return reply, nil

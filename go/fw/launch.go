@@ -51,6 +51,12 @@ func (a *App) Launch(ctx context.Context, args []string, build BuildFunc) int {
 			r.runShutdownActions()
 			return code
 		}
+		if args[0] != "serve" {
+			r := &Running{boot: b}
+			r.runShutdownActions()
+			a.reportUnknownCommand(args[0], b)
+			return 2
+		}
 	}
 	r, err := a.start(ctx, b, serve)
 	if err != nil {
@@ -132,6 +138,35 @@ func (a *App) report(err error) {
 		return
 	}
 	_, _ = fmt.Fprintln(a.opts.stderr, "Application failed to start: "+err.Error())
+}
+
+func (a *App) reportUnknownCommand(name string, b *Boot) {
+	known := []string{"serve"}
+	a.mu.Lock()
+	for _, c := range a.declared {
+		if !slices.Contains(known, c.name) {
+			known = append(known, c.name)
+		}
+	}
+	a.mu.Unlock()
+	for _, c := range b.commandNames() {
+		if !slices.Contains(known, c) {
+			known = append(known, c)
+		}
+	}
+	slices.Sort(known)
+	_, _ = fmt.Fprintf(a.opts.stderr, "Unknown command %q (available: %s)\n", name, joinWords(known))
+}
+
+func joinWords(xs []string) string {
+	var out []byte
+	for i, x := range xs {
+		if i > 0 {
+			out = append(out, ',', ' ')
+		}
+		out = append(out, x...)
+	}
+	return string(out)
 }
 
 // start runs the started actions, starts the loops and serve.

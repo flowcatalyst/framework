@@ -3,10 +3,12 @@ package fwui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/flowcatalyst/framework/go/fw"
+	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/push"
 	"github.com/flowcatalyst/framework/go/ui/views"
 )
@@ -15,6 +17,7 @@ import (
 const (
 	DefaultLiveDebounce     = 150 * time.Millisecond
 	DefaultLiveFallbackPoll = 15 * time.Second
+	DefaultLiveHeartbeat    = 25 * time.Second
 )
 
 // liveOpenWait bounds how long [Live] waits for its watch to say it is open before the first render.
@@ -28,6 +31,7 @@ type LiveOption func(*liveConfig)
 type liveConfig struct {
 	debounce      time.Duration
 	fallbackPoll  time.Duration
+	heartbeat     time.Duration
 	initialRender bool
 }
 
@@ -52,10 +56,34 @@ func WithFallbackPoll(d time.Duration) LiveOption {
 	}
 }
 
+// WithHeartbeat sets how long an idle live SSE stream waits before sending a ": ping" comment so
+// load balancers (such as AWS ALB's 60s idle timeout) keep it open and disconnected clients are
+// detected (default 25s). Set to 0 to disable heartbeats.
+func WithHeartbeat(d time.Duration) LiveOption {
+	return func(c *liveConfig) {
+		if d >= 0 {
+			c.heartbeat = d
+		}
+	}
+}
+
 // WithoutInitialRender skips the immediate render on connect and only patches when a push arrives
 // (or a fallback poll fires).
 func WithoutInitialRender() LiveOption {
 	return func(c *liveConfig) { c.initialRender = false }
+}
+
+// Live bridges pushes to a Datastar SSE response using this module's [views.Views]. See [Live].
+func (m *Module) Live(
+	w http.ResponseWriter,
+	r *http.Request,
+	pushes *push.Pushes,
+	cx fw.Context,
+	topics []string,
+	render func(ctx context.Context, p *views.Patches) error,
+	opts ...LiveOption,
+) error {
+	return Live(w, r, m.views, pushes, cx, topics, render, opts...)
 }
 
 // Live bridges [push.Pushes] to a Datastar SSE response (server-rendered live updates without
@@ -84,6 +112,7 @@ func Live(
 	cfg := liveConfig{
 		debounce:      DefaultLiveDebounce,
 		fallbackPoll:  DefaultLiveFallbackPoll,
+		heartbeat:     DefaultLiveHeartbeat,
 		initialRender: true,
 	}
 	for _, o := range opts {
@@ -107,6 +136,11 @@ func Live(
 		if !useFallback {
 			opened := make(chan struct{})
 			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						watchErr <- fmt.Errorf("fwui: push watch panicked: %v", r)
+					}
+				}()
 				err := pushes.Watch(watchCtx, cx, topics, func(push.Entry) error {
 					select {
 					case dirty <- struct{}{}:
@@ -163,9 +197,25 @@ func Live(
 		}
 		defer stopDebounce()
 
+		var heartbeatTicker *time.Ticker
+		var heartbeatC <-chan time.Time
+		if cfg.heartbeat > 0 {
+			heartbeatTicker = time.NewTicker(cfg.heartbeat)
+			heartbeatC = heartbeatTicker.C
+			defer heartbeatTicker.Stop()
+		}
+		resetHeartbeat := func() {
+			if heartbeatTicker != nil {
+				heartbeatTicker.Reset(cfg.heartbeat)
+			}
+		}
+
+		draining := httpfw.Draining(r)
 		for {
 			select {
 			case <-ctx.Done():
+				return nil
+			case <-draining:
 				return nil
 			case err := <-watchErr:
 				if errors.Is(err, push.ErrPlatformDriver) {
@@ -180,6 +230,7 @@ func Live(
 					if err := render(ctx, p); err != nil {
 						return err
 					}
+					resetHeartbeat()
 					continue
 				}
 				if debounceTimer == nil {
@@ -191,8 +242,14 @@ func Live(
 				if err := render(ctx, p); err != nil {
 					return err
 				}
+				resetHeartbeat()
 			case <-fallbackC:
 				if err := render(ctx, p); err != nil {
+					return err
+				}
+				resetHeartbeat()
+			case <-heartbeatC:
+				if err := p.Ping(); err != nil {
 					return err
 				}
 			}

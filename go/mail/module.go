@@ -17,6 +17,7 @@ import (
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/internal/dbtx"
 	"github.com/flowcatalyst/framework/go/metrics"
+	"github.com/flowcatalyst/framework/go/trace"
 	"github.com/flowcatalyst/framework/go/usecase"
 )
 
@@ -99,13 +100,14 @@ func Application(code fw.ApplicationCode) BuildOption {
 // Mails is the built mail module: the plan step of a use case's mail ([Mails.Mail]) and sending
 // outside a use case ([Mails.Send], [Mails.SendAlone]).
 type Mails struct {
-	driver Driver
-	ids    *fw.Ids
-	log    *slog.Logger
-	count  *metrics.Counter
-	outbox *usecase.OutboxWriter
-	db     *database.DB
-	types  []Type
+	driver   Driver
+	ids      *fw.Ids
+	log      *slog.Logger
+	count    *metrics.Counter
+	outbox   *usecase.OutboxWriter
+	db       *database.DB
+	types    []Type
+	declared map[*typeSpec]bool
 }
 
 // Build builds the module. outbox is the outbox module's declaration and db the default database
@@ -121,7 +123,9 @@ type Mails struct {
 func (d *Declared) Build(ctx context.Context, b *fw.Boot, outbox *usecase.Declared, db *database.DB, opts ...BuildOption) (*Mails, error) {
 	o := buildOptions{app: b.AppName()}
 	for _, f := range opts {
-		f(&o)
+		if f != nil {
+			f(&o)
+		}
 	}
 	var problems []fw.Problem
 	bad := func(key, msg string) {
@@ -168,14 +172,21 @@ func (d *Declared) Build(ctx context.Context, b *fw.Boot, outbox *usecase.Declar
 	if driver == DriverLog {
 		log.InfoContext(ctx, "mail: mail.driver is log: no mail is sent, each message is logged")
 	}
+	declared := make(map[*typeSpec]bool, len(d.types))
+	for _, t := range d.types {
+		if t.spec != nil {
+			declared[t.spec] = true
+		}
+	}
 	return &Mails{
-		driver: driver,
-		ids:    b.Ids(),
-		log:    log,
-		count:  count,
-		outbox: usecase.NewOutboxWriter(b.Ids(), b.Clock()),
-		db:     db,
-		types:  slices.Clone(d.types),
+		driver:   driver,
+		ids:      b.Ids(),
+		log:      log,
+		count:    count,
+		outbox:   usecase.NewOutboxWriter(b.Ids(), b.Clock()),
+		db:       db,
+		types:    slices.Clone(d.types),
+		declared: declared,
 	}, nil
 }
 
@@ -204,6 +215,19 @@ func (m *Mails) Driver() Driver { return m.driver }
 // Types returns the declared message types, for the definition sync (flowcatalyst.WithMail).
 func (m *Mails) Types() []Type { return slices.Clone(m.types) }
 
+func (m *Mails) checkDeclared(msg Message) error {
+	if m == nil {
+		return errors.New("mail: nil *Mails")
+	}
+	if msg.IsZero() {
+		return ErrZeroMessage
+	}
+	if !m.declared[msg.typ.spec] {
+		return refuse(ReasonTypeNotDeclared, "the message type %q was not declared on this application: give it to mail.Declare", msg.typ.Code())
+	}
+	return nil
+}
+
 // Mail returns the plan step that sends msg with the use case's change (mail contract section 4),
 // for cx's client: add it to the plan with the other steps, usecase.NewPlan(event, ..., step). With
 // the platform driver it writes the MAIL row in the run's transaction (usecase.ItemStep), so the
@@ -218,8 +242,8 @@ func (m *Mails) Mail(cx fw.Context, msg Message) (usecase.Step, error) {
 	if cx.IsZero() {
 		return nil, fw.ErrZeroContext
 	}
-	if msg.IsZero() {
-		return nil, ErrZeroMessage
+	if err := m.checkDeclared(msg); err != nil {
+		return nil, err
 	}
 	id := m.ids.Generate()
 	report := usecase.AfterCommit(func(ctx context.Context) {
@@ -245,15 +269,20 @@ func (m *Mails) Send(ctx context.Context, tx pgx.Tx, cx fw.Context, msg Message)
 	if cx.IsZero() {
 		return fw.ErrZeroContext
 	}
-	if msg.IsZero() {
-		return ErrZeroMessage
+	if err := m.checkDeclared(msg); err != nil {
+		return err
 	}
 	if tx == nil {
 		return errors.New("mail: Send needs the caller's transaction (use SendAlone for one of its own)")
 	}
+	ctx, span := trace.Start(ctx, "mail send",
+		trace.String("fw.mail.type", msg.typ.Code()),
+		trace.String("fw.mail.driver", string(m.driver)))
+	defer span.End()
 	id := m.ids.Generate()
 	if m.driver == DriverPlatform {
 		if err := m.outbox.WriteItem(ctx, dbtx.New(tx), cx, m.item(cx, id, msg)); err != nil {
+			span.Fail(err)
 			return err
 		}
 	}
@@ -268,15 +297,20 @@ func (m *Mails) SendAlone(ctx context.Context, cx fw.Context, msg Message) error
 	if cx.IsZero() {
 		return fw.ErrZeroContext
 	}
-	if msg.IsZero() {
-		return ErrZeroMessage
+	if err := m.checkDeclared(msg); err != nil {
+		return err
 	}
+	ctx, span := trace.Start(ctx, "mail send",
+		trace.String("fw.mail.type", msg.typ.Code()),
+		trace.String("fw.mail.driver", string(m.driver)))
+	defer span.End()
 	id := m.ids.Generate()
 	if m.driver == DriverPlatform {
 		err := pgx.BeginTxFunc(ctx, m.db.Pool(), pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 			return m.outbox.WriteItem(ctx, dbtx.New(tx), cx, m.item(cx, id, msg))
 		})
 		if err != nil {
+			span.Fail(err)
 			return err
 		}
 	}

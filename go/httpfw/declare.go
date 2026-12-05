@@ -16,7 +16,9 @@
 package httpfw
 
 import (
+	"cmp"
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -25,6 +27,7 @@ import (
 	"regexp"
 	"slices"
 	"sync"
+	"text/tabwriter"
 	"time"
 
 	"github.com/flowcatalyst/framework/go/config"
@@ -43,6 +46,7 @@ type Declared struct {
 	host           config.Handle[string]
 	port           config.Handle[int]
 	maxBody        config.Handle[int64]
+	maxConnections config.Handle[int]
 	requestTimeout config.Handle[time.Duration]
 	shutdownGrace  config.Handle[time.Duration]
 	metricsEnabled config.Handle[bool]
@@ -54,6 +58,7 @@ type Declared struct {
 
 	mu         sync.Mutex
 	ops        []Described
+	routes     []*Routes
 	info       *openapi.Info
 	infoCalls  int
 	schemas    map[reflect.Type]openapi.Schema
@@ -77,6 +82,9 @@ func Declare(app *fw.App) *Declared {
 			WithDefault(8080).Checked(config.Between(0, 65_535))),
 		maxBody: config.Declare(m, config.Int64("http.max-body-bytes", "Largest request body accepted, in bytes; larger requests get 413.").
 			WithDefault(DefaultMaxBodyBytes).Checked(config.Between[int64](0, 1<<62))),
+		maxConnections: config.Declare(m, config.Int("http.max-connections",
+			"Maximum concurrent TCP connections accepted by the HTTP server; 0 means unlimited.").
+			WithDefault(0).Checked(config.Between(0, 1_000_000))),
 		requestTimeout: config.Declare(m, config.Duration("http.request-timeout",
 			"Time a request may take to be read, and an idle connection to be kept.").WithDefault(30*time.Second)),
 		shutdownGrace: config.Declare(m, config.Duration("http.shutdown-grace",
@@ -101,6 +109,7 @@ func Declare(app *fw.App) *Declared {
 		properties: map[reflect.Type]map[string]openapi.Schema{},
 	}
 	m.DeclarationCommand("openapi", d.openapiCommand)
+	m.DeclarationCommand("routes", d.routesCommand)
 	return d
 }
 
@@ -111,6 +120,28 @@ func (d *Declared) Operations(ops ...Described) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.ops = append(d.ops, ops...)
+}
+
+// AddRoutes collects built route tables on the HTTP declaration so modules can register their
+// routes as they are built instead of assembling one long slice at the end of Build. [NewServer]
+// includes every table added here before any extra tables passed directly to it (deduplicated by
+// pointer). Nil tables are ignored.
+func (d *Declared) AddRoutes(tables ...*Routes) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, t := range tables {
+		if t == nil || slices.Contains(d.routes, t) {
+			continue
+		}
+		d.routes = append(d.routes, t)
+	}
+}
+
+// Routes returns the route tables collected through [Declared.AddRoutes], in registration order.
+func (d *Declared) Routes() []*Routes {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.routes)
 }
 
 // Info sets the document's title and version. Once per application.
@@ -146,6 +177,16 @@ func (d *Declared) Name(t reflect.Type, name string) {
 // NameType registers the component name of the type T (see [Declared.Name]) without the caller
 // importing reflect.
 func NameType[T any](d *Declared, name string) { d.Name(reflect.TypeFor[T](), name) }
+
+// SchemaType registers the schema of the type T (see [Declared.Schema]) without the caller
+// importing reflect.
+func SchemaType[T any](d *Declared, s openapi.Schema) { d.Schema(reflect.TypeFor[T](), s) }
+
+// PropertyType replaces one property's schema on the record type T (see [Declared.Property])
+// without the caller importing reflect.
+func PropertyType[T any](d *Declared, property string, s openapi.Schema) {
+	d.Property(reflect.TypeFor[T](), property, s)
+}
 
 // Property replaces one property's schema of a record type (whether it is required still follows
 // the field), for a property with a fixed value.
@@ -307,5 +348,58 @@ func (d *Declared) openapiCommand(_ context.Context, args []string, out io.Write
 		fmt.Fprintln(os.Stderr, "cannot write "+file+": "+err.Error())
 		return 1
 	}
+	return 0
+}
+
+type routeSummary struct {
+	Method        string `json:"method"`
+	Pattern       string `json:"pattern"`
+	ID            string `json:"id,omitzero"`
+	Permission    string `json:"permission,omitzero"`
+	OperatorsOnly bool   `json:"operatorsOnly,omitzero"`
+}
+
+// routesCommand is `<app> routes [--json]`: prints every declared typed operation without booting.
+func (d *Declared) routesCommand(_ context.Context, args []string, out io.Writer) int {
+	ops := d.declaredOperations()
+	rows := make([]routeSummary, 0, len(ops))
+	for _, op := range ops {
+		info := op.Info()
+		rows = append(rows, routeSummary{
+			Method:        info.Method,
+			Pattern:       info.Pattern,
+			ID:            info.ID,
+			Permission:    info.Permission.String(),
+			OperatorsOnly: info.OperatorsOnly,
+		})
+	}
+	slices.SortFunc(rows, func(x, y routeSummary) int {
+		if c := cmp.Compare(x.Pattern, y.Pattern); c != 0 {
+			return c
+		}
+		return cmp.Compare(x.Method, y.Method)
+	})
+	if slices.Contains(args, "--json") {
+		raw, err := json.Marshal(rows)
+		if err != nil {
+			return 1
+		}
+		_, _ = fmt.Fprintln(out, string(raw))
+		return 0
+	}
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "METHOD\tPATTERN\tID\tPERMISSION\tOPERATORS_ONLY")
+	for _, r := range rows {
+		perm := r.Permission
+		if perm == "" {
+			perm = "-"
+		}
+		id := r.ID
+		if id == "" {
+			id = "-"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%v\n", r.Method, r.Pattern, id, perm, r.OperatorsOnly)
+	}
+	_ = tw.Flush()
 	return 0
 }

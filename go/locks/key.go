@@ -43,6 +43,15 @@ func MustServiceKey(name string) Key {
 	return k
 }
 
+// MustClientKey is [ClientKey] for literals; it panics on a zero client or a bad name.
+func MustClientKey(client fw.ClientID, name string) Key {
+	k, err := ClientKey(client, name)
+	if err != nil {
+		panic(err)
+	}
+	return k
+}
+
 // Stored returns the key's stored form.
 func (k Key) Stored() string {
 	if k.scoped {

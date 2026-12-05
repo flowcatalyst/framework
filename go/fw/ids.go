@@ -2,6 +2,7 @@ package fw
 
 import (
 	"crypto/rand"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"strconv"
@@ -42,6 +43,46 @@ func (id ClientID) String() string { return id.v }
 // IsZero reports whether id is the zero value.
 func (id ClientID) IsZero() bool { return id.v == "" }
 
+// MarshalText encodes the id as text; the zero ClientID is refused.
+func (id ClientID) MarshalText() ([]byte, error) {
+	if id.IsZero() {
+		return nil, fmt.Errorf("%w: cannot marshal zero ClientID", ErrInvalidID)
+	}
+	return []byte(id.v), nil
+}
+
+// UnmarshalText parses a ClientID from text.
+func (id *ClientID) UnmarshalText(text []byte) error {
+	parsed, err := ParseClientID(string(text))
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
+
+// Value implements driver.Valuer; the zero ClientID is refused.
+func (id ClientID) Value() (driver.Value, error) {
+	if id.IsZero() {
+		return nil, fmt.Errorf("%w: cannot store zero ClientID", ErrInvalidID)
+	}
+	return id.v, nil
+}
+
+// Scan implements sql.Scanner.
+func (id *ClientID) Scan(src any) error {
+	s, err := scanText(src, "ClientID")
+	if err != nil {
+		return err
+	}
+	parsed, err := ParseClientID(s)
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
+
 // PrincipalID identifies who is acting: a user or a service account. Not blank.
 type PrincipalID struct{ v string }
 
@@ -62,6 +103,46 @@ func (id PrincipalID) String() string { return id.v }
 // IsZero reports whether id is the zero value.
 func (id PrincipalID) IsZero() bool { return id.v == "" }
 
+// MarshalText encodes the id as text; the zero PrincipalID is refused.
+func (id PrincipalID) MarshalText() ([]byte, error) {
+	if id.IsZero() {
+		return nil, fmt.Errorf("%w: cannot marshal zero PrincipalID", ErrInvalidID)
+	}
+	return []byte(id.v), nil
+}
+
+// UnmarshalText parses a PrincipalID from text.
+func (id *PrincipalID) UnmarshalText(text []byte) error {
+	parsed, err := ParsePrincipalID(string(text))
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
+
+// Value implements driver.Valuer; the zero PrincipalID is refused.
+func (id PrincipalID) Value() (driver.Value, error) {
+	if id.IsZero() {
+		return nil, fmt.Errorf("%w: cannot store zero PrincipalID", ErrInvalidID)
+	}
+	return id.v, nil
+}
+
+// Scan implements sql.Scanner.
+func (id *PrincipalID) Scan(src any) error {
+	s, err := scanText(src, "PrincipalID")
+	if err != nil {
+		return err
+	}
+	parsed, err := ParsePrincipalID(s)
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
+
 // ApplicationCode is an application's code, matching [a-z][a-z0-9-]*.
 type ApplicationCode struct{ v string }
 
@@ -81,6 +162,57 @@ func (c ApplicationCode) String() string { return c.v }
 
 // IsZero reports whether c is the zero value.
 func (c ApplicationCode) IsZero() bool { return c.v == "" }
+
+// MarshalText encodes the code as text; the zero ApplicationCode is refused.
+func (c ApplicationCode) MarshalText() ([]byte, error) {
+	if c.IsZero() {
+		return nil, fmt.Errorf("%w: cannot marshal zero ApplicationCode", ErrInvalidID)
+	}
+	return []byte(c.v), nil
+}
+
+// UnmarshalText parses an ApplicationCode from text.
+func (c *ApplicationCode) UnmarshalText(text []byte) error {
+	parsed, err := ParseApplicationCode(string(text))
+	if err != nil {
+		return err
+	}
+	*c = parsed
+	return nil
+}
+
+// Value implements driver.Valuer; the zero ApplicationCode is refused.
+func (c ApplicationCode) Value() (driver.Value, error) {
+	if c.IsZero() {
+		return nil, fmt.Errorf("%w: cannot store zero ApplicationCode", ErrInvalidID)
+	}
+	return c.v, nil
+}
+
+// Scan implements sql.Scanner.
+func (c *ApplicationCode) Scan(src any) error {
+	s, err := scanText(src, "ApplicationCode")
+	if err != nil {
+		return err
+	}
+	parsed, err := ParseApplicationCode(s)
+	if err != nil {
+		return err
+	}
+	*c = parsed
+	return nil
+}
+
+func scanText(src any, kind string) (string, error) {
+	switch v := src.(type) {
+	case string:
+		return v, nil
+	case []byte:
+		return string(v), nil
+	default:
+		return "", fmt.Errorf("%w: cannot scan %T into %s", ErrInvalidID, src, kind)
+	}
+}
 
 // CorrelationID ties together the work done for one request or message. Not blank.
 type CorrelationID struct{ v string }
@@ -112,6 +244,46 @@ func (id CorrelationID) String() string { return id.v }
 // IsZero reports whether id is the zero value.
 func (id CorrelationID) IsZero() bool { return id.v == "" }
 
+// MarshalText encodes the id as text; the zero CorrelationID is refused.
+func (id CorrelationID) MarshalText() ([]byte, error) {
+	if id.IsZero() {
+		return nil, fmt.Errorf("%w: cannot marshal zero CorrelationID", ErrInvalidID)
+	}
+	return []byte(id.v), nil
+}
+
+// UnmarshalText parses a CorrelationID from text.
+func (id *CorrelationID) UnmarshalText(text []byte) error {
+	parsed, err := ParseCorrelationID(string(text))
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
+
+// Value implements driver.Valuer; the zero CorrelationID is refused.
+func (id CorrelationID) Value() (driver.Value, error) {
+	if id.IsZero() {
+		return nil, fmt.Errorf("%w: cannot store zero CorrelationID", ErrInvalidID)
+	}
+	return id.v, nil
+}
+
+// Scan implements sql.Scanner.
+func (id *CorrelationID) Scan(src any) error {
+	s, err := scanText(src, "CorrelationID")
+	if err != nil {
+		return err
+	}
+	parsed, err := ParseCorrelationID(s)
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
+
 // CausationID names the event or message that caused this work. Not blank.
 type CausationID struct{ v string }
 
@@ -132,6 +304,46 @@ func (id CausationID) String() string { return id.v }
 // IsZero reports whether id is the zero value.
 func (id CausationID) IsZero() bool { return id.v == "" }
 
+// MarshalText encodes the id as text; the zero CausationID is refused.
+func (id CausationID) MarshalText() ([]byte, error) {
+	if id.IsZero() {
+		return nil, fmt.Errorf("%w: cannot marshal zero CausationID", ErrInvalidID)
+	}
+	return []byte(id.v), nil
+}
+
+// UnmarshalText parses a CausationID from text.
+func (id *CausationID) UnmarshalText(text []byte) error {
+	parsed, err := ParseCausationID(string(text))
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
+
+// Value implements driver.Valuer; the zero CausationID is refused.
+func (id CausationID) Value() (driver.Value, error) {
+	if id.IsZero() {
+		return nil, fmt.Errorf("%w: cannot store zero CausationID", ErrInvalidID)
+	}
+	return id.v, nil
+}
+
+// Scan implements sql.Scanner.
+func (id *CausationID) Scan(src any) error {
+	s, err := scanText(src, "CausationID")
+	if err != nil {
+		return err
+	}
+	parsed, err := ParseCausationID(s)
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
+
 // ExecutionID names the job or run this work belongs to. Not blank.
 type ExecutionID struct{ v string }
 
@@ -151,6 +363,46 @@ func (id ExecutionID) String() string { return id.v }
 
 // IsZero reports whether id is the zero value.
 func (id ExecutionID) IsZero() bool { return id.v == "" }
+
+// MarshalText encodes the id as text; the zero ExecutionID is refused.
+func (id ExecutionID) MarshalText() ([]byte, error) {
+	if id.IsZero() {
+		return nil, fmt.Errorf("%w: cannot marshal zero ExecutionID", ErrInvalidID)
+	}
+	return []byte(id.v), nil
+}
+
+// UnmarshalText parses an ExecutionID from text.
+func (id *ExecutionID) UnmarshalText(text []byte) error {
+	parsed, err := ParseExecutionID(string(text))
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
+
+// Value implements driver.Valuer; the zero ExecutionID is refused.
+func (id ExecutionID) Value() (driver.Value, error) {
+	if id.IsZero() {
+		return nil, fmt.Errorf("%w: cannot store zero ExecutionID", ErrInvalidID)
+	}
+	return id.v, nil
+}
+
+// Scan implements sql.Scanner.
+func (id *ExecutionID) Scan(src any) error {
+	s, err := scanText(src, "ExecutionID")
+	if err != nil {
+		return err
+	}
+	parsed, err := ParseExecutionID(s)
+	if err != nil {
+		return err
+	}
+	*id = parsed
+	return nil
+}
 
 // Permission is a permission string: segments separated by ':', each not empty, for example
 // "orders:orders:write". A held permission may use '*' for a segment ([Context.HasPermission]).
@@ -177,6 +429,46 @@ func (p Permission) String() string { return p.v }
 
 // IsZero reports whether p is the zero value.
 func (p Permission) IsZero() bool { return p.v == "" }
+
+// MarshalText encodes the permission as text; the zero Permission is refused.
+func (p Permission) MarshalText() ([]byte, error) {
+	if p.IsZero() {
+		return nil, fmt.Errorf("%w: cannot marshal zero Permission", ErrInvalidID)
+	}
+	return []byte(p.v), nil
+}
+
+// UnmarshalText parses a Permission from text.
+func (p *Permission) UnmarshalText(text []byte) error {
+	parsed, err := ParsePermission(string(text))
+	if err != nil {
+		return err
+	}
+	*p = parsed
+	return nil
+}
+
+// Value implements driver.Valuer; the zero Permission is refused.
+func (p Permission) Value() (driver.Value, error) {
+	if p.IsZero() {
+		return nil, fmt.Errorf("%w: cannot store zero Permission", ErrInvalidID)
+	}
+	return p.v, nil
+}
+
+// Scan implements sql.Scanner.
+func (p *Permission) Scan(src any) error {
+	s, err := scanText(src, "Permission")
+	if err != nil {
+		return err
+	}
+	parsed, err := ParsePermission(s)
+	if err != nil {
+		return err
+	}
+	*p = parsed
+	return nil
+}
 
 func must[T any](v T, err error) T {
 	if err != nil {

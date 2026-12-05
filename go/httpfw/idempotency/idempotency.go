@@ -136,6 +136,13 @@ func Prune(ctx context.Context, db *database.DB, before time.Time) (int64, error
 // scope is one key of one caller.
 type scope struct{ client, principal, key string }
 
+// Option returns a RouteOption that requires a resolved Context and attaches [Keys.Middleware].
+// Prefer this over httpfw.With(keys.Middleware) on raw routes so missing context resolution is
+// enforced at route registration instead of failing with HTTP 500 at request time.
+func (k *Keys) Option() httpfw.RouteOption {
+	return httpfw.Options(httpfw.RequiresContext(), httpfw.With(k.Middleware))
+}
+
 // Middleware runs a request with an Idempotency-Key once per client, caller and key:
 //
 //   - the first takes the key; when it succeeds (2xx) its status, Content-Type and body are kept,

@@ -163,7 +163,7 @@ type SummariesRow struct {
 // One row per order of a client, with its line count, total and first SKU (” without lines).
 // sqlc's static engine types min(l.sku)::text as a non-null string although it is NULL for an
 // order without lines, and keeps an overridden column (line_id) non-null even when it comes from
-// the outer-joined table (docs/guide/go/checked-sql.md): write such columns with coalesce.
+// the outer-joined table (https://docs.flowcatalyst.tech/framework/core/checked-sql/): write such columns with coalesce.
 func (q *Queries) Summaries(ctx context.Context, clientID string) ([]SummariesRow, error) {
 	rows, err := q.db.Query(ctx, summaries, clientID)
 	if err != nil {

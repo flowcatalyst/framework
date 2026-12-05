@@ -386,8 +386,9 @@ func (v *Views) document(w http.ResponseWriter, r *http.Request, c pageConfig, t
 	if err != nil {
 		v.report(r, err)
 	}
-	shell := v.shellFor(r, client.Brand, c.shellEdit)
-	flashes, hadFlashCookie := v.takeFlash(r, v.context(r))
+	ctx := v.context(r)
+	shell := v.shellFor(r.WithContext(ctx), client.Brand, c.shellEdit)
+	flashes, hadFlashCookie := v.takeFlash(r, ctx)
 	p := documentProps{
 		look:           v.look,
 		title:          title + v.titleSuffix,

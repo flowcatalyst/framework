@@ -86,8 +86,9 @@ func RequireService(cx fw.Context) (Grant, error) {
 }
 
 // Committed is the result of a run that succeeded: either a committed plan ([Committed.Changed] is
-// true and [Committed.Event] holds the plan's first event), or a [NoChange] outcome
-// ([Committed.Changed] is false and nothing was written). Only the runner makes a non-zero one.
+// true and [Committed.Event] returns the plan's first event and true), or a [NoChange] outcome
+// ([Committed.Changed] is false, [Committed.Event] returns the zero value and false, and nothing
+// was written). Only the runner makes a non-zero one.
 type Committed[E any] struct {
 	event    E
 	ok       bool
@@ -95,8 +96,15 @@ type Committed[E any] struct {
 	reason   string
 }
 
-// Event returns the committed result event (the zero value when [Committed.Changed] is false).
-func (c Committed[E]) Event() E { return c.event }
+// Event returns the committed result event and true, or the zero value and false when
+// [Committed.Changed] is false (a [NoChange] outcome or the zero Committed).
+func (c Committed[E]) Event() (E, bool) {
+	if !c.Changed() {
+		var zero E
+		return zero, false
+	}
+	return c.event, true
+}
 
 // Changed reports whether the run committed a change (true) or completed as [NoChange] (false).
 func (c Committed[E]) Changed() bool { return c.ok && !c.noChange }
@@ -125,6 +133,15 @@ func Retry(attempts int, backoff time.Duration) (ConflictPolicy, error) {
 		return ConflictPolicy{}, fmt.Errorf("retry backoff must not be negative: %v", backoff)
 	}
 	return ConflictPolicy{attempts: attempts, backoff: backoff}, nil
+}
+
+// MustRetry is [Retry] for literal conflict policies; it panics on invalid arguments.
+func MustRetry(attempts int, backoff time.Duration) ConflictPolicy {
+	p, err := Retry(attempts, backoff)
+	if err != nil {
+		panic(err)
+	}
+	return p
 }
 
 // DefineOption configures [Define].

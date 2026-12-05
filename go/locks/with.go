@@ -65,6 +65,15 @@ func With[T any](ctx context.Context, l *Lock, k Key, lease, maxWait time.Durati
 	return runHeld(ctx, l, a.Lease, lease, action)
 }
 
+// WithVoid is [With] for an action that returns no value.
+func WithVoid(ctx context.Context, l *Lock, k Key, lease, maxWait time.Duration,
+	action func(ctx context.Context, lease Lease) error,
+) (WithResult[struct{}], error) {
+	return With(ctx, l, k, lease, maxWait, func(ctx context.Context, lease Lease) (struct{}, error) {
+		return struct{}{}, action(ctx, lease)
+	})
+}
+
 type held struct {
 	mu      sync.Mutex
 	current Lease

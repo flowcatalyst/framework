@@ -50,6 +50,16 @@ func (s Setting[T]) WithRule(check func(T) string) (Setting[T], error) {
 	return s, nil
 }
 
+// MustWithRule is [Setting.WithRule] for a package-level declaration: it panics if the default
+// breaks its own rule.
+func (s Setting[T]) MustWithRule(check func(T) string) Setting[T] {
+	out, err := s.WithRule(check)
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
+
 // Key returns the setting's key.
 func (s Setting[T]) Key() string { return s.key }
 

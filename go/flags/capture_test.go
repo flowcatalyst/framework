@@ -111,7 +111,7 @@ func TestTheCaptureFlagIsTheFrameworksOwn(t *testing.T) {
 		fw.WithConfigDir(t.TempDir()), fw.WithOutput(&bytes.Buffer{}, &bytes.Buffer{}))
 	d := flags.Declare(app, flags.Bool("tracing-capture", true).Definition())
 	if _, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
-		_, err := flags.Build(ctx, b, d)
+		_, err := flags.Build(ctx, b, d, flags.WithDriver(flags.Memory(nil)))
 		return nil, err
 	}); err == nil {
 		t.Fatal("an application declared tracing-capture itself and started")

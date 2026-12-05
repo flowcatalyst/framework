@@ -34,6 +34,9 @@ func TestNoChangeCommitsNothingAndRecordsNoChangeOutcome(t *testing.T) {
 	if done.Changed() {
 		t.Fatal("expected Changed() == false for NoChange")
 	}
+	if _, ok := done.Event(); ok {
+		t.Fatal("expected Event() ok == false for NoChange")
+	}
 	if done.NoChangeReason() != "" {
 		t.Fatalf("expected empty reason, got %q", done.NoChangeReason())
 	}

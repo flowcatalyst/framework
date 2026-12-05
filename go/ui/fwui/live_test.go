@@ -323,3 +323,43 @@ func readUntil(body io.Reader, want string, d time.Duration) string {
 	defer mu.Unlock()
 	return got.String()
 }
+
+func TestLiveBridgeSendsHeartbeatWhenIdle(t *testing.T) {
+	app := fw.New("orders", fw.WithEnvironment(map[string]string{"APP_ENV": "test"}), fw.WithConfigDir(t.TempDir()), fw.WithOutput(io.Discard, io.Discard))
+	uid := fwui.Declare(app)
+	var uim *fwui.Module
+	run, err := app.Start(t.Context(), func(_ context.Context, b *fw.Boot) (fw.Serve, error) {
+		var err error
+		uim, err = uid.Build(b)
+		return nil, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = run.Shutdown() })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = fwui.Live(w, r, uim.Views(), nil, fw.ContextFor(fw.MustClientID("acme")), []string{"orders:board:main"},
+			func(_ context.Context, p *views.Patches) error {
+				return p.Outer(templ.Raw(`<div id="board">v1</div>`))
+			},
+			fwui.WithFallbackPoll(0),
+			fwui.WithHeartbeat(25*time.Millisecond),
+		)
+	}))
+	t.Cleanup(srv.Close)
+
+	reqCtx, cancel := context.WithCancel(t.Context())
+	req, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, srv.URL, http.NoBody)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	cancel()
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if !strings.Contains(string(body), ": ping\n\n") {
+		t.Fatalf("expected SSE heartbeat comment in body, got:\n%s", string(body))
+	}
+}

@@ -119,10 +119,17 @@ func (cx Context) Tier() (string, bool) { return cx.tier, cx.tier != "" }
 func (cx Context) IsPlatformOperator() bool { return cx.tier == TierAnchor }
 
 // WithTier returns a copy recording the principal's tier (set it after the principal: a new
-// principal drops it). It panics on a blank tier.
+// principal drops it). A blank tier is ignored (leaving cx unchanged) so callers passing optional
+// runtime claims do not crash. It panics on the zero Context or when no principal is set.
 func (cx Context) WithTier(tier string) Context {
+	if cx.IsZero() {
+		panic("fw: Context.WithTier on the zero Context")
+	}
+	if cx.principal.IsZero() {
+		panic("fw: Context.WithTier requires a principal")
+	}
 	if strings.TrimSpace(tier) == "" {
-		panic("fw: Context.WithTier with a blank tier")
+		return cx
 	}
 	cx.tier = tier
 	return cx
@@ -178,9 +185,12 @@ func (cx Context) ForClient(c ClientID) Context {
 }
 
 // WithPrincipal returns a copy with the principal set and its kind unknown (cleared, so a kind
-// never describes another principal than the one it came with). It panics on the zero
-// PrincipalID.
+// never describes another principal than the one it came with). It panics on the zero Context or
+// the zero PrincipalID.
 func (cx Context) WithPrincipal(p PrincipalID) Context {
+	if cx.IsZero() {
+		panic("fw: Context.WithPrincipal on the zero Context")
+	}
 	if p.IsZero() {
 		panic("fw: Context.WithPrincipal with the zero PrincipalID")
 	}
@@ -193,7 +203,7 @@ func (cx Context) WithPrincipal(p PrincipalID) Context {
 }
 
 // WithPrincipalOfKind returns a copy with the principal and its kind set. It panics on the zero
-// PrincipalID or an unknown kind.
+// Context, the zero PrincipalID, or an unknown kind.
 func (cx Context) WithPrincipalOfKind(p PrincipalID, k PrincipalKind) Context {
 	if k != PrincipalUser && k != PrincipalService && k != PrincipalFieldWorker {
 		panic("fw: Context.WithPrincipalOfKind with an unknown PrincipalKind")
@@ -207,27 +217,45 @@ func (cx Context) WithPrincipalOfKind(p PrincipalID, k PrincipalKind) Context {
 func (cx Context) PrincipalKind() (PrincipalKind, bool) { return cx.kind, cx.kind != 0 }
 
 // WithActor returns a copy recording who is acting as the principal. The principal is unchanged.
-// It panics on a blank id.
+// A blank actor id is ignored (leaving cx unchanged). It panics on the zero Context or when no
+// principal is set.
 func (cx Context) WithActor(a Actor) Context {
+	if cx.IsZero() {
+		panic("fw: Context.WithActor on the zero Context")
+	}
+	if cx.principal.IsZero() {
+		panic("fw: Context.WithActor requires a principal")
+	}
 	if strings.TrimSpace(a.ID) == "" {
-		panic("fw: Context.WithActor with a blank id")
+		return cx
 	}
 	cx.actor = a
 	return cx
 }
 
 // WithSubjectName returns a copy recording the principal's display name (set it after the
-// principal: a new principal drops it). It panics on a blank name.
+// principal: a new principal drops it). A blank name is ignored (leaving cx unchanged) so callers
+// passing optional runtime claims do not crash. It panics on the zero Context or when no principal
+// is set.
 func (cx Context) WithSubjectName(name string) Context {
+	if cx.IsZero() {
+		panic("fw: Context.WithSubjectName on the zero Context")
+	}
+	if cx.principal.IsZero() {
+		panic("fw: Context.WithSubjectName requires a principal")
+	}
 	if strings.TrimSpace(name) == "" {
-		panic("fw: Context.WithSubjectName with a blank name")
+		return cx
 	}
 	cx.subjectName = name
 	return cx
 }
 
-// WithApplication returns a copy with the application set. It panics on the zero value.
+// WithApplication returns a copy with the application set. It panics on the zero Context or zero value.
 func (cx Context) WithApplication(a ApplicationCode) Context {
+	if cx.IsZero() {
+		panic("fw: Context.WithApplication on the zero Context")
+	}
 	if a.IsZero() {
 		panic("fw: Context.WithApplication with the zero ApplicationCode")
 	}
@@ -235,8 +263,11 @@ func (cx Context) WithApplication(a ApplicationCode) Context {
 	return cx
 }
 
-// WithCorrelation returns a copy with another correlation id. It panics on the zero value.
+// WithCorrelation returns a copy with another correlation id. It panics on the zero Context or zero value.
 func (cx Context) WithCorrelation(c CorrelationID) Context {
+	if cx.IsZero() {
+		panic("fw: Context.WithCorrelation on the zero Context")
+	}
 	if c.IsZero() {
 		panic("fw: Context.WithCorrelation with the zero CorrelationID")
 	}
@@ -244,8 +275,11 @@ func (cx Context) WithCorrelation(c CorrelationID) Context {
 	return cx
 }
 
-// WithCausation returns a copy with the causation id set. It panics on the zero value.
+// WithCausation returns a copy with the causation id set. It panics on the zero Context or zero value.
 func (cx Context) WithCausation(c CausationID) Context {
+	if cx.IsZero() {
+		panic("fw: Context.WithCausation on the zero Context")
+	}
 	if c.IsZero() {
 		panic("fw: Context.WithCausation with the zero CausationID")
 	}
@@ -253,8 +287,11 @@ func (cx Context) WithCausation(c CausationID) Context {
 	return cx
 }
 
-// WithExecution returns a copy with the execution id set. It panics on the zero value.
+// WithExecution returns a copy with the execution id set. It panics on the zero Context or zero value.
 func (cx Context) WithExecution(e ExecutionID) Context {
+	if cx.IsZero() {
+		panic("fw: Context.WithExecution on the zero Context")
+	}
 	if e.IsZero() {
 		panic("fw: Context.WithExecution with the zero ExecutionID")
 	}
@@ -263,8 +300,11 @@ func (cx Context) WithExecution(e ExecutionID) Context {
 }
 
 // WithPermissions returns a copy holding exactly these permissions (duplicates removed). It
-// panics on a zero Permission.
+// panics on the zero Context or a zero Permission.
 func (cx Context) WithPermissions(ps ...Permission) Context {
+	if cx.IsZero() {
+		panic("fw: Context.WithPermissions on the zero Context")
+	}
 	out := make([]Permission, 0, len(ps))
 	for _, p := range ps {
 		if p.IsZero() {

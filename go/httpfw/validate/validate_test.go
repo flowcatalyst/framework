@@ -366,3 +366,126 @@ func BenchmarkValidateFieldsNamedByFieldOf(b *testing.B) {
 		}
 	}
 }
+
+// ---- For / Bind / BindOptional ---------------------------------------------------------------------
+
+func TestForBindsFieldsOnceAndChecksOptionalPointers(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	v := validate.For(func(p *place) []validate.FieldRule {
+		calls++
+		return []validate.FieldRule{
+			validate.Bind(&p.Name, validate.NotBlank()),
+			validate.Bind(&p.Refs, validate.Size[string](0, 2)),
+			validate.Bind(&p.Fleets, validate.Each(validate.Nested(lineV))),
+			validate.Bind(&p.FromDate, validate.MinLength(10)),
+			validate.Bind(&p.ToDate, validate.MaxLength(10)),
+			validate.BindOptional(&p.Note, validate.MaxLength(3)),
+			validate.Bind(&p.Untagged, validate.Range[int32](0, 9)),
+		}
+	})
+	if calls != 1 {
+		t.Fatalf("rule function called %d times at declaration, want 1", calls)
+	}
+
+	var names []string
+	for _, f := range v.Fields() {
+		names = append(names, f.Name+":"+f.Type.String())
+	}
+	want := []string{
+		"name:string", "refs:[]string", "fleets:[]validate_test.line", "fromDate:string", "toDate:string", "note:*string", "Untagged:int32",
+	}
+	if !slices.Equal(names, want) {
+		t.Fatalf("fields = %v, want %v", names, want)
+	}
+
+	// Valid value with nil optional pointer passes.
+	if errs := v.Validate(place{Name: "n", FromDate: "2026-01-01", ToDate: "2026-01-02"}); len(errs) != 0 {
+		t.Fatalf("valid value failed: %v", errs)
+	}
+	// Valid value with non-nil optional pointer passes.
+	if errs := v.Validate(place{Name: "n", FromDate: "2026-01-01", ToDate: "2026-01-02", Note: new("ok")}); len(errs) != 0 {
+		t.Fatalf("valid value with note failed: %v", errs)
+	}
+	// Bad values produce the exact same codes and paths as FieldOf.
+	bad := place{
+		Name: " ", Refs: []string{"a", "b", "c"}, Fleets: []line{{"x", 1}, {"", 1}}, FromDate: "short",
+		ToDate: "far too long a date", Note: new("long"), Untagged: 10,
+	}
+	got := codes(v.Validate(bad))
+	wantCodes := []string{
+		"name=NOT_BLANK", "refs=SIZE", "fleets[1].sku=NOT_BLANK", "fromDate=TOO_SHORT", "toDate=TOO_LONG", "note=TOO_LONG", "Untagged=OUT_OF_RANGE",
+	}
+	if !slices.Equal(got, wantCodes) {
+		t.Fatalf("got %v, want %v", got, wantCodes)
+	}
+	// Callback was never re-invoked per Validate call.
+	if calls != 1 {
+		t.Fatalf("rule function called %d times after Validate, want 1", calls)
+	}
+}
+
+func TestForWithAddsComputedField(t *testing.T) {
+	t.Parallel()
+	v := validate.For(func(p *place) []validate.FieldRule {
+		return []validate.FieldRule{
+			validate.Bind(&p.Name, validate.NotBlank()),
+		}
+	}).With(
+		validate.Field("fromDate", func(p place) string { return p.FromDate }, validate.MinLength(10)),
+	)
+	got := codes(v.Validate(place{FromDate: "short"}))
+	if want := []string{"name=NOT_BLANK", "fromDate=TOO_SHORT"}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestForRefusesInvalidBindings(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		declare func()
+		want    string
+	}{
+		{"non-struct", func() {
+			validate.For(func(s *string) []validate.FieldRule { return []validate.FieldRule{validate.Bind(s)} })
+		}, "string is not a struct"},
+		{"nil callback", func() {
+			validate.For[place](nil)
+		}, "is nil"},
+		{"nil pointer", func() {
+			validate.For(func(*place) []validate.FieldRule { return []validate.FieldRule{validate.Bind[string](nil)} })
+		}, "received a nil pointer"},
+		{"package variable", func() {
+			validate.For(func(*place) []validate.FieldRule { return []validate.FieldRule{validate.Bind(&elsewhere)} })
+		}, "does not point to one of its exported fields"},
+		{"unexported field", func() {
+			validate.For(func(p *place) []validate.FieldRule { return []validate.FieldRule{validate.Bind(&p.private)} })
+		}, "does not point to one of its exported fields"},
+		{"nil dereference panic", func() {
+			validate.For(func(p *place) []validate.FieldRule { return []validate.FieldRule{validate.Bind(&p.Inner.SKU)} })
+		}, "panicked on a zero value"},
+		{"json dash field", func() {
+			validate.For(func(p *place) []validate.FieldRule { return []validate.FieldRule{validate.Bind(&p.Hidden)} })
+		}, `tagged json:"-"`},
+		{"zero-size field", func() {
+			validate.For(func(p *place) []validate.FieldRule { return []validate.FieldRule{validate.Bind(&p.MarkB)} })
+		}, "is that of 2 fields (MarkA, MarkB)"},
+		{"duplicate field", func() {
+			validate.For(func(p *place) []validate.FieldRule {
+				return []validate.FieldRule{
+					validate.Bind(&p.FromDate, validate.NotBlank()),
+					validate.Bind(&p.FromDate, validate.MaxLength(10)),
+				}
+			})
+		}, "is given twice"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := panicOf(c.declare)
+			if !strings.Contains(got, c.want) {
+				t.Fatalf("panic = %q, want substring %q", got, c.want)
+			}
+		})
+	}
+}

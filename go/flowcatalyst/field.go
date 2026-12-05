@@ -81,7 +81,7 @@ func (p *Platform) RequireLiveField(maxAge time.Duration) httpfw.Middleware {
 			}
 			active, err := p.introspect(r.Context(), r, a.Field)
 			if err != nil {
-				p.log.Warn("the field token could not be checked online", "error", err.Error())
+				p.log.WarnContext(r.Context(), "the field token could not be checked online", "error", err.Error())
 				return httpfw.NewError(http.StatusServiceUnavailable, "UNAVAILABLE", "the sign-in cannot be checked right now; try again")
 			}
 			if !active {

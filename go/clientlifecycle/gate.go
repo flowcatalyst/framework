@@ -52,6 +52,8 @@ var (
 	refusedNotServed = &refusal{status: http.StatusForbidden, code: CodeNotServed, message: "This application does not serve this client."}
 )
 
+const maxCacheEntries = 10_000
+
 // State answers a client's row, through a cache per client that lives client-lifecycle.cache-ttl;
 // false when the registry has no row for the client.
 func (r *Registry) State(ctx context.Context, client fw.ClientID) (Client, bool, error) {
@@ -67,6 +69,16 @@ func (r *Registry) State(ctx context.Context, client fw.ClientID) (Client, bool,
 		return Client{}, false, err
 	}
 	r.cacheMu.Lock()
+	if len(r.cache) >= maxCacheEntries {
+		for k, v := range r.cache {
+			if now.Sub(v.at) >= r.cacheTTL {
+				delete(r.cache, k)
+			}
+		}
+		if len(r.cache) >= maxCacheEntries {
+			clear(r.cache)
+		}
+	}
 	r.cache[client] = cached{client: c, found: found, at: now}
 	r.cacheMu.Unlock()
 	return c, found, nil
@@ -283,6 +295,16 @@ func (r *Registry) recheckAsked(ctx context.Context, cx fw.Context, client fw.Cl
 	if seen && now.Sub(last) < r.unknownRecheck {
 		r.cacheMu.Unlock()
 		return false, false
+	}
+	if len(r.asked) >= maxCacheEntries {
+		for k, v := range r.asked {
+			if now.Sub(v) >= r.unknownRecheck {
+				delete(r.asked, k)
+			}
+		}
+		if len(r.asked) >= maxCacheEntries {
+			clear(r.asked)
+		}
 	}
 	r.asked[client] = now
 	r.cacheMu.Unlock()

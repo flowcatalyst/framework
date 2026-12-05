@@ -88,6 +88,15 @@ func (c *Clients) Default() (*Client, bool) {
 	return x, true
 }
 
+// RequireDefault returns the default instance, or an error when no Redis instance is configured.
+func (c *Clients) RequireDefault() (*Client, error) {
+	x, ok := c.Default()
+	if !ok {
+		return nil, fmt.Errorf("no default Redis instance is configured")
+	}
+	return x, nil
+}
+
 // Names returns the instances' names in configuration order.
 func (c *Clients) Names() []string { return slices.Clone(c.names) }
 
@@ -96,6 +105,10 @@ func (c *Clients) Names() []string { return slices.Clone(c.names) }
 // shutdown.
 func Connect(ctx context.Context, b *fw.Boot, d *Declared) (*Clients, error) {
 	insts := b.Instances(d.instances)
+	m, err := newRedisMetrics(b)
+	if err != nil {
+		return nil, err
+	}
 	out := &Clients{names: slices.Clone(insts.Names), def: insts.Default, byName: make(map[string]*Client)}
 	for _, name := range insts.Names {
 		in := insts.ByName[name]
@@ -109,7 +122,9 @@ func Connect(ctx context.Context, b *fw.Boot, d *Declared) (*Clients, error) {
 		timeout := keyTimeout.Get(in)
 		opts.DialTimeout, opts.ReadTimeout, opts.WriteTimeout = timeout, timeout, timeout
 		opts.PoolSize = keyPoolMax.Get(in)
-		c := &Client{name: name, client: redis.NewClient(opts)}
+		rc := redis.NewClient(opts)
+		rc.AddHook(newHook(name, opts, b.Clock(), m))
+		c := &Client{name: name, client: rc}
 		b.OnShutdown("redis:"+name, func(context.Context) error { return c.client.Close() })
 		if err := c.Ping(ctx); err != nil {
 			return nil, fmt.Errorf("cannot connect to redis instance '%s': %w", name, err)
@@ -126,7 +141,9 @@ func Open(ctx context.Context, name, rawURL string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Client{name: name, client: redis.NewClient(opts)}
+	rc := redis.NewClient(opts)
+	rc.AddHook(newHook(name, opts, nil, nil))
+	c := &Client{name: name, client: rc}
 	if err := c.Ping(ctx); err != nil {
 		_ = c.client.Close()
 		return nil, fmt.Errorf("cannot connect to redis instance '%s': %w", name, err)

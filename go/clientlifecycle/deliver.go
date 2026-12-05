@@ -44,8 +44,7 @@ func (r *Registry) apply(ctx context.Context, base fw.Context, client fw.ClientI
 		return false, err
 	}
 	r.forget(client)
-	if committed.Changed() {
-		ev := committed.Event()
+	if ev, ok := committed.Event(); ok {
 		r.changed(ctx, client, ev.From, ev.State, cause)
 		if ev.State == Suspended && ev.From == Active && !found {
 			r.log.ErrorContext(ctx, "client lifecycle: the platform no longer knows a client that was not offboarded; it is held until an operator decides",

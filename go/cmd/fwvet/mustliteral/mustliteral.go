@@ -41,11 +41,12 @@ func run(pass *analysis.Pass) (any, error) {
 		if fn == nil || fn.Pkg() == nil || !strings.HasPrefix(fn.Name(), "Must") {
 			return
 		}
+		sig, ok := fn.Type().(*types.Signature)
+		if !ok || sig.Recv() != nil {
+			return // only package-level Must... string constructors, not methods like MustWithRule
+		}
 		path := fn.Pkg().Path()
 		if path != frameworkPrefix && !strings.HasPrefix(path, frameworkPrefix+"/") {
-			return
-		}
-		if len(call.Args) != 1 {
 			return
 		}
 		if pass.Pkg.Path() == path || pass.Pkg.Path() == path+"_test" {
@@ -55,18 +56,42 @@ func run(pass *analysis.Pass) (any, error) {
 			return // tests build fixtures from vectors; a bad value panics in the test at once
 		}
 		full := path + "." + fn.Name()
-		check, known := checks[full]
-		if !known {
-			pass.Reportf(call.Pos(), "fwvet does not know how to check %s; add it to cmd/fwvet/mustliteral/checks.go", full)
-			return
-		}
-		tv, ok := pass.TypesInfo.Types[call.Args[0]]
-		if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
-			pass.Reportf(call.Args[0].Pos(), "%s takes a string literal; use the Parse function for values known only at run time", fn.Name())
-			return
-		}
-		if err := check(constant.StringVal(tv.Value)); err != nil {
-			pass.Reportf(call.Args[0].Pos(), "%s: %v", fn.Name(), err)
+		switch len(call.Args) {
+		case 1:
+			if sig.Params().Len() != 1 || sig.Params().At(0).Type().String() != "string" {
+				return
+			}
+			check, known := checks[full]
+			if !known {
+				pass.Reportf(call.Pos(), "fwvet does not know how to check %s; add it to cmd/fwvet/mustliteral/checks.go", full)
+				return
+			}
+			tv, ok := pass.TypesInfo.Types[call.Args[0]]
+			if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
+				pass.Reportf(call.Args[0].Pos(), "%s takes a string literal; use the Parse function for values known only at run time", fn.Name())
+				return
+			}
+			if err := check(constant.StringVal(tv.Value)); err != nil {
+				pass.Reportf(call.Args[0].Pos(), "%s: %v", fn.Name(), err)
+			}
+		case 2:
+			check2, known := checks2[full]
+			if !known {
+				return
+			}
+			tv0, ok0 := pass.TypesInfo.Types[call.Args[0]]
+			tv1, ok1 := pass.TypesInfo.Types[call.Args[1]]
+			if !ok0 || tv0.Value == nil || tv0.Value.Kind() != constant.String {
+				pass.Reportf(call.Args[0].Pos(), "%s takes string literals; use the Parse function for values known only at run time", fn.Name())
+				return
+			}
+			if !ok1 || tv1.Value == nil || tv1.Value.Kind() != constant.String {
+				pass.Reportf(call.Args[1].Pos(), "%s takes string literals; use the Parse function for values known only at run time", fn.Name())
+				return
+			}
+			if err := check2(constant.StringVal(tv0.Value), constant.StringVal(tv1.Value)); err != nil {
+				pass.Reportf(call.Pos(), "%s: %v", fn.Name(), err)
+			}
 		}
 	})
 	return nil, nil

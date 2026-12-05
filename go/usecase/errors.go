@@ -161,6 +161,35 @@ func BusinessRule(code ErrorCode, message string) *Error {
 	return newError(KindBusinessRule, code, message)
 }
 
+// ErrorSpec declares an expected domain failure once — its kind (which fixes the HTTP status),
+// code, and summary — so both use cases ([ErrorSpec.New], [ErrorSpec.WithMessage]) and typed HTTP
+// operations ([httpfw.Builder.ErrorSpec]) share a single source of truth.
+type ErrorSpec struct {
+	Kind    Kind
+	Code    ErrorCode
+	Summary string
+}
+
+// NewErrorSpec defines a shared domain error specification.
+func NewErrorSpec(kind Kind, code ErrorCode, summary string) ErrorSpec {
+	return ErrorSpec{Kind: kind, Code: code, Summary: summary}
+}
+
+// ErrorSpec implements httpfw.DocumentedError.
+func (s ErrorSpec) ErrorSpec() (status int, code, summary string) {
+	return s.Kind.Status(), s.Code.String(), s.Summary
+}
+
+// New returns a [*Error] with the spec's kind, code, and summary as its message.
+func (s ErrorSpec) New() *Error {
+	return newError(s.Kind, s.Code, s.Summary)
+}
+
+// WithMessage returns a [*Error] with the spec's kind and code and a custom safe message.
+func (s ErrorSpec) WithMessage(message string) *Error {
+	return newError(s.Kind, s.Code, message)
+}
+
 // Internal returns an INTERNAL error (500) whose message is fixed text naming the code. Give it
 // what went wrong with [Error.WithCause]: the runner logs the cause, and it never reaches the
 // message.

@@ -25,7 +25,6 @@ const (
 var (
 	PrincipalRequired   = usecase.MustErrorCode("PRINCIPAL_REQUIRED")
 	Forbidden           = usecase.MustErrorCode("FORBIDDEN")
-	NotAService         = usecase.MustErrorCode("NOT_A_SERVICE")
 	TicketNotFound      = usecase.MustErrorCode("TICKET_NOT_FOUND")
 	SubjectRequired     = usecase.MustErrorCode("SUBJECT_REQUIRED")
 	SubjectTooLong      = usecase.MustErrorCode("SUBJECT_TOO_LONG")
@@ -39,7 +38,6 @@ var (
 	BodyInvalid         = usecase.MustErrorCode("BODY_INVALID")
 	NotYourTicket       = usecase.MustErrorCode("NOT_YOUR_TICKET")
 	TicketClosed        = usecase.MustErrorCode("TICKET_CLOSED")
-	NotOverdue          = usecase.MustErrorCode("NOT_OVERDUE")
 )
 
 func ticketNotFound() *usecase.Error {
@@ -125,14 +123,6 @@ func requires(cx fw.Context, p fw.Permission) (usecase.Grant, error) {
 		return usecase.Grant{}, usecase.Authorization(Forbidden, "You may not do this.")
 	}
 	return g, nil
-}
-
-// serviceOnly admits the application's own service principal: what the platform's receivers run as.
-func serviceOnly(cx fw.Context) (usecase.Grant, error) {
-	if k, ok := cx.PrincipalKind(); ok && k == fw.PrincipalService {
-		return usecase.Public(), nil
-	}
-	return usecase.Grant{}, usecase.Authorization(NotAService, "Only the application's service does this.")
 }
 
 // actor is the acting principal. Every use case that calls it has authorized a signed-in caller first.
@@ -358,7 +348,7 @@ func (flagSLABreach) Name() usecase.Name { return usecase.MustName("flag-sla-bre
 func (flagSLABreach) Validate(context.Context, fw.Context, FlagSLABreachCmd) error { return nil }
 
 func (flagSLABreach) Authorize(_ context.Context, cx fw.Context, _ usecase.Valid[FlagSLABreachCmd]) (usecase.Grant, error) {
-	return serviceOnly(cx)
+	return usecase.RequireService(cx)
 }
 
 func (u flagSLABreach) Load(ctx context.Context, cx fw.Context, a usecase.Authorized[FlagSLABreachCmd], db *database.DB) (usecase.Loaded[domain.Ticket], bool, error) {
@@ -370,9 +360,10 @@ func (flagSLABreach) WhenMissing() *usecase.Error { return ticketNotFound() }
 func (u flagSLABreach) Execute(_ context.Context, cx fw.Context, _ usecase.Authorized[FlagSLABreachCmd], loaded usecase.Loaded[domain.Ticket], _ *database.DB) (*usecase.Plan[TicketBreached], error) {
 	t, now := loaded.Get(), u.Clock.Now()
 	// Idempotent: the sweep may see a ticket twice, and a ticket may have been resolved since the
-	// sweep looked.
+	// sweep looked. Return NoChange instead of a BusinessRule error so no-ops do not pollute error
+	// metrics.
 	if t.BreachedAt != nil || !t.Status.IsActive() || !t.DueAt.Before(now) {
-		return nil, usecase.BusinessRule(NotOverdue, "The ticket is not overdue.")
+		return usecase.NoChangeBecause[TicketBreached]("not overdue"), nil
 	}
 	ev := TicketBreached{
 		Meta: u.Events.Metadata(cx, SLABreached, t.ID.String()), TicketID: t.ID.String(), Subject: t.Subject,

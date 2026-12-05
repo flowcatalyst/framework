@@ -54,7 +54,7 @@ func (rt *routes) login(w http.ResponseWriter, r *http.Request) error {
 		if !errors.Is(err, ErrPlatformUnavailable) {
 			return err
 		}
-		rt.log.Warn("sign-in could not start", "error", err.Error(), "cid", httpfw.CorrelationID(r).String())
+		rt.log.WarnContext(r.Context(), "sign-in could not start", "error", err.Error(), "cid", httpfw.CorrelationID(r).String())
 		// a browser navigation gets the application's failure answer (contract 4.1.1); an API call keeps the envelope
 		if isNavigation(r) {
 			return rt.fail(w, r, "", http.StatusBadGateway, "PLATFORM_UNAVAILABLE", "the sign-in service cannot be reached; try again", nil)
@@ -130,7 +130,7 @@ func (rt *routes) callback(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Add("Set-Cookie", rt.cookies.clear(binding))
 		return err
 	}
-	rt.log.Info("signed in", "principal", v.principal.ID, "cid", httpfw.CorrelationID(r).String())
+	rt.log.InfoContext(ctx, "signed in", "principal", v.principal.ID, "cid", httpfw.CorrelationID(r).String())
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Add("Set-Cookie", rt.cookies.set(rt.cookies.sessionName(), session, int64(rt.manager.absolute/time.Second)))
 	w.Header().Add("Set-Cookie", rt.cookies.clear(binding))
@@ -143,7 +143,7 @@ func (rt *routes) platformDown(w http.ResponseWriter, r *http.Request, binding s
 		w.Header().Add("Set-Cookie", rt.cookies.clear(binding))
 		return err
 	}
-	rt.log.Warn("sign-in could not complete", "error", err.Error(), "cid", httpfw.CorrelationID(r).String())
+	rt.log.WarnContext(r.Context(), "sign-in could not complete", "error", err.Error(), "cid", httpfw.CorrelationID(r).String())
 	return rt.fail(w, r, binding, http.StatusBadGateway, "PLATFORM_UNAVAILABLE", "the sign-in service cannot be reached; try again", nil)
 }
 
@@ -151,7 +151,7 @@ func (rt *routes) platformDown(w http.ResponseWriter, r *http.Request, binding s
 // the binding cookie named by a well-formed state. Failures are logged at INFO with the code and
 // the correlation id, never with a token, a code or the state.
 func (rt *routes) fail(w http.ResponseWriter, r *http.Request, binding string, status int, code, message string, details map[string]string) error {
-	rt.log.Info("sign-in failed", "code", code, "details", details, "cid", httpfw.CorrelationID(r).String())
+	rt.log.InfoContext(r.Context(), "sign-in failed", "code", code, "details", details, "cid", httpfw.CorrelationID(r).String())
 	w.Header().Set("Cache-Control", "no-store")
 	if binding != "" {
 		w.Header().Add("Set-Cookie", rt.cookies.clear(binding))
@@ -162,7 +162,7 @@ func (rt *routes) fail(w http.ResponseWriter, r *http.Request, binding string, s
 // ---- GET /auth/session (operation getAuthSession) -------------------------------------------
 
 func (rt *routes) session(_ context.Context, _ fw.Context, in httpfw.In[httpfw.NoBody]) (sessionapi.AuthSession, error) {
-	in.Header.Set("Cache-Control", "no-store")
+	in.ResponseHeader.Set("Cache-Control", "no-store")
 	a, err := rt.sessions.Current(in.Request)
 	if err != nil {
 		return nil, err
@@ -204,9 +204,9 @@ func (rt *routes) logout(_ context.Context, _ fw.Context, in httpfw.In[httpfw.No
 		}
 		// cleared only when this request carried the cookie and passed the CSRF check: a forged
 		// cross-site POST (which carries no cookie) must not log anyone out
-		in.Header.Add("Set-Cookie", rt.cookies.clear(rt.cookies.sessionName()))
+		in.ResponseHeader.Add("Set-Cookie", rt.cookies.clear(rt.cookies.sessionName()))
 	}
-	in.Header.Set("Cache-Control", "no-store")
+	in.ResponseHeader.Set("Cache-Control", "no-store")
 	out := sessionapi.AuthLogout{LoggedOut: true}
 	if end := rt.rp.endSessionURL(in.Request.Context(), rt.postLogout); end != "" {
 		out.EndSessionURL = &end

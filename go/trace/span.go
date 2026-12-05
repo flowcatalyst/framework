@@ -2,7 +2,13 @@ package trace
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
+	"os"
 
 	"github.com/flowcatalyst/framework/go/errlog"
 )
@@ -164,10 +170,10 @@ func (s *Span) Event(name string, attrs ...Attr) {
 	s.data.Events = append(s.data.Events, Event{Name: name, Time: now, Attrs: list})
 }
 
-// Fail marks the span as an error, with the error's message cut to 200 characters and the Go type
-// of the error that failed as error.type (the value a log line carries as error_type), and its
-// part as failed, which keeps it. A nil error does nothing. Only something unexpected is an error: an
-// expected outcome is an attribute.
+// Fail marks the span as an error, with the error's message scrubbed for known data-leaking error
+// types and cut to 200 characters, and the Go type of the error that failed as error.type (the
+// value a log line carries as error_type), and its part as failed, which keeps it. A nil error
+// does nothing. Only something unexpected is an error: an expected outcome is an attribute.
 func (s *Span) Fail(err error) {
 	if s == nil || s.part == nil || !s.part.recording || err == nil {
 		return
@@ -177,11 +183,75 @@ func (s *Span) Fail(err error) {
 	if !s.live {
 		return
 	}
-	s.data.Status, s.data.Message = Error, cut(err.Error(), maxValue)
+	s.data.Status, s.data.Message = Error, cut(safeErrorMessage(err), maxValue)
 	var dropped int
 	s.data.Attrs, dropped = setAttrs(s.data.Attrs, []Attr{String(AttrErrorType, errlog.Type(err))})
 	s.data.DroppedAttrs += dropped
 	s.part.failed = true
+}
+
+// safeErrorMessage replaces known data-leaking error types anywhere in err's chain with short
+// safe descriptions so that request URLs, host/port pairs, file paths, JSON payload fragments, or
+// PostgreSQL server messages quoting bound values do not leak onto exported spans. Full error
+// text stays in logs; error.type still records the concrete Go type.
+func safeErrorMessage(err error) string {
+	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return "invalid JSON syntax"
+	}
+	if _, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		return "unexpected JSON type"
+	}
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		if ue.Op != "" {
+			return "URL " + ue.Op + " error"
+		}
+		return "URL error"
+	}
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return "DNS lookup error"
+	}
+	if ne, ok := errors.AsType[*net.OpError](err); ok {
+		if ne.Op != "" {
+			return "network " + ne.Op + " error"
+		}
+		return "network error"
+	}
+	if pe, ok := errors.AsType[*os.PathError](err); ok {
+		if pe.Op != "" {
+			return "file " + pe.Op + " error"
+		}
+		return "file error"
+	}
+	if le, ok := errors.AsType[*os.LinkError](err); ok {
+		if le.Op != "" {
+			return "file " + le.Op + " error"
+		}
+		return "file error"
+	}
+	if hasTypeName(err, "*pgconn.PgError") {
+		return "database error"
+	}
+	return err.Error()
+}
+
+// hasTypeName checks err and its unwrapped chain for a concrete Go type name without importing the
+// driver package (keeping go/trace dependency-free).
+func hasTypeName(err error, want string) bool {
+	if err == nil {
+		return false
+	}
+	if fmt.Sprintf("%T", err) == want {
+		return true
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, sub := range multi.Unwrap() {
+			if hasTypeName(sub, want) {
+				return true
+			}
+		}
+		return false
+	}
+	return hasTypeName(errors.Unwrap(err), want)
 }
 
 // FailWith is [Span.Fail] with a message chosen by the caller in place of the error's own text, for

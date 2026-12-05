@@ -132,6 +132,15 @@ func (d *Databases) Default() (*DB, bool) {
 	return db, true
 }
 
+// RequireDefault returns the default instance, or an error when no database instance is configured.
+func (d *Databases) RequireDefault() (*DB, error) {
+	db, ok := d.Default()
+	if !ok {
+		return nil, fmt.Errorf("no default database instance is configured")
+	}
+	return db, nil
+}
+
 // Names returns the instances' names in configuration order.
 func (d *Databases) Names() []string { return slices.Clone(d.names) }
 

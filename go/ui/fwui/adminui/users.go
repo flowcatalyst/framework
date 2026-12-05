@@ -83,6 +83,9 @@ func (p *Pages) usersModel(r *http.Request, v *viewer, q listQuery) (usersModel,
 		q.filters.Del("show")
 	}
 	m := usersModel{Query: q, CanInvite: p.can(v.cx, opInvite), Done: r.URL.Query().Get("done")}
+	if m.CanInvite {
+		m.Invite.Choices = p.roleChoices(r, v)
+	}
 	if show := q.get("show"); show == "PENDING" || show == "EXPIRED" {
 		query := p.operationQuery(q)
 		query.Set("status", show)
@@ -114,9 +117,6 @@ func (p *Pages) usersModel(r *http.Request, v *viewer, q listQuery) (usersModel,
 		m.Rows = append(m.Rows, userRow{ID: u.ID, Name: u.Name, Email: u.Email, ClientID: u.ClientID, Roles: u.Roles, Invitation: u.Invitation, Inactive: !u.Active})
 	}
 	m.Next, m.Failure = page.NextCursor, f
-	if m.CanInvite {
-		m.Invite.Choices = p.roleChoices(r, v)
-	}
 	return m, nil
 }
 

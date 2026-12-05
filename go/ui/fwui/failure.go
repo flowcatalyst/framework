@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/flowcatalyst/framework/go/errlog"
 	"github.com/flowcatalyst/framework/go/httpfw"
 	"github.com/flowcatalyst/framework/go/ui/ds"
 	"github.com/flowcatalyst/framework/go/ui/kit"
@@ -83,7 +84,7 @@ func (m *Module) log(r *http.Request, f Failure, err error) {
 			slog.Int("status", f.Status), slog.String("code", f.Code), slog.String("message", f.Message))
 		return
 	}
-	m.logger().ErrorContext(r.Context(), "ui: handler failed", slog.String("path", r.URL.Path), slog.Any("error", err))
+	m.logger().ErrorContext(r.Context(), "ui: handler failed", append([]any{slog.String("path", r.URL.Path)}, errlog.Args(err)...)...)
 }
 
 func (m *Module) logger() *slog.Logger {
@@ -127,7 +128,7 @@ func (m *Module) Fail(w http.ResponseWriter, r *http.Request, err error) (f Fail
 	}
 	// a stream that fails to start or write has nobody to tell
 	if sErr := m.views.Stream(w, r, func(p *views.Patches) error { return m.FlashFailure(p, r, err) }); sErr != nil {
-		m.logger().DebugContext(r.Context(), "ui: failure patch not delivered", slog.Any("error", sErr))
+		m.logger().DebugContext(r.Context(), "ui: failure patch not delivered", errlog.Args(sErr)...)
 	}
 	return f, true
 }

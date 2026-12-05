@@ -3,6 +3,7 @@ package a
 import (
 	"context"
 	"log/slog"
+	"net/http"
 )
 
 func withContext(ctx context.Context, log *slog.Logger) {
@@ -44,4 +45,15 @@ func (notSlog) Info(string) {}
 
 func other(ctx context.Context, l notSlog) {
 	l.Info("not a slog logger")
+}
+
+func httpHandler(w http.ResponseWriter, r *http.Request, log *slog.Logger) {
+	_ = w
+	log.Warn("missing request context") // want `use WarnContext\(r\.Context\(\), \.\.\.\)`
+	log.WarnContext(r.Context(), "fine")
+}
+
+func httpBlank(w http.ResponseWriter, _ *http.Request, log *slog.Logger) {
+	_ = w
+	log.Info("request is blank")
 }

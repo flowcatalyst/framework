@@ -368,7 +368,7 @@ func (u *Users) bind(rt *httpfw.Routes, cl caller) error {
 		if link {
 			out.InviteLink = optional(made.InviteLink)
 		}
-		noStore(in.Header)
+		noStore(in.ResponseHeader)
 		return out, nil
 	}))
 
@@ -409,7 +409,7 @@ func (u *Users) bind(rt *httpfw.Routes, cl caller) error {
 		if link {
 			out.InviteLink = optional(sent.InviteLink)
 		}
-		noStore(in.Header)
+		noStore(in.ResponseHeader)
 		return out, nil
 	}))
 

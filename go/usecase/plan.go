@@ -22,65 +22,74 @@ type Step interface {
 	apply(ctx context.Context, tx *database.Tx) (bool, error)
 }
 
-type insertStep[A Aggregate, I comparable] struct {
+type insertStep[A Aggregate] struct {
 	fresh Fresh[A]
-	repo  Repository[A, I]
+	repo  Inserter[A]
 }
 
-type updateStep[A Aggregate, I comparable] struct {
+type updateStep[A Aggregate] struct {
 	loaded Loaded[A]
-	repo   Repository[A, I]
+	repo   Updater[A]
 }
 
-type deleteStep[A Aggregate, I comparable] struct {
+type deleteStep[A Aggregate] struct {
 	loaded Loaded[A]
-	repo   Repository[A, I]
+	repo   Deleter[A]
 }
 
 // Insert stores a new aggregate at version 1, for the Context's client.
-func Insert[A Aggregate, I comparable](f Fresh[A], r Repository[A, I]) Step {
-	return insertStep[A, I]{fresh: f, repo: r}
+func Insert[A Aggregate](f Fresh[A], r Inserter[A]) Step {
+	return insertStep[A]{fresh: f, repo: r}
 }
 
 // Update writes a loaded aggregate: version Loaded.Version() + 1, matching the loaded version.
-func Update[A Aggregate, I comparable](l Loaded[A], r Repository[A, I]) Step {
-	return updateStep[A, I]{loaded: l, repo: r}
+func Update[A Aggregate](l Loaded[A], r Updater[A]) Step {
+	return updateStep[A]{loaded: l, repo: r}
 }
 
 // Delete deletes a loaded aggregate, matching the loaded version.
-func Delete[A Aggregate, I comparable](l Loaded[A], r Repository[A, I]) Step {
-	return deleteStep[A, I]{loaded: l, repo: r}
+func Delete[A Aggregate](l Loaded[A], r Deleter[A]) Step {
+	return deleteStep[A]{loaded: l, repo: r}
 }
 
-func (insertStep[A, I]) step()            {}
-func (s insertStep[A, I]) entity() Entity { return s.fresh.value.AuditEntity() }
-func (s insertStep[A, I]) aggregate() (fw.ClientID, Entity, bool) {
+func (insertStep[A]) step()            {}
+func (s insertStep[A]) entity() Entity { return s.fresh.value.AuditEntity() }
+func (s insertStep[A]) aggregate() (fw.ClientID, Entity, bool) {
 	return s.fresh.client, s.entity(), true
 }
 
-func (s insertStep[A, I]) apply(ctx context.Context, tx *database.Tx) (bool, error) {
+func (s insertStep[A]) apply(ctx context.Context, tx *database.Tx) (bool, error) {
+	if s.repo == nil {
+		return false, fmt.Errorf("usecase.Insert of %T without an Inserter", s.fresh.value)
+	}
 	return true, s.repo.Insert(ctx, tx, s.fresh.client, s.fresh.value)
 }
 
-func (updateStep[A, I]) step()            {}
-func (s updateStep[A, I]) entity() Entity { return s.loaded.value.AuditEntity() }
-func (s updateStep[A, I]) aggregate() (fw.ClientID, Entity, bool) {
+func (updateStep[A]) step()            {}
+func (s updateStep[A]) entity() Entity { return s.loaded.value.AuditEntity() }
+func (s updateStep[A]) aggregate() (fw.ClientID, Entity, bool) {
 	return s.loaded.client, s.entity(), true
 }
 
-func (s updateStep[A, I]) apply(ctx context.Context, tx *database.Tx) (bool, error) {
+func (s updateStep[A]) apply(ctx context.Context, tx *database.Tx) (bool, error) {
+	if s.repo == nil {
+		return false, fmt.Errorf("usecase.Update of %T without an Updater", s.loaded.value)
+	}
 	n, err := s.repo.Update(ctx, tx, s.loaded.client, s.loaded.value,
 		VersionCheck{Expected: s.loaded.version, Next: s.loaded.version + 1})
 	return exactlyOne(n, err, "update", s.entity())
 }
 
-func (deleteStep[A, I]) step()            {}
-func (s deleteStep[A, I]) entity() Entity { return s.loaded.value.AuditEntity() }
-func (s deleteStep[A, I]) aggregate() (fw.ClientID, Entity, bool) {
+func (deleteStep[A]) step()            {}
+func (s deleteStep[A]) entity() Entity { return s.loaded.value.AuditEntity() }
+func (s deleteStep[A]) aggregate() (fw.ClientID, Entity, bool) {
 	return s.loaded.client, s.entity(), true
 }
 
-func (s deleteStep[A, I]) apply(ctx context.Context, tx *database.Tx) (bool, error) {
+func (s deleteStep[A]) apply(ctx context.Context, tx *database.Tx) (bool, error) {
+	if s.repo == nil {
+		return false, fmt.Errorf("usecase.Delete of %T without a Deleter", s.loaded.value)
+	}
 	n, err := s.repo.Delete(ctx, tx, s.loaded.client, s.loaded.value,
 		VersionCheck{Expected: s.loaded.version, Next: s.loaded.version + 1})
 	return exactlyOne(n, err, "delete", s.entity())
@@ -198,5 +207,14 @@ func (p *Plan[E]) Emit(ev event.Event) *Plan[E] {
 // and before the audit row (write-path contract section 7a).
 func (p *Plan[E]) Dispatch(job DispatchJob) *Plan[E] {
 	p.jobs = append(p.jobs, job)
+	return p
+}
+
+// Push adds one or more validated push messages (built with [NewPush]) to the plan, written in
+// plan order in the same transaction.
+func (p *Plan[E]) Push(msgs ...PushMsg) *Plan[E] {
+	for _, m := range msgs {
+		p.steps = append(p.steps, m.step)
+	}
 	return p
 }

@@ -7,17 +7,33 @@
 //
 //   - mustliteral: the argument of a framework Must... function (fw.MustClientID,
 //     fw.MustPermission, ...) is a constant that its Parse... function accepts.
-//   - logctx: a function that has a context logs with it (log.InfoContext(ctx, ...)), so the line
-//     carries its trace id and the Context's fields.
+//   - logctx: a function that has a context or *http.Request logs with it (log.InfoContext(ctx, ...)),
+//     so the line carries its trace id and the Context's fields.
+//   - nosink: revealed secrets, protected PII values and signed URLs do not reach logs, errors or
+//     trace spans.
+//   - writeboundary: HTTP handlers and usecase Execute methods do not write directly to PostgreSQL.
+//   - opparams: typed HTTP parameters read with Value(in.Params) are declared on the bound Operation.
+//   - gorecover: application goroutines (go / errgroup.Group.Go) install defer recover().
 package main
 
 import (
 	"golang.org/x/tools/go/analysis/unitchecker"
 
+	"github.com/flowcatalyst/framework/go/cmd/fwvet/gorecover"
 	"github.com/flowcatalyst/framework/go/cmd/fwvet/logctx"
 	"github.com/flowcatalyst/framework/go/cmd/fwvet/mustliteral"
+	"github.com/flowcatalyst/framework/go/cmd/fwvet/nosink"
+	"github.com/flowcatalyst/framework/go/cmd/fwvet/opparams"
+	"github.com/flowcatalyst/framework/go/cmd/fwvet/writeboundary"
 )
 
 func main() {
-	unitchecker.Main(mustliteral.Analyzer, logctx.Analyzer)
+	unitchecker.Main(
+		mustliteral.Analyzer,
+		logctx.Analyzer,
+		nosink.Analyzer,
+		writeboundary.Analyzer,
+		opparams.Analyzer,
+		gorecover.Analyzer,
+	)
 }

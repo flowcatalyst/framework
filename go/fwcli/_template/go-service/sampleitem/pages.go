@@ -77,6 +77,9 @@ func (p *Pages) listPage(w http.ResponseWriter, r *http.Request, cx fw.Context, 
 // open is the open form's post: post, redirect, get. A problem is shown next to its field, and the
 // page is answered 422 with what was typed.
 func (p *Pages) open(w http.ResponseWriter, r *http.Request, cx fw.Context) error {
+	if !cx.HasPermission(Manage) {
+		return httpfw.Forbidden("FORBIDDEN", "Permission "+Manage.String()+" is required.")
+	}
 	ctx := p.UI.Views().Context(r)
 	body := OpenBody{Title: r.PostFormValue("title")}
 	form := openForm{Title: body.Title, Errors: map[string]string{}}
@@ -86,7 +89,8 @@ func (p *Pages) open(w http.ResponseWriter, r *http.Request, cx fw.Context) erro
 	if len(form.Errors) == 0 {
 		done, err := p.UseCases.Open.Run(r.Context(), cx, OpenCmd(body))
 		if err == nil {
-			return p.UI.Views().SeeOther(w, r, ListPath+"/"+done.Event().ID, "sample-item-opened")
+			ev, _ := done.Event()
+			return p.UI.Views().SeeOther(w, r, ListPath+"/"+ev.ID, "sample-item-opened")
 		}
 		f, answered := p.UI.Fail(w, r, err)
 		if answered {

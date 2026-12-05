@@ -2,9 +2,13 @@ package trace_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -605,5 +609,66 @@ func TestIdsAreNeverZeroAndRepeatForASeed(t *testing.T) {
 	}
 	if got := trace.Consumer.String() + " " + trace.Internal.String() + " " + trace.KeptCapture.String(); got != "CONSUMER INTERNAL capture" {
 		t.Errorf("names: %s", got)
+	}
+}
+
+func TestFailScrubsKnownDataLeakingErrors(t *testing.T) {
+	t.Parallel()
+	var dst map[string]any
+	syntaxErr := json.Unmarshal([]byte(`{"secret":"hunter2"`), &dst)
+	if syntaxErr == nil {
+		t.Fatal("expected syntax error")
+	}
+
+	cases := []struct {
+		name      string
+		err       error
+		wantMsg   string
+		forbidden string
+	}{
+		{
+			name:      "url.Error",
+			err:       fmt.Errorf("calling upstream: %w", &url.Error{Op: "Get", URL: "https://user:hunter2@api.example.com/v1?token=secret", Err: errors.New("eof")}),
+			wantMsg:   "URL Get error",
+			forbidden: "hunter2",
+		},
+		{
+			name:      "net.OpError",
+			err:       &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(10, 0, 1, 9), Port: 5432}, Err: errors.New("refused")},
+			wantMsg:   "network dial error",
+			forbidden: "10.0.1.9",
+		},
+		{
+			name:      "os.PathError",
+			err:       &os.PathError{Op: "open", Path: "/etc/secrets/master.key", Err: os.ErrPermission},
+			wantMsg:   "file open error",
+			forbidden: "master.key",
+		},
+		{
+			name:      "json.SyntaxError",
+			err:       fmt.Errorf("decoding body: %w", syntaxErr),
+			wantMsg:   "invalid JSON syntax",
+			forbidden: "hunter2",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, func(o *trace.Options) { o.Ratio = 1 })
+			_, root := r.Root(t.Context(), trace.Server, "GET /test")
+			root.Fail(tc.err)
+			root.End()
+			_, spans := r.only(t)
+			if len(spans) != 1 {
+				t.Fatalf("spans = %d, want 1", len(spans))
+			}
+			if spans[0].Message != tc.wantMsg {
+				t.Errorf("message = %q, want %q", spans[0].Message, tc.wantMsg)
+			}
+			if strings.Contains(spans[0].Message, tc.forbidden) {
+				t.Errorf("message %q leaked %q", spans[0].Message, tc.forbidden)
+			}
+		})
 	}
 }

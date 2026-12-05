@@ -30,7 +30,8 @@ func (r *rig) open(client fw.ClientID, title string) string {
 	if err != nil {
 		r.t.Fatalf("open: %v", err)
 	}
-	return done.Event().ID
+	ev, _ := done.Event()
+	return ev.ID
 }
 
 // item is version:status:flagged of one sample item.

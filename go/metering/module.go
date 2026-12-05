@@ -190,10 +190,12 @@ type Meters struct {
 // the log driver outside local and test (or without [WithDatabase]), the platform driver without
 // the FlowCatalyst module ([WithPlatform], enabled) or, with a refusals interval, without
 // [WithDatabase], and [WithLocks] without a default lock instance.
-func Build(_ context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Meters, error) {
+func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Meters, error) {
 	var cfg buildConfig
 	for _, o := range opts {
-		o(&cfg)
+		if o != nil {
+			o(&cfg)
+		}
 	}
 	var problems []fw.Problem
 	add := func(key, msg string) {
@@ -271,7 +273,7 @@ func Build(_ context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Me
 		return nil, &fw.StartupError{Problems: problems}
 	}
 	if m.driver == DriverLog {
-		m.serveLog(b, cfg.db)
+		m.serveLog(ctx, b, cfg.db)
 	}
 	if serveRefusals {
 		m.serveRefusals(b, cfg.db, refusalsEvery, gate)

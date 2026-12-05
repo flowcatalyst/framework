@@ -16,9 +16,9 @@ import (
 )
 
 // Analyzer reports a slog Debug, Info, Warn or Error call, on a logger or the package, made
-// directly inside a function that has a named context.Context parameter. A call inside a function
-// literal without such a parameter is not reported: the literal may run long after the context it
-// could see has ended.
+// directly inside a function that has a named context.Context or *http.Request parameter. A call
+// inside a function literal without such a parameter is not reported: the literal may run long
+// after the context it could see has ended.
 var Analyzer = &analysis.Analyzer{
 	Name:     "logctx",
 	Doc:      "check that a function with a context logs with it",
@@ -67,8 +67,9 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// contextOf names the context.Context parameter of the innermost function around the call, or ""
-// when that function has none (or only a blank one).
+// contextOf names the context expression of the innermost function around the call: a named
+// context.Context parameter if present, else a named *net/http.Request parameter as
+// "<name>.Context()", or "" when that function has neither (or only blank ones).
 func contextOf(pass *analysis.Pass, stack []ast.Node) string {
 	for _, node := range slices.Backward(stack) {
 		var ft *ast.FuncType
@@ -83,18 +84,39 @@ func contextOf(pass *analysis.Pass, stack []ast.Node) string {
 		if ft.Params == nil {
 			return ""
 		}
+		reqCtx := ""
 		for _, field := range ft.Params.List {
 			t := pass.TypesInfo.TypeOf(field.Type)
-			if t == nil || t.String() != "context.Context" {
+			if t == nil {
 				continue
 			}
-			for _, name := range field.Names {
-				if name.Name != "_" {
-					return name.Name
+			if t.String() == "context.Context" {
+				for _, name := range field.Names {
+					if name.Name != "_" {
+						return name.Name
+					}
+				}
+			}
+			if reqCtx == "" && isHTTPRequest(t) {
+				for _, name := range field.Names {
+					if name.Name != "_" {
+						reqCtx = name.Name + ".Context()"
+						break
+					}
 				}
 			}
 		}
-		return ""
+		return reqCtx
 	}
 	return ""
+}
+
+func isHTTPRequest(t types.Type) bool {
+	ptr, ok := t.(*types.Pointer)
+	if !ok {
+		return false
+	}
+	named, ok := ptr.Elem().(*types.Named)
+	return ok && named.Obj() != nil && named.Obj().Pkg() != nil &&
+		named.Obj().Pkg().Path() == "net/http" && named.Obj().Name() == "Request"
 }

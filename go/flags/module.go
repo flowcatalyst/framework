@@ -126,11 +126,26 @@ func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*
 	for _, opt := range opts {
 		opt(&o)
 	}
+	if d == nil {
+		return nil, &fw.StartupError{Problems: []fw.Problem{{
+			Module:  ModuleID,
+			Key:     "flags",
+			Message: "flags.Build called with a nil *Declared; call flags.Declare(app, ...) before Launch",
+		}}}
+	}
 	if len(d.problems) > 0 {
-		return nil, fmt.Errorf("flags: declaration problems: %v", d.problems)
+		problems := make([]fw.Problem, 0, len(d.problems))
+		for _, msg := range d.problems {
+			problems = append(problems, fw.Problem{Module: ModuleID, Key: "flags", Message: msg})
+		}
+		return nil, &fw.StartupError{Problems: problems}
 	}
 	if o.driver == nil {
-		o.driver = Memory(nil)
+		return nil, &fw.StartupError{Problems: []fw.Problem{{
+			Module:  ModuleID,
+			Key:     "flags.driver",
+			Message: "missing flag store driver; pass flags.WithDriver(...) (for example dbflags.Driver(db), flowcatalyst.PlatformFlags(...), or flags.Memory(nil) in tests)",
+		}}}
 	}
 	defs := d.Definitions()
 	drv, err := o.driver(ctx, b, defs)

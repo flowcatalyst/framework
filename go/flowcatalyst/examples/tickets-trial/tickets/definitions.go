@@ -30,7 +30,7 @@ func DefineFor(d *flowcatalyst.Declared) {
 			WithDescription("Tells the agent a ticket was given to them.")).
 		// Every minute, seconds first (six fields). The platform reports each firing's completion.
 		ScheduledJob(flowcatalyst.NewScheduledJob(SLASweepJob, "SLA sweep", "0 * * * * *").Tracking(true))
-	for _, r := range Roles {
-		defs.Role(roleDefinition(r))
+	for _, r := range RoleDefinitions() {
+		defs.Role(r)
 	}
 }

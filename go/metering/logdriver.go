@@ -34,8 +34,8 @@ RETURNING id, payload`
 
 // serveLog starts the loop that stands in for delivery: each USAGE row committed to the outbox is
 // logged once at INFO, with the meter, the quantity and the client, and marked handled.
-func (m *Meters) serveLog(b *fw.Boot, db *database.DB) {
-	m.log.Info("metering: the log driver logs each USAGE row in place of delivery and allows every check; in production usage goes to the platform",
+func (m *Meters) serveLog(ctx context.Context, b *fw.Boot, db *database.DB) {
+	m.log.InfoContext(ctx, "metering: the log driver logs each USAGE row in place of delivery and allows every check; in production usage goes to the platform",
 		slog.String("environment", b.Environment()))
 	b.Loop(LogLoopName, background.Options{Interval: LogPollInterval}, func(ctx context.Context, _ background.Tick) error {
 		return m.logPass(ctx, db)

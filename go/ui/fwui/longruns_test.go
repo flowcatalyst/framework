@@ -252,7 +252,8 @@ func (r *longRunRig) start(pages int) string {
 	if err != nil {
 		r.t.Fatalf("start: %v", err)
 	}
-	return committed.Event().Run
+	ev, _ := committed.Event()
+	return ev.Run
 }
 
 // step delivers the run's next work job (not its deadline timer): one step, as the budget is 0.

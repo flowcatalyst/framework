@@ -29,7 +29,7 @@ type Answers struct {
 }
 
 // DefaultPort is the local HTTP port when --port is not given.
-const DefaultPort = 8091
+const DefaultPort = 8092
 
 // The template's literal tokens: the template is this service, and fw replaces these values.
 var sample = Answers{

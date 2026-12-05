@@ -60,9 +60,9 @@ func bindAll(rt *httpfw.Routes, seen *[]string) {
 		if in.Body.Name == "teapot" {
 			return itemView{}, httpfw.NewError(418, "TEAPOT", "short and stout")
 		}
-		in.Header.Add("Location", "/api/items/7")
-		in.Header.Add("Set-Cookie", "a=1")
-		in.Header.Add("Set-Cookie", "b=2")
+		in.ResponseHeader.Add("Location", "/api/items/7")
+		in.ResponseHeader.Add("Set-Cookie", "a=1")
+		in.ResponseHeader.Add("Set-Cookie", "b=2")
 		return itemView{ID: "7", Name: in.Body.Name, Note: in.Body.Note, Colour: "RED"}, nil
 	}))
 	rt.Bind(httpfw.Handle(getOp, func(_ context.Context, cx fw.Context, in httpfw.In[httpfw.NoBody]) (itemView, error) {

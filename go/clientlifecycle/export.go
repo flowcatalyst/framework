@@ -334,7 +334,8 @@ func (r *Registry) buildRoutes(ops *operations, adm *adminOperations) *httpfw.Ro
 				return longrun.RunView{}, err
 			}
 			r.forget(cx.Client())
-			return r.runs.Accepted(ctx, cx, in.Header, committed.Event().ExportRunID)
+			ev, _ := committed.Event()
+			return r.runs.Accepted(ctx, cx, in.ResponseHeader, ev.ExportRunID)
 		}, open))
 		rt.Bind(httpfw.Handle(ops.read, func(ctx context.Context, cx fw.Context, _ httpfw.In[httpfw.NoBody]) (ExportView, error) {
 			view, found, err := r.LatestExport(ctx, cx)

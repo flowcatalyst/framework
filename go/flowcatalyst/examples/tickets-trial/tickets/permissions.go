@@ -56,6 +56,16 @@ var (
 // Roles is every role. The administrator's role is the framework's own (admin).
 var Roles = []RoleDef{Requester, Agent, Lead}
 
+// RoleDefinitions returns the application's platform role definitions, shared between platform sync
+// and request permission mapping via [auth.ByRoleDefinitions].
+func RoleDefinitions() []flowcatalyst.Role {
+	out := make([]flowcatalyst.Role, 0, len(Roles))
+	for _, r := range Roles {
+		out = append(out, roleDefinition(r))
+	}
+	return out
+}
+
 // RoleTable is the permissions each platform role name grants, for the sign-in's permission mapping,
 // with the administrator's wildcard for the admin area (admin contract section 3).
 func RoleTable() map[string][]string {

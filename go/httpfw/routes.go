@@ -54,6 +54,17 @@ type routeOptionFunc func(*routeOptions)
 
 func (f routeOptionFunc) apply(o *routeOptions) { f(o) }
 
+// Options combines several RouteOptions into one.
+func Options(opts ...RouteOption) RouteOption {
+	return routeOptionFunc(func(o *routeOptions) {
+		for _, opt := range opts {
+			if opt != nil {
+				opt.apply(o)
+			}
+		}
+	})
+}
+
 // RequiresContext resolves the fw.Context before the handler runs (ContextOf reads it).
 func RequiresContext() RouteOption {
 	return routeOptionFunc(func(o *routeOptions) { o.requiresContext = true })

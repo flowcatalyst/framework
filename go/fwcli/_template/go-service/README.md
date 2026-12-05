@@ -24,9 +24,6 @@ with the administrator `fcdev init` printed, and give yourself a role of this ap
 platform's console (`sample-app:editor` to open and close, `sample-app:admin` for the admin area).
 The roles exist on the platform after the first `go run . sync`, which `make run` does not do.
 
-fcdev's ingestor runtime also listens on port 8091 by default, when it runs: if this service uses
-that port, start fcdev with `--ingestor-port` set to another one (or `FC_INGESTOR_PORT`).
-
 To use a PostgreSQL of your own instead, pass `--no-app-db` and set `database.instances.main.*` in
 `config/secrets.local.yaml` (the keys are in `config/secrets.local.example.yaml`).
 

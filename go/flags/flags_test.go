@@ -3,6 +3,7 @@ package flags_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -156,11 +157,23 @@ func TestModuleColdStartPoliciesAndDuplicateKeyRefusal(t *testing.T) {
 		app := fw.New("dup-test")
 		d := flags.Declare(app, flagLocating.Definition(), flagLocating.Definition())
 		_, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
-			_, err := flags.Build(ctx, b, d)
+			_, err := flags.Build(ctx, b, d, flags.WithDriver(flags.Memory(nil)))
 			return nil, err
 		})
 		if err == nil {
 			t.Fatal("expected startup error for duplicate flag key")
+		}
+	})
+
+	t.Run("missing driver fails app start", func(t *testing.T) {
+		app := fw.New("no-driver-test")
+		d := flags.Declare(app, flagLocating.Definition())
+		_, err := app.Start(t.Context(), func(ctx context.Context, b *fw.Boot) (fw.Serve, error) {
+			_, err := flags.Build(ctx, b, d)
+			return nil, err
+		})
+		if err == nil || !strings.Contains(err.Error(), "flags.WithDriver") {
+			t.Fatalf("expected startup error naming flags.WithDriver, got %v", err)
 		}
 	})
 

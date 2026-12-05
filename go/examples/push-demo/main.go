@@ -31,7 +31,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -135,9 +134,9 @@ func run() int {
 			closing = time.Now()
 			return nil
 		})
-		db, ok := dbs.Default()
-		if !ok {
-			return nil, errors.New("no default database instance is configured")
+		db, err := dbs.RequireDefault()
+		if err != nil {
+			return nil, err
 		}
 		if err := database.ApplyMigrations(ctx, db, []fw.MigrationSet{
 			{Module: dblock.ModuleID, Files: dblock.Migrations()},

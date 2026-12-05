@@ -48,8 +48,8 @@ func (r *Registry) onboardStatic(ctx context.Context, client fw.ClientID) error 
 		return err
 	}
 	r.forget(client)
-	if committed.Changed() {
-		r.changed(ctx, client, Onboarding, committed.Event().State, "static")
+	if ev, ok := committed.Event(); ok {
+		r.changed(ctx, client, Onboarding, ev.State, "static")
 	}
 	return nil
 }

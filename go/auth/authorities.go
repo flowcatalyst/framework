@@ -34,6 +34,30 @@ func ScopesMapper() PermissionMapper {
 // NoPermissions grants nothing.
 func NoPermissions() PermissionMapper { return func(Principal) []string { return nil } }
 
+// RoleDefinition is one role's name (without the "<application>:" prefix, as declared for platform
+// sync) and the permission codes it grants. flowcatalyst.Role implements it, so a single role list
+// can drive both platform definition sync and request permission mapping.
+type RoleDefinition interface {
+	RoleName() string
+	RolePermissions() []string
+}
+
+// ByRoleDefinitions builds a [PermissionMapper] from an application's role definitions, prefixing
+// each role name with "<app>:" (as the platform sends it in tokens). A role name that already
+// carries that prefix is kept as-is.
+func ByRoleDefinitions[R RoleDefinition](app fw.ApplicationCode, roles ...R) PermissionMapper {
+	prefix := app.String() + ":"
+	table := make(map[string][]string, len(roles))
+	for _, r := range roles {
+		name := r.RoleName()
+		if !strings.HasPrefix(name, prefix) {
+			name = prefix + name
+		}
+		table[name] = slices.Clone(r.RolePermissions())
+	}
+	return ByRole(table)
+}
+
 // ByRole is a table from role name ("<application>:<role>", as the platform sends it) to
 // permissions. The table is copied.
 func ByRole(table map[string][]string) PermissionMapper {
@@ -235,7 +259,7 @@ func (a *authorities) fieldAuthenticated(r *http.Request, f FieldPrincipal, reso
 	}
 	granted, err := resolve(r.Context(), f)
 	if err != nil { // not "no permissions": the device retries
-		log.Warn("a field worker's permissions could not be found", "worker", f.WorkerID, "error", err)
+		log.WarnContext(r.Context(), "a field worker's permissions could not be found", "worker", f.WorkerID, "error", err)
 		return Authenticated{}, httpfw.NewError(http.StatusServiceUnavailable, "UNAVAILABLE", "tokens cannot be checked right now; try again")
 	}
 	return Authenticated{

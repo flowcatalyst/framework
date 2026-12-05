@@ -87,7 +87,8 @@ void aRejectedCommandWritesNothing() {
 | Redis | `fwtest.NewRedis(t)`: the URL and a key prefix of the test's own | `RedisFixture` (test-jar of `framework-redis`) |
 | A clock the test moves | `fwtest.NewClock(start)`: `Set`, `Advance` | `builder.instantSource(...)`, `builder.monotonicClock(...)` |
 | The application, wired as in production | `fw.WithEnvironment(map)`, `fw.WithConfigDir(dir)`, `fw.WithClock(clock)` | `builder.environment(map)`, `builder.configDirectory(path)` |
-| HTTP without a port | `httpfw.Compile(tables, opts...)` or `Server.Handler()` with `net/http/httptest` | `TestClient`, `TestResponse` (main jar of `framework-http`) |
+| HTTP without a port | `fwtest.NewClient(handler)` (`As`, `WithBearer`, `AssertOK`, `AssertError`) or `httpfw.Compile` | `TestClient`, `TestResponse` (main jar of `framework-http`) |
+| Outbox and audit rows | `usecasetest.AssertEmitted`, `usecasetest.OutboxEvents`, `usecasetest.AuditLogs` | `OutboxTesting.assertEmitted`, `eventsOf`, `auditLogs` (`framework-usecase`) |
 | A signed-in caller | `authtest.Start(clock)`; the auth module's `Testing()`, then `Cookie(ctx, auth.User(...))` | `AuthTesting.of(app).cookie(principal)`; `TestOidcProvider` (test-jar of `framework-auth`) |
 | The platform | `fakeplatform.Start()`; `JobFromOutbox`, `JobFromEvent`, `Deliver`, `DeliverTo`, `Fire` | `FakePlatform`, `ReceiverTesting` (test-jar of `framework-flowcatalyst`) |
 | Usage and quota checks (skill `flowcatalyst-metering`) | `meteringtest.New(app)` for the check, `meteringtest.Recorded(ctx, db)` for the rows | `MeteringTestPlatform` (main jar of `framework-metering`): `factory()` for the check, `recorded(dataSource)` for the rows |

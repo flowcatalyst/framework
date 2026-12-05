@@ -10,6 +10,7 @@ import (
 
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/internal/javafmt"
+	"github.com/flowcatalyst/framework/go/trace"
 )
 
 // WhenUnavailable is what a check answers when the platform cannot be asked (contract section 5).
@@ -176,6 +177,10 @@ func (m *Meters) Check(ctx context.Context, cx fw.Context, meter Meter, quantity
 	if when != AllowWhenUnavailable && when != RefuseWhenUnavailable {
 		return nil, errors.New("metering: Check needs metering.AllowWhenUnavailable or metering.RefuseWhenUnavailable: what happens when the platform cannot be asked is chosen at each check")
 	}
+	ctx, span := trace.Start(ctx, "metering check",
+		trace.String("fw.metering.meter", spec.code),
+		trace.Int("fw.metering.quantity", quantity))
+	defer span.End()
 	if m.driver == DriverLog {
 		m.count(spec.code, outcomeAllowed)
 		return Allowed{}, nil

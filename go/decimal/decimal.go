@@ -44,9 +44,10 @@ var (
 	bigTen = big.NewInt(10)
 )
 
-// Decimal is an exact decimal number.
+// Decimal is an exact decimal number. Compare values with Equal or Cmp, never ==.
 type Decimal struct {
-	unscaled *big.Int // nil is 0
+	_        [0]func() // uncomparable: prevents broken pointer == on Decimal, Money and Quantity
+	unscaled *big.Int  // nil is 0
 	scale    int
 }
 

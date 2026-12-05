@@ -122,7 +122,10 @@ func values(c Client) []any {
 // client's code, which is also the row's client.
 type repo struct{}
 
-var _ usecase.Repository[Client, fw.ClientID] = repo{}
+var (
+	_ usecase.Inserter[Client] = repo{}
+	_ usecase.Updater[Client]  = repo{}
+)
 
 func (repo) Find(ctx context.Context, db *database.DB, client fw.ClientID, id fw.ClientID) (usecase.Loaded[Client], bool, error) {
 	if client != id {
@@ -152,10 +155,6 @@ func (repo) Update(ctx context.Context, tx *database.Tx, client fw.ClientID, c C
 	}
 	tag, err := tx.Conn().Exec(ctx, updateRow, append(values(c), v.Next, v.Expected)...)
 	return tag.RowsAffected(), err
-}
-
-func (repo) Delete(context.Context, *database.Tx, fw.ClientID, Client, usecase.VersionCheck) (int64, error) {
-	return 0, errors.New("clientlifecycle: a client's row is never deleted")
 }
 
 // conn is a pool or a transaction.

@@ -1,7 +1,9 @@
 package httpfw_test
 
 import (
+	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -302,3 +304,77 @@ func TestWithoutTracingARequestIsServedAsBefore(t *testing.T) {
 		t.Errorf("status %d, traceparent %q", res.status, res.header.Get("traceparent"))
 	}
 }
+
+func TestServerBypassRoutesDoNotRecordTraces(t *testing.T) {
+	var (
+		mu    sync.Mutex
+		spans []trace.SpanData
+	)
+	sink := funcExporter{fn: func(s []trace.SpanData) {
+		mu.Lock()
+		defer mu.Unlock()
+		spans = append(spans, s...)
+	}}
+	env := map[string]string{
+		"APP_ENV":                     "test",
+		"HTTP_HOST":                   "127.0.0.1",
+		"HTTP_PORT":                   "0",
+		"TRACING_SAMPLE_RATIO":        "1",
+		"HTTP_METRICS_ENABLED":        "true",
+		"HTTP_PROFILING_ENABLED":      "true",
+		"HTTP_PROFILING_BEARER_TOKEN": "pr0f",
+	}
+	app := fw.New("bypass-trace-demo", fw.WithEnvironment(env), fw.WithTraceExporter(sink), fw.WithOutput(io.Discard, io.Discard))
+	web := httpfw.Declare(app)
+	var srv *httpfw.Server
+	running, err := app.Start(t.Context(), func(_ context.Context, b *fw.Boot) (fw.Serve, error) {
+		var err error
+		srv, err = httpfw.NewServer(b, web, []*httpfw.Routes{orderRoutes()})
+		return srv, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv == nil {
+		t.Fatal("server was not built")
+		return
+	}
+	base := "http://" + srv.Addr()
+	for _, target := range []struct {
+		path   string
+		header []string
+	}{
+		{"/health/live", nil},
+		{"/health/ready", nil},
+		{"/metrics", nil},
+		{"/debug/pprof/heap", []string{"Authorization", "Bearer pr0f"}},
+	} {
+		status, h, _ := get(t, base+target.path, target.header...)
+		if status != 200 {
+			t.Fatalf("%s: status %d", target.path, status)
+		}
+		if tp := h.Get("traceparent"); tp != "" {
+			t.Errorf("%s: got traceparent %q, want bypass routes untraced", target.path, tp)
+		}
+	}
+	if status, _, _ := get(t, base+"/orders/1"); status != 200 {
+		t.Fatalf("/orders/1: status %d", status)
+	}
+	if err := running.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(spans) != 1 || spans[0].Name != "GET /orders/{id}" {
+		t.Errorf("recorded spans = %+v, want only GET /orders/{id}", spans)
+	}
+}
+
+type funcExporter struct{ fn func([]trace.SpanData) }
+
+func (f funcExporter) Export(_ context.Context, spans []trace.SpanData) error {
+	f.fn(spans)
+	return nil
+}
+
+func (funcExporter) Shutdown(context.Context) error { return nil }

@@ -338,7 +338,8 @@ func TestAStepFailsTheRunForGoodWithItsOwnCodeAndABadOutcomeIsAProgrammingError(
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := committed.Event().Run
+	ev, _ := committed.Event()
+	id := ev.Run
 	r.deliverAll()
 	run := r.read(acmeAnn, id)
 	if run.State != longrun.Failed || run.ErrorCode != "REPORT_EMPTY" || run.ErrorMessage != "There are no orders to report on." || run.Steps != 1 {
@@ -352,7 +353,8 @@ func TestAStepFailsTheRunForGoodWithItsOwnCodeAndABadOutcomeIsAProgrammingError(
 		t.Fatal(err)
 	}
 	small.deliverAll()
-	run = small.read(acmeAnn, committed.Event().Run)
+	smallEv, _ := committed.Event()
+	run = small.read(acmeAnn, smallEv.Run)
 	if run.State != longrun.Failed || run.ErrorCode != longrun.CodeCheckpointTooLarge || run.Steps != 0 {
 		t.Fatalf("a checkpoint too large: %+v", run)
 	}
@@ -534,7 +536,8 @@ func TestTheListIsTheCallersOwnOrEveryRunWithThePermission(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return committed.Event().Run
+		ev, _ := committed.Event()
+		return ev.Run
 	}
 	// the limit of a kind is the client's, whoever starts the run
 	a1 := r.startExport(acmeAnn, 1)
@@ -663,7 +666,8 @@ func TestAResultIsARedirectToAShortLivedSignedURLWhenTheModuleSignsResults(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := committed.Event().Run
+	ev, _ := committed.Event()
+	id := ev.Run
 	r.deliverAll()
 	run := r.read(acmeAnn, id)
 	if run.State != longrun.Succeeded || run.Object == nil {
@@ -715,7 +719,8 @@ func TestAStoreThatCannotSignStillServesTheResultThroughTheApplication(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := committed.Event().Run
+	ev, _ := committed.Event()
+	id := ev.Run
 	r.deliverAll()
 	a := r.call("GET", "/api/long-runs/"+id+"/result", "acme usr_ann")
 	if a.status != 200 || a.body != "order,total\n1,10.00\n2,12.50\n" || a.header.Get("Location") != "" {
@@ -745,7 +750,8 @@ func TestAResultWrittenUnderTheOldKeyIsStillServed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := committed.Event().Run
+	ev, _ := committed.Event()
+	id := ev.Run
 	r.deliverAll()
 	if run := r.read(acmeAnn, id); run.Object == nil || run.Object.Key != "long-runs/"+id+"/orders.csv" {
 		t.Fatalf("run: %+v", run)
@@ -762,7 +768,8 @@ func TestALargeResultIsAnObjectServedUnderTheReadRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := committed.Event().Run
+	ev, _ := committed.Event()
+	id := ev.Run
 	if a := r.call("GET", "/api/long-runs/"+id+"/result", "acme usr_ann"); a.status != 404 {
 		t.Fatalf("a result before the run ended: %d %s", a.status, a.body)
 	}

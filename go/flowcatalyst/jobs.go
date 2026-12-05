@@ -59,13 +59,13 @@ func (j *jobReceiver) handle(w http.ResponseWriter, r *http.Request) error {
 	firing := &parsed
 	h := j.recv.jobHandler(firing.JobCode)
 	if h == nil {
-		j.log.Warn(fmt.Sprintf("flowcatalyst: no handler for scheduled job %s (instance %s)", firing.JobCode, firing.InstanceID))
+		j.log.WarnContext(r.Context(), fmt.Sprintf("flowcatalyst: no handler for scheduled job %s (instance %s)", firing.JobCode, firing.InstanceID))
 		return httpfw.NotFound("no handler for scheduled job " + firing.JobCode)
 	}
 	// before the 202: a firing that cannot run as the service principal is redelivered
 	principal, err := j.principal(r.Context())
 	if err != nil {
-		j.log.Error(fmt.Sprintf("flowcatalyst: scheduled job %s instance %s was not run: %s (%v); answered 503, the platform redelivers",
+		j.log.ErrorContext(r.Context(), fmt.Sprintf("flowcatalyst: scheduled job %s instance %s was not run: %s (%v); answered 503, the platform redelivers",
 			firing.JobCode, firing.InstanceID, noPrincipal, err))
 		return unavailable(noPrincipal)
 	}

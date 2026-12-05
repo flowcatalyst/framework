@@ -173,14 +173,15 @@ func (r *Runs) View(ctx context.Context, cx fw.Context, id string) (RunView, err
 
 // Accepted answers the run a request has just started, for the application's own route with the
 // success status 202: it sets Location to the run's read route on header (a typed operation's
-// in.Header) and returns the view. id comes from the use case the handler has just run, so no read
-// rule is applied beyond the client.
+// in.ResponseHeader) and returns the view. id comes from the use case the handler has just run, so
+// no read rule is applied beyond the client.
 //
 //	committed, err := start.Run(ctx, cx, cmd)
 //	if err != nil {
 //		return longrun.RunView{}, err
 //	}
-//	return runs.Accepted(ctx, cx, in.Header, committed.Event().Run)
+//	ev, _ := committed.Event()
+//	return runs.Accepted(ctx, cx, in.ResponseHeader, ev.Run)
 func (r *Runs) Accepted(ctx context.Context, cx fw.Context, header http.Header, id string) (RunView, error) {
 	if cx.IsZero() {
 		return RunView{}, fw.ErrZeroContext

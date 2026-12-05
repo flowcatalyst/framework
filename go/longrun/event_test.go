@@ -115,7 +115,8 @@ func TestEveryWayARunEndsWritesOneEndEventWithItsStateAndCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rejected := committed.Event().Run
+	ev, _ := committed.Event()
+	rejected := ev.Run
 	r.deliverAll()
 	if e := only(rejected); e.State != longrun.Failed || e.ErrorCode != "REPORT_EMPTY" || e.Kind != "orders-report" || e.StartedBy != "usr_bob" {
 		t.Fatalf("failed by its step: %+v", e)

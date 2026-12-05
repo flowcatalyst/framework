@@ -40,7 +40,7 @@ VALUES (@order_id, @position, @line_id, @sku, @quantity, @unit_price_cents);
 -- One row per order of a client, with its line count, total and first SKU ('' without lines).
 -- sqlc's static engine types min(l.sku)::text as a non-null string although it is NULL for an
 -- order without lines, and keeps an overridden column (line_id) non-null even when it comes from
--- the outer-joined table (docs/guide/go/checked-sql.md): write such columns with coalesce.
+-- the outer-joined table (https://docs.flowcatalyst.tech/framework/core/checked-sql/): write such columns with coalesce.
 SELECT o.id, o.customer, o.status, o.version,
        count(l.position) AS line_count,
        coalesce(sum(l.quantity * l.unit_price_cents), 0)::bigint AS total_cents,

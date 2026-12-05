@@ -83,5 +83,7 @@ useCases, err := sampleitem.NewUseCases(runner, sampleitem.Deps{
 ## Done when
 
 - `make check` passes, and `make generate` changes nothing.
+- Built-in declaration commands (`go run . list`, `go run . routes`, `go run . config-schema`,
+  `go run . sync --dry-run`) print commands, operations, settings and definitions without starting
+  a database. Run `scripts/docs-path.sh` when you need the path to local sibling docs.
 - The new aggregate has its own migration set, queries, tests, permissions and roles.
-- `go run . sync --dry-run` names its event types and roles.

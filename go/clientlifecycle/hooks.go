@@ -11,6 +11,7 @@ import (
 
 	"github.com/flowcatalyst/framework/go/database"
 	"github.com/flowcatalyst/framework/go/fw"
+	"github.com/flowcatalyst/framework/go/trace"
 	"github.com/flowcatalyst/framework/go/usecase"
 )
 
@@ -264,13 +265,20 @@ func stepHook[C any](step StepFunc[C]) *hook {
 
 // named fills in what encodeOutcome needs to know about the hook.
 func (h *hook) call(ctx context.Context, cx fw.Context, in hookInput) (hookOutput, error) {
+	ctx, span := trace.Start(ctx, "clientlifecycle hook",
+		trace.String("fw.client_lifecycle.hook", h.name),
+		trace.String("fw.client_lifecycle.point", h.point.String()))
+	defer span.End()
 	out, err := h.run(ctx, cx, in)
 	if err != nil {
+		span.Fail(err)
 		return out, err
 	}
 	if out.kind == outcomeDone {
 		if (out.count.Kept != 0 || out.count.Remaining != 0 || out.count.Basis != "") && h.point != pointPurge {
-			return hookOutput{}, fatal("OUTCOME_INVALID", errors.New("only a purge hook may say what it kept or what is left"))
+			err := fatal("OUTCOME_INVALID", errors.New("only a purge hook may say what it kept or what is left"))
+			span.Fail(err)
+			return hookOutput{}, err
 		}
 		out.count.Name, out.count.Point = h.name, h.point.String()
 	}

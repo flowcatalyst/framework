@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"github.com/flowcatalyst/framework/go/errlog"
 	"github.com/flowcatalyst/framework/go/trace"
 )
 
@@ -82,6 +83,9 @@ func (h contextHandler) Enabled(ctx context.Context, l slog.Level) bool {
 }
 
 func (h contextHandler) Handle(ctx context.Context, r slog.Record) error {
+	if r.Level >= slog.LevelWarn {
+		recordSpanLogEvent(ctx, r)
+	}
 	attrs := trace.LogAttrs(ctx)
 	if len(attrs) == 0 {
 		return h.inner.Handle(ctx, r)
@@ -101,6 +105,27 @@ func (h contextHandler) Handle(ctx context.Context, r slog.Record) error {
 		}
 	}
 	return h.inner.Handle(ctx, r)
+}
+
+// recordSpanLogEvent attaches a WARN or ERROR log record to the active span as an event carrying
+// only the severity, message, and safe errlog metadata keys (error_code, error_type, error_kind,
+// error_origin) — never arbitrary log attributes or raw error text.
+func recordSpanLogEvent(ctx context.Context, r slog.Record) {
+	if _, ok := trace.FromContext(ctx); !ok {
+		return
+	}
+	attrs := make([]trace.Attr, 0, 6)
+	attrs = append(attrs, trace.String("log.severity", r.Level.String()), trace.String("log.message", r.Message))
+	r.Attrs(func(a slog.Attr) bool {
+		switch a.Key {
+		case errlog.KeyCode, errlog.KeyType, errlog.KeyKind, errlog.KeyOrigin:
+			if v := a.Value.String(); v != "" {
+				attrs = append(attrs, trace.String(a.Key, v))
+			}
+		}
+		return true
+	})
+	trace.SpanFromContext(ctx).Event("log", attrs...)
 }
 
 func (h contextHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
@@ -177,4 +202,16 @@ func (b *Boot) CaptureWhen(on func(cx Context) bool) { b.capture.Store(&on) }
 // an explicit value: nothing of it is ever read back from ctx but log fields.
 func WithLogContext(ctx context.Context, cx Context) context.Context {
 	return trace.ContextWithLogAttrs(ctx, cx.LogAttrs()...)
+}
+
+// ForClient re-scopes cx to client and refreshes ctx's log fields (and span capture, when active)
+// together, so ctx and cx cannot drift apart when re-scoping outside [EachClient].
+func ForClient(ctx context.Context, cx Context, client ClientID) (context.Context, Context) {
+	scoped := cx.ForClient(client)
+	if sw, ok := ctx.Value(captureKey{}).(*atomic.Pointer[func(Context) bool]); ok {
+		if on := sw.Load(); on != nil && (*on)(scoped) {
+			trace.SpanFromContext(ctx).Keep(trace.KeptCapture)
+		}
+	}
+	return WithLogContext(ctx, scoped), scoped
 }

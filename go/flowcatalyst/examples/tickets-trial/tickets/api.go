@@ -301,9 +301,10 @@ func (a *API) open(ctx context.Context, cx fw.Context, in httpfw.In[OpenTicketBo
 	if err != nil {
 		return TicketView{}, err
 	}
-	view, err := a.view(ctx, cx, done.Event().TicketID)
+	ev, _ := done.Event()
+	view, err := a.view(ctx, cx, ev.TicketID)
 	if err == nil {
-		in.Header.Add("Location", "/api/tickets/"+view.ID)
+		in.ResponseHeader.Add("Location", "/api/tickets/"+view.ID)
 	}
 	return view, err
 }

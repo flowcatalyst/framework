@@ -246,8 +246,8 @@ func TestCommitWritesAggregateEventsAndOneAuditRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if done.Event().Name != "first" {
-		t.Errorf("committed event %+v", done.Event())
+	if ev, ok := done.Event(); !ok || ev.Name != "first" {
+		t.Errorf("committed event %+v (ok=%v)", ev, ok)
 	}
 	if n := e.count(t, "SELECT count(*) FROM things WHERE version = 1 AND client_id = 'acme'"); n != 1 {
 		t.Errorf("things at version 1: %d", n)
@@ -640,7 +640,8 @@ func TestEachClientRunsUseCasesPerClientAndAuthorizeDecidesPerClient(t *testing.
 	res := fw.EachClient(t.Context(), nil, base, []fw.ClientID{fw.MustClientID("acme"), fw.MustClientID("globex"), fw.MustClientID("initech")},
 		func(ctx context.Context, cx fw.Context) (string, error) {
 			done, err := d.Run(ctx, cx, cmd{Name: "swept-" + cx.Client().String()})
-			return done.Event().Name, err
+			ev, _ := done.Event()
+			return ev.Name, err
 		})
 
 	if len(res) != 3 || !res[0].Done() || !res[2].Done() || !res[1].Failed() {

@@ -107,7 +107,8 @@ func (a *API) open(ctx context.Context, cx fw.Context, in httpfw.In[OpenBody]) (
 	if err != nil {
 		return View{}, err
 	}
-	itemID, _ := ParseID(done.Event().ID)
+	ev, _ := done.Event()
+	itemID, _ := ParseID(ev.ID)
 	loaded, found, err := a.Store.Find(ctx, a.DB, cx.Client(), itemID)
 	if err != nil {
 		return View{}, err

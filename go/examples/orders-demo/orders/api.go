@@ -97,14 +97,23 @@ type CancelOrderBody struct {
 }
 
 var (
-	placeOrderRules = validate.Of(
-		validate.FieldOf(func(b *PlaceOrderBody) *string { return &b.Customer }, validate.NotBlank(), validate.MaxLength(200)))
-	addLineRules = validate.Of(
-		validate.FieldOf(func(b *AddLineBody) *string { return &b.SKU }, validate.NotBlank(), validate.MaxLength(64), validate.Pattern("[A-Z0-9][A-Z0-9-]*")),
-		validate.FieldOf(func(b *AddLineBody) *int32 { return &b.Quantity }, validate.Range[int32](1, 10_000)),
-		validate.FieldOf(func(b *AddLineBody) *int64 { return &b.UnitPriceCents }, validate.Range[int64](0, 100_000_000)))
-	cancelOrderRules = validate.Of(
-		validate.FieldOf(func(b *CancelOrderBody) *string { return &b.Reason }, validate.NotBlank(), validate.MaxLength(500)))
+	placeOrderRules = validate.For(func(b *PlaceOrderBody) []validate.FieldRule {
+		return []validate.FieldRule{
+			validate.Bind(&b.Customer, validate.NotBlank(), validate.MaxLength(domain.MaxCustomerLength)),
+		}
+	})
+	addLineRules = validate.For(func(b *AddLineBody) []validate.FieldRule {
+		return []validate.FieldRule{
+			validate.Bind(&b.SKU, validate.NotBlank(), validate.MaxLength(domain.MaxSKULength), validate.Pattern("[A-Z0-9][A-Z0-9-]*")),
+			validate.Bind(&b.Quantity, validate.Range[int32](1, 10_000)),
+			validate.Bind(&b.UnitPriceCents, validate.Range[int64](0, 100_000_000)),
+		}
+	})
+	cancelOrderRules = validate.For(func(b *CancelOrderBody) []validate.FieldRule {
+		return []validate.FieldRule{
+			validate.Bind(&b.Reason, validate.NotBlank(), validate.MaxLength(domain.MaxReasonLength)),
+		}
+	})
 )
 
 // ---- operations --------------------------------------------------------------------------------
@@ -243,9 +252,10 @@ func (a *API) place(ctx context.Context, cx fw.Context, in httpfw.In[PlaceOrderB
 	if err != nil {
 		return OrderView{}, err
 	}
-	view, err := a.view(ctx, cx, done.Event().OrderID.String())
+	ev, _ := done.Event()
+	view, err := a.view(ctx, cx, ev.OrderID.String())
 	if err == nil {
-		in.Header.Add("Location", "/api/orders/"+view.ID)
+		in.ResponseHeader.Add("Location", "/api/orders/"+view.ID)
 	}
 	return view, err
 }

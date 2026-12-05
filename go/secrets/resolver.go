@@ -15,33 +15,13 @@ import (
 // ModuleID is the secrets module's id.
 const ModuleID = "secrets"
 
-// blocked is why the placeholder platform driver fails start-up.
-const blocked = "secrets.Platform() cannot build the platform driver (package secrets does not depend on the flowcatalyst " +
-	"module): use flowcatalyst.PlatformSecrets(client) from github.com/flowcatalyst/framework/go/flowcatalyst " +
-	"(secrets contract, section 4)"
-
-// PlatformFactory is the placeholder of the platform driver: see [Platform].
-type PlatformFactory struct{ cache CachePolicy }
-
-// Platform is the placeholder of the platform driver. The driver needs the platform client, which
-// this package cannot depend on, so start-up fails naming flowcatalyst.PlatformSecrets, which is
-// the driver (the Java framework's SecretStores.platform() does the same).
-func Platform() PlatformFactory { return PlatformFactory{cache: DefaultCache()} }
-
-// WithCache returns a copy with another cache policy.
-func (f PlatformFactory) WithCache(p CachePolicy) PlatformFactory { f.cache = p; return f }
-
-// Create implements [StoreFactory]; it always fails.
-func (PlatformFactory) Create(context.Context, string, *fw.Boot) (Store, error) {
-	return nil, fmt.Errorf("%s", blocked)
-}
-
 // Declared is the secrets module's declaration, from [Declare].
 type Declared struct{}
 
 // Declare declares the secrets module. It declares no setting: stores are code (config-and-code
 // contract section 3.8). It claims the component "secrets", so a leftover secrets: configuration
-// section fails start-up naming where it moved.
+// section fails start-up naming where it moved. For per-client secrets stored on the FlowCatalyst
+// platform, use flowcatalyst.PlatformSecrets(client) from github.com/flowcatalyst/framework/go/flowcatalyst.
 func Declare(app *fw.App) *Declared {
 	app.Module(ModuleID).ClaimComponent("secrets")
 	return &Declared{}
@@ -74,7 +54,14 @@ var storeName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 // Build makes the stores given in code and the resolver over them. Every problem is reported at
 // once as a *fw.StartupError. With no store at all the resolver exists and every Resolve returns
 // [ErrNoStore].
-func Build(ctx context.Context, b *fw.Boot, _ *Declared, opts ...BuildOption) (*Resolver, error) {
+func Build(ctx context.Context, b *fw.Boot, d *Declared, opts ...BuildOption) (*Resolver, error) {
+	if d == nil {
+		return nil, &fw.StartupError{Problems: []fw.Problem{{
+			Module:  ModuleID,
+			Key:     "secrets",
+			Message: "secrets.Build called with a nil *Declared; call secrets.Declare(app) before Launch",
+		}}}
+	}
 	var cfg buildConfig
 	for _, o := range opts {
 		o(&cfg)

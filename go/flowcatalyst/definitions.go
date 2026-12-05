@@ -49,6 +49,12 @@ func (r Role) WithDisplayName(s string) Role { r.DisplayName = s; return r }
 // WithDescription returns a copy with a description.
 func (r Role) WithDescription(s string) Role { r.Description = s; return r }
 
+// RoleName implements auth.RoleDefinition.
+func (r Role) RoleName() string { return r.Name }
+
+// RolePermissions implements auth.RoleDefinition.
+func (r Role) RolePermissions() []string { return r.Permissions }
+
 // WithClientManaged returns a copy marked client-managed: a client's own administrators may assign
 // it. The sync sends clientManaged true; a role not marked is sent without the flag, which the
 // platform stores as false.

@@ -8,7 +8,6 @@ package ticketsweb
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
 	"time"
 
@@ -144,9 +143,9 @@ func BuildWeb(d Declared, x Deps) fw.BuildFunc {
 		if err := database.Migrate(ctx, b, dbs); err != nil {
 			return nil, err
 		}
-		db, ok := dbs.Default()
-		if !ok {
-			return nil, fmt.Errorf("no database instance is configured")
+		db, err := dbs.RequireDefault()
+		if err != nil {
+			return nil, err
 		}
 		runner, err := usecase.NewRunner(b, d.outbox, db)
 		if err != nil {
@@ -204,8 +203,10 @@ func BuildWeb(d Declared, x Deps) fw.BuildFunc {
 			auth.PostLogoutRedirect("/signed-out"),
 			// A failed sign-in lands on the SPA's page for it, not on the JSON envelope.
 			auth.FailureHandler(failures),
-			// The roles are written once (tickets.Roles) and the sync sends the same ones to the platform.
-			auth.Permissions(auth.ScopesMapper().And(auth.ByRole(tickets.RoleTable()))),
+			// The roles are written once (tickets.RoleDefinitions) and shared between sync and sign-in.
+			auth.Permissions(auth.ScopesMapper().
+				And(auth.ByRoleDefinitions(fw.MustApplicationCode(tickets.Application), tickets.RoleDefinitions()...)).
+				And(auth.ByRole(map[string][]string{tickets.Application + ":admin": {tickets.Application + ":admin:*:*"}}))),
 		}, x.AuthOptions...)
 		mod, err := d.auth.Build(ctx, b, opts...)
 		if err != nil {
@@ -264,9 +265,9 @@ func BuildCore(d Declared, x Deps) fw.BuildFunc {
 		if err := database.Migrate(ctx, b, dbs); err != nil {
 			return nil, err
 		}
-		db, ok := dbs.Default()
-		if !ok {
-			return nil, fmt.Errorf("no database instance is configured")
+		db, err := dbs.RequireDefault()
+		if err != nil {
+			return nil, err
 		}
 		runner, err := usecase.NewRunner(b, d.outbox, db)
 		if err != nil {

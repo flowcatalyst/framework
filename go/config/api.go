@@ -139,6 +139,40 @@ type Decl interface {
 	text() string
 }
 
+// SettingSchema describes one declared setting for CLI introspection (config-schema).
+type SettingSchema struct {
+	Key         string `json:"key"`
+	Env         string `json:"env"`
+	Type        string `json:"type"`
+	Default     string `json:"default,omitzero"`
+	HasDefault  bool   `json:"hasDefault"`
+	Required    bool   `json:"required"`
+	Secret      bool   `json:"secret"`
+	Description string `json:"description,omitzero"`
+}
+
+// SchemaOf returns the introspectable metadata of a declared setting.
+func SchemaOf(d Decl) SettingSchema {
+	if d == nil {
+		return SettingSchema{}
+	}
+	s := SettingSchema{
+		Key:         d.Key(),
+		Env:         EnvName(d.Key()),
+		Type:        d.describe(),
+		Required:    d.isRequired(),
+		Secret:      d.isSecret(),
+		Description: d.text(),
+	}
+	if !s.Secret {
+		if def, ok := d.defaultValue(); ok {
+			s.HasDefault = true
+			s.Default = fmt.Sprint(def)
+		}
+	}
+	return s
+}
+
 func (s Setting[T]) isSecret() bool  { return s.typ.secret }
 func (s Setting[T]) invalid() string { return s.problem }
 func (s Setting[T]) resolve(raw any) (any, error) {

@@ -432,7 +432,7 @@ func peerKeyWarningOnForwarded(log *slog.Logger) ratelimit.KeyFunc {
 	var warned atomic.Bool
 	return func(r *http.Request) string {
 		if r.Header.Get("X-Forwarded-For") != "" && warned.CompareAndSwap(false, true) {
-			log.Warn("the default sign-in rate limit keys on the TCP peer, but requests carry X-Forwarded-For: behind a proxy all users share one bucket; pass auth.RateLimit with ratelimit.ForwardedFor(<trusted proxies>)")
+			log.WarnContext(r.Context(), "the default sign-in rate limit keys on the TCP peer, but requests carry X-Forwarded-For: behind a proxy all users share one bucket; pass auth.RateLimit with ratelimit.ForwardedFor(<trusted proxies>)")
 		}
 		return peer(r)
 	}

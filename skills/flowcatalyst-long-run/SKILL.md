@@ -39,7 +39,7 @@ Both languages have every part below (Java: `framework-longrun`, `LongRunReceive
 | Kind: the parameters, the checkpoint and the result, stored as JSON | a package-level `longrun.NewKind[P, C, R](name, opts...)`; limits `longrun.MaxActive`, `longrun.TimeLimit`, `longrun.StepAttempts` | a constant `Kind.of(name, P.class, C.class, R.class)`; `maxActive`, `timeLimit`, `stepAttempts` |
 | Step function, one per kind | `longrun.Handle(runs, kind, step)` | a `StepFunction`, given to `LongRuns.handle` in a module's `boot` |
 | Start, in a use case's execute | `longrun.Start(runs, cx, kind, params)` | `runs.start(cx, kind, params)`, a sealed `Starting` |
-| Your route with status `202`: it runs the use case and answers | `runs.Accepted(ctx, cx, in.Header, id)` | `runs.accepted(cx, id)` |
+| Your route with status `202`: it runs the use case and answers | `runs.Accepted(ctx, cx, in.ResponseHeader, id)` | `runs.accepted(cx, id)` |
 | Wiring | `longrun.Declare`; `partitions.WithTable(longrun.Table(retention))`; `Build`; `runs.Routes()` mounted; `flowcatalyst.ServeLongRuns(fc, runs)` before `fc.Routes()` | `PartitionsModule.builder().table(LongRunModule.table(retention))`; `LongRunModule.builder()...build()`; `LongRunReceiverModule` after it |
 
 A step, from the framework's tests; the use case that starts the run (`requestExport`, with `started.Step()` in

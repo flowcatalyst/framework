@@ -267,8 +267,7 @@ func (r *Registry) finishRun(ctx context.Context, cx fw.Context, s *longrun.Step
 	if err != nil {
 		return none, err
 	}
-	if committed.Changed() {
-		ev := committed.Event()
+	if ev, ok := committed.Event(); ok {
 		r.changed(ctx, cx.Client(), ev.From, ev.State, "run")
 	} else {
 		// no change of state: the run's mark is cleared without a use case

@@ -371,6 +371,14 @@ func writeLines(sb *strings.Builder, field, text string) {
 	}
 }
 
+// Ping writes an SSE comment (": ping\n\n") and flushes so proxies and load balancers keep an
+// idle stream open and a disconnected client is noticed.
+func (s *SSE) Ping() error {
+	var sb strings.Builder
+	sb.WriteString(": ping\n")
+	return s.send(&sb)
+}
+
 // send ends the event with a blank line, writes it and flushes.
 func (s *SSE) send(sb *strings.Builder) error {
 	if s.err != nil {
