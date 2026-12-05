@@ -84,7 +84,19 @@
       </dependency>
       <dependency>
         <groupId>io.flowcatalyst.framework</groupId>
+        <artifactId>framework-core</artifactId>
+        <version>${project.version}</version>
+        <type>test-jar</type>
+        <scope>test</scope>
+      </dependency>
+      <dependency>
+        <groupId>io.flowcatalyst.framework</groupId>
         <artifactId>framework-errorprone</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.flowcatalyst.framework</groupId>
+        <artifactId>framework-testing</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>
@@ -94,93 +106,20 @@
       </dependency>
       <dependency>
         <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-http-vertx</artifactId>
+        <artifactId>framework-http</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>
-        <groupId>ch.qos.logback</groupId>
-        <artifactId>logback-classic</artifactId>
-        <version>${logback.version}</version>
-      </dependency>
-      <dependency>
         <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-core</artifactId>
+        <artifactId>framework-http</artifactId>
         <version>${project.version}</version>
         <type>test-jar</type>
         <scope>test</scope>
       </dependency>
       <dependency>
         <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-measure</artifactId>
+        <artifactId>framework-data</artifactId>
         <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-database</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-database</artifactId>
-        <version>${project.version}</version>
-        <type>test-jar</type>
-        <scope>test</scope>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-redis</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-redis</artifactId>
-        <version>${project.version}</version>
-        <type>test-jar</type>
-        <scope>test</scope>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-locks</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-locks</artifactId>
-        <version>${project.version}</version>
-        <type>test-jar</type>
-        <scope>test</scope>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-locks-database</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-locks-redis</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-partitions</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-partitions-admin</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-objectstore</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-objectstore</artifactId>
-        <version>${project.version}</version>
-        <type>test-jar</type>
-        <scope>test</scope>
       </dependency>
       <dependency>
         <groupId>io.flowcatalyst.framework</groupId>
@@ -189,159 +128,7 @@
       </dependency>
       <dependency>
         <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-protect</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-objectstore-routes</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-usecase</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-client-settings</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-flags</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-flags-database</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-flags-redis</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-flags-admin</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-http</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-http</artifactId>
-        <version>${project.version}</version>
-        <type>test-jar</type>
-        <scope>test</scope>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-idempotency-database</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-push</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-push</artifactId>
-        <version>${project.version}</version>
-        <type>test-jar</type>
-        <scope>test</scope>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-push-redis</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-longrun</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-metering</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-mail</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-document-links</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-client-lifecycle</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-admin</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-sql</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-ratelimit-redis</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-mcp</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-httpclient</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-httpclient-module</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
         <artifactId>framework-flowcatalyst</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-auth</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-auth</artifactId>
-        <version>${project.version}</version>
-        <type>test-jar</type>
-        <scope>test</scope>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-auth-database</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-auth-redis</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>
@@ -351,10 +138,13 @@
       </dependency>
       <dependency>
         <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-flowcatalyst</artifactId>
+        <artifactId>framework-sql</artifactId>
         <version>${project.version}</version>
-        <type>test-jar</type>
-        <scope>test</scope>
+      </dependency>
+      <dependency>
+        <groupId>ch.qos.logback</groupId>
+        <artifactId>logback-classic</artifactId>
+        <version>${logback.version}</version>
       </dependency>
 
       <dependency>
@@ -393,6 +183,11 @@
         <version>${jedis.version}</version>
       </dependency>
 
+      <dependency>
+        <groupId>tools.jackson.core</groupId>
+        <artifactId>jackson-core</artifactId>
+        <version>${jackson.version}</version>
+      </dependency>
       <dependency>
         <groupId>tools.jackson.core</groupId>
         <artifactId>jackson-databind</artifactId>

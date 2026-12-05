@@ -9,25 +9,36 @@
   </parent>
   <artifactId>framework-http</artifactId>
   <name>framework-http</name>
-  <description>HTTP contracts: routes, requests and responses, middleware, validation, errors, Datastar. No server.</description>
+  <description>HTTP server (Vert.x 5), routing, OpenAPI 3.1, SSE, SPA, HTTP client, auth (OIDC/sessions/DPoP), admin shell, flags admin, objectstore routes, and MCP server. Zero database or Redis dependencies.</description>
+
+  <properties>
+    <mcp-sdk.version>2.2.0</mcp-sdk.version>
+  </properties>
 
   <dependencies>
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
       <artifactId>framework-core</artifactId>
     </dependency>
-    <!-- The measure types on the wire and in the OpenAPI document (measure contract section 5). -->
     <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-measure</artifactId>
+      <groupId>io.vertx</groupId>
+      <artifactId>vertx-core</artifactId>
     </dependency>
     <dependency>
       <groupId>tools.jackson.core</groupId>
       <artifactId>jackson-databind</artifactId>
     </dependency>
-    <!-- Tests only: validates the emitted OpenAPI documents against the OpenAPI 3.1 schema and the
-         JSON Schema 2020-12 meta-schema, and Jackson's output against the emitted schemas (Apache-2.0).
-         Its YAML support is not needed. -->
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-testing</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.flowcatalyst.framework</groupId>
+      <artifactId>framework-core</artifactId>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>com.networknt</groupId>
       <artifactId>json-schema-validator</artifactId>
@@ -39,22 +50,53 @@
         </exclusion>
       </exclusions>
     </dependency>
-    <!-- the conformance vector helpers (Conformance, JsonVectors) -->
+    <!-- Interop test only: official MCP Java SDK client. -->
     <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-core</artifactId>
-      <type>test-jar</type>
+      <groupId>io.modelcontextprotocol.sdk</groupId>
+      <artifactId>mcp</artifactId>
+      <version>${mcp-sdk.version}</version>
       <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>tools.jackson.core</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
   </dependencies>
 
   <build>
     <plugins>
-      <!-- The HTTP-only classpath rule from the parent: no write path or database on this classpath. -->
+      <!-- HTTP-only classpath boundary: no framework-data, HikariCP, PostgreSQL, or Jedis on compile classpath. -->
       <plugin>
         <artifactId>maven-enforcer-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>http-only-classpath</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <bannedDependencies>
+                  <searchTransitive>true</searchTransitive>
+                  <includes>
+                    <include>org.postgresql:postgresql:*:jar:test</include>
+                  </includes>
+                  <excludes>
+                    <exclude>io.flowcatalyst.framework:framework-data</exclude>
+                    <exclude>com.zaxxer:HikariCP</exclude>
+                    <exclude>org.postgresql:postgresql</exclude>
+                    <exclude>redis.clients:jedis</exclude>
+                  </excludes>
+                  <message>framework-http must have no write path, database/Redis module, HikariCP, Jedis or PostgreSQL driver on its compile classpath.</message>
+                </bannedDependencies>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
-      <!-- IdempotencyStoreContract, which every idempotency store's test extends -->
+      <!-- Internal test-jar for IdempotencyStoreContract and SessionStoreContract used by framework-data. -->
       <plugin>
         <artifactId>maven-jar-plugin</artifactId>
         <executions>
