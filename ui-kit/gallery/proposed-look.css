@@ -1,0 +1,251 @@
+/* A PROPOSAL, not the kit's look. The gallery's "Proposed look" switch (or `?proposed-look`)
+   links this file after the kit's stylesheet; nothing else reads it.
+
+   Part 1 sets design tokens only (the names of theme/tokens.json, on :root and .dark), so it is
+   also a valid application theme: it shows how far the look moves with no change to the kit.
+
+   Part 2 is what tokens cannot reach today. Each rule there stands for a change to
+   theme/fc-components.css or to a component's markup, with its spec and fixtures: it is here
+   to be looked at, not to be copied into an application. */
+
+/* ---- Part 1: token values ------------------------------------------------------------------ */
+
+:root {
+  /* type and shape */
+  --fc-font-size-root: 14px;
+  --text-xs: 0.8571rem;           /* 12px */
+  --text-sm: 0.9286rem;           /* 13px: controls and table text */
+  --text-base: 1rem;              /* 14px */
+  --text-lg: 1.2857rem;           /* 18px */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --fc-radius-control: 6px;
+  --fc-radius-card: 12px;
+  --fc-radius-popover: 10px;
+  --fc-radius-chip: 6px;
+
+  /* semantic: the brand's navy for text, its blue for the primary action */
+  --background: #f6f8fb;
+  --foreground: #1c3148;
+  --card: #ffffff;
+  --card-foreground: #1c3148;
+  --popover: #ffffff;
+  --popover-foreground: #1c3148;
+  --muted-foreground: #54708c;
+  --primary: #0967d2;
+  --primary-hover: #0552b5;
+  --primary-foreground: #ffffff;
+  --destructive: #d92d20;
+  --destructive-foreground: #ffffff;
+  --border: #e1e8ef;
+  --field-border: #9fb3c8;
+  --input: #9fb3c8;
+  --ring: #3b8fe8;
+  --success: #12804a;
+  --success-foreground: #ffffff;
+  --info: #0b7285;
+  --info-foreground: #ffffff;
+  --warning: #c2540a;
+  --warning-foreground: #ffffff;
+  --subtle: #f5f8fb;
+  --subtle-foreground: #486581;
+
+  --fc-focus-ring: #3b8fe8;
+
+  /* components */
+  --fc-title: #102a43;
+  --fc-subtitle: #54708c;
+  --fc-surface: #ffffff;
+  --fc-hover: #f0f4f8;
+  --fc-row-rule: #edf1f6;
+  --fc-text: #486581;
+  --fc-text-strong: #1c3148;
+  --fc-secondary-bg: #eaf0f6;
+  --fc-secondary-bg-hover: #d9e2ec;
+  --fc-secondary-fg: #243b53;
+  --fc-outline-border: #cfd9e4;
+  --fc-outline-border-hover: #9fb3c8;
+  --fc-primary-tint: #e8f2ff;
+  --fc-mask: rgb(16 42 67 / 0.45);
+  --fc-backdrop: rgb(16 42 67 / 0.35);
+  --fc-success: #12804a;
+  --fc-info: #0b7285;
+  --fc-warn: #c2540a;
+  --fc-warn-hover: #9a4208;
+  --fc-danger: #d92d20;
+  --fc-danger-hover: #b42318;
+  --fc-empty-icon: #bcccdc;
+  --fc-code-block-bg: #0f2439;
+
+  /* shell: flat navy, no gradient */
+  --sidebar: #102a43;
+  --sidebar-primary: #5ba3f0;
+  --sidebar-ring: #5ba3f0;
+  --fc-sidebar-background: #102a43;
+  --fc-topbar-background: #102a43;
+  --fc-sidebar-accent: #5ba3f0;
+  --fc-avatar-background: #0967d2;
+
+  /* shadows: two soft layers in the text's own navy */
+  --shadow-xs: 0 1px 2px rgb(16 42 67 / 0.06);
+  --shadow-sm: 0 1px 2px rgb(16 42 67 / 0.05), 0 4px 12px rgb(16 42 67 / 0.07);
+  --fc-shadow-popover: 0 2px 4px rgb(16 42 67 / 0.05), 0 12px 28px rgb(16 42 67 / 0.14);
+  --fc-shadow-menu: 0 2px 4px rgb(16 42 67 / 0.05), 0 12px 28px rgb(16 42 67 / 0.14);
+  --fc-shadow-dialog: 0 4px 8px rgb(16 42 67 / 0.06), 0 24px 56px rgb(16 42 67 / 0.22);
+  --fc-shadow-command: 0 4px 8px rgb(16 42 67 / 0.06), 0 24px 56px rgb(16 42 67 / 0.22);
+  --fc-shadow-drawer: -1px 0 0 rgb(16 42 67 / 0.06), -12px 0 32px rgb(16 42 67 / 0.12);
+  --fc-shadow-sidebar: 8px 0 32px rgb(16 42 67 / 0.25);
+  --fc-shadow-raised: 0 1px 2px rgb(16 42 67 / 0.12);
+  --fc-shadow-flash: 0 1px 2px rgb(16 42 67 / 0.05);
+}
+
+.dark {
+  --background: #0b1a2a;
+  --foreground: #dfe7ef;
+  --card: #102437;
+  --card-foreground: #dfe7ef;
+  --popover: #14304a;
+  --popover-foreground: #dfe7ef;
+  --muted-foreground: #9fb3c8;
+  --primary: #5ba3f0;
+  --primary-hover: #8cc8ff;
+  --primary-foreground: #06213f;
+  --destructive: #f0554a;
+  --destructive-foreground: #ffffff;
+  --border: #1f3b57;
+  --field-border: #486581;
+  --input: #486581;
+  --ring: #8cc8ff;
+  --success: #34c27a;
+  --success-foreground: #04281a;
+  --info: #3cc0d6;
+  --info-foreground: #042a31;
+  --warning: #f08a3c;
+  --warning-foreground: #3a1a04;
+  --subtle: #0e2033;
+  --subtle-foreground: #c5d2df;
+
+  --fc-focus-ring: #8cc8ff;
+
+  --fc-title: #f0f4f8;
+  --fc-subtitle: #9fb3c8;
+  --fc-surface: #102437;
+  --fc-hover: #183249;
+  --fc-row-rule: #183249;
+  --fc-text: #c5d2df;
+  --fc-text-strong: #f0f4f8;
+  --fc-secondary-bg: #1b3a58;
+  --fc-secondary-bg-hover: #27486a;
+  --fc-secondary-fg: #dfe7ef;
+  --fc-outline-border: #2c4f73;
+  --fc-outline-border-hover: #486581;
+  --fc-primary-tint: rgb(91 163 240 / 0.16);
+  --fc-mask: rgb(3 10 18 / 0.65);
+  --fc-backdrop: rgb(3 10 18 / 0.5);
+  --fc-success: #1f9d5c;
+  --fc-info: #1490a6;
+  --fc-warn: #d9691a;
+  --fc-warn-hover: #f08a3c;
+  --fc-danger: #e5483c;
+  --fc-danger-hover: #f0554a;
+  --fc-empty-icon: #486581;
+  --fc-code-block-bg: #081421;
+
+  --sidebar: #0a1929;
+  --sidebar-primary: #5ba3f0;
+  --sidebar-ring: #5ba3f0;
+  --fc-sidebar-background: #0e2237;
+  --fc-topbar-background: #0e2237;
+  --fc-sidebar-accent: #5ba3f0;
+  --fc-avatar-background: #0967d2;
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 12px rgb(0 0 0 / 0.35);
+  --fc-shadow-popover: 0 0 0 1px rgb(255 255 255 / 0.05), 0 12px 28px rgb(0 0 0 / 0.5);
+  --fc-shadow-menu: 0 0 0 1px rgb(255 255 255 / 0.05), 0 12px 28px rgb(0 0 0 / 0.5);
+  --fc-shadow-dialog: 0 0 0 1px rgb(255 255 255 / 0.05), 0 24px 56px rgb(0 0 0 / 0.6);
+  --fc-shadow-command: 0 0 0 1px rgb(255 255 255 / 0.05), 0 24px 56px rgb(0 0 0 / 0.6);
+  --fc-shadow-drawer: -1px 0 0 rgb(255 255 255 / 0.05), -12px 0 32px rgb(0 0 0 / 0.45);
+  --fc-shadow-sidebar: 8px 0 32px rgb(0 0 0 / 0.5);
+  --fc-shadow-raised: 0 1px 2px rgb(0 0 0 / 0.4);
+  --fc-shadow-flash: 0 1px 2px rgb(0 0 0 / 0.3);
+}
+
+/* ---- Part 2: what needs a change to the kit -------------------------------------------------- */
+
+/* 2a. Status as a soft tag: a tint and a dark text of the same hue, in place of white text on a
+   saturated fill. It needs six new mode tokens per severity pair (below, under proposed names)
+   and a `soft` badge variant; the fills stay for counts and for the primary action. */
+:root {
+  --fc-tag-success-bg: #e3f6eb;  --fc-tag-success-fg: #0f6b3d;
+  --fc-tag-info-bg: #e1f4f8;     --fc-tag-info-fg: #0a5f6e;
+  --fc-tag-warn-bg: #fdefe2;     --fc-tag-warn-fg: #9a4208;
+  --fc-tag-danger-bg: #fdeceb;   --fc-tag-danger-fg: #b42318;
+  --fc-tag-primary-bg: #e8f2ff;  --fc-tag-primary-fg: #0552b5;
+  --fc-tag-neutral-bg: #eaf0f6;  --fc-tag-neutral-fg: #334e68;
+}
+.dark {
+  --fc-tag-success-bg: rgb(52 194 122 / 0.16);  --fc-tag-success-fg: #6fdca3;
+  --fc-tag-info-bg: rgb(60 192 214 / 0.16);     --fc-tag-info-fg: #7fd9e8;
+  --fc-tag-warn-bg: rgb(240 138 60 / 0.18);     --fc-tag-warn-fg: #f7b27a;
+  --fc-tag-danger-bg: rgb(240 85 74 / 0.18);    --fc-tag-danger-fg: #f79a92;
+  --fc-tag-primary-bg: rgb(91 163 240 / 0.18);  --fc-tag-primary-fg: #8cc8ff;
+  --fc-tag-neutral-bg: #1b3a58;                 --fc-tag-neutral-fg: #c5d2df;
+}
+.fc-tag {
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  font-weight: 600;
+}
+.fc-tag-success { background: var(--fc-tag-success-bg); color: var(--fc-tag-success-fg); }
+.fc-tag-info { background: var(--fc-tag-info-bg); color: var(--fc-tag-info-fg); }
+.fc-tag-warn { background: var(--fc-tag-warn-bg); color: var(--fc-tag-warn-fg); }
+.fc-tag-danger { background: var(--fc-tag-danger-bg); color: var(--fc-tag-danger-fg); }
+.fc-tag-primary { background: var(--fc-tag-primary-bg); color: var(--fc-tag-primary-fg); }
+.fc-tag-secondary { background: var(--fc-tag-neutral-bg); color: var(--fc-tag-neutral-fg); }
+
+/* The badge is utilities written into the template (`bg-success text-success-foreground ...
+   font-bold`), so the kit change is a `soft` variant in badge.md. These selectors only find the
+   gallery's badges to show it. */
+span.inline-flex.rounded-md.border.text-xs.font-bold {
+  border-radius: 999px;
+  padding-inline: 0.6rem;
+  font-weight: 600;
+}
+span.inline-flex.rounded-md.border.text-xs.font-bold.bg-success { background: var(--fc-tag-success-bg); color: var(--fc-tag-success-fg); }
+span.inline-flex.rounded-md.border.text-xs.font-bold.bg-info { background: var(--fc-tag-info-bg); color: var(--fc-tag-info-fg); }
+span.inline-flex.rounded-md.border.text-xs.font-bold.bg-warning { background: var(--fc-tag-warn-bg); color: var(--fc-tag-warn-fg); }
+span.inline-flex.rounded-md.border.text-xs.font-bold.bg-destructive { background: var(--fc-tag-danger-bg); color: var(--fc-tag-danger-fg); }
+span.inline-flex.rounded-md.border.text-xs.font-bold.bg-primary { background: var(--fc-tag-primary-bg); color: var(--fc-tag-primary-fg); }
+
+/* 2b. Table headings: sentence case in the muted colour; the capitals and the bold weight go. */
+.fc-table thead th,
+.fc-table-caps thead th {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+/* The Topcoat table writes the same into its template as utilities (`[&_th]:uppercase`). */
+thead[class*="uppercase"] th {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* 2c. The hand-built classes set their sizes in px, so they do not follow --fc-font-size-root.
+   Their text in rem (or in the --text-* tokens) would let one token set the density. Shown here
+   for the three most visible ones. */
+.fc-table { font-size: var(--text-sm); }
+.fc-input,
+.fc-select { font-size: var(--text-sm); }
+.fc-btn { font-size: var(--text-sm); font-weight: 500; }
+
+/* 2d. A field at rest takes a light border and a hairline shadow; the strong colour is kept for
+   hover and focus. Today one token (--field-border) colours both. */
+.fc-input:hover:not(:disabled):not(:focus),
+.fc-select:hover:not(:disabled):not(:focus) {
+  border-color: var(--fc-text);
+}

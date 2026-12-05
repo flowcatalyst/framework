@@ -1,11 +1,13 @@
 <!doctype html>
-<html lang="en" data-signals="{dark: window.matchMedia('(prefers-color-scheme: dark)').matches || new URLSearchParams(location.search).get('theme') === 'dark'}" data-class:dark="$dark" data-on:message__window="evt.origin === location.origin && evt.data && typeof evt.data.dark === 'boolean' && ($dark = evt.data.dark)">
+<html lang="en" data-signals="{dark: window.matchMedia('(prefers-color-scheme: dark)').matches || new URLSearchParams(location.search).get('theme') === 'dark'}" data-class:dark="$dark" data-on:message__window="evt.origin === location.origin && evt.data && typeof evt.data.dark === 'boolean' && ($dark = evt.data.dark); evt.origin === location.origin && evt.data && typeof evt.data.proposedLook === 'boolean' && (document.getElementById('proposed-look').disabled = !evt.data.proposedLook)">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sidebar</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="../dist/kit.css">
+<!-- The gallery's proposal for the look, linked when the page that embeds this one asks. -->
+<link id="proposed-look" rel="stylesheet" href="proposed-look.css" disabled>
 <script type="module" src="https://cdn.jsdelivr.net/gh/starfederation/datastar@1.0.5/bundles/datastar.js"></script>
 </head>
 <body class="">

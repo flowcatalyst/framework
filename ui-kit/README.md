@@ -28,7 +28,9 @@ A language-neutral port of the FlowCatalyst server-rendered UI components (the T
 | `build.sh` | Builds `dist/kit.css` with the Tailwind standalone CLI |
 | `dist/kit.css` | Build output (gitignored) |
 | `icons/` | Lucide sprite (90 icons), its licence, the icon list and `build-sprite.sh` (rebuilds the sprite from the pinned lucide-static release) |
-| `gallery/index.html` | Every component, every variant and state, light and dark, interactive |
+| `gallery/index.html` | Every component, every variant and state, light and dark, interactive. A sidebar lists the sections and, for the one in view, its examples; the box above it finds an example by name; every example has a link of its own (`#ex-...`) |
+| `gallery/gallery.css` | The gallery's own chrome (top bar, sidebar, page column). Not part of the kit: its elements carry `data-g`, its sizes are in px so a theme's `--fc-font-size-root` does not resize it |
+| `gallery/proposed-look.css` | A **proposal** for the kit's look, not the kit's look: the gallery's "Proposed look" switch (or `?proposed-look`) links it after the kit to compare. Part 1 is token values only; part 2 marks what would need a change to the kit. Nothing else reads it |
 | `gallery/sidebar.html`, `gallery/app-shell.html` | The two shells, embedded in the gallery as iframes |
 | `gallery/CHECKS.md` | Result of the scripted interaction checks (69 pass) |
 | `gallery/screenshots/` | Desktop screenshots, light and dark, plus open overlays |
@@ -45,6 +47,8 @@ cd ui-kit
 python3 -m http.server 8099     # any static server rooted at ui-kit/
 open http://localhost:8099/gallery/index.html
 ```
+
+The switches in the top bar: **Dark** (also `?theme=dark`), **Example theme** (`?example-theme`, `theme/example-theme.css`) and **Proposed look** (`?proposed-look`, `gallery/proposed-look.css`). The component markup and its order are the reference and are not the chrome's to change: a new example goes inside a section's grid as before, and gets its entry in the sidebar by hand (an `id="ex-{section}-{name}"` on its card and a link in the section's `g-kids` list).
 
 It must be served over http(s): the icon sprite is referenced with `<use href>` (blocked on `file://`) and the shell iframes talk to the page with `postMessage`. `./build.sh --watch` rebuilds on change. The only network dependencies are the Tailwind download (once) and the Datastar CDN script (the gallery needs it to be interactive; the markup still renders without it).
 

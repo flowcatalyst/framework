@@ -143,3 +143,23 @@ override had outweighed a rule by specificity, against the light look, and now d
 The gallery's "Example theme" switch (or `?example-theme`) links `theme/example-theme.css` after the kit: checked
 in Chromium, `--primary` is the theme's in light and dark, the radii follow, no console error.
 
+## Gallery layout and the proposed look (2026-12-05)
+
+The gallery's chrome changed (a top bar, a sidebar of sections with the current section's examples, a box that finds
+an example by name, a wider page column, a link on every example); the component markup and its order did not. Checked
+by hand in Chrome at 1728px, with Datastar 1.0.5, not with the Playwright suite above (which was not run again):
+
+| Result | Check |
+|---|---|
+| PASS | the sidebar marks the section in view while the page scrolls, and lists that section's examples |
+| PASS | the find box shows only the sections and examples whose name contains the text; "No example has that name." when none does; clearing it restores the list |
+| PASS | Dark, Example theme and Proposed look switch the page; `?theme=dark` and `?proposed-look` set them on load |
+| PASS | the two shells in their iframes follow Dark and Proposed look |
+| PASS | list page: a click on a row opens the drawer over the page and the top bar; Escape closes it |
+| PASS | dialog (frosted): opens as a modal above the chrome; Escape closes |
+| PASS | at 420px the page does not scroll sideways: the switches wrap to a second row, the sections become a strip above the page, a wide table scrolls inside its card |
+| PASS | browser console: no errors |
+
+`gallery/proposed-look.css` is a proposal to look at, linked only by that switch. Its first part sets listed tokens
+only; its second part holds rules that stand for changes to `fc-components.css` or to markup, which have not been made.
+
