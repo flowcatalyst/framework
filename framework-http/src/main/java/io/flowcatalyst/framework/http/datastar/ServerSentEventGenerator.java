@@ -159,6 +159,24 @@ public final class ServerSentEventGenerator {
     }
   }
 
+  /**
+   * Writes an SSE comment heartbeat ({@code : ping\n\n}) and flushes so load balancers (such as
+   * AWS ALB's 60s idle timeout) keep quiet streams open.
+   *
+   * @throws ClientDisconnectedException when the client has gone
+   */
+  public void ping() {
+    if (closed) {
+      throw new IllegalStateException("the stream is closed");
+    }
+    try {
+      out.write(": ping\n\n".getBytes(StandardCharsets.UTF_8));
+      out.flush();
+    } catch (IOException e) {
+      throw new ClientDisconnectedException(e);
+    }
+  }
+
   private void send(StringBuilder event) {
     event.append('\n');
     try {

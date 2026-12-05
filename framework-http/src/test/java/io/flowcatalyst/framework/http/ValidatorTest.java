@@ -1,5 +1,12 @@
 package io.flowcatalyst.framework.http;
 
+import io.flowcatalyst.framework.validate.FieldError;
+import io.flowcatalyst.framework.validate.Rule;
+import io.flowcatalyst.framework.validate.Rules;
+import io.flowcatalyst.framework.validate.ValidationException;
+import io.flowcatalyst.framework.validate.Validator;
+import io.flowcatalyst.framework.validate.Violations;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 

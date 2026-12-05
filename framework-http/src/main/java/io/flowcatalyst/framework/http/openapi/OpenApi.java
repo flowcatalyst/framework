@@ -140,6 +140,16 @@ public final class OpenApi {
   }
 
   /**
+   * The {@code routes} declaration-phase command: prints every declared typed operation without
+   * loading configuration or starting the server.
+   *
+   * @return the command
+   */
+  public static DeclarationCommand routesCommand() {
+    return new RoutesCommand();
+  }
+
+  /**
    * The start-up check (fulfil-go issue 14): builds the document from what the modules declared and
    * returns its problems, so a type the document cannot describe (an {@code Optional} or {@code
    * Object} component, a raw or wildcard type, an array other than {@code byte[]}, two types with

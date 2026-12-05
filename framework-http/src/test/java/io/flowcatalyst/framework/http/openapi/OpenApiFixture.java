@@ -1,16 +1,16 @@
 package io.flowcatalyst.framework.http.openapi;
 
-import static io.flowcatalyst.framework.http.Rules.custom;
-import static io.flowcatalyst.framework.http.Rules.each;
-import static io.flowcatalyst.framework.http.Rules.maxLength;
-import static io.flowcatalyst.framework.http.Rules.minLength;
-import static io.flowcatalyst.framework.http.Rules.notBlank;
-import static io.flowcatalyst.framework.http.Rules.notNull;
-import static io.flowcatalyst.framework.http.Rules.oneOf;
-import static io.flowcatalyst.framework.http.Rules.pattern;
-import static io.flowcatalyst.framework.http.Rules.range;
-import static io.flowcatalyst.framework.http.Rules.size;
-import static io.flowcatalyst.framework.http.Rules.valid;
+import static io.flowcatalyst.framework.validate.Rules.custom;
+import static io.flowcatalyst.framework.validate.Rules.each;
+import static io.flowcatalyst.framework.validate.Rules.maxLength;
+import static io.flowcatalyst.framework.validate.Rules.minLength;
+import static io.flowcatalyst.framework.validate.Rules.notBlank;
+import static io.flowcatalyst.framework.validate.Rules.notNull;
+import static io.flowcatalyst.framework.validate.Rules.oneOf;
+import static io.flowcatalyst.framework.validate.Rules.pattern;
+import static io.flowcatalyst.framework.validate.Rules.range;
+import static io.flowcatalyst.framework.validate.Rules.size;
+import static io.flowcatalyst.framework.validate.Rules.valid;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -29,7 +29,7 @@ import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.PathParam;
 import io.flowcatalyst.framework.http.QueryParam;
 import io.flowcatalyst.framework.http.TypeRef;
-import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.validate.Validator;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;

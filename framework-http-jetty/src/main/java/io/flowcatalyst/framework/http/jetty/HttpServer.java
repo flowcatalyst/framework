@@ -27,6 +27,7 @@ import org.eclipse.jetty.http.HttpField;
 import org.eclipse.jetty.http.HttpFields;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.io.Content;
+import org.eclipse.jetty.server.ConnectionLimit;
 import org.eclipse.jetty.server.HttpConfiguration;
 import org.eclipse.jetty.server.HttpConnectionFactory;
 import org.eclipse.jetty.server.Handler;
@@ -42,13 +43,14 @@ import org.slf4j.LoggerFactory;
  * The running Jetty server. Provided by {@link JettyHttpModule}; started in its {@code boot} and
  * stopped in its {@code shutdown}.
  */
-public final class HttpServer {
+public final class HttpServer implements io.flowcatalyst.framework.http.HttpServer {
 
   private static final Logger LOG = LoggerFactory.getLogger(HttpServer.class);
 
   private final String host;
   private final int requestedPort;
   private final long maxBodyBytes;
+  private final int maxConnections;
   private final Duration requestTimeout;
   private final @Nullable Duration configuredGrace;
   private Duration shutdownGrace = Duration.ZERO;
@@ -65,12 +67,14 @@ public final class HttpServer {
       String host,
       int port,
       long maxBodyBytes,
+      int maxConnections,
       Duration requestTimeout,
       @Nullable Duration shutdownGrace,
       MonotonicClock clock) {
     this.host = host;
     this.requestedPort = port;
     this.maxBodyBytes = maxBodyBytes;
+    this.maxConnections = maxConnections;
     this.requestTimeout = requestTimeout;
     this.configuredGrace = shutdownGrace;
     this.clock = clock;
@@ -140,6 +144,9 @@ public final class HttpServer {
     c.setPort(requestedPort);
     c.setIdleTimeout(requestTimeout.toMillis());
     s.addConnector(c);
+    if (maxConnections > 0) {
+      s.addBean(new ConnectionLimit(maxConnections, s));
+    }
     s.setStopTimeout(0);
     s.setErrorHandler(new JettyErrors());
     s.setHandler(new RequestHandler(dispatcher));

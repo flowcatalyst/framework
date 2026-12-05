@@ -1,4 +1,4 @@
-package io.flowcatalyst.framework.http;
+package io.flowcatalyst.framework.validate;
 
 /**
  * One failed field of a request body or parameter.

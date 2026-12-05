@@ -310,6 +310,19 @@ public record Context(
   }
 
   /**
+   * The acting principal, throwing when this context has none.
+   *
+   * @return the non-null principal id
+   * @throws IllegalStateException when {@link #principal()} is null
+   */
+  public PrincipalId requirePrincipal() {
+    if (principal == null) {
+      throw new IllegalStateException("context has no principal");
+    }
+    return principal;
+  }
+
+  /**
    * Copies with the actor who is acting as the principal. A new principal drops it ({@link
    * #withPrincipal}): an actor acts as one principal.
    *

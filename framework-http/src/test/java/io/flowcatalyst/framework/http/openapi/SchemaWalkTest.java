@@ -20,7 +20,7 @@ import io.flowcatalyst.framework.http.Json;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.TypeRef;
-import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.validate.Validator;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.List;

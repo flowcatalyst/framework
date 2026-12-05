@@ -271,6 +271,19 @@ public final class Config {
   }
 
   /**
+   * Reads a raw environment variable from the process environment given to {@link #load}. Intended
+   * for standard external conventions (such as {@code OTEL_EXPORTER_OTLP_ENDPOINT}) that are not
+   * framework settings.
+   *
+   * @param name exact environment variable name
+   * @return the value when present and non-empty
+   */
+  public Optional<String> env(String name) {
+    String v = sources.env().get(name);
+    return (v == null || v.isBlank()) ? Optional.empty() : Optional.of(v);
+  }
+
+  /**
    * Reads a declared setting that has a value (it is required or has a default, or a source
    * gave it one).
    *

@@ -9,8 +9,10 @@ import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Background;
 import io.flowcatalyst.framework.core.LoopOptions;
 import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.metrics.Metrics;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
@@ -244,7 +246,13 @@ public final class ObjectStoresModule implements Module {
             }
             throw new StartupException(problems);
           }
-          return new ObjectStores(built, defaultStore, signer, path);
+          MonotonicClock clock = lookup.get(MonotonicClock.class);
+          Metrics metrics = lookup.get(Metrics.class);
+          Map<String, ObjectStore> traced = new LinkedHashMap<>();
+          for (Map.Entry<String, ObjectStore> e : built.entrySet()) {
+            traced.put(e.getKey(), TracedObjectStore.wrap(e.getValue(), clock, metrics));
+          }
+          return new ObjectStores(traced, defaultStore, signer, path);
         });
   }
 

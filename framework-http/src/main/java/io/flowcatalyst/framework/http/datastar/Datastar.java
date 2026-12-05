@@ -5,7 +5,7 @@ import io.flowcatalyst.framework.http.Json;
 import io.flowcatalyst.framework.http.Method;
 import io.flowcatalyst.framework.http.Request;
 import io.flowcatalyst.framework.http.Response;
-import io.flowcatalyst.framework.http.ValidationException;
+import io.flowcatalyst.framework.validate.ValidationException;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 

@@ -1,10 +1,10 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
-import static io.flowcatalyst.framework.http.Rules.each;
-import static io.flowcatalyst.framework.http.Rules.maxLength;
-import static io.flowcatalyst.framework.http.Rules.notBlank;
-import static io.flowcatalyst.framework.http.Rules.pattern;
-import static io.flowcatalyst.framework.http.Rules.size;
+import static io.flowcatalyst.framework.validate.Rules.each;
+import static io.flowcatalyst.framework.validate.Rules.maxLength;
+import static io.flowcatalyst.framework.validate.Rules.notBlank;
+import static io.flowcatalyst.framework.validate.Rules.pattern;
+import static io.flowcatalyst.framework.validate.Rules.size;
 
 import io.flowcatalyst.framework.admin.AdminApi.Page;
 import io.flowcatalyst.framework.http.NoBody;
@@ -12,7 +12,7 @@ import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.PathParam;
 import io.flowcatalyst.framework.http.QueryParam;
 import io.flowcatalyst.framework.http.TypeRef;
-import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.validate.Validator;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 

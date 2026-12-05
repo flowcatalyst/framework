@@ -1,16 +1,16 @@
 package io.flowcatalyst.framework.examples.ordersdemo;
 
-import static io.flowcatalyst.framework.http.Rules.maxLength;
-import static io.flowcatalyst.framework.http.Rules.notBlank;
-import static io.flowcatalyst.framework.http.Rules.pattern;
-import static io.flowcatalyst.framework.http.Rules.range;
+import static io.flowcatalyst.framework.validate.Rules.maxLength;
+import static io.flowcatalyst.framework.validate.Rules.notBlank;
+import static io.flowcatalyst.framework.validate.Rules.pattern;
+import static io.flowcatalyst.framework.validate.Rules.range;
 
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.PathParam;
 import io.flowcatalyst.framework.http.QueryParam;
 import io.flowcatalyst.framework.http.TypeRef;
-import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.validate.Validator;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 

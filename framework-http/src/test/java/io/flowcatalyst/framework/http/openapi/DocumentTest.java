@@ -8,7 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.http.Json;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
-import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.validate.Validator;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;

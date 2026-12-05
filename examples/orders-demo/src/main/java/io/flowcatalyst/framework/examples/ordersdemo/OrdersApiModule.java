@@ -74,25 +74,25 @@ public final class OrdersApiModule implements Module {
     routes.bind(OrdersApi.PLACE, r -> {
       Context context = r.context();
       Outcome<OrderView> out =
-          then(
-              useCases.run(orders.placeOrder(), context, new PlaceOrder(r.body().customer())),
-              placed -> view(repository, db, context, placed.orderId()));
+          useCases
+              .run(orders.placeOrder(), context, new PlaceOrder(r.body().customer()))
+              .fold(placed -> view(repository, db, context, placed.orderId()), Outcome::failed);
       return out instanceof Outcome.Ok<OrderView> ok ? ok.header("Location", "/api/orders/" + ok.value().id()) : out;
     });
 
     routes.bind(OrdersApi.ADD_LINE, r -> {
       String id = r.path(OrdersApi.ORDER_ID);
       OrdersApi.AddLineBody b = r.body();
-      return then(
-          useCases.run(orders.addLine(), r.context(), new AddLine(id, b.sku(), b.quantity(), b.unitPriceCents())),
-          added -> view(repository, db, r.context(), id));
+      return useCases
+          .run(orders.addLine(), r.context(), new AddLine(id, b.sku(), b.quantity(), b.unitPriceCents()))
+          .fold(added -> view(repository, db, r.context(), id), Outcome::failed);
     });
 
     routes.bind(OrdersApi.CANCEL, r -> {
       String id = r.path(OrdersApi.ORDER_ID);
-      return then(
-          useCases.run(orders.cancelOrder(), r.context(), new CancelOrder(id, r.body().reason())),
-          cancelled -> view(repository, db, r.context(), id));
+      return useCases
+          .run(orders.cancelOrder(), r.context(), new CancelOrder(id, r.body().reason()))
+          .fold(cancelled -> view(repository, db, r.context(), id), Outcome::failed);
     });
   }
 
@@ -101,21 +101,5 @@ public final class OrdersApiModule implements Module {
     Optional<Order> order = repository.find(db, context.client(), new OrderId(id));
     return order.<Outcome<OrderView>>map(o -> Outcome.ok(OrderView.of(o)))
         .orElseGet(() -> Outcome.failed(UseCaseError.notFound("ORDER_NOT_FOUND", "There is no such order.")));
-  }
-
-  /** What to answer once a use case committed. */
-  private interface Step<E> {
-    Outcome<OrderView> apply(E event) throws Exception;
-  }
-
-  /** A committed use case becomes the next outcome; a failed one is answered with its error. */
-  private static <E extends DomainEvent> Outcome<OrderView> then(UseCaseResult<E> result, Step<E> next) throws Exception {
-    return switch (result) {
-      case UseCaseResult.Committed<E> c -> next.apply(c.event());
-      // none of this example's use cases returns Decision.noChange(), so there is no event to go on with
-      case UseCaseResult.Unchanged<E> u ->
-          throw new IllegalStateException("a use case of this example changed nothing: " + u.reason());
-      case UseCaseResult.Failed<E> f -> Outcome.failed(f.error());
-    };
   }
 }

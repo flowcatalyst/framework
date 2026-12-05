@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.mcp;
 
-import static io.flowcatalyst.framework.http.Rules.maxLength;
-import static io.flowcatalyst.framework.http.Rules.notBlank;
+import static io.flowcatalyst.framework.validate.Rules.maxLength;
+import static io.flowcatalyst.framework.validate.Rules.notBlank;
 
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
@@ -23,7 +23,7 @@ import io.flowcatalyst.framework.http.Request;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.RouteOptions;
 import io.flowcatalyst.framework.http.Routes;
-import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.validate.Validator;
 import io.flowcatalyst.framework.http.openapi.OpenApi;
 import io.flowcatalyst.framework.pipeline.Middleware;
 import java.util.ArrayList;

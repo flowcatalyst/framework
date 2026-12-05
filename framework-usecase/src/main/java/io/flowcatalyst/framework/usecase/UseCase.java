@@ -1,5 +1,7 @@
 package io.flowcatalyst.framework.usecase;
 
+import io.flowcatalyst.framework.validate.Validator;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
@@ -111,6 +113,19 @@ public final class UseCase<C, E extends DomainEvent> {
      */
     public Builder<C, E> validate(Check<? super C> check) {
       this.validate = check;
+      return this;
+    }
+
+    /**
+     * Checks the command's shape using a shared {@link Validator}, eliminating duplicate validation
+     * rules between HTTP operations and use cases.
+     *
+     * @param validator the validator
+     * @return this builder
+     */
+    public Builder<C, E> validate(Validator<C> validator) {
+      Objects.requireNonNull(validator, "validator");
+      this.validate = (cx, cmd) -> CheckResult.fromValidator(validator, cmd);
       return this;
     }
 

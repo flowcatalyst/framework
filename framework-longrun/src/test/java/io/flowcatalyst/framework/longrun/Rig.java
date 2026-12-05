@@ -13,6 +13,7 @@ import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.DatabaseModule;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.http.HttpException;
+import io.flowcatalyst.framework.http.HttpSettings;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.OperationHandler;
 import io.flowcatalyst.framework.http.Outcome;
@@ -20,7 +21,6 @@ import io.flowcatalyst.framework.http.QueryParam;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
-import io.flowcatalyst.framework.http.jetty.JettyHttpModule;
 import io.flowcatalyst.framework.http.openapi.OpenApi;
 import io.flowcatalyst.framework.locks.LocksModule;
 import io.flowcatalyst.framework.locks.database.DatabaseLockStores;
@@ -493,7 +493,7 @@ final class Rig implements AutoCloseable {
 
       @Override
       public void register(AppBuilder app) {
-        app.declare(JettyHttpModule.SSE_HEARTBEAT);
+        app.declare(HttpSettings.SSE_HEARTBEAT);
         app.provide(Routes.class, lookup -> new Routes());
       }
     };

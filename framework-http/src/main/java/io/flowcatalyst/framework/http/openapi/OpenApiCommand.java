@@ -20,6 +20,11 @@ final class OpenApiCommand implements DeclarationCommand {
   }
 
   @Override
+  public String description() {
+    return "Emit the OpenAPI 3.1 JSON document from declared typed operations.";
+  }
+
+  @Override
   public int run(Declarations declarations, List<String> args, PrintStream out) throws Exception {
     Path file = null;
     if (args.size() == 2 && args.getFirst().equals("--out")) {

@@ -1,5 +1,7 @@
 package io.flowcatalyst.framework.http;
 
+import io.flowcatalyst.framework.validate.FieldError;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;

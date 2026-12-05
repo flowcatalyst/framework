@@ -10,7 +10,7 @@ import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.RouteOptions;
 import io.flowcatalyst.framework.http.Routes;
-import io.flowcatalyst.framework.http.ValidationException;
+import io.flowcatalyst.framework.validate.ValidationException;
 import io.flowcatalyst.framework.trace.SpanContext;
 import io.flowcatalyst.framework.trace.Trace;
 import java.io.IOException;

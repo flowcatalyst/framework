@@ -1,14 +1,14 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
-import static io.flowcatalyst.framework.http.Rules.maxLength;
-import static io.flowcatalyst.framework.http.Rules.notBlank;
-import static io.flowcatalyst.framework.http.Rules.notNull;
+import static io.flowcatalyst.framework.validate.Rules.maxLength;
+import static io.flowcatalyst.framework.validate.Rules.notBlank;
+import static io.flowcatalyst.framework.validate.Rules.notNull;
 
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.PathParam;
 import io.flowcatalyst.framework.http.QueryParam;
-import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.validate.Validator;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 

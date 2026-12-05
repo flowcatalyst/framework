@@ -1,5 +1,8 @@
 package io.flowcatalyst.framework.http;
 
+import io.flowcatalyst.framework.validate.Rules;
+import io.flowcatalyst.framework.validate.Validator;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.core.ServiceError;

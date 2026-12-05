@@ -1,5 +1,7 @@
 package io.flowcatalyst.framework.http;
 
+import io.flowcatalyst.framework.validate.Validator;
+
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collections;

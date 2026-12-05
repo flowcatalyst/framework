@@ -1,5 +1,8 @@
 package io.flowcatalyst.framework.http;
 
+import io.flowcatalyst.framework.validate.FieldError;
+import io.flowcatalyst.framework.validate.ValidationException;
+
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.flowcatalyst.framework.measure.MeasureException;

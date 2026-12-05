@@ -24,6 +24,15 @@ public interface DeclarationCommand {
   String name();
 
   /**
+   * Short one-line description shown by the built-in {@code list} command.
+   *
+   * @return the description, or empty string
+   */
+  default String description() {
+    return "";
+  }
+
+  /**
    * Runs the command.
    *
    * @param declarations what the modules declared, read-only

@@ -1,5 +1,6 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
+import io.flowcatalyst.framework.auth.RoleDefinition;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
@@ -47,7 +48,7 @@ public sealed interface Definition {
       @Nullable String displayName,
       @Nullable String description,
       boolean clientManaged)
-      implements Definition {
+      implements Definition, RoleDefinition {
 
     /** Copies the permission list. */
     public Role {

@@ -1,7 +1,7 @@
 package io.flowcatalyst.framework.http.openapi;
 
-import io.flowcatalyst.framework.http.Constraint;
-import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.validate.Constraint;
+import io.flowcatalyst.framework.validate.Validator;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;

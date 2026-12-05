@@ -1,8 +1,10 @@
 package io.flowcatalyst.framework.auth;
 
+import io.flowcatalyst.framework.context.ApplicationCode;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -45,6 +47,38 @@ public interface PermissionMapper {
    */
   static PermissionMapper none() {
     return principal -> Set.of();
+  }
+
+  /**
+   * Builds a {@link PermissionMapper} from an application's role definitions, prefixing each role
+   * name with {@code "<application>:"} (as the platform sends it in tokens) unless it already
+   * starts with that prefix. Share one role list between platform sync definitions and request
+   * permission mapping so they cannot drift apart.
+   *
+   * @param application the application code
+   * @param roles the role definitions
+   * @return the mapper
+   */
+  static PermissionMapper fromRoles(
+      ApplicationCode application, Collection<? extends RoleDefinition> roles) {
+    String prefix = application.value() + ":";
+    Map<String, Collection<String>> table = new LinkedHashMap<>();
+    for (RoleDefinition role : roles) {
+      String key = role.name().startsWith(prefix) ? role.name() : prefix + role.name();
+      table.put(key, role.permissions());
+    }
+    return byRole(table);
+  }
+
+  /**
+   * Varargs overload of {@link #fromRoles(ApplicationCode, Collection)}.
+   *
+   * @param application the application code
+   * @param roles the role definitions
+   * @return the mapper
+   */
+  static PermissionMapper fromRoles(ApplicationCode application, RoleDefinition... roles) {
+    return fromRoles(application, List.of(roles));
   }
 
   /**

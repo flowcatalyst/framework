@@ -1,5 +1,7 @@
 package io.flowcatalyst.framework.http;
 
+import io.flowcatalyst.framework.validate.Validator;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 

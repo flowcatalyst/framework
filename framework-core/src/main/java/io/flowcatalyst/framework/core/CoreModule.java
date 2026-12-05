@@ -1,12 +1,17 @@
 package io.flowcatalyst.framework.core;
 
 import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.config.Declaration;
 import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.trace.Exporter;
 import io.flowcatalyst.framework.trace.Tracer;
+import java.io.PrintStream;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -105,6 +110,8 @@ final class CoreModule implements Module {
     app.provide(
         TraceExport.class, lookup -> TraceExport.build(lookup, name, version, traceExporter));
     app.provide(Tracer.class, lookup -> lookup.get(TraceExport.class).tracer());
+    app.command(listCommand());
+    app.command(configSchemaCommand());
     app.provide(
         Background.class,
         lookup ->
@@ -119,5 +126,68 @@ final class CoreModule implements Module {
   @Override
   public void started(App app) {
     app.get(TraceExport.class).start();
+  }
+
+  private static DeclarationCommand listCommand() {
+    return new DeclarationCommand() {
+      @Override
+      public String name() {
+        return "list";
+      }
+
+      @Override
+      public String description() {
+        return "List every declared command of this application.";
+      }
+
+      @Override
+      public int run(Declarations declarations, List<String> args, PrintStream out) {
+        List<Declarations.CommandInfo> cmds = new ArrayList<>();
+        cmds.add(new Declarations.CommandInfo("serve", ID, "default", "Start the application."));
+        cmds.addAll(declarations.commands());
+        cmds.sort(Comparator.comparing(Declarations.CommandInfo::name));
+        out.printf("%-20s %-13s %-16s %s%n", "COMMAND", "PHASE", "MODULE", "DESCRIPTION");
+        for (Declarations.CommandInfo c : cmds) {
+          out.printf("%-20s %-13s %-16s %s%n", c.name(), c.phase(), c.module(), c.description());
+        }
+        return 0;
+      }
+    };
+  }
+
+  private static DeclarationCommand configSchemaCommand() {
+    return new DeclarationCommand() {
+      @Override
+      public String name() {
+        return "config-schema";
+      }
+
+      @Override
+      public String description() {
+        return "Print every declared configuration setting, its env var, type, default, and flags.";
+      }
+
+      @Override
+      public int run(Declarations declarations, List<String> args, PrintStream out) {
+        List<Declaration> sorted = new ArrayList<>(declarations.settings());
+        sorted.sort(Comparator.comparing(d -> d.setting().key()));
+        out.printf("%-34s %-34s %-16s %-14s %-15s %s%n", "KEY", "ENV", "TYPE", "DEFAULT", "FLAGS", "MODULE");
+        for (Declaration d : sorted) {
+          Setting<?> s = d.setting();
+          String env = s.key().toUpperCase(Locale.ROOT).replace('.', '_').replace('-', '_');
+          String def = !s.type().isSecret() && s.defaultValue() != null ? String.valueOf(s.defaultValue()) : "-";
+          List<String> flags = new ArrayList<>();
+          if (s.required()) {
+            flags.add("required");
+          }
+          if (s.type().isSecret()) {
+            flags.add("secret");
+          }
+          String flagText = flags.isEmpty() ? "-" : String.join(",", flags);
+          out.printf("%-34s %-34s %-16s %-14s %-15s %s%n", s.key(), env, s.type().describe(), def, flagText, d.module());
+        }
+        return 0;
+      }
+    };
   }
 }

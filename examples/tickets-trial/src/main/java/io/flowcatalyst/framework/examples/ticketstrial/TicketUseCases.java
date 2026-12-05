@@ -19,6 +19,7 @@ import io.flowcatalyst.framework.examples.ticketstrial.TicketEvents.TicketOpened
 import io.flowcatalyst.framework.examples.ticketstrial.TicketEvents.TicketSlaBreached;
 import io.flowcatalyst.framework.examples.ticketstrial.TicketEvents.TicketStatusChanged;
 import io.flowcatalyst.framework.usecase.Check;
+import io.flowcatalyst.framework.usecase.CheckResult;
 import io.flowcatalyst.framework.settings.ClientSettings;
 import io.flowcatalyst.framework.settings.ClientSettingsRepository;
 import io.flowcatalyst.framework.usecase.ConflictPolicy;
@@ -222,7 +223,7 @@ public final class TicketUseCases {
               Instant now = clock.instant();
               // The client's own SLA if it set one, else the default: read once, here.
               int minutes = settings.forClient(database, context.client()).get(TicketSettings.SLA).minutesFor(command.priority());
-              String requester = requester(context);
+              String requester = context.requirePrincipal().value();
               Ticket ticket =
                   Ticket.open(
                       new TicketId(ids.generate("tkt")),
@@ -276,7 +277,7 @@ public final class TicketUseCases {
                       ticket.subject(),
                       command.assigneeId(),
                       ticket.assigneeId(),
-                      requester(context)));
+                      context.requirePrincipal().value()));
             });
   }
 
@@ -342,12 +343,12 @@ public final class TicketUseCases {
         // works tickets, on any. It needs the ticket, so it runs after the load, before execute.
         .authorizeLoaded(
             (context, command, ticket) ->
-                context.hasPermission(Permissions.WORK) || requester(context).equals(ticket.requesterId())
-                    ? Optional.empty()
-                    : Optional.of(UseCaseError.authorization("NOT_YOUR_TICKET", "You may comment only on tickets you opened.")))
+                context.hasPermission(Permissions.WORK) || context.requirePrincipal().value().equals(ticket.requesterId())
+                    ? CheckResult.allow()
+                    : CheckResult.deny(UseCaseError.authorization("NOT_YOUR_TICKET", "You may comment only on tickets you opened.")))
         .execute(
             (context, command, ticket) -> {
-              String author = requester(context);
+              String author = context.requirePrincipal().value();
               if (ticket.status() == TicketStatus.CLOSED) {
                 return Decision.reject(UseCaseError.businessRule("TICKET_CLOSED", "A closed ticket cannot change."));
               }
@@ -375,7 +376,7 @@ public final class TicketUseCases {
               // Idempotent: the sweep may see a ticket twice, and a ticket may have been resolved
               // since the sweep looked.
               if (ticket.breachedAt() != null || !ticket.status().isActive() || !ticket.dueAt().isBefore(now)) {
-                return Decision.reject(UseCaseError.businessRule("NOT_OVERDUE", "The ticket is not overdue."));
+                return Decision.noChange("not overdue");
               }
               return Plan.save(
                   ticket.breached(now),
@@ -423,15 +424,6 @@ public final class TicketUseCases {
 
   private Optional<Ticket> load(Context context, String ticketId) throws SQLException {
     return tickets.find(database, context.client(), new TicketId(ticketId));
-  }
-
-  /** The acting principal. Every use case that calls it has authorized a signed-in caller first. */
-  private static String requester(Context context) {
-    PrincipalId principal = context.principal();
-    if (principal == null) {
-      throw new IllegalStateException("authorize admits only a signed-in principal");
-    }
-    return principal.value();
   }
 
   private static final UseCaseError TICKET_NOT_FOUND = UseCaseError.notFound("TICKET_NOT_FOUND", "There is no such ticket.");

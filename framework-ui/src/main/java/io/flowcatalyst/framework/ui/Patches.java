@@ -30,6 +30,14 @@ public final class Patches {
   }
 
   /**
+   * Sends an SSE keep-alive comment ({@code : ping\n\n}) to prevent idle proxy timeouts on quiet
+   * streams.
+   */
+  public void ping() {
+    sse.ping();
+  }
+
+  /**
    * Replaces the element(s) with the same id as the root(s) of the content (morph).
    *
    * @param content markup whose root elements carry ids

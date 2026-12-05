@@ -120,12 +120,12 @@ public final class TicketsApiModule implements Module {
         r -> {
           Context context = r.context();
           Outcome<TicketView> out =
-              then(
-                  useCases.run(
+              useCases
+                  .run(
                       tickets.openTicket(),
                       context,
-                      new OpenTicket(r.body().subject(), r.body().description(), r.body().priority())),
-                  opened -> view(repository, db, clock, context, opened.ticketId()));
+                      new OpenTicket(r.body().subject(), r.body().description(), r.body().priority()))
+                  .fold(opened -> view(repository, db, clock, context, opened.ticketId()), Outcome::failed);
           return out instanceof Outcome.Ok<TicketView> ok ? ok.header("Location", "/api/tickets/" + ok.value().id()) : out;
         });
 
@@ -133,18 +133,18 @@ public final class TicketsApiModule implements Module {
         TicketsApi.ASSIGN,
         r -> {
           String id = r.path(TicketsApi.TICKET_ID);
-          return then(
-              useCases.run(tickets.assignTicket(), r.context(), new AssignTicket(id, r.body().assigneeId())),
-              done -> view(repository, db, clock, r.context(), id));
+          return useCases
+              .run(tickets.assignTicket(), r.context(), new AssignTicket(id, r.body().assigneeId()))
+              .fold(done -> view(repository, db, clock, r.context(), id), Outcome::failed);
         });
 
     routes.bind(
         TicketsApi.TRANSITION,
         r -> {
           String id = r.path(TicketsApi.TICKET_ID);
-          return then(
-              useCases.run(tickets.changeStatus(), r.context(), new ChangeStatus(id, r.body().action(), r.body().note())),
-              done -> view(repository, db, clock, r.context(), id));
+          return useCases
+              .run(tickets.changeStatus(), r.context(), new ChangeStatus(id, r.body().action(), r.body().note()))
+              .fold(done -> view(repository, db, clock, r.context(), id), Outcome::failed);
         });
 
     // The limiter is built here, in code, with its policy as a constructor argument: a limiter is a
@@ -153,9 +153,9 @@ public final class TicketsApiModule implements Module {
         TicketsApi.COMMENT,
         r -> {
           String id = r.path(TicketsApi.TICKET_ID);
-          return then(
-              useCases.run(tickets.addComment(), r.context(), new AddComment(id, r.body().body())),
-              done -> view(repository, db, clock, r.context(), id));
+          return useCases
+              .run(tickets.addComment(), r.context(), new AddComment(id, r.body().body()))
+              .fold(done -> view(repository, db, clock, r.context(), id), Outcome::failed);
         },
         RouteOptions.none()
             .with(RateLimit.by(MemoryRateLimiter.create("ticket-comments", commentLimit), KeyResolvers.principal()).build()));
@@ -166,10 +166,10 @@ public final class TicketsApiModule implements Module {
         TicketsApi.SET_SLA,
         r -> {
           TicketsApi.SetSlaPolicyBody b = r.body();
-          return then(
-              useCases.run(
-                  tickets.setSlaPolicy(), r.context(), new SetSlaPolicy(b.lowMinutes(), b.normalMinutes(), b.highMinutes(), b.urgentMinutes())),
-              done -> Outcome.ok(slaView(settings, db, r.context())));
+          return useCases
+              .run(
+                  tickets.setSlaPolicy(), r.context(), new SetSlaPolicy(b.lowMinutes(), b.normalMinutes(), b.highMinutes(), b.urgentMinutes()))
+              .fold(done -> Outcome.ok(slaView(settings, db, r.context())), Outcome::failed);
         });
   }
 
@@ -185,21 +185,5 @@ public final class TicketsApiModule implements Module {
         .find(db, context.client(), new TicketId(id))
         .<Outcome<TicketView>>map(t -> Outcome.ok(TicketView.of(t, clock.instant())))
         .orElseGet(() -> Outcome.failed(UseCaseError.notFound("TICKET_NOT_FOUND", "There is no such ticket.")));
-  }
-
-  /** What to answer once a use case committed. */
-  private interface Step<E, R> {
-    Outcome<R> apply(E event) throws Exception;
-  }
-
-  /** A committed use case becomes the next outcome; a failed one is answered with its error. */
-  private static <E extends DomainEvent, R> Outcome<R> then(UseCaseResult<E> result, Step<E, R> next) throws Exception {
-    return switch (result) {
-      case UseCaseResult.Committed<E> c -> next.apply(c.event());
-      // none of this example's use cases returns Decision.noChange(), so there is no event to go on with
-      case UseCaseResult.Unchanged<E> u ->
-          throw new IllegalStateException("a use case of this example changed nothing: " + u.reason());
-      case UseCaseResult.Failed<E> f -> Outcome.failed(f.error());
-    };
   }
 }

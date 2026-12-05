@@ -123,11 +123,10 @@
       <artifactId>framework-mcp</artifactId>
       <optional>true</optional>
     </dependency>
-    <!-- The outbox table for the outbox health check's tests (framework-http no longer brings it). -->
+    <!-- Write path types (EventType) for Definitions.eventType(EventType, ...) and outbox health tests. -->
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
       <artifactId>framework-usecase</artifactId>
-      <scope>test</scope>
     </dependency>
     <!-- The scheduled-job overlap lock end to end on the PostgreSQL lock driver. -->
     <dependency>
@@ -142,8 +141,8 @@
       <scope>test</scope>
     </dependency>
     <dependency>
-      <groupId>org.testcontainers</groupId>
-      <artifactId>testcontainers-postgresql</artifactId>
+      <groupId>io.zonky.test</groupId>
+      <artifactId>embedded-postgres</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

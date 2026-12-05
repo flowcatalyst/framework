@@ -194,7 +194,7 @@ final class StatementTracer {
     if (active == Span.none()) {
       return active;
     }
-    Attr text = Attr.string(Attr.QUERY_TEXT, sql == null ? "" : sql);
+    Attr text = Attr.string(Attr.QUERY_TEXT, sql == null ? "" : SqlScrubber.scrub(sql));
     Attr ns = namespace;
     Attr host = address;
     if (ns != null && host != null) {

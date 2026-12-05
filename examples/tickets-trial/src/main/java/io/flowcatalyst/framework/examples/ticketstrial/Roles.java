@@ -19,7 +19,8 @@ public final class Roles {
    * @param description what the role is for
    * @param permissions what it grants
    */
-  public record RoleDefinition(String name, String description, Set<String> permissions) {
+  public record RoleDefinition(String name, String description, Set<String> permissions)
+      implements io.flowcatalyst.framework.auth.RoleDefinition {
 
     /**
      * The name on the platform, which is also what the person's sign-in carries.

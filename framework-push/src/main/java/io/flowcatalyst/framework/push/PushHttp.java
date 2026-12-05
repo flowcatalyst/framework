@@ -4,7 +4,7 @@ import io.flowcatalyst.framework.http.ClientDisconnectedException;
 import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.Request;
 import io.flowcatalyst.framework.http.Response;
-import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.validate.Validator;
 import io.flowcatalyst.framework.usecase.Push;
 import java.io.IOException;
 import java.io.OutputStream;

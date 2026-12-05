@@ -1,4 +1,4 @@
-package io.flowcatalyst.framework.http;
+package io.flowcatalyst.framework.validate;
 
 import java.util.ArrayList;
 import java.util.List;

@@ -13,16 +13,41 @@ import java.util.Map;
  */
 public final class Declarations {
 
+  /**
+   * Metadata for one declared CLI command, exposed to introspection commands such as {@code list}.
+   *
+   * @param name command name
+   * @param module declaring module id
+   * @param phase {@code "declaration"} or {@code "boot"}
+   * @param description short description, possibly empty
+   */
+  public record CommandInfo(String name, String module, String phase, String description) {}
+
   private final List<String> moduleIds;
   private final List<Declaration> settings;
   private final Map<Class<?>, List<Object>> contributions;
+  private final List<CommandInfo> commands;
 
-  Declarations(List<String> moduleIds, List<Declaration> settings, Map<Class<?>, List<Object>> contributions) {
+  Declarations(
+      List<String> moduleIds,
+      List<Declaration> settings,
+      Map<Class<?>, List<Object>> contributions,
+      List<CommandInfo> commands) {
     this.moduleIds = List.copyOf(moduleIds);
     this.settings = List.copyOf(settings);
     Map<Class<?>, List<Object>> copy = new LinkedHashMap<>();
     contributions.forEach((type, items) -> copy.put(type, List.copyOf(items)));
     this.contributions = copy;
+    this.commands = List.copyOf(commands);
+  }
+
+  /**
+   * Every command claimed during {@code register} (both declaration-phase and boot-phase).
+   *
+   * @return the command descriptors
+   */
+  public List<CommandInfo> commands() {
+    return commands;
   }
 
   /**

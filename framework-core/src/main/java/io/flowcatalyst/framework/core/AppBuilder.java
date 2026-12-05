@@ -63,8 +63,21 @@ public final class AppBuilder {
   private final List<Module> registeredModules = new ArrayList<>();
   private final Map<Class<?>, Object> overrides = new LinkedHashMap<>();
   private final List<ComponentClaim> claims = new ArrayList<>();
+  private PrintStream output = System.out;
 
   AppBuilder() {}
+
+  /**
+   * Sets where commands write their output (default {@link System#out}); useful in tests.
+   *
+   * @param out output stream
+   * @return this builder
+   */
+  public AppBuilder output(PrintStream out) {
+    requireNotStarted();
+    this.output = out;
+    return this;
+  }
 
   // ---- configuring the application ---------------------------------------------------------
 
@@ -386,7 +399,7 @@ public final class AppBuilder {
       if (!problems.isEmpty()) {
         throw new StartupException(problems);
       }
-      PrintStream out = System.out;
+      PrintStream out = this.output;
       try {
         int code = declared.run(snapshot(), List.of(args).subList(1, args.length), out);
         out.flush();
@@ -419,7 +432,7 @@ public final class AppBuilder {
       }
       return new Launch.Started(bootAndStart(app));
     }
-    PrintStream out = System.out;
+    PrintStream out = this.output;
     try {
       int code = command.run(app, List.of(args).subList(1, args.length), out);
       out.flush();
@@ -453,7 +466,20 @@ public final class AppBuilder {
     for (Module m : registeredModules) {
       ids.add(m.id());
     }
-    return new Declarations(ids, declarations, contributions);
+    List<Declarations.CommandInfo> cmdInfos = new ArrayList<>();
+    for (Map.Entry<String, DeclarationCommand> entry : declarationCommands.entrySet()) {
+      String mod = commandModules.getOrDefault(entry.getKey(), "");
+      cmdInfos.add(
+          new Declarations.CommandInfo(
+              entry.getKey(), mod, "declaration", entry.getValue().description()));
+    }
+    for (Map.Entry<String, Command> entry : commands.entrySet()) {
+      String mod = commandModules.getOrDefault(entry.getKey(), "");
+      cmdInfos.add(
+          new Declarations.CommandInfo(
+              entry.getKey(), mod, "boot", entry.getValue().description()));
+    }
+    return new Declarations(ids, declarations, contributions, cmdInfos);
   }
 
   /** Steps 1 to 3: register, load configuration, build services. Nothing is booted. */

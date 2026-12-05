@@ -4,7 +4,7 @@ import io.flowcatalyst.framework.http.Method;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.PathParam;
 import io.flowcatalyst.framework.http.QueryParam;
-import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.validate.Validator;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;

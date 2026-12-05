@@ -34,12 +34,12 @@ public final class TicketsDefinitionsModule implements Module {
   public void register(AppBuilder app) {
     Definitions definitions =
         Definitions.in(app)
-            .eventType(TicketEvents.OPENED.type(), "Ticket opened", "A requester opened a ticket.")
-            .eventType(TicketEvents.ASSIGNED.type(), "Ticket assigned", "A ticket was given to an agent.")
-            .eventType(TicketEvents.STATUS_CHANGED.type(), "Ticket status changed", "A ticket moved along its status machine.")
-            .eventType(TicketEvents.COMMENTED.type(), "Ticket commented", "A comment was posted on a ticket.")
-            .eventType(TicketEvents.SLA_BREACHED.type(), "Ticket SLA breached", "A ticket ran out of time.")
-            .eventType(TicketEvents.POLICY_CHANGED.type(), "SLA policy changed", "A client changed its SLA policy.")
+            .eventType(TicketEvents.OPENED, "Ticket opened", "A requester opened a ticket.")
+            .eventType(TicketEvents.ASSIGNED, "Ticket assigned", "A ticket was given to an agent.")
+            .eventType(TicketEvents.STATUS_CHANGED, "Ticket status changed", "A ticket moved along its status machine.")
+            .eventType(TicketEvents.COMMENTED, "Ticket commented", "A comment was posted on a ticket.")
+            .eventType(TicketEvents.SLA_BREACHED, "Ticket SLA breached", "A ticket ran out of time.")
+            .eventType(TicketEvents.POLICY_CHANGED, "SLA policy changed", "A client changed its SLA policy.")
             .connection(CONNECTION, "Tickets")
             .subscription(
                 Definition.Subscription.of(

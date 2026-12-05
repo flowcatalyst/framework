@@ -81,8 +81,12 @@ public final class TicketsWeb {
                 .postLogoutRedirect("/signed-out")
                 // A failed sign-in lands on the SPA's page for it, not on the JSON envelope.
                 .loginFailure(LoginFailureHandler.redirectTo("/sign-in-failed"))
-                // The roles are written once (Roles) and the sync sends the same ones to the platform.
-                .permissions(PermissionMapper.scopes().and(PermissionMapper.byRole(Roles.byPlatformName())))
+                // The roles are written once (Roles) and shared between sync and sign-in.
+                .permissions(
+                    PermissionMapper.scopes()
+                        .and(PermissionMapper.fromRoles(APPLICATION, Roles.ALL))
+                        .and(PermissionMapper.byRole(java.util.Map.of(
+                            Permissions.APPLICATION + ":admin", java.util.Set.of(Permissions.APPLICATION + ":admin:*:*")))))
                 .build())
         // The admin area (M4d): the skeleton, the configuration page and the service's own section.
         .module(AdminModule.of(APPLICATION))

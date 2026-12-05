@@ -23,6 +23,7 @@ import io.flowcatalyst.framework.usecase.ConflictPolicy;
 import io.flowcatalyst.framework.usecase.DomainEvent;
 import io.flowcatalyst.framework.usecase.ErrorKind;
 import io.flowcatalyst.framework.usecase.Events;
+import io.flowcatalyst.framework.usecase.OutboxTesting;
 import io.flowcatalyst.framework.usecase.UseCaseError;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
 import io.flowcatalyst.framework.usecase.UseCases;
@@ -341,7 +342,8 @@ class TicketUseCasesTest {
     committed(useCases.run(tickets.changeStatus(), agent(acme), new ChangeStatus(resolved, TicketAction.RESOLVE, "Done in time")));
 
     assertThat(TicketQueries.overdueClients(db, now.get())).isEmpty();
-    assertThat(failed(useCases.run(tickets.flagSlaBreach(), service(acme), new FlagSlaBreach(acmeUrgent))).code()).isEqualTo("NOT_OVERDUE");
+    assertThat(useCases.run(tickets.flagSlaBreach(), service(acme), new FlagSlaBreach(acmeUrgent)))
+        .isEqualTo(new UseCaseResult.Unchanged<>("not overdue"));
 
     now.set(START.plus(Duration.ofMinutes(61)));
     assertThat(TicketQueries.overdueClients(db, now.get())).containsExactly(acme, globex);
@@ -357,9 +359,10 @@ class TicketUseCasesTest {
       assertThat(outcome.getValue()).isInstanceOf(PerClient.Outcome.Done.class);
     }
     assertThat(TicketQueries.overdueClients(db, now.get())).isEmpty();
-    assertThat(failed(useCases.run(tickets.flagSlaBreach(), service(acme), new FlagSlaBreach(acmeUrgent))).code()).isEqualTo("NOT_OVERDUE");
+    assertThat(useCases.run(tickets.flagSlaBreach(), service(acme), new FlagSlaBreach(acmeUrgent)))
+        .isEqualTo(new UseCaseResult.Unchanged<>("not overdue"));
     assertThat(failed(useCases.run(tickets.flagSlaBreach(), service(globex), new FlagSlaBreach(acmeUrgent))).code()).isEqualTo("TICKET_NOT_FOUND");
-    assertThat(count("SELECT count(*) FROM outbox_messages WHERE payload::jsonb ->> 'type' = 'tickets-trial:support:ticket:sla-breached'")).isEqualTo(2);
+    assertThat(OutboxTesting.eventsOf(db, TicketEvents.SLA_BREACHED, java.util.Map.class)).hasSize(2);
     assertThat(TicketQueries.totals(db)).containsExactly(2, 2);
   }
 

@@ -49,6 +49,7 @@
     <!-- libraries the framework artifacts depend on -->
     <jspecify.version>1.0.1</jspecify.version>
     <slf4j.version>2.0.20</slf4j.version>
+    <logback.version>1.5.18</logback.version>
     <snakeyaml-engine.version>3.2</snakeyaml-engine.version>
     <hikaricp.version>7.1.0</hikaricp.version>
     <postgresql.version>42.7.14</postgresql.version>
@@ -68,6 +69,8 @@
     <!-- test stack the published test-jars (fixtures, contract suites) are compiled against -->
     <junit.version>6.1.3</junit.version>
     <assertj.version>3.27.7</assertj.version>
+    <embedded-postgres.version>2.2.3</embedded-postgres.version>
+    <embedded-postgres-binaries.version>18.3.0</embedded-postgres-binaries.version>
     <testcontainers.version>2.0.5</testcontainers.version>
     <!-- framework-http's tests only: JSON Schema validation of the emitted OpenAPI documents -->
     <json-schema-validator.version>3.0.9</json-schema-validator.version>
@@ -79,6 +82,26 @@
         <groupId>io.flowcatalyst.framework</groupId>
         <artifactId>framework-core</artifactId>
         <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.flowcatalyst.framework</groupId>
+        <artifactId>framework-errorprone</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.flowcatalyst.framework</groupId>
+        <artifactId>framework-logging-logback</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.flowcatalyst.framework</groupId>
+        <artifactId>framework-http-vertx</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>ch.qos.logback</groupId>
+        <artifactId>logback-classic</artifactId>
+        <version>${logback.version}</version>
       </dependency>
       <dependency>
         <groupId>io.flowcatalyst.framework</groupId>
@@ -464,6 +487,18 @@
         <groupId>com.networknt</groupId>
         <artifactId>json-schema-validator</artifactId>
         <version>${json-schema-validator.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.zonky.test.postgres</groupId>
+        <artifactId>embedded-postgres-binaries-bom</artifactId>
+        <version>${embedded-postgres-binaries.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>io.zonky.test</groupId>
+        <artifactId>embedded-postgres</artifactId>
+        <version>${embedded-postgres.version}</version>
       </dependency>
       <dependency>
         <groupId>org.testcontainers</groupId>

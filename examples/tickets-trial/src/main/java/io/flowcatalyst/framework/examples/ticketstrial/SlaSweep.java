@@ -114,7 +114,7 @@ public final class SlaSweep implements ScheduledJobHandler {
           case UseCaseResult.Unchanged<?> same -> skipped++; // nothing left to flag
           case UseCaseResult.Failed<?> refused -> {
             // The ticket was resolved or flagged since the query: nothing to do. Anything else is a failure.
-            if ("NOT_OVERDUE".equals(refused.error().code()) || "TICKET_NOT_FOUND".equals(refused.error().code())) {
+            if ("TICKET_NOT_FOUND".equals(refused.error().code())) {
               skipped++;
             } else {
               failed++;

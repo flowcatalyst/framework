@@ -37,7 +37,9 @@
 
   <modules>
     <module>framework-bom</module>
+    <module>framework-errorprone</module>
     <module>framework-core</module>
+    <module>framework-logging-logback</module>
     <module>framework-measure</module>
     <module>framework-database</module>
     <module>framework-redis</module>
@@ -57,6 +59,7 @@
     <module>framework-flags-admin</module>
     <module>framework-http</module>
     <module>framework-http-jetty</module>
+    <module>framework-http-vertx</module>
     <module>framework-objectstore-routes</module>
     <module>framework-ratelimit-redis</module>
     <module>framework-mcp</module>

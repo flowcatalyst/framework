@@ -22,6 +22,15 @@ public interface Command {
   String name();
 
   /**
+   * Short one-line description shown by the built-in {@code list} command.
+   *
+   * @return the description, or empty string
+   */
+  default String description() {
+    return "";
+  }
+
+  /**
    * Runs the command.
    *
    * @param app the assembled application: services and configuration, nothing booted

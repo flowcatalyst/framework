@@ -1,11 +1,11 @@
 package io.flowcatalyst.framework.http.openapi;
 
-import static io.flowcatalyst.framework.http.Rules.each;
-import static io.flowcatalyst.framework.http.Rules.maxLength;
-import static io.flowcatalyst.framework.http.Rules.minLength;
-import static io.flowcatalyst.framework.http.Rules.notBlank;
-import static io.flowcatalyst.framework.http.Rules.oneOf;
-import static io.flowcatalyst.framework.http.Rules.pattern;
+import static io.flowcatalyst.framework.validate.Rules.each;
+import static io.flowcatalyst.framework.validate.Rules.maxLength;
+import static io.flowcatalyst.framework.validate.Rules.minLength;
+import static io.flowcatalyst.framework.validate.Rules.notBlank;
+import static io.flowcatalyst.framework.validate.Rules.oneOf;
+import static io.flowcatalyst.framework.validate.Rules.pattern;
 import static io.flowcatalyst.framework.http.openapi.Docs.compact;
 import static io.flowcatalyst.framework.http.openapi.Docs.doc;
 import static io.flowcatalyst.framework.http.openapi.Docs.problems;
@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.http.Json;
 import io.flowcatalyst.framework.http.Operation;
-import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.validate.Validator;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
@@ -156,7 +156,7 @@ class ConstraintsTest {
     Validator<Text> one = Validator.of(Text.class).field("a", Text::a, maxLength(5));
     Validator<Text> two =
         Validator.of(Text.class)
-            .field("a", Text::a, maxLength(5), io.flowcatalyst.framework.http.Rules.custom("X", "x", s -> true));
+            .field("a", Text::a, maxLength(5), io.flowcatalyst.framework.validate.Rules.custom("X", "x", s -> true));
 
     JsonNode doc = doc(posting("postOne", one), posting("postTwo", two), posting("postThree", one));
     assertThat(compact(schema(doc, "Text").get("properties").get("a"))).isEqualTo("{\"type\":\"string\",\"maxLength\":5}");

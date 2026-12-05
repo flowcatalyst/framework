@@ -1,11 +1,18 @@
 package io.flowcatalyst.framework.core;
 
+import io.flowcatalyst.framework.trace.Attr;
+import io.flowcatalyst.framework.trace.Span;
+import io.flowcatalyst.framework.trace.Trace;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Marker;
 import org.slf4j.spi.LoggingEventBuilder;
 
 /**
@@ -58,7 +65,8 @@ public final class ErrorLog {
    * @return the line, to add more to or to {@code log}
    */
   public static LoggingEventBuilder add(LoggingEventBuilder line, Throwable failure) {
-    return with(line, fields(failure)).setCause(failure);
+    Map<String, String> f = fields(failure);
+    return new SpanRecordingBuilder(with(line, f).setCause(failure), f);
   }
 
   /**
@@ -70,9 +78,123 @@ public final class ErrorLog {
    * @return the line, to add more to or to {@code log}
    */
   public static LoggingEventBuilder add(LoggingEventBuilder line, ServiceError error) {
-    LoggingEventBuilder out = with(line, fields(error));
+    Map<String, String> f = fields(error);
+    LoggingEventBuilder out = with(line, f);
     Throwable cause = error.cause();
-    return cause == null ? out : out.setCause(cause);
+    if (cause != null) {
+      out = out.setCause(cause);
+    }
+    return new SpanRecordingBuilder(out, f);
+  }
+
+  /**
+   * Records a safe {@code "log"} event on the active span when {@link LoggingEventBuilder#log} is
+   * called, carrying only the uninterpolated message template and safe {@code error_*} metadata
+   * ({@code error_code}, {@code error_type}, {@code error_kind}, {@code error_origin}) — never
+   * interpolated arguments or raw error text.
+   */
+  private static final class SpanRecordingBuilder implements LoggingEventBuilder {
+    private final LoggingEventBuilder delegate;
+    private final Map<String, String> fields;
+
+    SpanRecordingBuilder(LoggingEventBuilder delegate, Map<String, String> fields) {
+      this.delegate = delegate;
+      this.fields = fields;
+    }
+
+    private void recordSpanEvent(@Nullable String template) {
+      if (Trace.context().isEmpty()) {
+        return;
+      }
+      Span current = Trace.current();
+      List<Attr> attrs = new ArrayList<>(6);
+      if (template != null && !template.isEmpty()) {
+        attrs.add(Attr.string("log.message", template));
+      }
+      for (String key : List.of(CODE, TYPE, KIND, ORIGIN)) {
+        String v = fields.get(key);
+        if (v != null && !v.isEmpty()) {
+          attrs.add(Attr.string(key, v));
+        }
+      }
+      current.event("log", attrs.toArray(Attr[]::new));
+    }
+
+    @Override
+    public LoggingEventBuilder setCause(@Nullable Throwable cause) {
+      return new SpanRecordingBuilder(delegate.setCause(cause), fields);
+    }
+
+    @Override
+    public LoggingEventBuilder addMarker(Marker marker) {
+      return new SpanRecordingBuilder(delegate.addMarker(marker), fields);
+    }
+
+    @Override
+    public LoggingEventBuilder addArgument(@Nullable Object p) {
+      return new SpanRecordingBuilder(delegate.addArgument(p), fields);
+    }
+
+    @Override
+    public LoggingEventBuilder addArgument(Supplier<?> objectSupplier) {
+      return new SpanRecordingBuilder(delegate.addArgument(objectSupplier), fields);
+    }
+
+    @Override
+    public LoggingEventBuilder addKeyValue(String key, @Nullable Object value) {
+      return new SpanRecordingBuilder(delegate.addKeyValue(key, value), fields);
+    }
+
+    @Override
+    public LoggingEventBuilder addKeyValue(String key, Supplier<Object> valueSupplier) {
+      return new SpanRecordingBuilder(delegate.addKeyValue(key, valueSupplier), fields);
+    }
+
+    @Override
+    public LoggingEventBuilder setMessage(@Nullable String message) {
+      return new SpanRecordingBuilder(delegate.setMessage(message), fields);
+    }
+
+    @Override
+    public LoggingEventBuilder setMessage(Supplier<String> messageSupplier) {
+      return new SpanRecordingBuilder(delegate.setMessage(messageSupplier), fields);
+    }
+
+    @Override
+    public void log() {
+      recordSpanEvent(null);
+      delegate.log();
+    }
+
+    @Override
+    public void log(@Nullable String message) {
+      recordSpanEvent(message);
+      delegate.log(message);
+    }
+
+    @Override
+    public void log(@Nullable String message, @Nullable Object arg) {
+      recordSpanEvent(message);
+      delegate.log(message, arg);
+    }
+
+    @Override
+    public void log(@Nullable String message, @Nullable Object arg0, @Nullable Object arg1) {
+      recordSpanEvent(message);
+      delegate.log(message, arg0, arg1);
+    }
+
+    @Override
+    public void log(@Nullable String message, @Nullable Object... args) {
+      recordSpanEvent(message);
+      delegate.log(message, args);
+    }
+
+    @Override
+    public void log(Supplier<String> messageSupplier) {
+      recordSpanEvent(null);
+      delegate.log(messageSupplier);
+    }
   }
 
   /**

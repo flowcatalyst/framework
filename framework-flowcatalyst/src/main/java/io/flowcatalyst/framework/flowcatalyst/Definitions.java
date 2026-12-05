@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.usecase.EventType;
 
 /**
  * Where a module declares what its application contributes to the platform, during
@@ -55,6 +56,19 @@ public final class Definitions {
    */
   public Definitions eventType(String code, String name, String description) {
     return add(new Definition.EventType(code, name, description));
+  }
+
+  /**
+   * Declares an event type from a typed {@link EventType}, avoiding manual {@code .type()} string
+   * plumbing and drift between emitted events and synced platform definitions.
+   *
+   * @param type the event type
+   * @param name display name
+   * @param description what it means
+   * @return this
+   */
+  public Definitions eventType(EventType type, String name, String description) {
+    return eventType(type.type(), name, description);
   }
 
   /**

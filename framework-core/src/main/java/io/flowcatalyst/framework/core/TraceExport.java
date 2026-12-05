@@ -181,8 +181,28 @@ final class TraceExport implements AutoCloseable {
         }
         Optional<URI> endpoint = config.find(TracingSettings.OTLP_ENDPOINT);
         if (endpoint.isEmpty()) {
-          problems.add(
-              problem(TracingSettings.OTLP_ENDPOINT.key(), "is required by tracing.exporter otlp"));
+          Optional<String> otel =
+              config
+                  .env("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+                  .or(() -> config.env("OTEL_EXPORTER_OTLP_ENDPOINT"));
+          if (otel.isPresent()) {
+            try {
+              endpoint = Optional.of(URI.create(otel.get().strip()));
+            } catch (IllegalArgumentException e) {
+              problems.add(
+                  problem(
+                      TracingSettings.OTLP_ENDPOINT.key(),
+                      "OTEL_EXPORTER_OTLP endpoint is not a valid URI"));
+            }
+          }
+        }
+        if (endpoint.isEmpty()) {
+          if (problems.size() == before) {
+            problems.add(
+                problem(
+                    TracingSettings.OTLP_ENDPOINT.key(),
+                    "is required by tracing.exporter otlp"));
+          }
         } else {
           try {
             Otlp.endpoint(endpoint.get().toString());

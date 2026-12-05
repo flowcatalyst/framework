@@ -362,16 +362,81 @@ public final class Span {
   }
 
   /**
-   * Marks the span as an error, with the failure's text cut to 200 bytes and the class that failed
-   * as {@code error.type} (the value a log line carries as {@code error_type}), and its part as
-   * failed, which keeps it. Only something unexpected is an error: an expected outcome is an
-   * attribute. This is for an application's own span; what the failure's text holds is the
-   * application's to decide.
+   * Marks the span as an error, with a safe scrubbed description (replacing known data-leaking
+   * exception messages from SQL, network, URI, filesystem, and JSON parsers) cut to 200 bytes and
+   * the class that failed as {@code error.type}, and its part as failed, which keeps it. Only
+   * something unexpected is an error: an expected outcome is an attribute.
    *
    * @param failure what went wrong
    */
   public void fail(Throwable failure) {
-    failed(ErrorLog.text(failure), failure);
+    failed(safeFailureMessage(failure), failure);
+  }
+
+  /**
+   * Walks the cause chain and replaces known data-leaking exception messages (SQL parameter values,
+   * URLs with query strings, hostnames, filesystem paths, JSON input snippets) with short safe
+   * descriptions while preserving {@code error.type}.
+   */
+  private static String safeFailureMessage(Throwable failure) {
+    Throwable t = failure;
+    for (int depth = 0; t != null && depth < 20; depth++) {
+      String scrubbed = scrubKnownException(t);
+      if (scrubbed != null) {
+        return scrubbed;
+      }
+      Throwable next = t.getCause();
+      t = next == t ? null : next;
+    }
+    return ErrorLog.text(failure);
+  }
+
+  private static @Nullable String scrubKnownException(Throwable t) {
+    String cls = t.getClass().getName();
+    // Walk superclass hierarchy for optional library exceptions (Jackson, JDBC/Postgres) without
+    // adding compile dependencies to framework-core.
+    for (Class<?> c = t.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+      String name = c.getName();
+      if (name.equals("java.sql.SQLException")) {
+        String state = sqlStateOf(t);
+        return state != null && !state.isBlank() ? "database error (SQLSTATE " + state + ")" : "database error";
+      }
+      if (name.equals("tools.jackson.core.JacksonException")
+          || name.equals("com.fasterxml.jackson.core.JsonProcessingException")) {
+        return "invalid JSON";
+      }
+    }
+    if (t instanceof java.net.URISyntaxException || t instanceof java.net.MalformedURLException) {
+      return "invalid URL";
+    }
+    if (t instanceof java.net.UnknownHostException) {
+      return "DNS lookup failed";
+    }
+    if (t instanceof java.net.SocketTimeoutException) {
+      return "network timeout";
+    }
+    if (t instanceof java.net.ConnectException) {
+      return "connection refused";
+    }
+    if (t instanceof java.net.SocketException) {
+      return "network error";
+    }
+    if (t instanceof java.nio.file.FileSystemException || t instanceof java.io.FileNotFoundException) {
+      return "filesystem error";
+    }
+    if (cls.startsWith("io.vertx.core.http.") && cls.endsWith("Exception")) {
+      return "HTTP client error";
+    }
+    return null;
+  }
+
+  private static @Nullable String sqlStateOf(Throwable t) {
+    try {
+      Object v = t.getClass().getMethod("getSQLState").invoke(t);
+      return v instanceof String s ? s : null;
+    } catch (ReflectiveOperationException ignored) {
+      return null;
+    }
   }
 
   /**

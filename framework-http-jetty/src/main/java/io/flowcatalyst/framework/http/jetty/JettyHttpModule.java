@@ -16,6 +16,7 @@ import io.flowcatalyst.framework.core.Unavailability;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.CorsPolicy;
 import io.flowcatalyst.framework.http.Dispatcher;
+import io.flowcatalyst.framework.http.HttpSettings;
 import io.flowcatalyst.framework.http.Method;
 import io.flowcatalyst.framework.http.MetricsEndpoint;
 import io.flowcatalyst.framework.http.RequestTracing;
@@ -54,84 +55,49 @@ public final class JettyHttpModule implements Module {
   public static final String ID = "http";
 
   /** {@code http.host}: the address to bind. */
-  public static final Setting<String> HOST =
-      Setting.string("http.host").withDefault("0.0.0.0").describedAs("Address the HTTP server binds to.");
+  public static final Setting<String> HOST = HttpSettings.HOST;
 
   /** {@code http.port}: the port; 0 picks a free one. */
-  public static final Setting<Integer> PORT =
-      Setting.integer("http.port")
-          .withDefault(8080)
-          .describedAs("Port the HTTP server listens on; 0 picks any free port.");
+  public static final Setting<Integer> PORT = HttpSettings.PORT;
 
   /** {@code http.max-body-bytes}: the largest request body accepted. */
-  public static final Setting<Long> MAX_BODY_BYTES =
-      Setting.longValue("http.max-body-bytes")
-          .withDefault(5_242_880L)
-          .describedAs("Largest request body accepted, in bytes; larger requests get 413.");
+  public static final Setting<Long> MAX_BODY_BYTES = HttpSettings.MAX_BODY_BYTES;
+
+  /** {@code http.max-connections}: opt-in TCP connection limit (0 = unlimited). */
+  public static final Setting<Integer> MAX_CONNECTIONS = HttpSettings.MAX_CONNECTIONS;
 
   /** {@code http.request-timeout}: idle timeout for reads. */
-  public static final Setting<Duration> REQUEST_TIMEOUT =
-      Setting.duration("http.request-timeout")
-          .withDefault(Duration.ofSeconds(30))
-          .describedAs("Idle timeout of a connection while a request is read or a response written.");
+  public static final Setting<Duration> REQUEST_TIMEOUT = HttpSettings.REQUEST_TIMEOUT;
 
   /** {@code http.shutdown-grace}: how long in-flight requests may finish on shutdown. */
-  public static final Setting<Duration> SHUTDOWN_GRACE =
-      Setting.duration("http.shutdown-grace")
-          .describedAs("Time in-flight requests may take on shutdown; defaults to app.shutdown.drain.");
+  public static final Setting<Duration> SHUTDOWN_GRACE = HttpSettings.SHUTDOWN_GRACE;
 
   /** {@code http.metrics.enabled}: whether the Prometheus endpoint is mounted. */
-  public static final Setting<Boolean> METRICS_ENABLED =
-      Setting.bool("http.metrics.enabled")
-          .withDefault(false)
-          .describedAs("Mount the Prometheus metrics endpoint at http.metrics.path.");
+  public static final Setting<Boolean> METRICS_ENABLED = HttpSettings.METRICS_ENABLED;
 
   /** {@code http.metrics.path}: where the Prometheus endpoint is mounted. */
-  public static final Setting<String> METRICS_PATH =
-      Setting.string("http.metrics.path")
-          .withDefault("/metrics")
-          .describedAs("Path of the Prometheus metrics endpoint: literal segments, no trailing slash.");
+  public static final Setting<String> METRICS_PATH = HttpSettings.METRICS_PATH;
 
   /** {@code http.metrics.bearer-token}: when set, scrapes must present it. */
-  public static final Setting<Secret> METRICS_BEARER_TOKEN =
-      Setting.secret("http.metrics.bearer-token")
-          .describedAs("When set, the metrics endpoint requires 'Authorization: Bearer <token>'.");
+  public static final Setting<Secret> METRICS_BEARER_TOKEN = HttpSettings.METRICS_BEARER_TOKEN;
 
   /** {@code http.sse.heartbeat}: how long an event stream may be idle before it sends a comment. */
-  public static final Setting<Duration> SSE_HEARTBEAT =
-      Setting.duration("http.sse.heartbeat")
-          .withDefault(EventStreams.DEFAULT_HEARTBEAT)
-          .describedAs("How long a server-sent event stream may be idle before it sends a heartbeat comment.");
+  public static final Setting<Duration> SSE_HEARTBEAT = HttpSettings.SSE_HEARTBEAT;
 
   /** {@code http.cors.allowed-origins}: the origins allowed across origins; empty turns CORS off. */
-  public static final Setting<List<String>> CORS_ALLOWED_ORIGINS =
-      Setting.stringList("http.cors.allowed-origins")
-          .withDefault(List.of())
-          .describedAs("Origins (https://host[:port]) allowed to call across origins, or '*'; empty turns CORS off.");
+  public static final Setting<List<String>> CORS_ALLOWED_ORIGINS = HttpSettings.CORS_ALLOWED_ORIGINS;
 
   /** {@code http.cors.allowed-methods}: the methods a preflight may ask for. */
-  public static final Setting<List<String>> CORS_ALLOWED_METHODS =
-      Setting.stringList("http.cors.allowed-methods")
-          .withDefault(CorsPolicy.DEFAULT_METHODS.stream().map(Method::name).toList())
-          .describedAs("Methods a cross-origin preflight may ask for.");
+  public static final Setting<List<String>> CORS_ALLOWED_METHODS = HttpSettings.CORS_ALLOWED_METHODS;
 
   /** {@code http.cors.allowed-headers}: the request headers a preflight may ask for. */
-  public static final Setting<List<String>> CORS_ALLOWED_HEADERS =
-      Setting.stringList("http.cors.allowed-headers")
-          .withDefault(CorsPolicy.DEFAULT_HEADERS)
-          .describedAs("Request headers a cross-origin preflight may ask for.");
+  public static final Setting<List<String>> CORS_ALLOWED_HEADERS = HttpSettings.CORS_ALLOWED_HEADERS;
 
   /** {@code http.cors.exposed-headers}: the response headers a page may read. */
-  public static final Setting<List<String>> CORS_EXPOSED_HEADERS =
-      Setting.stringList("http.cors.exposed-headers")
-          .withDefault(CorsPolicy.DEFAULT_EXPOSED)
-          .describedAs("Response headers a cross-origin page may read.");
+  public static final Setting<List<String>> CORS_EXPOSED_HEADERS = HttpSettings.CORS_EXPOSED_HEADERS;
 
   /** {@code http.cors.max-age}: how long a browser may cache a preflight's answer. */
-  public static final Setting<Duration> CORS_MAX_AGE =
-      Setting.duration("http.cors.max-age")
-          .withDefault(Duration.ofMinutes(10))
-          .describedAs("How long a browser may cache the answer to a cross-origin preflight.");
+  public static final Setting<Duration> CORS_MAX_AGE = HttpSettings.CORS_MAX_AGE;
 
   private static final Pattern LITERAL_PATH = Pattern.compile("(/[A-Za-z0-9._~-]+)+");
 
@@ -147,21 +113,7 @@ public final class JettyHttpModule implements Module {
   public void register(AppBuilder app) {
     // the server's settings are service settings (config-and-code contract, section 3.4); claiming
     // the component makes a misspelt http key fail start-up
-    app.claimComponent("http");
-    app.declare(HOST);
-    app.declare(PORT);
-    app.declare(MAX_BODY_BYTES);
-    app.declare(REQUEST_TIMEOUT);
-    app.declare(SHUTDOWN_GRACE);
-    app.declare(METRICS_ENABLED);
-    app.declare(METRICS_PATH);
-    app.declare(METRICS_BEARER_TOKEN);
-    app.declare(SSE_HEARTBEAT);
-    app.declare(CORS_ALLOWED_ORIGINS);
-    app.declare(CORS_ALLOWED_METHODS);
-    app.declare(CORS_ALLOWED_HEADERS);
-    app.declare(CORS_EXPOSED_HEADERS);
-    app.declare(CORS_MAX_AGE);
+    HttpSettings.declareAll(app);
     // the environment decides whether an SPA without index.html may start (local, test); the
     // operations modules declared with OpenApi.declare must each be bound once (OpenAPI contract)
     app.provide(
@@ -174,8 +126,9 @@ public final class JettyHttpModule implements Module {
           return routes;
         });
     app.provide(EventStreams.class, lookup -> new EventStreams(lookup.get(Config.class).get(SSE_HEARTBEAT)));
-    // java -jar app.jar openapi [--out web/openapi.json]: the document, after register only
+    // java -jar app.jar openapi [--out web/openapi.json] and routes: after register only
     app.command(OpenApi.command());
+    app.command(OpenApi.routesCommand());
     app.provide(
         HttpServer.class,
         lookup -> {
@@ -188,14 +141,19 @@ public final class JettyHttpModule implements Module {
           if (max < 0) {
             throw new IllegalArgumentException("http.max-body-bytes must not be negative");
           }
+          int maxConns = HttpSettings.validateMaxConnections(config);
           return new HttpServer(
               config.get(HOST),
               port,
               max,
+              maxConns,
               config.get(REQUEST_TIMEOUT),
               config.find(SHUTDOWN_GRACE).orElse(null),
               lookup.get(MonotonicClock.class));
         });
+    app.provide(
+        io.flowcatalyst.framework.http.HttpServer.class,
+        lookup -> lookup.get(HttpServer.class));
   }
 
   @Override

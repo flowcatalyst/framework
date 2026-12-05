@@ -17,8 +17,8 @@ import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.MigrationSet;
 import io.flowcatalyst.framework.http.Routes;
-import io.flowcatalyst.framework.http.jetty.HttpServer;
-import io.flowcatalyst.framework.http.jetty.JettyHttpModule;
+import io.flowcatalyst.framework.http.HttpServer;
+import io.flowcatalyst.framework.http.HttpSettings;
 import io.flowcatalyst.framework.locks.LockGate;
 import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.metrics.Metrics;
@@ -394,7 +394,7 @@ public final class PushModule implements Module {
     app.health().add("push:log", pushes.log()::ping, Criticality.INFORMATIONAL);
     Routes routes = app.get(Routes.class).forModule(ID);
     PushHttp http = pushes.http();
-    http.heartbeat = app.config().get(JettyHttpModule.SSE_HEARTBEAT); // http.sse.heartbeat, as every event stream
+    http.heartbeat = app.config().get(HttpSettings.SSE_HEARTBEAT); // http.sse.heartbeat, as every event stream
     routes.post(b.basePath + "/push/subscriptions", http::subscribe);
     routes.get(b.basePath + "/push/stream", http::listen);
     routes.get(b.basePath + "/push/keys", http::keys);

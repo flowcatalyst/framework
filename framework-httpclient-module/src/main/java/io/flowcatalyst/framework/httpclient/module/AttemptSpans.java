@@ -42,6 +42,9 @@ final class AttemptSpans implements ClientTracing {
                 Attr.string("fw.http.service", service),
                 Attr.string("fw.http.path", pathTemplate),
                 Attr.integer("fw.http.attempt", attempt));
+    if (attempt > 1) {
+      span.set(Attr.integer("http.request.resend_count", attempt - 1));
+    }
     Optional<SpanContext> context = span.context();
     if (context.isEmpty()) {
       return Attempt.NONE;

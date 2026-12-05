@@ -1,4 +1,4 @@
-package io.flowcatalyst.framework.http;
+package io.flowcatalyst.framework.validate;
 
 import org.jspecify.annotations.Nullable;
 

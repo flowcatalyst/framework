@@ -1,15 +1,15 @@
 package io.flowcatalyst.framework.partitions.admin;
 
-import static io.flowcatalyst.framework.http.Rules.maxLength;
+import static io.flowcatalyst.framework.validate.Rules.maxLength;
 
 import io.flowcatalyst.framework.admin.AdminApi.Page;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.PathParam;
 import io.flowcatalyst.framework.http.QueryParam;
-import io.flowcatalyst.framework.http.Rule;
+import io.flowcatalyst.framework.validate.Rule;
 import io.flowcatalyst.framework.http.TypeRef;
-import io.flowcatalyst.framework.http.Validator;
+import io.flowcatalyst.framework.validate.Validator;
 import io.flowcatalyst.framework.partitions.ArchiveRecord;
 import io.flowcatalyst.framework.partitions.ArchivedPartition;
 import io.flowcatalyst.framework.partitions.Interval;

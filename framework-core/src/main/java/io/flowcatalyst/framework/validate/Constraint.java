@@ -1,4 +1,4 @@
-package io.flowcatalyst.framework.http;
+package io.flowcatalyst.framework.validate;
 
 import java.math.BigDecimal;
 import java.util.List;

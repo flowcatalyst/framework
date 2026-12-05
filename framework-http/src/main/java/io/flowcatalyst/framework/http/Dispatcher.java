@@ -117,6 +117,10 @@ public final class Dispatcher {
    * @return the response; for HEAD requests the body is already dropped
    */
   public Response handle(Request request) {
+    if (serverOwn.contains(request.method() + " " + request.path())) {
+      request.setSpan(Span.none(), false);
+      return piped(request);
+    }
     Optional<SpanContext> caller =
         TraceHeaders.extract(
             request.headers(TraceHeaders.TRACEPARENT), request.headers(TraceHeaders.TRACESTATE));

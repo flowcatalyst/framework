@@ -12,11 +12,11 @@ import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.database.DatabaseModule;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.http.HttpException;
+import io.flowcatalyst.framework.http.HttpSettings;
 import io.flowcatalyst.framework.http.Outcome;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
-import io.flowcatalyst.framework.http.jetty.JettyHttpModule;
 import io.flowcatalyst.framework.locks.LocksModule;
 import io.flowcatalyst.framework.locks.database.DatabaseLockStores;
 import io.flowcatalyst.framework.locks.database.LocksDatabaseModule;
@@ -240,7 +240,7 @@ class LongRunViewsTest {
 
       @Override
       public void register(AppBuilder builder) {
-        builder.declare(JettyHttpModule.SSE_HEARTBEAT);
+        builder.declare(HttpSettings.SSE_HEARTBEAT);
         builder.provide(Routes.class, lookup -> new Routes());
       }
     };

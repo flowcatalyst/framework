@@ -472,10 +472,10 @@ class StatementTracingTest {
       List<SpanData> spans = statements(rig);
       assertThat(names(spans)).containsExactly("db INSERT", "db OTHER");
       assertThat(TraceRig.str(spans.get(0), Attr.QUERY_TEXT))
-          .isEqualTo("INSERT INTO mixed (id, n) VALUES ('a', 1); INSERT INTO mixed (id, n) VALUES ('b', 1)");
+          .isEqualTo("INSERT INTO mixed (id, n) VALUES (?, ?); INSERT INTO mixed (id, n) VALUES (?, ?)");
       assertThat(TraceRig.integer(spans.get(0), StatementTracer.BATCH_SIZE)).isEqualTo(2L);
       assertThat(TraceRig.str(spans.get(1), Attr.QUERY_TEXT))
-          .isEqualTo("INSERT INTO mixed (id, n) VALUES ('c', 1); UPDATE mixed SET n = n + 1");
+          .isEqualTo("INSERT INTO mixed (id, n) VALUES (?, ?); UPDATE mixed SET n = n + ?");
       assertThat(pg.query("SELECT count(*) FROM mixed")).isEqualTo("3");
     }
   }

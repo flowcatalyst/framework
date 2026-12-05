@@ -1,5 +1,7 @@
 package io.flowcatalyst.framework.http;
 
+import io.flowcatalyst.framework.validate.ValidationException;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.core.ErrorOrigin;
@@ -202,12 +204,11 @@ class FailedRequestLogTest {
 
   @Test
   void anHttpExceptionSaysWhereItWasMade() {
-    for (HttpException e :
+    for (ErrorOrigin origin :
         List.of(
-            new HttpException(418, "TEAPOT", "no"),
-            new HttpException(418, "TEAPOT", "no", Map.of("k", "v")),
-            ValidationException.of("name", "REQUIRED", "is required"))) {
-      ErrorOrigin origin = e.origin();
+            new HttpException(418, "TEAPOT", "no").origin(),
+            new HttpException(418, "TEAPOT", "no", Map.of("k", "v")).origin(),
+            ValidationException.of("name", "REQUIRED", "is required").origin())) {
       assertThat(origin).isNotNull();
       assertThat(origin.function()).isEqualTo("http.FailedRequestLogTest.anHttpExceptionSaysWhereItWasMade");
       assertThat(origin.file()).isEqualTo("FailedRequestLogTest.java");

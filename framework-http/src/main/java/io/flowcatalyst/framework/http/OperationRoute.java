@@ -1,5 +1,9 @@
 package io.flowcatalyst.framework.http;
 
+import io.flowcatalyst.framework.validate.FieldError;
+import io.flowcatalyst.framework.validate.ValidationException;
+import io.flowcatalyst.framework.validate.Validator;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;

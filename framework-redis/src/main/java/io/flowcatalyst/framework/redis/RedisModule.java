@@ -5,9 +5,12 @@ import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Instances;
+import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.metrics.Metrics;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
@@ -17,7 +20,10 @@ import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 import redis.clients.jedis.Connection;
 import redis.clients.jedis.DefaultJedisClientConfig;
 import redis.clients.jedis.HostAndPort;
+import redis.clients.jedis.JedisClientConfig;
 import redis.clients.jedis.RedisClient;
+import redis.clients.jedis.executors.DefaultCommandExecutor;
+import redis.clients.jedis.providers.PooledConnectionProvider;
 
 /**
  * Provides {@link RedisConnections}: the instances configured under {@code redis}.
@@ -62,7 +68,7 @@ public final class RedisModule implements Module {
                     RedisConnection.class,
                     "redis",
                     lookup,
-                    (name, section, l, built) -> createInstance(name, section))));
+                    (name, section, l, built) -> createInstance(name, section, l))));
   }
 
   @Override
@@ -74,7 +80,7 @@ public final class RedisModule implements Module {
     }
   }
 
-  private static RedisConnection createInstance(String name, InstanceConfig config) {
+  private static RedisConnection createInstance(String name, InstanceConfig config, Lookup lookup) {
     String url = config.string("url");
     Duration timeout = config.duration("timeout", Duration.ofSeconds(2));
     InstanceConfig poolSection = config.section("pool");
@@ -155,11 +161,25 @@ public final class RedisModule implements Module {
     pool.setMaxIdle(poolMax);
     pool.setMaxWait(timeout);
 
+    JedisClientConfig builtConfig = clientConfig.build();
+    HostAndPort endpoint = new HostAndPort(host, port);
+    PooledConnectionProvider provider = new PooledConnectionProvider(endpoint, builtConfig, pool);
+    TracingCommandExecutor executor =
+        new TracingCommandExecutor(
+            new DefaultCommandExecutor(provider),
+            name,
+            host,
+            port,
+            database,
+            lookup.get(MonotonicClock.class),
+            lookup.get(Metrics.class));
+
     RedisClient client =
         RedisClient.builder()
-            .hostAndPort(new HostAndPort(host, port))
-            .clientConfig(clientConfig.build())
-            .poolConfig(pool)
+            .hostAndPort(endpoint)
+            .clientConfig(builtConfig)
+            .connectionProvider(provider)
+            .commandExecutor(executor)
             .build();
     RedisConnection connection = new RedisConnection(name, client);
     try {

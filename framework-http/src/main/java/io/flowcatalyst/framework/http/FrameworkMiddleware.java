@@ -9,6 +9,7 @@ import io.flowcatalyst.framework.metrics.Counter;
 import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.Timer;
 import io.flowcatalyst.framework.pipeline.Middleware;
+import io.flowcatalyst.framework.validate.ValidationException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,6 +60,8 @@ final class FrameworkMiddleware {
               .log("request failed (correlation id {})", request.correlationId());
         }
         return e.toResponse();
+      } catch (ValidationException e) {
+        return HttpErrors.of(e);
       } catch (ClientDisconnectedException e) {
         LOG.debug("client disconnected (correlation id {})", request.correlationId());
         return Response.noContent();
