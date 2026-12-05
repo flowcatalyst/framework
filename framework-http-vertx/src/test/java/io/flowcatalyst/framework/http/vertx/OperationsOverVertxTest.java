@@ -1,4 +1,4 @@
-package io.flowcatalyst.framework.http.jetty;
+package io.flowcatalyst.framework.http.vertx;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -28,7 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The HTTP module knows the declared operations and claims the openapi command. */
-class OperationsOverJettyTest {
+class OperationsOverVertxTest {
 
   @TempDir Path dir;
 
@@ -95,7 +95,7 @@ class OperationsOverJettyTest {
   }
 
   AppBuilder builder(Module api) {
-    return App.builder().configDirectory(dir).environment(Apps.env()).module(new JettyHttpModule()).module(api);
+    return App.builder().configDirectory(dir).environment(Apps.env()).module(new VertxHttpModule()).module(api);
   }
 
   @Test
@@ -133,7 +133,7 @@ class OperationsOverJettyTest {
         App.builder()
             .configDirectory(dir)
             .environment(Apps.env())
-            .module(new JettyHttpModule())
+            .module(new VertxHttpModule())
             .module(declaring(false, GREET, PRIVATE))
             .module(
                 new Module() {
@@ -164,7 +164,7 @@ class OperationsOverJettyTest {
     Launch launch;
     try {
       // HTTP_PORT is not given: port 8080 might be taken; nothing may bind
-      launch = App.builder().configDirectory(dir).environment(Map.of()).module(new JettyHttpModule()).module(api(true)).launch("openapi");
+      launch = App.builder().configDirectory(dir).environment(Map.of()).module(new VertxHttpModule()).module(api(true)).launch("openapi");
     } finally {
       System.setOut(original);
     }

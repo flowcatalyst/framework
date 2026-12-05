@@ -1,4 +1,4 @@
-package io.flowcatalyst.framework.http.jetty;
+package io.flowcatalyst.framework.http.vertx;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -23,10 +23,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * The SPA over a real Jetty server: what the in-process tests cannot show (the bytes on the wire,
- * {@code HEAD}, {@code Range}, paths Jetty itself parses, a packaged jar in a deployed environment).
+ * The SPA over a real Vert.x server: what the in-process tests cannot show (the bytes on the wire,
+ * {@code HEAD}, {@code Range}, paths Vert.x itself parses, a packaged jar in a deployed environment).
  */
-class SpaOverJettyTest {
+class SpaOverVertxTest {
 
   static final String INDEX =
       "<!doctype html><html><head><script type=\"module\" src=\"/assets/index-abc123.js\"></script></head>"
@@ -156,7 +156,7 @@ class SpaOverJettyTest {
   }
 
   @Test
-  void pathsJettyParsesNeverLeaveTheIndex() throws Exception {
+  void pathsVertxParsesNeverLeaveTheIndex() throws Exception {
     try (App app = start(Apps.env(), Spa.directory(dist).build())) {
       int port = app.get(HttpServer.class).port();
       for (String path :
@@ -196,7 +196,7 @@ class SpaOverJettyTest {
   }
 
   @Test
-  void jettysOwnAnswersCarryNosniff() throws Exception {
+  void vertxsOwnAnswersCarryNosniff() throws Exception {
     try (App app = start(Apps.env(), Spa.directory(dist).build())) {
       int port = app.get(HttpServer.class).port();
       try (RawHttp http = new RawHttp(port)) {

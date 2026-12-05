@@ -5,8 +5,8 @@ import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.http.Request;
 import io.flowcatalyst.framework.http.Response;
-import io.flowcatalyst.framework.http.jetty.HttpServer;
-import io.flowcatalyst.framework.http.jetty.JettyHttpModule;
+import io.flowcatalyst.framework.http.vertx.HttpServer;
+import io.flowcatalyst.framework.http.vertx.VertxHttpModule;
 import io.flowcatalyst.framework.pipeline.Middleware;
 import io.flowcatalyst.framework.trace.CollectingExporter;
 import java.io.IOException;
@@ -108,7 +108,7 @@ final class Rig implements AutoCloseable {
         .environment(env)
         .traceExporter(exporter)
         .module(Things.module(handlers, o.listLimit, o.odd))
-        .module(new JettyHttpModule())
+        .module(new VertxHttpModule())
         .module(mcp.build());
   }
 

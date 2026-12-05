@@ -9,7 +9,7 @@
   </parent>
   <artifactId>framework-http-vertx</artifactId>
   <name>framework-http-vertx</name>
-  <description>The HTTP server: Vert.x 5 Netty event loops + virtual threads, health endpoints, SSE exemption, graceful shutdown.</description>
+  <description>The HTTP server: Vert.x 5 single event loop dispatching onto virtual threads, health endpoints, graceful shutdown.</description>
 
   <dependencies>
     <dependency>

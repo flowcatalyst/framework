@@ -23,7 +23,7 @@
     <!-- Tests only: a real server, and the object stores' contract suite -->
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-http-jetty</artifactId>
+      <artifactId>framework-http-vertx</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>

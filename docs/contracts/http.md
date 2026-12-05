@@ -1,22 +1,23 @@
 # Contract: HTTP (server, routing, middleware, validation, errors, Datastar)
 
-Status: M3. Owner ruling 2026-10-08: Jetty 12 (12.1.x, core handlers, no Servlet API).
+Status: M3. Amended 2026-12-05: Vert.x 5 (`vertx-core`, single event loop dispatching onto virtual
+threads; replaces Jetty 12 / `framework-http-jetty`).
 Java names are given where the shape matters; the rules are language-neutral.
 
 ## 1. Modules and layering
 
 | Module | Contents |
 |---|---|
-| `framework-http` | the contracts below (`Routes`, `Request`, `Response`, `Middleware`, `Validator`, `HttpErrors`, `ContextResolver`, `Datastar`) and the Jetty-free pieces: router, pipeline, validation, error mapping, the in-memory test client |
-| `framework-http-jetty` | `JettyHttpModule`: the only code that imports `org.eclipse.jetty.*` |
+| `framework-http` | the contracts below (`Routes`, `Request`, `Response`, `Middleware`, `Validator`, `HttpErrors`, `ContextResolver`, `Datastar`) and the server-free pieces: router, pipeline, validation, error mapping, the in-memory test client |
+| `framework-http-vertx` | `VertxHttpModule`: the only HTTP server code that imports `io.vertx.*` |
 
 Application code and other framework modules depend on `framework-http` only. The server is
-swappable because nothing in `framework-http` mentions Jetty types. The router, pipeline and
-error mapping are tested without a socket through `TestClient` (section 9); the Jetty module is
+swappable because nothing in `framework-http` mentions Vert.x types. The router, pipeline and
+error mapping are tested without a socket through `TestClient` (section 9); the Vert.x module is
 tested with real requests.
 
 **Dependencies (MA item 8, 2026-10-10).** `framework-http` depends on `framework-core` and Jackson
-only; `framework-http-jetty` adds Jetty. Neither may have `framework-usecase`, `framework-database`,
+only; `framework-http-vertx` adds `vertx-core`. Neither may have `framework-usecase`, `framework-database`,
 HikariCP or the PostgreSQL driver on its classpath in any scope; a Maven Enforcer
 `bannedDependencies` execution (`http-only-classpath`, parent POM) fails the build otherwise.
 Ruling taken (the plan offered two ways): instead of moving `UseCaseError` and `ErrorKind` to a new
@@ -160,12 +161,6 @@ A failure line names the request by its correlation id, method and matched route
 its path, query or body, and then the error by rule 7. An HTTP error records where it was made (Go:
 `Error.Origin()`; Java: `HttpException.origin()`), as a use-case error does.
 
-*Added 2026-12-04 (metering contract, section 15): a service error that says when to try again.*
-A service error that also says how long to wait (Go: `httpfw.RetryAfterError`, a `ServiceError` with
-`RetryAfter() time.Duration`, matched structurally) is answered with its envelope as any service
-error and the header `Retry-After` in whole seconds, the wait rounded up and at least 1, by the
-error mapping and by `WriteError`. The first is `metering`'s `429 QUOTA_EXCEEDED`. Java not yet.
-
 In Java a handler answers with a `Response` or throws, so the rows read: a *service error* is a
 thrown `HttpException`, or a `ServiceError` answered with `HttpErrors.of` (which is what
 `Outcome.failed` does); *any other error* is any other exception, and its line keeps the text it
@@ -191,15 +186,6 @@ problem names the route.
 cookie, the CSRF rules, and the rule that turns a `401` into a `302` to `/auth/login` for an HTML
 navigation. Cookies are plain `Set-Cookie` headers added with `Response.addHeader`; the http layer
 itself still has no cookie or session support.
-
-*Amended 2026-12-04 (MCP contract section 4.4):* a route that is a protected resource of its own
-(the MCP endpoint) is registered with the resource's audience (Go
-`httpfw.ForResource(httpfw.ResourceAudience{Resource, IssuerAllowedBy})`, Java
-`RouteOptions.forResource(new ResourceAudience(resource, issuerAllowedBy))`), which implies a
-context. The dispatcher resolves it with `ResolveResource(request, audience)` of an
-`httpfw.ResourceResolver` (Java `ResourceResolver.resolveResource`) instead of `Resolve`;
-**start-up fails** if such a route exists and the resolver is not one, naming the route. The auth
-module's resolver is one in both languages.
 
 **Correlation id:** the `X-Correlation-Id` request header is used when present and valid
 (`[A-Za-z0-9._-]{1,100}`), else one is generated; an invalid supplied value is replaced, not
@@ -270,15 +256,15 @@ A validator with a `FieldOf` spec copies the value to the heap once for each `Va
 function can be given its address; a validator of `Field` specs alone costs what it did. The lookup
 by reflection runs only when the spec is made.
 
-## 8. Server (Jetty)
+## 8. Server (Vert.x 5)
 
 *Note 2026-10-14 ([config and code](config-and-code.md), sections 3.4 and 11): the settings below are
 configuration, as written here (they were briefly `HttpOptions`). The module claims the `http`
 component, so a misspelt key under it fails start-up.*
 
-`JettyHttpModule` (module id `http`) provides `Routes`, registers the health endpoints in `boot`, compiles the route
-table and starts the server in `started` (after every module's `boot`), and stops it in
-`shutdown`. **Module order is irrelevant**: the module may be listed before or after the modules
+`VertxHttpModule` (module id `http`) provides `Routes`, registers the health endpoints in `boot`, compiles the route
+table and starts the server in `serve` (after every module's `boot`), and stops it in
+`stopServing`. **Module order is irrelevant**: the module may be listed before or after the modules
 that register routes. `ContextResolver` is optional and found with `App.find`. Settings (declared by the module):
 
 | Key | Type | Default |
@@ -289,13 +275,14 @@ that register routes. `ContextResolver` is optional and found with `App.find`. S
 | `http.request-timeout` | duration | `30s` (idle and total read) |
 | `http.shutdown-grace` | duration | falls back to `app.shutdown.drain` |
 
-- Jetty core `Handler.Abstract` as the only handler; **virtual threads** for request execution
-  (a `QueuedThreadPool` with `setVirtualThreadsExecutor(Executors.newVirtualThreadPerTaskExecutor())`).
+- Single Vert.x 5 event loop (`setEventLoopPoolSize(1)`) for socket I/O, framing and response writes;
+  every request is dispatched onto its own **virtual thread** (`Executors.newThreadPerTaskExecutor(Thread.ofVirtual()...)`),
+  with response writes marshalled back to the event loop via `Context.runOnContext`.
   No Servlet, no sessions, no static files.
 - Server header, version and stack traces are never sent.
 - Body over `http.max-body-bytes` (by `Content-Length` or while reading): 413, connection
   closed after the response.
-- The module's `started` fails (`StartupException`) when the port cannot be bound.
+- The module's `serve` fails (`StartupException`) when the port cannot be bound.
 - **Health endpoints**, registered by the module: `GET /health/live` always `200
   {"status":"UP"}`; `GET /health/ready` runs `App.health().check()` and returns `200
   {"status":"UP","checks":{name:{"status":"UP"}}}` or `503` with `DOWN` / `TIMED_OUT` and the
@@ -306,9 +293,10 @@ that register routes. `ContextResolver` is optional and found with `App.find`. S
   critical check is not up, 503). An informational check's entry carries `"informational": true`;
   a critical one has no such key. A probe that reads only the status code sees no change for
   critical checks; one that compares the body's `status` with `UP` must accept `DEGRADED`.
-- **Graceful shutdown** (`shutdown` hook): stop accepting (close connectors), let in-flight
-  requests finish up to `http.shutdown-grace`, then interrupt the rest. New requests arriving
-  during the drain on existing connections get 503 `UNAVAILABLE` with `Connection: close`.
+- **Graceful shutdown** (`stopServing` hook): mark draining and run `beforeDrain` hooks, then stop
+  accepting new connections and close idle keep-alive connections (`HttpServer.shutdown(grace)`),
+  letting in-flight requests finish up to `http.shutdown-grace` before interrupting the rest. Any
+  request arriving once shutdown has begun gets 503 `UNAVAILABLE` with `Connection: close`.
   `/health/ready` returns 503 from the moment shutdown begins.
 
 ## 9. Test support

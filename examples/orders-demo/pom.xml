@@ -33,7 +33,7 @@
     </dependency>
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-http-jetty</artifactId>
+      <artifactId>framework-http-vertx</artifactId>
     </dependency>
     <!-- The orders operations as tools for agents (MCP contract); mcp.enabled turns the endpoint on. -->
     <dependency>

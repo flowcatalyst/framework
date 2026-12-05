@@ -23,8 +23,8 @@ import io.flowcatalyst.framework.http.PathParam;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.validate.Rules;
 import io.flowcatalyst.framework.validate.Validator;
-import io.flowcatalyst.framework.http.jetty.HttpServer;
-import io.flowcatalyst.framework.http.jetty.JettyHttpModule;
+import io.flowcatalyst.framework.http.vertx.HttpServer;
+import io.flowcatalyst.framework.http.vertx.VertxHttpModule;
 import io.flowcatalyst.framework.http.openapi.OpenApi;
 import io.flowcatalyst.framework.mcp.McpModule;
 import io.flowcatalyst.framework.mcp.McpTool;
@@ -139,7 +139,7 @@ class OfficialClientTest {
                     "MCP_PUBLIC_URL", "https://things.example.com/mcp",
                     "MCP_AUTHORIZATION_SERVER", "https://platform.example.com"))
             .module(things())
-            .module(new JettyHttpModule())
+            .module(new VertxHttpModule())
             .module(
                 McpModule.builder(new ApplicationCode("things"))
                     .instructions("Things, for a test.")

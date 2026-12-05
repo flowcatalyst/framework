@@ -32,7 +32,7 @@ import java.util.Optional;
  * App.builder()
  *     .module(ObjectStoresModule.builder().store("uploads", ObjectStoreFactories.memory()).build())
  *     .module(new ObjectRoutesModule())
- *     .module(new JettyHttpModule())
+ *     .module(new VertxHttpModule())
  *     .start();
  * }</pre>
  *

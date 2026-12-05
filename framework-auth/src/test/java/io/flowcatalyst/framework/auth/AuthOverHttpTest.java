@@ -3,7 +3,7 @@ package io.flowcatalyst.framework.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.http.jetty.JettyHttpModule;
+import io.flowcatalyst.framework.http.vertx.VertxHttpModule;
 import java.net.CookieManager;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * The whole sign-in over real sockets: Jetty serves the application, the test provider is a real
+ * The whole sign-in over real sockets: Vert.x serves the application, the test provider is a real
  * server, and a JDK client with a cookie manager plays the browser, following each redirect.
  */
 class AuthOverHttpTest {
@@ -48,7 +48,7 @@ class AuthOverHttpTest {
                       "AUTH_CLIENT_ID", "app-client",
                       "AUTH_PUBLIC_BASE_URL", origin))
               .instantSource(clock)
-              .module(new JettyHttpModule())
+              .module(new VertxHttpModule())
               .module(
                   AuthModule.builder()
                       .sessions(lookup -> MemorySessionStore.create(clock))

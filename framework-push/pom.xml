@@ -41,7 +41,7 @@
     <!-- Jetty used in Push HTTP integration tests only; production code depends on framework-http's HttpServer interface. -->
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-http-jetty</artifactId>
+      <artifactId>framework-http-vertx</artifactId>
       <scope>test</scope>
     </dependency>
     <!-- the Authenticator over the auth module (bearer, field token + DPoP, session + CSRF) -->

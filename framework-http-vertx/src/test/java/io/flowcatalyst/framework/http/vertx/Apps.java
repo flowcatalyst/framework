@@ -1,4 +1,4 @@
-package io.flowcatalyst.framework.http.jetty;
+package io.flowcatalyst.framework.http.vertx;
 
 import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.AppBuilder;
@@ -45,7 +45,7 @@ final class Apps {
     for (Module m : more) {
       b.module(m);
     }
-    b.module(new JettyHttpModule());
+    b.module(new VertxHttpModule());
     return b.start();
   }
 

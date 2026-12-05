@@ -1,4 +1,4 @@
-package io.flowcatalyst.framework.http.jetty;
+package io.flowcatalyst.framework.http.vertx;
 
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;

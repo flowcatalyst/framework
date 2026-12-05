@@ -23,7 +23,7 @@
     <!-- Tests only: a real server on port 0, and the log, trace and conformance helpers. -->
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-http-jetty</artifactId>
+      <artifactId>framework-http-vertx</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>

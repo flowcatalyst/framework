@@ -54,7 +54,7 @@
     </dependency>
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-http-jetty</artifactId>
+      <artifactId>framework-http-vertx</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>

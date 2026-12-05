@@ -42,7 +42,7 @@ import org.slf4j.LoggerFactory;
  *
  * <pre>{@code
  * App.builder()
- *     .module(new JettyHttpModule())
+ *     .module(new VertxHttpModule())
  *     .module(new DatabaseModule())
  *     .module(new AuthDatabaseModule())          // the default session store
  *     .module(AuthModule.builder()

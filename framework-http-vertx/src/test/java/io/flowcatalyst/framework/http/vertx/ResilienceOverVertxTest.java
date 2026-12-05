@@ -1,4 +1,4 @@
-package io.flowcatalyst.framework.http.jetty;
+package io.flowcatalyst.framework.http.vertx;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The resilience contract over a real server: sections 1.8 and 2.5, and the drain of section 2.2. */
-class ResilienceOverJettyTest {
+class ResilienceOverVertxTest {
 
   @TempDir Path dir;
 

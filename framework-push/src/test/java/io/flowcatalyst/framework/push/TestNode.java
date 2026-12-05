@@ -14,8 +14,8 @@ import io.flowcatalyst.framework.database.DatabaseModule;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.http.HttpException;
-import io.flowcatalyst.framework.http.jetty.HttpServer;
-import io.flowcatalyst.framework.http.jetty.JettyHttpModule;
+import io.flowcatalyst.framework.http.vertx.HttpServer;
+import io.flowcatalyst.framework.http.vertx.VertxHttpModule;
 import io.flowcatalyst.framework.locks.LocksModule;
 import io.flowcatalyst.framework.locks.database.DatabaseLockStores;
 import io.flowcatalyst.framework.locks.database.LocksDatabaseModule;
@@ -206,7 +206,7 @@ final class TestNode implements AutoCloseable {
     if (config.useCases()) {
       app.module(new OutboxModule()).module(new UseCaseModule());
     }
-    app.module(new JettyHttpModule());
+    app.module(new VertxHttpModule());
     for (Module m : config.backend().modules()) {
       app.module(m);
     }

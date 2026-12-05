@@ -58,7 +58,6 @@
     <module>framework-flags-redis</module>
     <module>framework-flags-admin</module>
     <module>framework-http</module>
-    <module>framework-http-jetty</module>
     <module>framework-http-vertx</module>
     <module>framework-objectstore-routes</module>
     <module>framework-ratelimit-redis</module>

@@ -15,8 +15,8 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Shared {@code http.*} configuration settings declared by HTTP server modules
- * ({@code framework-http-vertx} and {@code framework-http-jetty}).
+ * Shared {@code http.*} configuration settings declared by the HTTP server module
+ * ({@code framework-http-vertx}).
  */
 public final class HttpSettings {
 

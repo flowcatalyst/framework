@@ -3,7 +3,7 @@
 //
 //   BASE_URL=http://127.0.0.1:<free port> node e2e/browser-check.mjs
 //
-// The server is started by whoever runs this (see ../README.md in docs/guide/ui-jte.md); Playwright and
+// The server is started by whoever runs this (see ../README.md in https://docs.flowcatalyst.tech/framework/ui/server-rendered/); Playwright and
 // axe come from the ui workspace's installed packages (no new dependency, nothing installed here).
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';

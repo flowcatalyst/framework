@@ -3,8 +3,8 @@ package io.flowcatalyst.framework.objectstore.routes;
 import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Module;
-import io.flowcatalyst.framework.http.jetty.HttpServer;
-import io.flowcatalyst.framework.http.jetty.JettyHttpModule;
+import io.flowcatalyst.framework.http.vertx.HttpServer;
+import io.flowcatalyst.framework.http.vertx.VertxHttpModule;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactory;
 import io.flowcatalyst.framework.objectstore.ObjectStoresModule;
 import java.nio.file.Path;
@@ -47,14 +47,14 @@ final class RoutedStores {
         .instantSource(clock)
         .module(ObjectStoresModule.builder().store(store, factory).build())
         .module(new ObjectRoutesModule())
-        .module(new JettyHttpModule())
+        .module(new VertxHttpModule())
         .start();
   }
 
   /** The same with one more module, registered before the routes. */
   static App start(Path config, String store, ObjectStoreFactory factory, Map<String, String> env, Module more) {
     AppBuilder b = App.builder().configDirectory(config).environment(env).module(ObjectStoresModule.builder().store(store, factory).build());
-    return b.module(more).module(new ObjectRoutesModule()).module(new JettyHttpModule()).start();
+    return b.module(more).module(new ObjectRoutesModule()).module(new VertxHttpModule()).start();
   }
 
   /** The URL rewritten to reach the application's server. */

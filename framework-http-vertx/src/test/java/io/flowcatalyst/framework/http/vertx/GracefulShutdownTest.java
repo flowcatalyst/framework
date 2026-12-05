@@ -1,4 +1,4 @@
-package io.flowcatalyst.framework.http.jetty;
+package io.flowcatalyst.framework.http.vertx;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -53,6 +53,8 @@ class GracefulShutdownTest {
   void anInFlightRequestFinishesWhileNewOnesAreRefused() throws Exception {
     CountDownLatch entered = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
+    CountDownLatch hookEntered = new CountDownLatch(1);
+    CountDownLatch releaseHook = new CountDownLatch(1);
     App app =
         Apps.start(
             dir,
@@ -70,11 +72,22 @@ class GracefulShutdownTest {
                       }
                       return Response.text(200, "done");
                     }));
-    int port = app.get(HttpServer.class).port();
+    HttpServer server = app.get(HttpServer.class);
+    server.beforeDrain(
+        () -> {
+          hookEntered.countDown();
+          try {
+            releaseHook.await(10, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        });
+    int port = server.port();
     HttpClient client = HttpClient.newHttpClient();
-    try (RawHttp keepAlive = new RawHttp(port)) {
+    try (RawHttp keepAlive = new RawHttp(port);
+        RawHttp whileDraining = new RawHttp(port)) {
       keepAlive.get("/health/live");
-      assertThat(keepAlive.read().status()).isEqualTo(200); // the connection stays open
+      assertThat(keepAlive.read().status()).isEqualTo(200); // stays open and idle
 
       CompletableFuture<HttpResponse<String>> inFlight =
           client.sendAsync(
@@ -91,15 +104,21 @@ class GracefulShutdownTest {
                     closed.set(true);
                   });
 
-      await(() -> !listening(port), "the listener to close");
-      assertThat(closed.get()).as("close() must wait for the in-flight request").isFalse();
-
-      // a new request on the existing connection is refused with 503 and the connection closes
-      keepAlive.get("/health/ready");
-      RawHttp.Reply refused = keepAlive.read();
+      assertThat(hookEntered.await(5, TimeUnit.SECONDS)).isTrue();
+      // once shutdown has begun, any request that arrives is refused with 503 and Connection: close
+      whileDraining.get("/health/ready");
+      RawHttp.Reply refused = whileDraining.read();
       assertThat(refused.status()).isEqualTo(503);
       assertThat(refused.headers().get("connection")).isEqualToIgnoringCase("close");
+      assertThat(refused.headers().get("x-content-type-options")).isEqualTo("nosniff");
       assertThat(refused.body()).contains("\"error\":\"UNAVAILABLE\"");
+      assertThat(whileDraining.isClosedByPeer()).isTrue();
+      releaseHook.countDown();
+
+      await(() -> !listening(port), "the listener to close");
+      assertThat(closed.get()).as("close() must wait for the in-flight request").isFalse();
+      // Vert.x shuts down idle keep-alive connections immediately so no further work arrives on them
+      assertThat(keepAlive.isClosedByPeer()).isTrue();
 
       assertThat(closed.get()).isFalse();
       assertThat(inFlight.isDone()).isFalse();

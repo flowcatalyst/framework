@@ -27,7 +27,7 @@
     <!-- One end-to-end test over real sockets. -->
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-http-jetty</artifactId>
+      <artifactId>framework-http-vertx</artifactId>
       <scope>test</scope>
     </dependency>
     <!-- the conformance vector helper (Conformance) and JSON Schema validation of the session JSON

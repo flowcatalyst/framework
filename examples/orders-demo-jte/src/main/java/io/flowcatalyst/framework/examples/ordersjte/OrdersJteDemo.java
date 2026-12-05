@@ -1,11 +1,9 @@
 package io.flowcatalyst.framework.examples.ordersjte;
 
-import io.flowcatalyst.framework.admin.AdminConfigModule;
-import io.flowcatalyst.framework.admin.AdminModule;
 import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Launch;
-import io.flowcatalyst.framework.http.jetty.JettyHttpModule;
+import io.flowcatalyst.framework.http.vertx.VertxHttpModule;
 import io.flowcatalyst.framework.ui.UiAssets;
 import io.flowcatalyst.framework.ui.UiModule;
 
@@ -29,11 +27,7 @@ public final class OrdersJteDemo {
     return App.builder()
         .module(new UiModule(assets))
         .module(new OrdersUiModule(assets))
-        // the admin area as server-rendered pages: about, configuration and the demo's own section
-        .module(AdminModule.of(OrdersAdminModule.APPLICATION))
-        .module(AdminConfigModule.of(OrdersAdminModule.APPLICATION))
-        .module(new OrdersAdminModule(assets))
-        .module(new JettyHttpModule());
+        .module(new VertxHttpModule());
   }
 
   /**

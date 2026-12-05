@@ -10,7 +10,7 @@ import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Launch;
 import io.flowcatalyst.framework.flowcatalyst.FlowCatalystModule;
-import io.flowcatalyst.framework.http.jetty.JettyHttpModule;
+import io.flowcatalyst.framework.http.vertx.VertxHttpModule;
 import io.flowcatalyst.framework.http.ratelimit.RateLimitPolicy;
 import io.flowcatalyst.framework.httpclient.module.HttpClientModule;
 import io.flowcatalyst.framework.httpclient.module.HttpClientOptions;
@@ -72,7 +72,7 @@ public final class TicketsWeb {
    */
   public static AppBuilder builder(UnaryOperator<AuthModule.Builder> customise, Tuning tuning) {
     return TicketsCore.builder()
-        .module(new JettyHttpModule())
+        .module(new VertxHttpModule())
         .module(new AuthDatabaseModule())
         .module(
             customise

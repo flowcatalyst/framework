@@ -57,7 +57,6 @@
     <!-- framework-objectstore-s3: the version Camel's aws2 components use -->
     <awssdk.version>2.59.1</awssdk.version>
     <jackson.version>3.3.0</jackson.version>
-    <jetty.version>12.1.15</jetty.version>
     <flowcatalyst-sdk.version>0.0.31</flowcatalyst-sdk.version>
     <vertx.version>5.2.3</vertx.version>
     <!-- framework-ui (optional, M-UI): precompiled templates; 3.2.4 released 2026-04-29 -->
@@ -295,11 +294,6 @@
       </dependency>
       <dependency>
         <groupId>io.flowcatalyst.framework</groupId>
-        <artifactId>framework-http-jetty</artifactId>
-        <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>io.flowcatalyst.framework</groupId>
         <artifactId>framework-sql</artifactId>
         <version>${project.version}</version>
       </dependency>
@@ -452,16 +446,11 @@
         <artifactId>jsoup</artifactId>
         <version>${jsoup.version}</version>
       </dependency>
-      <!-- The HTTP client's engine (contracts/http-client.md section 1). -->
+      <!-- The HTTP server and client engine (contracts/http.md, contracts/http-client.md). -->
       <dependency>
         <groupId>io.vertx</groupId>
         <artifactId>vertx-core</artifactId>
         <version>${vertx.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>org.eclipse.jetty</groupId>
-        <artifactId>jetty-server</artifactId>
-        <version>${jetty.version}</version>
       </dependency>
       <!-- The FlowCatalyst SDK. Compile dependency of framework-flowcatalyst only; framework-usecase
            uses it in test scope, to prove outbox payloads are what it writes. -->
