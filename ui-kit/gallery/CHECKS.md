@@ -188,5 +188,13 @@ better in the light mode and 6.2 or better on the card in the dark mode; `--mute
 `--fc-info`, `--fc-warn`, `--fc-danger` under white text) read 3.5 to 3.9, and the filter count (`fc-badge`: white on
 the dark mode's `--primary`) 2.6.
 
+axe on real pages (`make -C go e2e-orders-templ`: the Go demo's list, its drawer, its create dialog with errors, and
+the list in dark; Chromium, axe-core 4.13, WCAG 2.1 A and AA): no colour-contrast finding, where the look before had
+nine. The first run found two, both in the app shell, which axe could not measure over the old gradient: the group
+labels (3.56:1) and the current item's label (4.29:1). The label's ink went from 40 % to 55 % (5.4:1) and
+`--fc-sidebar-accent` from `#5ba3f0` to `#74b4f6` (5.0:1 on its own 15 % wash); the check's allowance for
+colour contrast is gone (`examples/orders-demo-jte/e2e/browser-check.mjs`). The same check against the Java demo was
+not run.
+
 Not run again: the Playwright interaction suite at the top of this file, and the screenshots in `gallery/screenshots/`,
 which still show the look before this change.

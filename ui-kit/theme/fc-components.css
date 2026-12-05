@@ -940,7 +940,8 @@
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: color-mix(in srgb, var(--fc-sidebar-ink) 40%, transparent);
+    /* 55 %: 5.4:1 on the default shell (40 % read 3.6:1 once the shell was a flat colour axe can measure) */
+    color: color-mix(in srgb, var(--fc-sidebar-ink) 55%, transparent);
   }
   .fc-nav-item {
     display: flex;

@@ -250,15 +250,15 @@
   /* ---- shell: the Topcoat sidebar's tokens, and the hand-built shell's */
   --sidebar: #102a43;
   --sidebar-foreground: #d9e2ec;
-  --sidebar-primary: #5ba3f0;
+  --sidebar-primary: #74b4f6;
   --sidebar-primary-foreground: #0a1929;
   --sidebar-accent: color-mix(in oklab, var(--sidebar-foreground) 10%, var(--sidebar));
   --sidebar-accent-foreground: #ffffff;
   --sidebar-border: rgb(255 255 255 / 0.1);
-  --sidebar-ring: #5ba3f0;
+  --sidebar-ring: #74b4f6;
   --fc-sidebar-background: #102a43;
   --fc-topbar-background: #102a43;
-  --fc-sidebar-accent: #5ba3f0;
+  --fc-sidebar-accent: #74b4f6;
   --fc-sidebar-ink: #ffffff;      /* the shell's text, rules and washes, mixed with transparency */
   --fc-avatar-background: #0967d2;
 
@@ -409,15 +409,15 @@
   /* ---- shell */
   --sidebar: #0a1929;
   --sidebar-foreground: #d9e2ec;
-  --sidebar-primary: #5ba3f0;
+  --sidebar-primary: #74b4f6;
   --sidebar-primary-foreground: #0a1929;
   --sidebar-accent: color-mix(in oklab, var(--sidebar-foreground) 10%, var(--sidebar));
   --sidebar-accent-foreground: #ffffff;
   --sidebar-border: rgb(255 255 255 / 0.12);
-  --sidebar-ring: #5ba3f0;
+  --sidebar-ring: #74b4f6;
   --fc-sidebar-background: #0e2237;
   --fc-topbar-background: #0e2237;
-  --fc-sidebar-accent: #5ba3f0;
+  --fc-sidebar-accent: #74b4f6;
   --fc-sidebar-ink: #ffffff;
   --fc-avatar-background: #0967d2;
 

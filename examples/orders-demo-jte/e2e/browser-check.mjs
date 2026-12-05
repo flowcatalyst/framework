@@ -48,12 +48,14 @@ async function newPage(opts = {}) {
 }
 const csp = (page) => page.evaluate(() => window.__csp);
 
-// What axe finds in the kit's own markup and colours (measured 2026-10-16, Chromium, axe-core 4.13). These
-// come from ui-kit's spec and theme, shared with the platform's templ port, not from this module; they
-// are a ratchet: a rule not listed, or more nodes than listed, fails. Fixing the kit lowers the numbers.
+// What axe finds in the kit's own markup (measured 2026-12-05, Chromium, axe-core 4.13). It comes from
+// ui-kit's spec, shared with the platform's templ port, not from this module; it is a ratchet: a rule not
+// listed, or more nodes than listed, fails. Fixing the kit lowers the number.
 //   aria-prohibited-attr: the disabled paginator spans carry aria-label without a role (paginator.md)
-//   color-contrast: white on --primary (3.35:1), success/info/destructive badges, .fc-page-subtitle, the outline Filters button
-const KNOWN_KIT_FINDINGS = { 'aria-prohibited-attr': 2, 'color-contrast': 9 };
+// Until the kit's look of 2026-12-05 the list also allowed nine colour-contrast findings (white on the
+// emerald --primary at 3.35:1, the success, info and destructive badges, .fc-page-subtitle, the outline
+// Filters button). The new default values leave none on these pages, light or dark.
+const KNOWN_KIT_FINDINGS = { 'aria-prohibited-attr': 2 };
 
 async function axe(page, label) {
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice']).analyze();
