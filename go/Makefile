@@ -56,6 +56,11 @@
 #                    requires released core and go/ui versions neither of which changed since, and build, vet
 #                    and tests as a consumer sees the module (its replaces stripped), then asks before
 #                    tagging and pushing; RELEASE_DRY_RUN=1 checks only)
+#   release-go-fwcli tag and push a release of the go/fwcli module (the fw command and the template):
+#                    BUMP=patch|minor|major|X.Y.Z (tag go/fwcli/vX.Y.Z; the first release needs BUMP=0.1.0;
+#                    checks a clean main, that the template requires released framework versions, fwcli's
+#                    build, vet and tests and template-release-check, then asks before tagging and pushing;
+#                    RELEASE_DRY_RUN=1 checks only)
 #   tools            build golangci-lint and NilAway (pinned in tools/go.mod) into bin/
 #   fc-modfile       with FCSDK=<path> set, write flowcatalyst/go.local.work and go.local.mod (not committed):
 #                    a replace of the fcsdk module by that checkout, to develop against unreleased fcsdk
@@ -89,7 +94,7 @@ TEMPLATE_ANSWERS = --module example.com/sample/service --app sample-app --title 
 LINT := $(CURDIR)/bin/golangci-lint
 NILAWAY := $(CURDIR)/bin/nilaway
 
-.PHONY: release-go release-go-ui release-go-flowcatalyst release-go-fwui template-check template-release-check template-edit template-save e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
+.PHONY: release-go release-go-ui release-go-flowcatalyst release-go-fwui release-go-fwcli template-check template-release-check template-edit template-save e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
 
 go-check: fc-modfile fmt-check lint vet nilaway test sql-check ui-verify ui-copy-check template-check
 
@@ -221,3 +226,7 @@ release-go-flowcatalyst:
 release-go-fwui:
 	@[ -n "$(BUMP)" ] || { echo "usage: make -C go release-go-fwui BUMP=patch|minor|major|X.Y.Z (the first release: BUMP=0.1.0)"; exit 2; }
 	@../scripts/release-go-fwui.sh "$(BUMP)"
+
+release-go-fwcli:
+	@[ -n "$(BUMP)" ] || { echo "usage: make -C go release-go-fwcli BUMP=patch|minor|major|X.Y.Z (the first release: BUMP=0.1.0)"; exit 2; }
+	@../scripts/release-go-fwcli.sh "$(BUMP)"
