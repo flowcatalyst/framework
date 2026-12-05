@@ -494,21 +494,21 @@ func TestJavaAnswersAreChecked(t *testing.T) {
 		}
 	}
 	refused := map[string]func(a *Answers){
-		"unknown lang":              func(a *Answers) { a.Lang = "rust" },
-		"module with java":          func(a *Answers) { a.Module = "example.com/acme/orders" },
-		"group with go":             func(a *Answers) { a.Lang = LangGo; a.Module = "example.com/acme/orders"; a.Group = "com.acme.orders" },
-		"empty group":               func(a *Answers) { a.Group = "" },
-		"single-segment group":      func(a *Answers) { a.Group = "orders" },
-		"uppercase group":           func(a *Answers) { a.Group = "com.Acme.orders" },
-		"hyphenated group":          func(a *Answers) { a.Group = "com.my-org.orders" },
-		"keyword in group":          func(a *Answers) { a.Group = "com.example.default" },
-		"framework group":           func(a *Answers) { a.Group = "io.flowcatalyst.framework.orders" },
-		"java keyword aggregate":    func(a *Answers) { a.Aggregate, a.Plural = "class", "classes" },
-		"template class collision":  func(a *Answers) { a.Aggregate, a.Plural = "application", "applications" },
-		"page class collision":      func(a *Answers) { a.Aggregate, a.Plural = "page", "pages" },
-		"same plural":               func(a *Answers) { a.Plural = a.Aggregate },
-		"framework table":           func(a *Answers) { a.Aggregate, a.Plural = "fw-lock", "fw-locks" },
-		"fcdev port":                func(a *Answers) { a.Port = 8080 },
+		"unknown lang":             func(a *Answers) { a.Lang = "rust" },
+		"module with java":         func(a *Answers) { a.Module = "example.com/acme/orders" },
+		"group with go":            func(a *Answers) { a.Lang = LangGo; a.Module = "example.com/acme/orders"; a.Group = "com.acme.orders" },
+		"empty group":              func(a *Answers) { a.Group = "" },
+		"single-segment group":     func(a *Answers) { a.Group = "orders" },
+		"uppercase group":          func(a *Answers) { a.Group = "com.Acme.orders" },
+		"hyphenated group":         func(a *Answers) { a.Group = "com.my-org.orders" },
+		"keyword in group":         func(a *Answers) { a.Group = "com.example.default" },
+		"framework group":          func(a *Answers) { a.Group = "io.flowcatalyst.framework.orders" },
+		"java keyword aggregate":   func(a *Answers) { a.Aggregate, a.Plural = "class", "classes" },
+		"template class collision": func(a *Answers) { a.Aggregate, a.Plural = "application", "applications" },
+		"page class collision":     func(a *Answers) { a.Aggregate, a.Plural = "page", "pages" },
+		"same plural":              func(a *Answers) { a.Plural = a.Aggregate },
+		"framework table":          func(a *Answers) { a.Aggregate, a.Plural = "fw-lock", "fw-locks" },
+		"fcdev port":               func(a *Answers) { a.Port = 8080 },
 	}
 	for name, change := range refused {
 		a := plainJava
@@ -569,7 +569,7 @@ func TestNewJavaService(t *testing.T) {
 		}
 		if !strings.Contains(string(pom), "<groupId>com.example.fieldpeople</groupId>") ||
 			!strings.Contains(string(pom), "<artifactId>field-people</artifactId>") ||
-			!strings.Contains(string(pom), "<version>0.4.1</version>") ||
+			!strings.Contains(string(pom), "<version>0.4.2</version>") ||
 			!strings.Contains(string(pom), "https://maven.pkg.github.com/flowcatalyst/framework") {
 			t.Errorf("pom.xml:\n%s", pom)
 		}
@@ -584,7 +584,7 @@ func TestNewJavaService(t *testing.T) {
 		if err := json.Unmarshal(raw, &r); err != nil {
 			t.Fatal(err)
 		}
-		if r.Template != "java-service" || r.Answers.Group != "com.example.fieldpeople" || r.Modules[javaFrameworkParent] != "0.4.1" {
+		if r.Template != "java-service" || r.Answers.Group != "com.example.fieldpeople" || r.Modules[javaFrameworkParent] != "0.4.2" {
 			t.Errorf("record %+v", r)
 		}
 	})
@@ -616,8 +616,8 @@ func TestNewJavaService(t *testing.T) {
 
 func TestJavaTemplatePinsAppParentVersion(t *testing.T) {
 	set := javaModuleSet()
-	if set[javaFrameworkParent] != "0.4.1" {
-		t.Errorf("java parent version = %q, want 0.4.1", set[javaFrameworkParent])
+	if set[javaFrameworkParent] != "0.4.2" {
+		t.Errorf("java parent version = %q, want 0.4.2", set[javaFrameworkParent])
 	}
 }
 

@@ -87,13 +87,10 @@ jobs:
 
       - name: Set the version of every module
         run: |
+          sed -i "s|<framework.version>0.1.0-SNAPSHOT</framework.version>|<framework.version>${{ steps.version.outputs.version }}</framework.version>|" framework-app-parent/pom.xml
           ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.19.1:set \
             -DnewVersion=${{ steps.version.outputs.version }} \
             -DprocessAllModules=true \
-            -DgenerateBackupPoms=false
-          ./mvnw -B -f framework-app-parent/pom.xml org.codehaus.mojo:versions-maven-plugin:2.19.1:set-property \
-            -Dproperty=framework.version \
-            -DnewVersion=${{ steps.version.outputs.version }} \
             -DgenerateBackupPoms=false
 
       # Everything is built and every test runs BEFORE anything is uploaded: Maven deploys module by
