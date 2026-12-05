@@ -160,8 +160,8 @@ class ClientLifecycleReceiverTest {
     Partitions.declare(fw);
     LongRuns.Declared lrDecl = LongRuns.declare(fw);
     ClientLifecycle.Declared clDecl = ClientLifecycle.declare(fw).register();
-    LongRunReceiverModule.declare(fw);
-    ClientLifecycleReceiverModule.declare(fw);
+    LongRunReceiver.declare(fw);
+    ClientLifecycleReceiver.declare(fw);
     FlowCatalyst.declare(fw);
     Running<Rig> started =
         fw.start(

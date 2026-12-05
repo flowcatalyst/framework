@@ -3,6 +3,9 @@ package io.flowcatalyst.framework.httpclient.module;
 import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.config.ConfigException;
 import io.flowcatalyst.framework.config.InstanceConfig;
+import io.flowcatalyst.framework.config.Secret;
+import io.flowcatalyst.framework.config.Setting;
+import io.flowcatalyst.framework.config.SettingType;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Criticality;
@@ -11,7 +14,14 @@ import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Health;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.core.Unavailability;
+import io.flowcatalyst.framework.httpclient.Auth;
 import io.flowcatalyst.framework.httpclient.Circuit;
+import io.flowcatalyst.framework.httpclient.CircuitBreakerPolicy;
+import io.flowcatalyst.framework.httpclient.CircuitObserver;
+import io.flowcatalyst.framework.httpclient.ClientCredentials;
+import io.flowcatalyst.framework.httpclient.ClientObserver;
+import io.flowcatalyst.framework.httpclient.HttpClientException;
 import io.flowcatalyst.framework.httpclient.HttpClients;
 import io.flowcatalyst.framework.httpclient.ServiceClient;
 import io.flowcatalyst.framework.httpclient.ServiceOptions;
@@ -29,14 +39,31 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The configured service clients, by name, plus clients registered in code. Provided by {@link
- * HttpClientModule}.
+ * The configured service clients, by name, plus clients registered in code.
  *
  * <pre>{@code
- * ServiceClient billing = app.get(ServiceClients.class).get("billing", ctx);
+ * ServiceClient billing = clients.get("billing", ctx);
  * }</pre>
  */
 public final class ServiceClients {
+
+  /** The module id. */
+  public static final String ID = "http-client";
+
+  /**
+   * {@code http-client.event-loops}: the engine's Vert.x event loops, 1 to 64. A single setting of
+   * the engine every named client shares, so configuration (config-and-code contract, section 3.9).
+   */
+  public static final Setting<Integer> EVENT_LOOPS =
+      Setting.integer("http-client.event-loops")
+          .withDefault(2)
+          .describedAs("Vert.x event loops of the HTTP client engine, 1 to 64.");
+
+  /** {@code http-client.max-connections-per-host}: pooled connections per host, 1 to 1000. */
+  public static final Setting<Integer> MAX_CONNECTIONS_PER_HOST =
+      Setting.integer("http-client.max-connections-per-host")
+          .withDefault(50)
+          .describedAs("Pooled connections per host of the HTTP client engine, 1 to 1000.");
 
   /** The header the context's correlation id travels in. */
   public static final String CORRELATION_HEADER = "X-Correlation-Id";
@@ -127,12 +154,124 @@ public final class ServiceClients {
    * @param metrics where client metrics go ({@code Metrics.memory(...)} in tests)
    * @return an empty registry
    */
+  /** The engine's validated settings. */
+  record Engine(int eventLoops, int maxConnectionsPerHost) {}
+
+  /** Reads and range-checks the engine settings; every problem fails start-up. */
+  static Engine engine(Config config) {
+    int loops = config.get(EVENT_LOOPS);
+    int connections = config.get(MAX_CONNECTIONS_PER_HOST);
+    InstanceConfig section = config.section("http-client");
+    List<Problem> problems = new ArrayList<>();
+    if (loops < 1 || loops > 64) {
+      problems.add(
+          new Problem(
+              ID,
+              EVENT_LOOPS.key(),
+              section.sourceOf("event-loops"),
+              "must be 1 to 64, was " + loops,
+              null));
+    }
+    if (connections < 1 || connections > 1000) {
+      problems.add(
+          new Problem(
+              ID,
+              MAX_CONNECTIONS_PER_HOST.key(),
+              section.sourceOf("max-connections-per-host"),
+              "must be 1 to 1000, was " + connections,
+              null));
+    }
+    if (!problems.isEmpty()) {
+      throw new StartupException(problems);
+    }
+    return new Engine(loops, connections);
+  }
+
+  /** A {@code CIRCUIT_OPEN} failure means the service is unavailable, for as long as its breaker knows. */
+  static Unavailability.@Nullable Result unavailable(Throwable failure) {
+    if (failure instanceof HttpClientException e
+        && e.kind() == HttpClientException.Kind.CIRCUIT_OPEN) {
+      return new Unavailability.Result(e.retryAfter().orElse(null));
+    }
+    return null;
+  }
+
+  /**
+   * The options with the adapter's observers; a client whose options did not set a breaker gets the
+   * default one (the library's default is none, the adapter's is on). Every attempt is a {@code
+   * CLIENT} span beneath the caller's active span (tracing contract, section 6.1).
+   */
+  static <O extends ClientObserver & CircuitObserver> ServiceOptions observed(
+      ServiceOptions options, O metrics) {
+    return new ServiceOptions(
+        options.name(),
+        options.baseUrl(),
+        options.connectTimeout(),
+        options.requestTimeout(),
+        options.maxResponseBytes(),
+        options.retry(),
+        options.auth(),
+        options.defaultHeaders(),
+        options.mapper(),
+        metrics,
+        options.circuitBreakerSet() ? options.circuitBreaker() : CircuitBreakerPolicy.defaults(),
+        metrics,
+        AttemptSpans.INSTANCE);
+  }
+
+  /** The code's options plus the section's base URL and credentials. */
+  static ServiceOptions serviceOptions(String name, HttpClientOptions o, InstanceConfig section) {
+    ServiceOptions.Builder b =
+        ServiceOptions.builder(name, section.get("base-url", SettingType.URI));
+    b.connectTimeout(o.connectTimeout());
+    b.requestTimeout(o.requestTimeout());
+    b.maxResponseBytes(o.maxResponseBytes());
+    b.retry(o.retry());
+    b.circuitBreaker(o.circuitBreaker());
+    InstanceConfig auth = section.section("auth");
+    b.auth(
+        switch (o.auth()) {
+          case ClientAuth.None none -> Auth.none();
+          case ClientAuth.Bearer bearer -> {
+            Secret token = auth.secret("token");
+            yield Auth.bearer(token::reveal);
+          }
+          case ClientAuth.Basic basic -> {
+            String user = auth.string("username");
+            Secret password = auth.secret("password");
+            yield Auth.basic(user, password::reveal);
+          }
+          case ClientAuth.Header header -> {
+            Secret value = auth.secret("value");
+            yield Auth.header(header.name(), value::reveal);
+          }
+          case ClientAuth.ClientCredentialsGrant grant -> {
+            java.net.URI tokenUrl = auth.get("token-url", SettingType.URI);
+            String clientId = auth.string("client-id");
+            Secret secret = auth.secret("client-secret");
+            ClientCredentials.Builder cc =
+                ClientCredentials.builder(tokenUrl, clientId, secret::reveal);
+            String scope = grant.scope();
+            if (scope != null) {
+              cc.scope(scope);
+            }
+            String audience = grant.audience();
+            if (audience != null) {
+              cc.audience(audience);
+            }
+            cc.method(grant.method());
+            yield Auth.clientCredentials(cc.build());
+          }
+        });
+    return b.build();
+  }
+
   /** Declares {@code http-client} engine settings on an application for linear assembly. */
   public static void declare(FwApp app) {
-    Declarer d = app.module(HttpClientModule.ID);
+    Declarer d = app.module(ID);
     d.claimComponent("http-client");
-    d.declare(HttpClientModule.EVENT_LOOPS);
-    d.declare(HttpClientModule.MAX_CONNECTIONS_PER_HOST);
+    d.declare(EVENT_LOOPS);
+    d.declare(MAX_CONNECTIONS_PER_HOST);
   }
 
   /** Starts a linear builder for {@link ServiceClients}. */
@@ -169,10 +308,10 @@ public final class ServiceClients {
 
     public ServiceClients build() {
       Config config = boot.config();
-      HttpClientModule.Engine eng = HttpClientModule.engine(config);
+      Engine eng = engine(config);
       HttpClients engine =
           boot.onClose(
-              HttpClientModule.ID,
+              ID,
               HttpClients.create(
                   new HttpClients.Settings(
                       eng.eventLoops(),
@@ -187,18 +326,14 @@ public final class ServiceClients {
         if (!stray.equals("instances")) {
           problems.add(
               new Problem(
-                  HttpClientModule.ID,
-                  SECTION + "." + stray,
-                  top.sourceOf(stray),
-                  "unknown key",
-                  null));
+                  ID, SECTION + "." + stray, top.sourceOf(stray), "unknown key", null));
         }
       }
       for (String configured : instances.keys()) {
         if (!clients.containsKey(configured)) {
           problems.add(
               Problem.of(
-                  HttpClientModule.ID,
+                  ID,
                   SECTION + ".instances." + configured,
                   "no client named '"
                       + configured
@@ -214,26 +349,24 @@ public final class ServiceClients {
         String path = SECTION + ".instances." + name;
         InstanceConfig section = instances.section(name);
         try {
-          ServiceOptions options =
-              HttpClientModule.serviceOptions(name, e.getValue().apply(config), section);
-          built.put(name, engine.service(HttpClientModule.observed(options, metrics)));
+          ServiceOptions options = serviceOptions(name, e.getValue().apply(config), section);
+          built.put(name, engine.service(observed(options, metrics)));
         } catch (ConfigException ce) {
           problems.add(
               new Problem(
-                  HttpClientModule.ID,
+                  ID,
                   ce.problem().key(),
                   ce.problem().source(),
                   ce.problem().message(),
                   null));
         } catch (RuntimeException re) {
           problems.add(
-              new Problem(
-                  HttpClientModule.ID, path, null, "client '" + name + "': " + re.getMessage(), re));
+              new Problem(ID, path, null, "client '" + name + "': " + re.getMessage(), re));
         }
         for (String unknown : section.unreadKeys()) {
           problems.add(
               new Problem(
-                  HttpClientModule.ID,
+                  ID,
                   path + "." + unknown,
                   section.sourceOf(unknown),
                   "unknown key for client '"
@@ -245,7 +378,7 @@ public final class ServiceClients {
       if (!problems.isEmpty()) {
         throw new StartupException(problems);
       }
-      boot.unavailability().add(HttpClientModule::unavailable);
+      boot.unavailability().add(ServiceClients::unavailable);
       return new ServiceClients(engine, metrics, built, boot.health());
     }
   }
@@ -297,7 +430,7 @@ public final class ServiceClients {
    */
   public ServiceClient register(ServiceOptions options) {
     ClientMetrics.Scoped observer = metrics.scoped();
-    ServiceClient client = engine.service(HttpClientModule.observed(options, observer));
+    ServiceClient client = engine.service(observed(options, observer));
     lock.lock();
     try {
       if (clients.putIfAbsent(options.name(), client) != null) {
@@ -322,7 +455,7 @@ public final class ServiceClients {
    */
   public ServiceClient replace(ServiceOptions options) {
     ClientMetrics.Scoped observer = metrics.scoped();
-    ServiceClient client = engine.service(HttpClientModule.observed(options, observer));
+    ServiceClient client = engine.service(observed(options, observer));
     String name = options.name();
     lock.lock();
     try {

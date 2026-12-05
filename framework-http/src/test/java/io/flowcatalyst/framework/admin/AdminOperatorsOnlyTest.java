@@ -196,7 +196,7 @@ class AdminOperatorsOnlyTest {
             e -> {
               assertThat(e.getMessage())
                   .contains("admin section 'users' is not operators-only, but the admin area is declared operators-only"
-                      + " (AdminModule.Option.OPERATORS_ONLY): every section of it must be")
+                      + " (Admin.Option.OPERATORS_ONLY): every section of it must be")
                   .doesNotContain("section 'reports'")
                   .doesNotContain("section 'about'");
               assertThat(e.problems()).extracting(Problem::module).containsOnly("admin");
@@ -238,7 +238,7 @@ class AdminOperatorsOnlyTest {
 
   @Test
   void theAreaIsReadableByASectionModule() {
-    assertThat(Admin.declare(FwApp.create("acme"), APP, AdminModule.Option.OPERATORS_ONLY).operatorsOnly()).isTrue();
+    assertThat(Admin.declare(FwApp.create("acme"), APP, Admin.Option.OPERATORS_ONLY).operatorsOnly()).isTrue();
     assertThat(Admin.declare(FwApp.create("acme"), APP).operatorsOnly()).isFalse();
   }
 

@@ -12,17 +12,15 @@ import java.sql.SQLException;
  */
 public final class ClientSettingsStore {
 
+  /** The module id; the migration history is keyed by it. */
+  public static final String ID = "client-settings";
+
   private final Database database;
 
-  /**
-   * Creates the store.
-   *
-   * @param database the database holding {@code fw_client_settings}
-   */
   /** Declares the {@code fw_client_settings} migration on an application for linear assembly. */
   public static void declare(FwApp app) {
     MigrationSet.contribute(
-        app.module(ClientSettingsModule.ID),
+        app.module(ID),
         ClientSettingsStore.class,
         "db/migration/client-settings");
   }

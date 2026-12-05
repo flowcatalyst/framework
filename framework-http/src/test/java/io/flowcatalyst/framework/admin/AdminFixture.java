@@ -75,7 +75,7 @@ final class AdminFixture {
     private final Admin.Declared admin;
     private final List<AdminSection> extraSections = new ArrayList<>();
 
-    private Setup(Map<String, String> environment, AdminModule.Option... options) {
+    private Setup(Map<String, String> environment, Admin.Option... options) {
       this.app =
           FwApp.create(
               "acme",
@@ -144,7 +144,7 @@ final class AdminFixture {
 
   /** The same application with the admin area declared for platform operators only. */
   static Setup areaSetup() {
-    return new Setup(Map.of("APP_ENV", "test"), AdminModule.Option.OPERATORS_ONLY);
+    return new Setup(Map.of("APP_ENV", "test"), Admin.Option.OPERATORS_ONLY);
   }
 
   static Running<Services> start(AdminSection... sections) {

@@ -1,6 +1,5 @@
 package io.flowcatalyst.framework.http.openapi;
 
-import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Declarations;
 import io.flowcatalyst.framework.core.FwApp;
 import java.io.IOException;
@@ -30,25 +29,6 @@ public final class OpenApiTesting {
 
   private OpenApiTesting() {}
 
-  /**
-   * Fails unless the document the builder's modules declare can be written: every problem the
-   * {@code openapi} command would print, with no committed file needed. Start-up checks the schemas
-   * too ({@link OpenApi#check}); this also checks the info and the security schemes.
-   *
-   * <pre>{@code
-   * @Test
-   * void theOpenApiDocumentBuilds() {
-   *   OpenApiTesting.assertBuilds(MyApp.builder());
-   * }
-   * }</pre>
-   *
-   * @param app the application's builder, not started; it is used up
-   * @throws AssertionError with every problem
-   */
-  public static void assertBuilds(AppBuilder app) {
-    written(app.declarations());
-  }
-
   /** Fails unless the OpenAPI document declared on {@code app} can be written. */
   public static void assertBuilds(FwApp app) {
     written(app.declarations());
@@ -66,17 +46,6 @@ public final class OpenApiTesting {
               "the OpenAPI document cannot be written:\n  - " + String.join("\n  - ", refused.problems()));
       case OpenApiDocument.Written written -> written.json();
     };
-  }
-
-  /**
-   * Fails unless the committed document equals the one the builder's modules declare.
-   *
-   * @param app the application's builder, not started; it is used up
-   * @param committed the committed document, for example {@code web/openapi.json}
-   * @throws AssertionError with every problem, or with a line diff
-   */
-  public static void assertCommitted(AppBuilder app, Path committed) {
-    assertCommitted(app.declarations(), committed);
   }
 
   /** Fails unless the committed document equals the one declared on {@code app}. */

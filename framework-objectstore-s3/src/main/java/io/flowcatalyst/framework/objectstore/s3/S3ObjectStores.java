@@ -1,14 +1,11 @@
 package io.flowcatalyst.framework.objectstore.s3;
 
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.objectstore.ObjectKeys;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
 import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilities;
 import io.flowcatalyst.framework.objectstore.ObjectStoreFactories;
-import io.flowcatalyst.framework.objectstore.ObjectStoreFactory;
 import java.net.URI;
-import java.time.InstantSource;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
@@ -18,7 +15,7 @@ import org.jspecify.annotations.Nullable;
  * configured here.
  *
  * <pre>{@code
- * ObjectStoresModule.builder()
+ * ObjectStores.builder(boot)
  *     .store("archive", S3ObjectStores.s3("acme-archive").withPrefix("ingest/sets"))
  *     .build()
  * }</pre>
@@ -68,8 +65,7 @@ public final class S3ObjectStores {
       int maxBytes,
       boolean verifyAtStartup,
       long maxStreamBytes,
-      boolean uploadCleanup)
-      implements ObjectStoreFactory {
+      boolean uploadCleanup) {
 
     /** Checks the values. */
     public S3Store {
@@ -176,12 +172,13 @@ public final class S3ObjectStores {
       return new S3Store(bucket, prefix, region, endpoint, maxBytes, verifyAtStartup, maxStreamBytes, value);
     }
 
-    @Override
-    public ObjectStore create(String name, Lookup lookup) {
-      return S3ObjectStore.open(name, this, lookup.get(InstantSource.class));
-    }
-
-    /** Linear-boot factory method. */
+    /**
+     * Opens the S3 object store.
+     *
+     * @param name the store's name
+     * @param boot the application boot context
+     * @return the opened object store
+     */
     public ObjectStore create(String name, Boot boot) {
       return S3ObjectStore.open(name, this, boot.clock());
     }

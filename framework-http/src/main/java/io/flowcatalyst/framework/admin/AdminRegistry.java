@@ -3,13 +3,13 @@ package io.flowcatalyst.framework.admin;
 import java.util.List;
 
 /**
- * The checked registry as a service: every section modules registered, in registration order (the
- * framework's {@code about} first). Provided by {@link AdminModule}; building it is where the
+ * The checked registry as a service: every section registered, in registration order (the
+ * framework's {@code about} first). Built by {@link Admin.Declared#mount}; building it is where the
  * registry-wide start-up rules run.
  *
  * @param sections the sections
  * @param operatorsOnlyArea whether the admin area was declared for platform operators only
- *     ({@link AdminModule.Option#OPERATORS_ONLY})
+ *     ({@link Admin.Option#OPERATORS_ONLY})
  */
 public record AdminRegistry(List<AdminSection> sections, boolean operatorsOnlyArea) {
 

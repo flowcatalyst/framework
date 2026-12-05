@@ -2,7 +2,6 @@ package io.flowcatalyst.framework.auth;
 
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
-import io.flowcatalyst.framework.core.App;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.LinkedHashMap;
@@ -57,23 +56,6 @@ public final class AuthTesting {
       throw new IllegalStateException("AuthTesting is allowed only when APP_ENV is 'test' (it is '" + env + "')");
     }
     return new AuthTesting(auth.sessions(), auth::requireField, auth.clock(), auth.issuer());
-  }
-
-  /**
-   * The helper for a started application with {@link AuthModule}.
-   *
-   * @param app the application
-   * @return the helper
-   * @throws IllegalStateException when {@code APP_ENV} is not {@code test}
-   */
-  public static AuthTesting of(App app) {
-    String env = app.config().environment();
-    if (!env.equals("test")) {
-      throw new IllegalStateException("AuthTesting is allowed only when APP_ENV is 'test' (it is '" + env + "')");
-    }
-    AuthModule.Services services = app.get(AuthModule.Services.class);
-    return new AuthTesting(
-        app.get(Sessions.class), services::requireField, app.get(InstantSource.class), Platform.normalise(app.config().get(AuthModule.ISSUER)));
   }
 
   /**

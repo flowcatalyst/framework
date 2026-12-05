@@ -59,7 +59,7 @@ class PlatformApiCallTest {
           app.services()
               .serviceClients()
               .register(
-                  ServiceOptions.builder("platform", app.config().get(FlowCatalystModule.BASE_URL))
+                  ServiceOptions.builder("platform", app.config().get(FlowCatalyst.BASE_URL))
                       .auth(Auth.bearer(platformClient::accessToken, platformClient::clearToken))
                       .build());
 

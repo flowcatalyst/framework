@@ -28,13 +28,13 @@ import java.util.Optional;
 public final class ObjectRoutes {
 
   /** The module id. */
-  public static final String ID = ObjectRoutesModule.ID;
+  public static final String ID = "object-store-routes";
 
   /** The code of a request that is not a URL this application signed. */
-  public static final String CODE_INVALID = ObjectRoutesModule.CODE_INVALID;
+  public static final String CODE_INVALID = "SIGNED_URL_INVALID";
 
   /** The code of a URL this application signed that has expired. */
-  public static final String CODE_EXPIRED = ObjectRoutesModule.CODE_EXPIRED;
+  public static final String CODE_EXPIRED = "SIGNED_URL_EXPIRED";
 
   private ObjectRoutes() {}
 

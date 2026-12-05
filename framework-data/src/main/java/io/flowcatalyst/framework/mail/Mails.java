@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.mail;
 
 import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarer;
@@ -36,8 +37,42 @@ import org.slf4j.spi.LoggingEventBuilder;
  */
 public final class Mails {
 
-  /** The module id. */
-  public static final String ID = MailModule.ID;
+  /** The module's id; it claims the configuration component {@code mail}. */
+  public static final String ID = "mail";
+
+  /** The values of {@code mail.driver}. */
+  public enum Driver {
+    /** A {@code MAIL} row of the outbox, written with the change; the platform sends it. */
+    PLATFORM,
+    /**
+     * Nothing is written and nothing is sent: each message is logged once the run commits (its id,
+     * type, client, recipients, subject and text body; the HTML body's length only), so a developer
+     * can read a sign-in link from the console. Refused unless {@code APP_ENV} is local or test.
+     */
+    LOG
+  }
+
+  /** {@code mail.driver}; unset, it is {@code log} when {@code APP_ENV} is local or test, otherwise {@code platform}. */
+  public static final Setting<Driver> DRIVER =
+      Setting.enumOf("mail.driver", List.of(Driver.values()))
+          .describedAs(
+              "How mail is sent: platform (a MAIL row of the outbox, sent by the platform) or log (nothing is sent, each message is logged; only when APP_ENV is local or test). Default: log when APP_ENV is local or test, otherwise platform.");
+
+  /**
+   * Hands the declared types to what sends them to the platform's sync ({@code PlatformMail.sync()}
+   * in {@code framework-flowcatalyst}).
+   */
+  @FunctionalInterface
+  public interface Sync {
+
+    /**
+     * Called once while declaring, with the declared types in order.
+     *
+     * @param declarer the declarer for the mail module
+     * @param types the declared types
+     */
+    void register(Declarer declarer, List<MailType> types);
+  }
 
   private static final Logger LOG = LoggerFactory.getLogger(Mails.class);
   private static final Pattern CODE = Pattern.compile("[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*){3}");
@@ -52,13 +87,22 @@ public final class Mails {
 
   /** Declares {@code mail.driver} and the application's message types. */
   public static Declared declare(FwApp app, List<MailType> types) {
+    return declare(app, types, null);
+  }
+
+  /** Declares {@code mail.driver}, the application's message types, and an optional platform sync. */
+  public static Declared declare(FwApp app, List<MailType> types, @Nullable Sync sync) {
     Declarer d = app.module(ID);
     d.claimComponent(ID);
-    d.declare(MailModule.DRIVER);
+    d.declare(DRIVER);
     for (MailType t : types) {
       t.markDeclared();
     }
-    return new Declared(List.copyOf(types));
+    List<MailType> copy = List.copyOf(types);
+    if (sync != null) {
+      sync.register(d, copy);
+    }
+    return new Declared(copy);
   }
 
   /** Builds {@link Mails} using the configured driver (log or platform outbox). */
@@ -71,23 +115,23 @@ public final class Mails {
     List<Problem> problems = new ArrayList<>();
     String env = config.environment();
     boolean local = env.equals("local") || env.equals("test");
-    MailModule.Driver driver =
-        config.find(MailModule.DRIVER).orElse(local ? MailModule.Driver.LOG : MailModule.Driver.PLATFORM);
-    if (driver == MailModule.Driver.LOG && !local) {
+    Driver driver =
+        config.find(DRIVER).orElse(local ? Driver.LOG : Driver.PLATFORM);
+    if (driver == Driver.LOG && !local) {
       problems.add(
           Problem.of(
               ID,
-              MailModule.DRIVER.key(),
+              DRIVER.key(),
               "log is allowed only when APP_ENV is local or test (it is '"
                   + env
                   + "'): a deployed service must not print mail to its log and send nothing"));
     }
     DataSource dataSource = database == null ? null : database.dataSource();
-    if (driver == MailModule.Driver.PLATFORM && (outbox == null || dataSource == null)) {
+    if (driver == Driver.PLATFORM && (outbox == null || dataSource == null)) {
       problems.add(
           Problem.of(
               ID,
-              MailModule.DRIVER.key(),
+              DRIVER.key(),
               "platform writes MAIL rows to the outbox: pass both Database and OutboxWriter to Mails.build"));
     }
     String appName = boot.appName();
@@ -112,7 +156,7 @@ public final class Mails {
                 "fw_mail_messages_total",
                 "Mails written, by message type (the log driver counts too).",
                 "type");
-    if (driver == MailModule.Driver.LOG) {
+    if (driver == Driver.LOG) {
       LOG.info("mail: mail.driver is log: no mail is sent, each message is logged");
     }
     return new Mails(driver, boot.ids(), counter, outbox, dataSource, declared.types());
@@ -135,7 +179,7 @@ public final class Mails {
     return null;
   }
 
-  private final MailModule.Driver driver;
+  private final Driver driver;
   private final Ids ids;
   private final Counter count;
   private final @Nullable OutboxWriter outbox;
@@ -143,7 +187,7 @@ public final class Mails {
   private final List<MailType> types;
 
   Mails(
-      MailModule.Driver driver,
+      Driver driver,
       Ids ids,
       Counter count,
       @Nullable OutboxWriter outbox,
@@ -162,7 +206,7 @@ public final class Mails {
    *
    * @return the driver
    */
-  public MailModule.Driver driver() {
+  public Driver driver() {
     return driver;
   }
 
@@ -194,7 +238,7 @@ public final class Mails {
   public ModuleStep mail(Context context, Mail mail) {
     String id = ids.generate();
     ModuleStep report = ModuleStep.afterCommit(() -> counted(context, id, mail));
-    if (driver == MailModule.Driver.LOG) {
+    if (driver == Driver.LOG) {
       return report;
     }
     return ModuleStep.steps(ModuleStep.item(item(context, id, mail)), report);
@@ -215,7 +259,7 @@ public final class Mails {
   public void send(Tx tx, Context context, Mail mail) throws SQLException {
     String id = ids.generate();
     OutboxWriter w = outbox;
-    if (driver == MailModule.Driver.PLATFORM && w != null) {
+    if (driver == Driver.PLATFORM && w != null) {
       w.writeItem(tx, context, item(context, id, mail));
     }
     counted(context, id, mail);
@@ -233,7 +277,7 @@ public final class Mails {
     String id = ids.generate();
     OutboxWriter w = outbox;
     DataSource ds = dataSource;
-    if (driver == MailModule.Driver.PLATFORM && w != null && ds != null) {
+    if (driver == Driver.PLATFORM && w != null && ds != null) {
       try (Connection connection = ds.getConnection()) {
         connection.setAutoCommit(false);
         connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
@@ -263,7 +307,7 @@ public final class Mails {
     count.labels(code).inc();
     LoggingEventBuilder line =
         LOG.atInfo().addKeyValue("mail_id", id).addKeyValue("mail_type", code).addKeyValue("client", context.client().value());
-    if (driver != MailModule.Driver.LOG) {
+    if (driver != Driver.LOG) {
       line.addKeyValue("recipients", mail.recipients()).log("mail written to the outbox");
       return;
     }

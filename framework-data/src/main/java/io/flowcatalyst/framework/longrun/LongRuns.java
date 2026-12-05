@@ -20,6 +20,8 @@ import io.flowcatalyst.framework.database.MigrationSet;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.Outcome;
+import io.flowcatalyst.framework.http.PathParam;
+import io.flowcatalyst.framework.http.QueryParam;
 import io.flowcatalyst.framework.http.RouteOptions;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.openapi.OpenApi;
@@ -30,6 +32,8 @@ import io.flowcatalyst.framework.metrics.Counter;
 import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.Timer;
 import io.flowcatalyst.framework.objectstore.ObjectStores;
+import io.flowcatalyst.framework.partitions.Interval;
+import io.flowcatalyst.framework.partitions.Key;
 import io.flowcatalyst.framework.partitions.Partitions;
 import io.flowcatalyst.framework.partitions.Retention;
 import io.flowcatalyst.framework.partitions.Table;
@@ -88,15 +92,77 @@ import tools.jackson.databind.JsonNode;
  */
 public final class LongRuns {
 
-  /** The module id. */
-  public static final String ID = LongRunModule.ID;
+  /** The module's id; it claims the configuration component {@code longrun}. */
+  public static final String ID = "longrun";
+
+  /** How long a delivery goes on taking steps of a run before it hands over to a follow-up job. */
+  public static final Setting<Duration> DELIVERY_BUDGET =
+      Setting.duration("longrun.delivery-budget")
+          .withDefault(Duration.ofSeconds(10))
+          .describedAs("How long a delivery goes on taking steps of a run before it hands over to a follow-up dispatch job (0s to 10m).");
+
+  /** The wait before a failed step is tried again; doubled for each failure in a row. */
+  public static final Setting<Duration> RETRY_BACKOFF =
+      Setting.duration("longrun.retry-backoff")
+          .withDefault(Duration.ofSeconds(5))
+          .describedAs("The wait before a failed step is tried again; doubled for each failure in a row, at most 5 minutes (0s to 5m).");
+
+  /** The shortest time between two progress pushes of one run. */
+  public static final Setting<Duration> PROGRESS_INTERVAL =
+      Setting.duration("longrun.progress-interval")
+          .withDefault(Duration.ofSeconds(1))
+          .describedAs("The shortest time between two progress pushes of one run (0s to 1m).");
+
+  /** The largest checkpoint, and the largest parameters, of a run, in bytes of JSON. */
+  public static final Setting<Integer> MAX_CHECKPOINT_BYTES =
+      Setting.integer("longrun.max-checkpoint-bytes")
+          .withDefault(64 * 1024)
+          .describedAs("The largest checkpoint, and the largest parameters, of a run, in bytes of JSON (1024 to 1048576).");
+
+  /** The largest result stored on a run's record, in bytes of JSON. */
+  public static final Setting<Integer> MAX_RESULT_BYTES =
+      Setting.integer("longrun.max-result-bytes")
+          .withDefault(64 * 1024)
+          .describedAs("The largest result stored on a run's record, in bytes of JSON (1024 to 1048576).");
+
+  /** The platform's id of the dispatch pool the runs' jobs use. */
+  public static final Setting<String> DISPATCH_POOL_ID =
+      Setting.string("longrun.dispatch-pool-id")
+          .describedAs("The platform's id of the dispatch pool the runs' jobs use.");
+
+  /** How often the repair loop looks for runs that nothing ended at their deadline; 0s is off. */
+  public static final Setting<Duration> REPAIR_INTERVAL =
+      Setting.duration("longrun.repair-interval")
+          .withDefault(Duration.ofHours(1))
+          .describedAs("How often the repair loop looks for runs that nothing ended at their deadline (1m to 24h); 0s turns the loop off.");
+
+  /** How long past its deadline a run must be before the repair loop ends it. */
+  public static final Setting<Duration> REPAIR_GRACE =
+      Setting.duration("longrun.repair-grace")
+          .withDefault(Duration.ofMinutes(10))
+          .describedAs(
+              "How long past its deadline a run must be before the repair loop ends it, so that a deadline timer that is only late is not taken for a lost one (1m to 24h).");
+
+  /** The longest wait before the first pass of the repair loop after start-up. */
+  static volatile Duration repairFirstDelay = Duration.ofMinutes(1);
+
+  static final PathParam<String> RUN_ID = PathParam.string("id");
+  static final QueryParam<@Nullable String> KIND_QUERY = QueryParam.string("kind").optional();
+  static final QueryParam<@Nullable State> STATE_QUERY = QueryParam.enumOf("state", State.class).optional();
+  static final QueryParam<Boolean> ALL_QUERY = QueryParam.bool("all").defaultValue(false);
+  static final QueryParam<Integer> LIMIT_QUERY = QueryParam.integer("limit").defaultValue(20);
+  static final QueryParam<@Nullable String> AFTER_QUERY = QueryParam.string("after").optional();
 
   private static final Pattern LITERAL_PATH = Pattern.compile("(/[A-Za-z0-9._~-]+)+");
   private static final Pattern POOL_ID = Pattern.compile("[0-9A-Za-z_-]{1,17}");
 
   /** Partition table declaration for {@code fw_long_runs}. */
   public static Table table(Retention retention) {
-    return LongRunModule.table(retention);
+    return Table.named(TABLE_NAME)
+        .by(Key.byId(ID_PREFIX))
+        .interval(Interval.WEEK)
+        .ahead(4)
+        .retention(retention);
   }
 
   /** Declares {@code longrun.*} settings, {@code fw_long_runs} migration, and OpenAPI operations under {@code /api}. */
@@ -112,7 +178,7 @@ public final class LongRuns {
             .id("getLongRun")
             .summary("Read a long-running operation")
             .tag("long-runs")
-            .path(LongRunModule.RUN_ID)
+            .path(RUN_ID)
             .requiresContext()
             .error(404, "NOT_FOUND", "there is no such run, or it is not the caller's to read")
             .build();
@@ -122,11 +188,11 @@ public final class LongRuns {
             .summary("List long-running operations, newest first")
             .tag("long-runs")
             .query(
-                LongRunModule.KIND_QUERY,
-                LongRunModule.STATE_QUERY,
-                LongRunModule.ALL_QUERY,
-                LongRunModule.LIMIT_QUERY,
-                LongRunModule.AFTER_QUERY)
+                KIND_QUERY,
+                STATE_QUERY,
+                ALL_QUERY,
+                LIMIT_QUERY,
+                AFTER_QUERY)
             .requiresContext()
             .error(403, "FORBIDDEN", "all=true needs the permission to read the runs of others")
             .build();
@@ -135,21 +201,21 @@ public final class LongRuns {
             .id("cancelLongRun")
             .summary("Ask for a long-running operation to be stopped")
             .tag("long-runs")
-            .path(LongRunModule.RUN_ID)
+            .path(RUN_ID)
             .requiresContext()
             .error(403, "FORBIDDEN", "the caller may read the run but not cancel it")
             .error(404, "NOT_FOUND", "there is no such run, or it is not the caller's to read")
             .build();
     Declarer d = app.module(ID);
     d.claimComponent("longrun");
-    d.declare(LongRunModule.DELIVERY_BUDGET);
-    d.declare(LongRunModule.RETRY_BACKOFF);
-    d.declare(LongRunModule.PROGRESS_INTERVAL);
-    d.declare(LongRunModule.MAX_CHECKPOINT_BYTES);
-    d.declare(LongRunModule.MAX_RESULT_BYTES);
-    d.declare(LongRunModule.DISPATCH_POOL_ID);
-    d.declare(LongRunModule.REPAIR_INTERVAL);
-    d.declare(LongRunModule.REPAIR_GRACE);
+    d.declare(DELIVERY_BUDGET);
+    d.declare(RETRY_BACKOFF);
+    d.declare(PROGRESS_INTERVAL);
+    d.declare(MAX_CHECKPOINT_BYTES);
+    d.declare(MAX_RESULT_BYTES);
+    d.declare(DISPATCH_POOL_ID);
+    d.declare(REPAIR_INTERVAL);
+    d.declare(REPAIR_GRACE);
     MigrationSet.contribute(d, LongRuns.class, "db/migration/longrun");
     OpenApi.declare(d, getOp, listOp, cancelOp);
     return new Declared(basePath, base, getOp, listOp, cancelOp);
@@ -250,43 +316,43 @@ public final class LongRuns {
                 null,
                 "the base path \"" + declared.rawBasePath + "\" must be literal segments such as /api"));
       }
-      Duration budget = config.get(LongRunModule.DELIVERY_BUDGET);
-      range(problems, LongRunModule.DELIVERY_BUDGET, budget, Duration.ZERO, Duration.ofMinutes(10));
-      Duration backoff = config.get(LongRunModule.RETRY_BACKOFF);
-      range(problems, LongRunModule.RETRY_BACKOFF, backoff, Duration.ZERO, Duration.ofMinutes(5));
-      Duration pushEvery = config.get(LongRunModule.PROGRESS_INTERVAL);
-      range(problems, LongRunModule.PROGRESS_INTERVAL, pushEvery, Duration.ZERO, Duration.ofMinutes(1));
-      int maxCheckpoint = config.get(LongRunModule.MAX_CHECKPOINT_BYTES);
+      Duration budget = config.get(DELIVERY_BUDGET);
+      range(problems, DELIVERY_BUDGET, budget, Duration.ZERO, Duration.ofMinutes(10));
+      Duration backoff = config.get(RETRY_BACKOFF);
+      range(problems, RETRY_BACKOFF, backoff, Duration.ZERO, Duration.ofMinutes(5));
+      Duration pushEvery = config.get(PROGRESS_INTERVAL);
+      range(problems, PROGRESS_INTERVAL, pushEvery, Duration.ZERO, Duration.ofMinutes(1));
+      int maxCheckpoint = config.get(MAX_CHECKPOINT_BYTES);
       if (maxCheckpoint < 1024 || maxCheckpoint > 1 << 20) {
         problems.add(
             Problem.of(
                 ID,
-                LongRunModule.MAX_CHECKPOINT_BYTES.key(),
+                MAX_CHECKPOINT_BYTES.key(),
                 "must be 1024 to 1048576, was " + maxCheckpoint));
       }
-      int maxResult = config.get(LongRunModule.MAX_RESULT_BYTES);
+      int maxResult = config.get(MAX_RESULT_BYTES);
       if (maxResult < 1024 || maxResult > 1 << 20) {
         problems.add(
             Problem.of(
-                ID, LongRunModule.MAX_RESULT_BYTES.key(), "must be 1024 to 1048576, was " + maxResult));
+                ID, MAX_RESULT_BYTES.key(), "must be 1024 to 1048576, was " + maxResult));
       }
-      String pool = config.find(LongRunModule.DISPATCH_POOL_ID).orElse(null);
+      String pool = config.find(DISPATCH_POOL_ID).orElse(null);
       if (pool != null && !POOL_ID.matcher(pool).matches()) {
         problems.add(
-            Problem.of(ID, LongRunModule.DISPATCH_POOL_ID.key(), "must match [0-9A-Za-z_-]{1,17}"));
+            Problem.of(ID, DISPATCH_POOL_ID.key(), "must match [0-9A-Za-z_-]{1,17}"));
       }
-      Duration repairEvery = config.get(LongRunModule.REPAIR_INTERVAL);
+      Duration repairEvery = config.get(REPAIR_INTERVAL);
       if (!repairEvery.isZero()
           && (repairEvery.compareTo(Duration.ofMinutes(1)) < 0
               || repairEvery.compareTo(Duration.ofHours(24)) > 0)) {
         problems.add(
             Problem.of(
                 ID,
-                LongRunModule.REPAIR_INTERVAL.key(),
+                REPAIR_INTERVAL.key(),
                 "must be 0s (off) or from 1m to 24h, was " + repairEvery));
       }
-      Duration repairGrace = config.get(LongRunModule.REPAIR_GRACE);
-      range(problems, LongRunModule.REPAIR_GRACE, repairGrace, Duration.ofMinutes(1), Duration.ofHours(24));
+      Duration repairGrace = config.get(REPAIR_GRACE);
+      range(problems, REPAIR_GRACE, repairGrace, Duration.ofMinutes(1), Duration.ofHours(24));
       String env = config.environment();
       if (signResults && objectStores == null) {
         problems.add(
@@ -339,9 +405,9 @@ public final class LongRuns {
                   signResults));
       if (repairEvery.compareTo(Duration.ZERO) > 0) {
         Duration first =
-            repairEvery.compareTo(LongRunModule.repairFirstDelay) < 0
+            repairEvery.compareTo(repairFirstDelay) < 0
                 ? repairEvery
-                : LongRunModule.repairFirstDelay;
+                : repairFirstDelay;
         LoopOptions opts =
             LoopOptions.every(repairEvery)
                 .initialDelay(first)
@@ -353,26 +419,26 @@ public final class LongRuns {
         boot.background().loop(REPAIR_LOOP_NAME, opts, tick -> runs.repair());
       }
       Routes own = routes.forModule(ID);
-      own.bind(declared.getOp, request -> runs.view(request.context(), request.path(LongRunModule.RUN_ID)));
+      own.bind(declared.getOp, request -> runs.view(request.context(), request.path(RUN_ID)));
       own.bind(
           declared.listOp,
           request -> {
-            int limit = request.query(LongRunModule.LIMIT_QUERY);
+            int limit = request.query(LIMIT_QUERY);
             if (limit < 1 || limit > 100) {
               return Outcome.failed(400, "VALIDATION", "limit must be 1 to 100");
             }
             return runs.list(
                 request.context(),
                 new ListOptions(
-                    request.query(LongRunModule.KIND_QUERY),
-                    request.query(LongRunModule.STATE_QUERY),
-                    request.query(LongRunModule.ALL_QUERY),
+                    request.query(KIND_QUERY),
+                    request.query(STATE_QUERY),
+                    request.query(ALL_QUERY),
                     limit,
-                    request.query(LongRunModule.AFTER_QUERY)));
+                    request.query(AFTER_QUERY)));
           });
       own.bind(
           declared.cancelOp,
-          request -> runs.cancel(request.context(), request.path(LongRunModule.RUN_ID)));
+          request -> runs.cancel(request.context(), request.path(RUN_ID)));
       if (objectStores != null) {
         own.get(
             declared.base + "/long-runs/{id}/result",
@@ -662,13 +728,13 @@ public final class LongRuns {
     if (!problems.isEmpty()) {
       List<Problem> out = new ArrayList<>();
       for (String p : problems) {
-        out.add(Problem.of(LongRunModule.ID, "kind " + kind.name(), p));
+        out.add(Problem.of(ID, "kind " + kind.name(), p));
       }
       throw new StartupException(out);
     }
     if (kinds.putIfAbsent(kind.name(), new Work<>(kind, step)) != null) {
       throw new StartupException(
-          List.of(Problem.of(LongRunModule.ID, "kind " + kind.name(), "the kind '" + kind.name() + "' is handled twice")));
+          List.of(Problem.of(ID, "kind " + kind.name(), "the kind '" + kind.name() + "' is handled twice")));
     }
   }
 

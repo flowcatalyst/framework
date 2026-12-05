@@ -21,6 +21,7 @@ import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.OperationRequest;
 import io.flowcatalyst.framework.http.Outcome;
+import io.flowcatalyst.framework.http.PathParam;
 import io.flowcatalyst.framework.http.RouteOptions;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.openapi.OpenApi;
@@ -52,7 +53,69 @@ import org.slf4j.LoggerFactory;
 /** Linear Declare &rarr; Build entry point for the client lifecycle capability. */
 public final class ClientLifecycle {
 
-  public static final String ID = ClientLifecycleModule.ID;
+  /** The module's id. */
+  public static final String ID = "client-lifecycle";
+
+  /** How often the reconcile runs. */
+  public static final Setting<Duration> RECONCILE_INTERVAL =
+      Setting.duration("client-lifecycle.reconcile-interval")
+          .withDefault(Duration.ofHours(1))
+          .describedAs("How often the reconcile compares the registry with the platform's listing and repairs what a lost message left (1m to 24h).");
+
+  /** How long a replica uses a client's state without reading the table. */
+  public static final Setting<Duration> CACHE_TTL =
+      Setting.duration("client-lifecycle.cache-ttl")
+          .withDefault(Duration.ofSeconds(15))
+          .describedAs("How long a replica may use a client's state without reading the table (1s to 5m).");
+
+  /** The shortest time between two questions to the platform about one client with no row. */
+  public static final Setting<Duration> UNKNOWN_RECHECK =
+      Setting.duration("client-lifecycle.unknown-recheck")
+          .withDefault(Duration.ofMinutes(1))
+          .describedAs("The shortest time between two questions to the platform about one client that has no row (10s to 1h).");
+
+  /** The delay answered to a delivery for a held client. */
+  public static final Setting<Duration> SUSPENDED_DEFER =
+      Setting.duration("client-lifecycle.suspended-defer")
+          .withDefault(Duration.ofMinutes(15))
+          .describedAs("The delay answered to a delivery for a client that is held (1m to 24h).");
+
+  /** How often the reconcile starts a failed transition again. */
+  public static final Setting<Integer> TRANSITION_ATTEMPTS =
+      Setting.integer("client-lifecycle.transition-attempts")
+          .withDefault(5)
+          .describedAs("How often the reconcile starts a failed transition again before it waits for an operator (1 to 100).");
+
+  /** How long before the platform's date the purge starts. */
+  public static final Setting<Duration> PURGE_LEAD =
+      Setting.duration("client-lifecycle.purge-lead")
+          .withDefault(Duration.ofHours(72))
+          .describedAs("How long before the platform's date the purge starts (1h to 30 days).");
+
+  /** The shortest time between an announcement and a purge without an operator's confirmation. */
+  public static final Setting<Duration> MIN_WAIT =
+      Setting.duration("client-lifecycle.min-wait")
+          .withDefault(Duration.ofDays(30))
+          .describedAs(
+              "The shortest time between an announcement and a purge without an operator's confirmation (0 to 90 days; 0 only when"
+                  + " APP_ENV is local or test).");
+
+  /** The retention of the application's own database backups. */
+  public static final Setting<Duration> BACKUP_RETENTION =
+      Setting.duration("client-lifecycle.backup-retention")
+          .withDefault(Duration.ofDays(30))
+          .describedAs("The retention of the application's own database backups, used for the proof's date (0 to 720h).");
+
+  /** How long a signed URL of an export file is valid. */
+  public static final Setting<Duration> EXPORT_LINK_EXPIRY =
+      Setting.duration("client-lifecycle.export-link-expiry")
+          .withDefault(Duration.ofMinutes(5))
+          .describedAs("How long a signed URL of an export file is valid (1s to 1h).");
+
+  /** How often the first listing is tried while the registry has never been filled. */
+  static final Duration FILL_INTERVAL = Duration.ofSeconds(15);
+
+  static final PathParam<String> CLIENT = PathParam.string("client");
 
   private static final Logger LOG = LoggerFactory.getLogger(ClientLifecycle.class);
   private static final Pattern LITERAL_PATH = Pattern.compile("(/[A-Za-z0-9._~-]+)+");
@@ -133,15 +196,15 @@ public final class ClientLifecycle {
       AdminOps adminOps = adminApplication == null ? null : createAdminOps(adminApplication);
       Declarer d = app.module(ID);
       d.claimComponent("client-lifecycle");
-      d.declare(ClientLifecycleModule.RECONCILE_INTERVAL);
-      d.declare(ClientLifecycleModule.CACHE_TTL);
-      d.declare(ClientLifecycleModule.UNKNOWN_RECHECK);
-      d.declare(ClientLifecycleModule.SUSPENDED_DEFER);
-      d.declare(ClientLifecycleModule.TRANSITION_ATTEMPTS);
-      d.declare(ClientLifecycleModule.PURGE_LEAD);
-      d.declare(ClientLifecycleModule.MIN_WAIT);
-      d.declare(ClientLifecycleModule.BACKUP_RETENTION);
-      d.declare(ClientLifecycleModule.EXPORT_LINK_EXPIRY);
+      d.declare(RECONCILE_INTERVAL);
+      d.declare(CACHE_TTL);
+      d.declare(UNKNOWN_RECHECK);
+      d.declare(SUSPENDED_DEFER);
+      d.declare(TRANSITION_ATTEMPTS);
+      d.declare(PURGE_LEAD);
+      d.declare(MIN_WAIT);
+      d.declare(BACKUP_RETENTION);
+      d.declare(EXPORT_LINK_EXPIRY);
       MigrationSet.contribute(d, ClientLifecycle.class, "db/migration/client-lifecycle");
       if (startOp != null && readOp != null) {
         OpenApi.declare(d, startOp, readOp);
@@ -267,36 +330,36 @@ public final class ClientLifecycle {
       }
       ClientRegistry.Settings settings =
           new ClientRegistry.Settings(
-              config.get(ClientLifecycleModule.RECONCILE_INTERVAL),
-              config.get(ClientLifecycleModule.CACHE_TTL),
-              config.get(ClientLifecycleModule.UNKNOWN_RECHECK),
-              config.get(ClientLifecycleModule.SUSPENDED_DEFER),
-              config.get(ClientLifecycleModule.TRANSITION_ATTEMPTS),
-              config.get(ClientLifecycleModule.PURGE_LEAD),
-              config.get(ClientLifecycleModule.MIN_WAIT),
-              config.get(ClientLifecycleModule.BACKUP_RETENTION),
-              config.get(ClientLifecycleModule.EXPORT_LINK_EXPIRY));
-      range(problems, ClientLifecycleModule.RECONCILE_INTERVAL, settings.reconcileEvery(), Duration.ofMinutes(1), Duration.ofHours(24));
-      range(problems, ClientLifecycleModule.CACHE_TTL, settings.cacheTtl(), Duration.ofSeconds(1), Duration.ofMinutes(5));
-      range(problems, ClientLifecycleModule.UNKNOWN_RECHECK, settings.unknownRecheck(), Duration.ofSeconds(10), Duration.ofHours(1));
-      range(problems, ClientLifecycleModule.SUSPENDED_DEFER, settings.suspendedDefer(), Duration.ofMinutes(1), Duration.ofHours(24));
+              config.get(RECONCILE_INTERVAL),
+              config.get(CACHE_TTL),
+              config.get(UNKNOWN_RECHECK),
+              config.get(SUSPENDED_DEFER),
+              config.get(TRANSITION_ATTEMPTS),
+              config.get(PURGE_LEAD),
+              config.get(MIN_WAIT),
+              config.get(BACKUP_RETENTION),
+              config.get(EXPORT_LINK_EXPIRY));
+      range(problems, RECONCILE_INTERVAL, settings.reconcileEvery(), Duration.ofMinutes(1), Duration.ofHours(24));
+      range(problems, CACHE_TTL, settings.cacheTtl(), Duration.ofSeconds(1), Duration.ofMinutes(5));
+      range(problems, UNKNOWN_RECHECK, settings.unknownRecheck(), Duration.ofSeconds(10), Duration.ofHours(1));
+      range(problems, SUSPENDED_DEFER, settings.suspendedDefer(), Duration.ofMinutes(1), Duration.ofHours(24));
       if (settings.attempts() < 1 || settings.attempts() > 100) {
         problems.add(
             Problem.of(
                 ID,
-                ClientLifecycleModule.TRANSITION_ATTEMPTS.key(),
+                TRANSITION_ATTEMPTS.key(),
                 "must be 1 to 100, was " + settings.attempts()));
       }
-      range(problems, ClientLifecycleModule.PURGE_LEAD, settings.purgeLead(), Duration.ofHours(1), Duration.ofDays(30));
-      range(problems, ClientLifecycleModule.MIN_WAIT, settings.minWait(), Duration.ZERO, Duration.ofDays(90));
-      range(problems, ClientLifecycleModule.BACKUP_RETENTION, settings.backupRetention(), Duration.ZERO, Duration.ofDays(30));
-      range(problems, ClientLifecycleModule.EXPORT_LINK_EXPIRY, settings.linkExpiry(), Duration.ofSeconds(1), Duration.ofHours(1));
+      range(problems, PURGE_LEAD, settings.purgeLead(), Duration.ofHours(1), Duration.ofDays(30));
+      range(problems, MIN_WAIT, settings.minWait(), Duration.ZERO, Duration.ofDays(90));
+      range(problems, BACKUP_RETENTION, settings.backupRetention(), Duration.ZERO, Duration.ofDays(30));
+      range(problems, EXPORT_LINK_EXPIRY, settings.linkExpiry(), Duration.ofSeconds(1), Duration.ofHours(1));
       String env = config.environment();
       if (settings.minWait().isZero() && !env.equals("local") && !env.equals("test")) {
         problems.add(
             Problem.of(
                 ID,
-                ClientLifecycleModule.MIN_WAIT.key(),
+                MIN_WAIT.key(),
                 "may be 0s only when APP_ENV is local or test (it is '" + env + "')"));
       }
       if (exportStore != null
@@ -375,7 +438,7 @@ public final class ClientLifecycle {
         boot.background()
             .loop(
                 ClientRegistry.FILL_LOOP_NAME,
-                LoopOptions.every(ClientLifecycleModule.FILL_INTERVAL),
+                LoopOptions.every(FILL_INTERVAL),
                 tick -> {
                   if (!registry.filled()) {
                     registry.reconcile();
@@ -436,7 +499,7 @@ public final class ClientLifecycle {
             .id("getAdminClient")
             .summary("Read one client's row and the proofs of its purges")
             .tag("admin")
-            .path(ClientLifecycleModule.CLIENT)
+            .path(CLIENT)
             .permission(view)
             .operatorsOnly()
             .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
@@ -446,7 +509,7 @@ public final class ClientLifecycle {
             .id("retryAdminClientTransition")
             .summary("Start a failed transition of a client again")
             .tag("admin")
-            .path(ClientLifecycleModule.CLIENT)
+            .path(CLIENT)
             .permission(manage)
             .operatorsOnly()
             .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
@@ -457,7 +520,7 @@ public final class ClientLifecycle {
             .id("confirmAdminClientPurgeDate")
             .summary("Confirm an offboarding date nearer than the minimum wait")
             .tag("admin")
-            .path(ClientLifecycleModule.CLIENT)
+            .path(CLIENT)
             .permission(manage)
             .operatorsOnly()
             .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
@@ -476,7 +539,7 @@ public final class ClientLifecycle {
             .id("startAdminClientExport")
             .summary("Start an export of everything the application holds of a client")
             .tag("admin")
-            .path(ClientLifecycleModule.CLIENT)
+            .path(CLIENT)
             .permission(manage)
             .operatorsOnly()
             .status(202)
@@ -488,7 +551,7 @@ public final class ClientLifecycle {
             .id("getAdminClientExport")
             .summary("Read the latest export of a client: its state and its files")
             .tag("admin")
-            .path(ClientLifecycleModule.CLIENT)
+            .path(CLIENT)
             .permission(manage)
             .operatorsOnly()
             .error(404, "NOT_FOUND", "the client has no export")
@@ -502,7 +565,7 @@ public final class ClientLifecycle {
             .id("purgeAdminClientWithoutExport")
             .summary("Let the purge of an offboarding start without its export")
             .tag("admin")
-            .path(ClientLifecycleModule.CLIENT)
+            .path(CLIENT)
             .permission(manage)
             .operatorsOnly()
             .error(404, "CLIENT_NOT_FOUND", "the registry has no such client")
@@ -535,7 +598,7 @@ public final class ClientLifecycle {
 
   private static ClientId clientIn(OperationRequest<?> request) {
     try {
-      ClientId client = new ClientId(request.path(ClientLifecycleModule.CLIENT));
+      ClientId client = new ClientId(request.path(CLIENT));
       if (client.equals(ClientId.PLATFORM)) {
         throw new HttpException(404, "CLIENT_NOT_FOUND", "There is no such client.");
       }

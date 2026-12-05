@@ -301,9 +301,9 @@ class PlatformActivityAdminTest {
 
   @Test
   void aTargetUrlLosesItsUserInfoQueryAndFragmentOnly() {
-    assertThat(PlatformActivityAdminModule.withoutSecrets("https://u:p@h.example:8443/a/b?x=1#f")).isEqualTo("https://h.example:8443/a/b");
-    assertThat(PlatformActivityAdminModule.withoutSecrets("https://h.example/a?x=1@y")).isEqualTo("https://h.example/a");
-    assertThat(PlatformActivityAdminModule.withoutSecrets("https://h.example/a@b")).isEqualTo("https://h.example/a@b");
-    assertThat(PlatformActivityAdminModule.withoutSecrets("not a url")).isEqualTo("not a url");
+    assertThat(PlatformAdmin.Activity.withoutSecrets("https://u:p@h.example:8443/a/b?x=1#f")).isEqualTo("https://h.example:8443/a/b");
+    assertThat(PlatformAdmin.Activity.withoutSecrets("https://h.example/a?x=1@y")).isEqualTo("https://h.example/a");
+    assertThat(PlatformAdmin.Activity.withoutSecrets("https://h.example/a@b")).isEqualTo("https://h.example/a@b");
+    assertThat(PlatformAdmin.Activity.withoutSecrets("not a url")).isEqualTo("not a url");
   }
 }

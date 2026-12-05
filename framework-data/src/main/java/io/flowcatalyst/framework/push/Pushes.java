@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.push;
 
 import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
@@ -21,7 +22,10 @@ import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.locks.LockGate;
 import io.flowcatalyst.framework.locks.LockKey;
 import io.flowcatalyst.framework.locks.LockStore;
+import io.flowcatalyst.framework.partitions.Interval;
+import io.flowcatalyst.framework.partitions.Key;
 import io.flowcatalyst.framework.partitions.Partitions;
+import io.flowcatalyst.framework.partitions.Retention;
 import io.flowcatalyst.framework.partitions.Table;
 import io.flowcatalyst.framework.usecase.InvalidPushException;
 import io.flowcatalyst.framework.usecase.Push;
@@ -54,8 +58,110 @@ import org.slf4j.LoggerFactory;
  */
 public final class Pushes {
 
-  /** The module id. */
-  public static final String ID = PushModule.ID;
+  /** The module id; the migration history is keyed by it (the Go framework's is the same). */
+  public static final String ID = "push";
+
+  /** The log drivers (push contract section 4). */
+  public enum Driver {
+    /**
+     * The table {@code fw_push_log} (A1, the default), partitioned by day: register {@link
+     * #logTable()} with {@code Partitions}.
+     */
+    POSTGRES,
+    /** A Redis stream (A2); give the driver with {@link Builder#redis}. */
+    REDIS
+  }
+
+  /** {@code push.driver}. */
+  public static final Setting<Driver> DRIVER =
+      Setting.enumOf("push.driver", List.of(Driver.values()))
+          .withDefault(Driver.POSTGRES)
+          .describedAs("Where the push log lives: postgres (fw_push_log) or redis (a Redis stream).");
+
+  /** {@code push.redis-instance}. */
+  public static final Setting<String> REDIS_INSTANCE =
+      Setting.string("push.redis-instance")
+          .describedAs("The Redis instance of the redis driver (default: the default instance).");
+
+  /** {@code push.retention}. */
+  public static final Setting<Duration> RETENTION =
+      Setting.duration("push.retention")
+          .withDefault(Duration.ofHours(24))
+          .describedAs("How long the log keeps a push for clients that resume (10m to 24h).");
+
+  /** {@code push.max-data-bytes}. */
+  public static final Setting<Integer> MAX_DATA_BYTES =
+      Setting.integer("push.max-data-bytes")
+          .withDefault(Push.DEFAULT_MAX_DATA_BYTES)
+          .describedAs("Largest push data, in bytes of JSON (1 to 65536).");
+
+  /** {@code push.max-topics}. */
+  public static final Setting<Integer> MAX_TOPICS =
+      Setting.integer("push.max-topics")
+          .withDefault(100)
+          .describedAs("Most topics one subscribe may ask for (1 to 1000).");
+
+  /** {@code push.relay.batch}. */
+  public static final Setting<Integer> RELAY_BATCH =
+      Setting.integer("push.relay.batch")
+          .withDefault(500)
+          .describedAs("Most outbox rows one relay run moves (1 to 5000).");
+
+  /** {@code push.relay.interval}. */
+  public static final Setting<Duration> RELAY_INTERVAL =
+      Setting.duration("push.relay.interval")
+          .withDefault(Duration.ofSeconds(1))
+          .describedAs("Longest wait between relay runs, and the hubs' poll (50ms to 10s).");
+
+  /** {@code push.relay.lease}. */
+  public static final Setting<Duration> RELAY_LEASE =
+      Setting.duration("push.relay.lease")
+          .withDefault(Duration.ofSeconds(5))
+          .describedAs(
+              "The relay lock's lease: how long pushes wait to be logged after the relay's instance died; refreshed every third of it (1s to 60s).");
+
+  /** {@code push.stream.buffer}. */
+  public static final Setting<Integer> STREAM_BUFFER =
+      Setting.integer("push.stream.buffer")
+          .withDefault(256)
+          .describedAs("Pushes a stream may fall behind before it is ended (16 to 10000).");
+
+  /** {@code push.stream.max-lifetime}. */
+  public static final Setting<Duration> STREAM_MAX_LIFETIME =
+      Setting.duration("push.stream.max-lifetime")
+          .withDefault(Duration.ofHours(1))
+          .describedAs("Longest life of a stream token (1m to 24h).");
+
+  /** {@code push.recent}. */
+  public static final Setting<Integer> RECENT =
+      Setting.integer("push.recent")
+          .withDefault(10_000)
+          .describedAs("Recent pushes each instance keeps in memory for replays (0 to 1000000).");
+
+  /** {@code push.max-streams}. */
+  public static final Setting<Integer> MAX_STREAMS =
+      Setting.integer("push.max-streams")
+          .withDefault(50_000)
+          .describedAs("Most streams open on one instance (at least 1).");
+
+  /** {@code push.max-streams-per-principal}. */
+  public static final Setting<Integer> MAX_STREAMS_PER_PRINCIPAL =
+      Setting.integer("push.max-streams-per-principal")
+          .withDefault(20)
+          .describedAs("Most streams of one principal on one instance (at least 1).");
+
+  /** {@code push.stream.secret}. */
+  public static final Setting<Secret> STREAM_SECRET =
+      Setting.secret("push.stream.secret")
+          .asRequired()
+          .describedAs("The key that signs stream tokens (HMAC-SHA256), at least 32 characters, the same on every instance.");
+
+  /** {@code push.ticket.key}. */
+  public static final Setting<Secret> TICKET_KEY =
+      Setting.secret("push.ticket.key")
+          .asRequired()
+          .describedAs(
+              "Ticket signing keys: <kid>:<base64url of a 32-byte Ed25519 seed>, comma-separated, the current key first, then the previous one.");
 
   private static final Logger LOG = LoggerFactory.getLogger(Pushes.class);
   private static final long START_WAIT_MILLIS = 10_000;
@@ -65,28 +171,32 @@ public final class Pushes {
 
   /** Partition table declaration for {@code fw_push_log}. */
   public static Table logTable() {
-    return PushModule.logTable();
+    return Table.named(PostgresLog.TABLE)
+        .by(Key.byColumn("logged_at"))
+        .interval(Interval.DAY)
+        .ahead(3)
+        .retention(Retention.dropAfter(Duration.ofHours(24)));
   }
 
   /** Declares {@code push.*} settings and the {@code fw_push_outbox}/{@code fw_push_log} migrations. */
   public static void declare(FwApp app) {
     Declarer d = app.module(ID);
     d.claimComponent("push");
-    d.declare(PushModule.DRIVER);
-    d.declare(PushModule.REDIS_INSTANCE);
-    d.declare(PushModule.RETENTION);
-    d.declare(PushModule.MAX_DATA_BYTES);
-    d.declare(PushModule.MAX_TOPICS);
-    d.declare(PushModule.RELAY_BATCH);
-    d.declare(PushModule.RELAY_INTERVAL);
-    d.declare(PushModule.RELAY_LEASE);
-    d.declare(PushModule.STREAM_BUFFER);
-    d.declare(PushModule.STREAM_MAX_LIFETIME);
-    d.declare(PushModule.RECENT);
-    d.declare(PushModule.MAX_STREAMS);
-    d.declare(PushModule.MAX_STREAMS_PER_PRINCIPAL);
-    d.declare(PushModule.STREAM_SECRET);
-    d.declare(PushModule.TICKET_KEY);
+    d.declare(DRIVER);
+    d.declare(REDIS_INSTANCE);
+    d.declare(RETENTION);
+    d.declare(MAX_DATA_BYTES);
+    d.declare(MAX_TOPICS);
+    d.declare(RELAY_BATCH);
+    d.declare(RELAY_INTERVAL);
+    d.declare(RELAY_LEASE);
+    d.declare(STREAM_BUFFER);
+    d.declare(STREAM_MAX_LIFETIME);
+    d.declare(RECENT);
+    d.declare(MAX_STREAMS);
+    d.declare(MAX_STREAMS_PER_PRINCIPAL);
+    d.declare(STREAM_SECRET);
+    d.declare(TICKET_KEY);
     MigrationSet.contribute(d, Pushes.class, "db/migration/push");
   }
 
@@ -208,49 +318,49 @@ public final class Pushes {
             Problem.of(
                 ID, null, "the base path starts with / and does not end with one: " + basePath));
       }
-      Duration retention = config.get(PushModule.RETENTION);
-      rangeOf(allProblems, PushModule.RETENTION, retention, Duration.ofMinutes(10), Duration.ofHours(24));
-      int maxData = config.get(PushModule.MAX_DATA_BYTES);
-      range(allProblems, PushModule.MAX_DATA_BYTES.key(), maxData, 1, Push.MAX_DATA_BYTES);
-      int maxTopics = config.get(PushModule.MAX_TOPICS);
-      range(allProblems, PushModule.MAX_TOPICS.key(), maxTopics, 1, 1000);
-      int batch = config.get(PushModule.RELAY_BATCH);
-      range(allProblems, PushModule.RELAY_BATCH.key(), batch, 1, 5000);
-      Duration interval = config.get(PushModule.RELAY_INTERVAL);
-      rangeOf(allProblems, PushModule.RELAY_INTERVAL, interval, Duration.ofMillis(50), Duration.ofSeconds(10));
-      Duration lease = config.get(PushModule.RELAY_LEASE);
-      rangeOf(allProblems, PushModule.RELAY_LEASE, lease, Duration.ofSeconds(1), Duration.ofMinutes(1));
-      int buffer = config.get(PushModule.STREAM_BUFFER);
-      range(allProblems, PushModule.STREAM_BUFFER.key(), buffer, 16, 10_000);
-      Duration maxLifetime = config.get(PushModule.STREAM_MAX_LIFETIME);
-      rangeOf(allProblems, PushModule.STREAM_MAX_LIFETIME, maxLifetime, Duration.ofMinutes(1), Duration.ofHours(24));
-      int recent = config.get(PushModule.RECENT);
-      range(allProblems, PushModule.RECENT.key(), recent, 0, 1_000_000);
-      int maxStreams = config.get(PushModule.MAX_STREAMS);
-      range(allProblems, PushModule.MAX_STREAMS.key(), maxStreams, 1, Integer.MAX_VALUE);
-      int perPrincipal = config.get(PushModule.MAX_STREAMS_PER_PRINCIPAL);
-      range(allProblems, PushModule.MAX_STREAMS_PER_PRINCIPAL.key(), perPrincipal, 1, Integer.MAX_VALUE);
-      String secret = config.get(PushModule.STREAM_SECRET).reveal();
+      Duration retention = config.get(RETENTION);
+      rangeOf(allProblems, RETENTION, retention, Duration.ofMinutes(10), Duration.ofHours(24));
+      int maxData = config.get(MAX_DATA_BYTES);
+      range(allProblems, MAX_DATA_BYTES.key(), maxData, 1, Push.MAX_DATA_BYTES);
+      int maxTopics = config.get(MAX_TOPICS);
+      range(allProblems, MAX_TOPICS.key(), maxTopics, 1, 1000);
+      int batch = config.get(RELAY_BATCH);
+      range(allProblems, RELAY_BATCH.key(), batch, 1, 5000);
+      Duration interval = config.get(RELAY_INTERVAL);
+      rangeOf(allProblems, RELAY_INTERVAL, interval, Duration.ofMillis(50), Duration.ofSeconds(10));
+      Duration lease = config.get(RELAY_LEASE);
+      rangeOf(allProblems, RELAY_LEASE, lease, Duration.ofSeconds(1), Duration.ofMinutes(1));
+      int buffer = config.get(STREAM_BUFFER);
+      range(allProblems, STREAM_BUFFER.key(), buffer, 16, 10_000);
+      Duration maxLifetime = config.get(STREAM_MAX_LIFETIME);
+      rangeOf(allProblems, STREAM_MAX_LIFETIME, maxLifetime, Duration.ofMinutes(1), Duration.ofHours(24));
+      int recent = config.get(RECENT);
+      range(allProblems, RECENT.key(), recent, 0, 1_000_000);
+      int maxStreams = config.get(MAX_STREAMS);
+      range(allProblems, MAX_STREAMS.key(), maxStreams, 1, Integer.MAX_VALUE);
+      int perPrincipal = config.get(MAX_STREAMS_PER_PRINCIPAL);
+      range(allProblems, MAX_STREAMS_PER_PRINCIPAL.key(), perPrincipal, 1, Integer.MAX_VALUE);
+      String secret = config.get(STREAM_SECRET).reveal();
       if (secret.length() < 32) {
         allProblems.add(
-            Problem.of(ID, PushModule.STREAM_SECRET.key(), "must be at least 32 characters"));
+            Problem.of(ID, STREAM_SECRET.key(), "must be at least 32 characters"));
       }
       TicketKeys keys = null;
       try {
-        keys = TicketKeys.parse(config.get(PushModule.TICKET_KEY).reveal());
+        keys = TicketKeys.parse(config.get(TICKET_KEY).reveal());
       } catch (IllegalArgumentException e) {
-        allProblems.add(Problem.of(ID, PushModule.TICKET_KEY.key(), String.valueOf(e.getMessage())));
+        allProblems.add(Problem.of(ID, TICKET_KEY.key(), String.valueOf(e.getMessage())));
       }
-      PushModule.Driver driver = config.get(PushModule.DRIVER);
-      if (log == null && driver == PushModule.Driver.REDIS && redisLog == null) {
+      Driver driver = config.get(DRIVER);
+      if (log == null && driver == Driver.REDIS && redisLog == null) {
         allProblems.add(
             Problem.of(
                 ID,
-                PushModule.DRIVER.key(),
+                DRIVER.key(),
                 "is redis, but Pushes.builder(...).redis(...) was not given the redis driver"));
       }
       if (log == null
-          && driver == PushModule.Driver.POSTGRES
+          && driver == Driver.POSTGRES
           && (partitions == null || !partitions.tables().contains(PostgresLog.TABLE))) {
         allProblems.add(
             Problem.of(
@@ -269,7 +379,7 @@ public final class Pushes {
       Log chosenLog =
           log != null
               ? log
-              : (driver == PushModule.Driver.REDIS && redisLog != null
+              : (driver == Driver.REDIS && redisLog != null
                   ? redisLog.get()
                   : new PostgresLog(dataSource));
       Hub hub =

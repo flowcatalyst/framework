@@ -1,6 +1,5 @@
 package io.flowcatalyst.framework.auth;
 
-import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
@@ -35,26 +34,6 @@ final class AuthApi {
           .build();
 
   private AuthApi() {}
-
-  /** Declares the operations, their fixed components and the security schemes this module resolves. */
-  static void declare(AppBuilder app, boolean bearer, boolean field) {
-    OpenApi.declare(app, SESSION, LOGOUT);
-    OpenApi.schema(app, AuthSession.class, Schema.oneOf(AuthSession.Authenticated.class, AuthSession.Anonymous.class));
-    OpenApi.property(app, AuthSession.Authenticated.class, "authenticated", Schema.bool().constant(true));
-    OpenApi.property(app, AuthSession.Anonymous.class, "authenticated", Schema.bool().constant(false));
-    OpenApi.property(app, AuthCsrf.class, "mode", Schema.string().constant("fetch-metadata"));
-    OpenApi.property(app, AuthCsrf.class, "jsonBodies", Schema.bool().constant(true));
-    OpenApi.property(app, AuthLogout.class, "loggedOut", Schema.bool().constant(true));
-    // a browser session is a person or a service account; a field worker (FIELD_WORKER) has no session
-    OpenApi.property(app, AuthPrincipal.class, "kind", Schema.string().enumOf("USER", "SERVICE"));
-    OpenApi.securityScheme(app, "session", SecurityScheme.cookie(SESSION_COOKIE));
-    if (bearer) {
-      OpenApi.securityScheme(app, "bearer", SecurityScheme.bearer("JWT"));
-    }
-    if (field) {
-      OpenApi.securityScheme(app, "dpop", SecurityScheme.dpop());
-    }
-  }
 
   /** Declares the operations, their fixed components and security schemes via a linear {@link Declarer}. */
   static void declare(Declarer d, boolean bearer, boolean field) {

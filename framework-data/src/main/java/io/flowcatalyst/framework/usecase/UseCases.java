@@ -52,6 +52,9 @@ import org.slf4j.spi.LoggingEventBuilder;
  */
 public final class UseCases {
 
+  /** The module id. */
+  public static final String ID = "usecase";
+
   private static final Logger LOG = LoggerFactory.getLogger(UseCases.class);
 
   private static final String SERIALIZATION_FAILURE = "40001";

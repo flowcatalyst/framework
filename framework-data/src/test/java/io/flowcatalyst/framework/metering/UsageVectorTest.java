@@ -94,7 +94,7 @@ class UsageVectorTest {
       }
       Meters meters =
           new Meters(
-              MeteringModule.Driver.PLATFORM,
+              Meters.Driver.PLATFORM,
               Map.of(meter.code(), meter),
               new MeteringTestPlatform("shop"),
               new Ids(CLOCK),

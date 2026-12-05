@@ -307,7 +307,7 @@ class DefinitionSyncTest {
   @Test
   void syncOnBootIsOffByDefault() {
     try (Running<FlowCatalyst.Service> app = start(Contributor.env(platform), orders())) {
-      assertThat(app.config().get(FlowCatalystModule.SYNC_ON_BOOT)).isFalse();
+      assertThat(app.config().get(FlowCatalyst.SYNC_ON_BOOT)).isFalse();
       assertThat(platform.syncRequests()).isEmpty();
     }
   }

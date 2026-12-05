@@ -31,32 +31,65 @@ import org.jspecify.annotations.Nullable;
 /** Linear Declare &rarr; Build entry point for the operators-only partitions admin section. */
 public final class PartitionsAdmin {
 
-  public static final String ID = PartitionsAdminModule.ID;
-  public static final String SECTION_ID = PartitionsAdminModule.SECTION_ID;
+  /** The module id. */
+  public static final String ID = "admin-partitions";
+
+  /** The id of the section. */
+  public static final String SECTION_ID = "partitions";
 
   private static final String ABSENT_TABLE_PREFIX = "no declared table is named '";
 
   private PartitionsAdmin() {}
 
+  /**
+   * The permission that opens the section and reads it: {@code {app}:admin:partitions:view}.
+   *
+   * @param application the application code
+   * @return the permission
+   */
   public static String view(ApplicationCode application) {
-    return PartitionsAdminModule.view(application);
+    return application.value() + ":admin:partitions:view";
   }
 
+  /**
+   * The permission of the two actions (run a pass, ensure a range): {@code
+   * {app}:admin:partitions:manage}.
+   *
+   * @param application the application code
+   * @return the permission
+   */
   public static String manage(ApplicationCode application) {
-    return PartitionsAdminModule.manage(application);
+    return application.value() + ":admin:partitions:manage";
+  }
+
+  /**
+   * The declared section, without handlers: what the registry, the OpenAPI document and a
+   * permission check see. A test of the operators-only rules uses it without a database.
+   *
+   * @param application the application code
+   * @return the section
+   */
+  public static AdminSection section(ApplicationCode application) {
+    PartitionsAdminApi.Operations ops =
+        new PartitionsAdminApi.Operations(view(application), manage(application));
+    return buildSection(application, ops);
+  }
+
+  private static AdminSection buildSection(
+      ApplicationCode application, PartitionsAdminApi.Operations ops) {
+    return AdminSection.of(SECTION_ID, "Partitions", "/admin/partitions", view(application))
+        .icon("i-lucide-database")
+        .description(
+            "The partitioned tables: their partitions, retention and archives, for platform operators.")
+        .operatorsOnly()
+        .serving(ops.list, ops.get, ops.archives, ops.pass, ops.ensure);
   }
 
   /** Declares the operators-only partitions admin section and its OpenAPI operations. */
   public static Declared declare(FwApp app, ApplicationCode application) {
     PartitionsAdminApi.Operations ops =
         new PartitionsAdminApi.Operations(view(application), manage(application));
-    AdminSection section =
-        AdminSection.of(SECTION_ID, "Partitions", "/admin/partitions", view(application))
-            .icon("i-lucide-database")
-            .description(
-                "The partitioned tables: their partitions, retention and archives, for platform operators.")
-            .operatorsOnly()
-            .serving(ops.list, ops.get, ops.archives, ops.pass, ops.ensure);
+    AdminSection section = buildSection(application, ops);
     Admin.section(app.module(ID), section);
     return new Declared(ops, section);
   }

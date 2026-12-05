@@ -1,36 +1,33 @@
 package io.flowcatalyst.framework.auth;
 
-import io.flowcatalyst.framework.core.Provider;
 import java.time.Duration;
 import org.jspecify.annotations.Nullable;
 
 /**
  * How an application accepts field workers (contract section 15). Off by default: pass these to
- * {@link AuthModule.Builder#fieldWorkers}. The platform signs the token, the device signs a proof
+ * {@link Auth.Builder#fieldWorkers}. The platform signs the token, the device signs a proof
  * for each request, and the application checks both; it never sees a PIN.
  *
  * <pre>{@code
- * AuthModule.builder()
+ * Auth.builder(boot)
  *     .application(new ApplicationCode("yard"))
  *     .fieldWorkers(FieldOptions.builder()
  *         .permissions(FieldPermissions.byDeviceMode(Set.of("yard:gate:open"), Set.of()))
- *         .replayCache(lookup -> RedisFieldReplayCache.create(lookup.get(RedisConnections.class).defaultInstance()))
+ *         .replayCache(RedisFieldReplayCache.create(redis))
  *         .build())
  * }</pre>
  *
  * <p>Needs {@code auth.cookie-keys} (the nonces derive from them) and {@link
- * AuthModule.Builder#application}, whose code a token's audience must equal.
+ * Auth.Builder#application}, whose code a token's audience must equal.
  */
 public final class FieldOptions {
 
   private final FieldPermissionResolver permissions;
-  private final @Nullable Provider<? extends FieldReplayCache> replayCache;
   private final @Nullable FieldReplayCache replayCacheInstance;
   private final Duration proofWindow;
 
   private FieldOptions(Builder b) {
     this.permissions = b.permissions;
-    this.replayCache = b.replayCache;
     this.replayCacheInstance = b.replayCacheInstance;
     this.proofWindow = b.proofWindow;
   }
@@ -57,10 +54,6 @@ public final class FieldOptions {
     return permissions;
   }
 
-  @Nullable Provider<? extends FieldReplayCache> replayCache() {
-    return replayCache;
-  }
-
   @Nullable FieldReplayCache replayCacheInstance() {
     return replayCacheInstance;
   }
@@ -73,7 +66,6 @@ public final class FieldOptions {
   public static final class Builder {
 
     private FieldPermissionResolver permissions = FieldPermissionResolver.of(FieldPermissions.none());
-    private @Nullable Provider<? extends FieldReplayCache> replayCache;
     private @Nullable FieldReplayCache replayCacheInstance;
     private Duration proofWindow = Duration.ofHours(24);
 
@@ -105,23 +97,15 @@ public final class FieldOptions {
     }
 
     /**
-     * Where accepted proof ids are remembered, built when the application starts. Default: the
-     * memory cache ({@link FieldReplayCache#memory}), which start-up warns about because replicas do
-     * not share it. An application with several replicas passes the Redis cache.
+     * Where accepted proof ids are remembered. Default: the memory cache ({@link
+     * FieldReplayCache#memory}), which start-up warns about because replicas do not share it. An
+     * application with several replicas passes the Redis cache.
      *
-     * @param provider builds the cache
+     * @param cache the replay cache
      * @return this builder
      */
-    public Builder replayCache(Provider<? extends FieldReplayCache> provider) {
-      this.replayCache = provider;
-      this.replayCacheInstance = null;
-      return this;
-    }
-
-    /** Direct replay cache instance for linear boot. */
     public Builder replayCache(FieldReplayCache cache) {
       this.replayCacheInstance = cache;
-      this.replayCache = null;
       return this;
     }
 

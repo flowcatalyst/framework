@@ -76,7 +76,7 @@ class McpResourceTest {
       Rig.Answer a = r.old("platform", "tools/list", "");
       assertThat(a.status()).as(a.body()).isEqualTo(200);
       assertThat(Things.ASKED.get(resource)).isEqualTo(new ResourceAudience(resource, "mcp.accept-issuer-audience"));
-      assertThat(McpModule.ACCEPT_ISSUER_AUDIENCE.key()).isEqualTo("mcp.accept-issuer-audience");
+      assertThat(Mcp.ACCEPT_ISSUER_AUDIENCE.key()).isEqualTo("mcp.accept-issuer-audience");
     }
   }
 
@@ -108,11 +108,11 @@ class McpResourceTest {
   void theProtectedResourceToSync() {
     ApplicationCode things = new ApplicationCode("things");
     try (Rig r = Rig.start(dir, new Rig.Options().env("MCP_PUBLIC_URL", "https://Things.Example.com:443/mcp"))) {
-      assertThat(McpModule.protectedResource(r.app.config(), things))
-          .isEqualTo(new McpModule.Resource("https://things.example.com/mcp", "things tools"));
+      assertThat(Mcp.protectedResource(r.app.config(), things))
+          .isEqualTo(new Mcp.Resource("https://things.example.com/mcp", "things tools"));
     }
     try (Rig r = Rig.start(dir, new Rig.Options().limit(null).env("MCP_ENABLED", "false", "MCP_PUBLIC_URL", ""))) {
-      assertThat(McpModule.protectedResource(r.app.config(), things)).isEqualTo(new McpModule.Off());
+      assertThat(Mcp.protectedResource(r.app.config(), things)).isEqualTo(new Mcp.Off());
     }
   }
 }

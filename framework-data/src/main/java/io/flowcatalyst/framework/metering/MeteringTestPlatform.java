@@ -58,8 +58,8 @@ public final class MeteringTestPlatform implements MeteringPlatform {
    *
    * @return the factory
    */
-  public MeteringModule.PlatformFactory factory() {
-    return lookup -> this;
+  public Meters.PlatformFactory factory() {
+    return boot -> this;
   }
 
   @Override

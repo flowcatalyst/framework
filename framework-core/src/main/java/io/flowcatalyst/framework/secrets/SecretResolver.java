@@ -191,9 +191,12 @@ public final class SecretResolver {
     return name;
   }
 
+  /** The module id. */
+  public static final String ID = "secrets";
+
   /** Declares the {@code secrets} component on an application. */
   public static void declare(FwApp app) {
-    app.module(SecretsModule.ID).claimComponent("secrets");
+    app.module(ID).claimComponent("secrets");
   }
 
   /** Starts a linear builder for a {@link SecretResolver}. */
@@ -279,7 +282,7 @@ public final class SecretResolver {
           String m = ex.getMessage();
           problems.add(
               new Problem(
-                  SecretsModule.ID,
+                  ID,
                   "secret store '" + e.getKey() + "'",
                   null,
                   "failed: " + ex.getClass().getSimpleName() + (m == null ? "" : ": " + m),

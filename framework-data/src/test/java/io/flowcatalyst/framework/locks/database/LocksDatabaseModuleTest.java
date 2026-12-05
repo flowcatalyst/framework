@@ -131,7 +131,10 @@ class LocksDatabaseModuleTest {
                         })
                     .close());
     assertThat(t).isInstanceOf(StartupException.class);
-    assertThat(t.getMessage()).contains("fw_lock").contains("LocksDatabaseModule").contains("'main'");
+    assertThat(t.getMessage())
+        .contains("fw_lock")
+        .contains("DatabaseLockStores.declare(app)")
+        .contains("'main'");
   }
 
   @Test

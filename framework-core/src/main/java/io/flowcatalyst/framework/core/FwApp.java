@@ -51,6 +51,48 @@ public final class FwApp {
     record Ran<T extends @Nullable Object>(int exitCode) implements LaunchResult<T> {}
   }
 
+  /** The core module id. */
+  public static final String CORE_ID = "core";
+
+  /** {@code app.shutdown.drain}: time each shutdown step may take before it is logged as overrun. */
+  public static final Setting<Duration> SHUTDOWN_DRAIN =
+      Setting.duration("app.shutdown.drain")
+          .withDefault(Duration.ofSeconds(10))
+          .describedAs("Time each shutdown step may take before it is logged as overrun.");
+
+  /** {@code app.health.timeout}: time each health check may take before it reports TimedOut. */
+  public static final Setting<Duration> HEALTH_TIMEOUT =
+      Setting.duration("app.health.timeout")
+          .withDefault(Duration.ofSeconds(2))
+          .describedAs("Time each health check may take before it reports TimedOut.");
+
+  /** {@code app.health.critical}: health checks that decide readiness. */
+  public static final Setting<List<String>> HEALTH_CRITICAL =
+      Setting.stringList("app.health.critical")
+          .withDefault(List.of())
+          .describedAs(
+              "Names of health checks that decide readiness, whatever their module asked for.");
+
+  /** {@code app.health.informational}: health checks reported without affecting readiness. */
+  public static final Setting<List<String>> HEALTH_INFORMATIONAL =
+      Setting.stringList("app.health.informational")
+          .withDefault(List.of())
+          .describedAs(
+              "Names of health checks that are reported but never make the application not ready.");
+
+  /** {@code app.metrics.driver}: metrics driver ({@code memory} or {@code noop}). */
+  public static final Setting<Metrics.Driver> METRICS_DRIVER =
+      Setting.enumOf("app.metrics.driver", List.of(Metrics.Driver.values()))
+          .withDefault(Metrics.Driver.MEMORY)
+          .describedAs("Metrics driver: memory (readable, Prometheus endpoint) or noop.");
+
+  /** {@code app.metrics.max-series}: most series one metric may hold. */
+  public static final Setting<Integer> METRICS_MAX_SERIES =
+      Setting.integer("app.metrics.max-series")
+          .withDefault(1000)
+          .describedAs(
+              "Most series one metric may hold (1 to 100000); further label combinations are dropped.");
+
   private static final Logger LOG = LoggerFactory.getLogger(FwApp.class);
   private static final Pattern SLUG = Pattern.compile("[a-z][a-z0-9-]*");
 
@@ -72,7 +114,7 @@ public final class FwApp {
     this.name = Objects.requireNonNull(name, "name");
     this.options = Objects.requireNonNull(options, "options");
     if (!SLUG.matcher(name).matches()) {
-      problems.add(Problem.of(CoreModule.ID, null, "application name must match [a-z][a-z0-9-]*: " + name));
+      problems.add(Problem.of(CORE_ID, null, "application name must match [a-z][a-z0-9-]*: " + name));
     }
     declareCore();
   }
@@ -290,14 +332,14 @@ public final class FwApp {
   // ---- core declarations & boot construction -----------------------------------------------
 
   private void declareCore() {
-    Declarer core = module(CoreModule.ID);
+    Declarer core = module(CORE_ID);
     core.claimComponent("app");
-    core.declare(CoreModule.SHUTDOWN_DRAIN);
-    core.declare(CoreModule.HEALTH_TIMEOUT);
-    core.declare(CoreModule.HEALTH_CRITICAL);
-    core.declare(CoreModule.HEALTH_INFORMATIONAL);
-    core.declare(CoreModule.METRICS_DRIVER);
-    core.declare(CoreModule.METRICS_MAX_SERIES);
+    core.declare(SHUTDOWN_DRAIN);
+    core.declare(HEALTH_TIMEOUT);
+    core.declare(HEALTH_CRITICAL);
+    core.declare(HEALTH_INFORMATIONAL);
+    core.declare(METRICS_DRIVER);
+    core.declare(METRICS_MAX_SERIES);
     TracingSettings.declare(core);
     core.declarationCommand(listCommand());
     core.declarationCommand(configSchemaCommand());
@@ -314,21 +356,21 @@ public final class FwApp {
       throw new StartupException(problems);
     }
 
-    Duration drain = config.get(CoreModule.SHUTDOWN_DRAIN);
-    Set<String> forcedCritical = new HashSet<>(config.get(CoreModule.HEALTH_CRITICAL));
-    Set<String> forcedInformational = new HashSet<>(config.get(CoreModule.HEALTH_INFORMATIONAL));
+    Duration drain = config.get(SHUTDOWN_DRAIN);
+    Set<String> forcedCritical = new HashSet<>(config.get(HEALTH_CRITICAL));
+    Set<String> forcedInformational = new HashSet<>(config.get(HEALTH_INFORMATIONAL));
     for (String checkName : forcedCritical) {
       if (forcedInformational.contains(checkName)) {
         problems.add(
             Problem.of(
-                CoreModule.ID,
-                CoreModule.HEALTH_INFORMATIONAL.key(),
-                "health check '" + checkName + "' is also listed in " + CoreModule.HEALTH_CRITICAL.key()));
+                CORE_ID,
+                HEALTH_INFORMATIONAL.key(),
+                "health check '" + checkName + "' is also listed in " + HEALTH_CRITICAL.key()));
       }
     }
-    int maxSeries = config.get(CoreModule.METRICS_MAX_SERIES);
+    int maxSeries = config.get(METRICS_MAX_SERIES);
     if (maxSeries < 1 || maxSeries > 100_000) {
-      problems.add(Problem.of(CoreModule.ID, CoreModule.METRICS_MAX_SERIES.key(), "must be 1 to 100000"));
+      problems.add(Problem.of(CORE_ID, METRICS_MAX_SERIES.key(), "must be 1 to 100000"));
     }
     if (!problems.isEmpty()) {
       throw new StartupException(problems);
@@ -336,12 +378,12 @@ public final class FwApp {
 
     Health health =
         new Health(
-            config.get(CoreModule.HEALTH_TIMEOUT),
+            config.get(HEALTH_TIMEOUT),
             options.monotonicClock(),
             forcedCritical,
             forcedInformational);
     Metrics metrics =
-        switch (config.get(CoreModule.METRICS_DRIVER)) {
+        switch (config.get(METRICS_DRIVER)) {
           case MEMORY -> Metrics.memory(maxSeries, options.monotonicClock());
           case NOOP -> Metrics.noop();
         };
@@ -473,7 +515,7 @@ public final class FwApp {
       @Override
       public int run(Declarations declarations, List<String> args, PrintStream out) {
         List<Declarations.CommandInfo> cmds = new ArrayList<>();
-        cmds.add(new Declarations.CommandInfo("serve", CoreModule.ID, "default", "Start the application."));
+        cmds.add(new Declarations.CommandInfo("serve", CORE_ID, "default", "Start the application."));
         cmds.addAll(declarations.commands());
         cmds.sort(Comparator.comparing(Declarations.CommandInfo::name));
         out.printf("%-20s %-13s %-16s %s%n", "COMMAND", "PHASE", "MODULE", "DESCRIPTION");

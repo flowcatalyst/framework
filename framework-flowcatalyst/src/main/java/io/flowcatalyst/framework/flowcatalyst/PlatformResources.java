@@ -3,7 +3,7 @@ package io.flowcatalyst.framework.flowcatalyst;
 import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.mcp.McpModule;
+import io.flowcatalyst.framework.mcp.Mcp;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,7 +21,7 @@ import tools.jackson.databind.JsonNode;
  * accepts.
  *
  * <pre>{@code
- * McpModule.builder(APPLICATION).tools(...).limit(...).sync(PlatformResources.sync()).build()
+ * Mcp.declare(fw, APPLICATION, PlatformResources.sync());
  * }</pre>
  *
  * <p>The platform takes the payload as the set (a resource of the application that is not listed is
@@ -38,18 +38,18 @@ public final class PlatformResources {
 
   private PlatformResources() {}
 
-  /**
-   * The sync for {@code McpModule.builder(...).sync(...)}.
-   *
-   * @return the sync
-   */
   /** Contributes the MCP endpoint resource for platform definition sync during linear declaration. */
   public static void declare(Declarer declarer, ApplicationCode application) {
     declarer.contribute(ResourceSource.class, new ResourceSource(application));
   }
 
-  public static McpModule.Sync sync() {
-    return (app, application) -> app.contribute(ResourceSource.class, new ResourceSource(application));
+  /**
+   * The sync for {@link Mcp#declare(io.flowcatalyst.framework.core.FwApp, ApplicationCode, Mcp.Sync)}.
+   *
+   * @return the sync
+   */
+  public static Mcp.Sync sync() {
+    return PlatformResources::declare;
   }
 
   /**
@@ -61,16 +61,16 @@ public final class PlatformResources {
 
   /** Syncs the endpoint as {@link DefinitionSync.Category#RESOURCES}. */
   static CategoryResult syncCategory(PlatformClient client, Config config, ResourceSource source, DefinitionSync.Mode mode) {
-    McpModule.Resource resource;
-    switch (McpModule.protectedResource(config, source.application())) {
-      case McpModule.Off off -> {
+    Mcp.Resource resource;
+    switch (Mcp.protectedResource(config, source.application())) {
+      case Mcp.Off off -> {
         return result(CategoryResult.Outcome.SKIPPED, 0, List.of(), null);
       }
-      case McpModule.Invalid invalid -> {
+      case Mcp.Invalid invalid -> {
         return result(
             CategoryResult.Outcome.FAILED, 0, List.of(), "the MCP endpoint cannot be declared as a resource: " + invalid.problem());
       }
-      case McpModule.Resource r -> resource = r;
+      case Mcp.Resource r -> resource = r;
     }
     if (mode == DefinitionSync.Mode.DRY_RUN) {
       return result(CategoryResult.Outcome.WOULD_SYNC, 1, List.of(resource.uri()), null);

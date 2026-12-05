@@ -57,6 +57,9 @@ import tools.jackson.databind.node.ObjectNode;
  */
 public final class OutboxWriter implements Sink {
 
+  /** The module id; the migration history is keyed by it. */
+  public static final String ID = "outbox";
+
   /**
    * The SDK's insert, so a row from here and a row from the SDK are the same shape. The text is the
    * shared file {@code conformance/sql/outbox/insert.sql}, which the Rust writer sends too
@@ -79,15 +82,9 @@ public final class OutboxWriter implements Sink {
   private final Ids ids;
   private final InstantSource clock;
 
-  /**
-   * Creates the writer.
-   *
-   * @param ids generates the audit rows' ids
-   * @param clock the wall-clock source for {@code created_at}
-   */
   /** Declares the {@code outbox_messages} migration on an application for linear assembly. */
   public static void declare(FwApp app) {
-    MigrationSet.contribute(app.module(OutboxModule.ID), OutboxWriter.class, "db/migration/outbox");
+    MigrationSet.contribute(app.module(ID), OutboxWriter.class, "db/migration/outbox");
   }
 
   /** Creates an {@link OutboxWriter} using the boot ids and clock. */

@@ -29,6 +29,9 @@ import org.jspecify.annotations.Nullable;
  */
 public final class UiAssets {
 
+  /** The module id. */
+  public static final String ID = "ui";
+
   /** The URL prefix the files are served under. */
   public static final String PREFIX = "/fw-ui/";
 

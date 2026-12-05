@@ -3,7 +3,7 @@ package io.flowcatalyst.framework.flowcatalyst;
 import io.flowcatalyst.framework.auth.Auth;
 import io.flowcatalyst.framework.auth.Authenticated;
 import io.flowcatalyst.framework.auth.FieldPrincipal;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.http.HttpErrors;
 import io.flowcatalyst.framework.http.Request;
 import io.flowcatalyst.framework.http.Response;
@@ -30,7 +30,7 @@ import org.slf4j.LoggerFactory;
  * routes.post("/api/v1/gates/open", gates::open,
  *     RouteOptions.requiresContext()
  *         .with(Auth.requireSource(Authenticated.Source.FIELD))
- *         .with(RequireLiveField.of(app, Duration.ofSeconds(30))));
+ *         .with(RequireLiveField.create(fc.client(), Duration.ofSeconds(30), boot.clock())));
  * }</pre>
  *
  * <ul>
@@ -54,14 +54,15 @@ public final class RequireLiveField {
   private RequireLiveField() {}
 
   /**
-   * The middleware for the application's platform client and clock.
+   * The middleware for the given platform client and boot clock.
    *
-   * @param app the started application, which provides the {@link PlatformClient} and the clock
+   * @param boot the boot context, which provides the clock
+   * @param client the platform client, whose service account may introspect field tokens
    * @param maxAge how long an active answer is trusted; zero for no cache
    * @return the middleware
    */
-  public static Middleware<Request, Response> of(App app, Duration maxAge) {
-    return create(app.get(PlatformClient.class), maxAge, app.get(InstantSource.class));
+  public static Middleware<Request, Response> of(Boot boot, PlatformClient client, Duration maxAge) {
+    return create(client, maxAge, boot.clock());
   }
 
   /**

@@ -12,7 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Global middleware installed by {@link AuthModule}: gives each request its {@link RequestState},
+ * Global middleware installed by {@link Auth}: gives each request its {@link RequestState},
  * writes the cookies the session code asked for (also on error answers), and turns a {@code 401}
  * into a {@code 302} to {@code /auth/login} for an HTML navigation (contract section 7.4).
  */

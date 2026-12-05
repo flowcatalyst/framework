@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.doclinks;
 
 import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.config.SettingStatus;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
@@ -25,11 +26,16 @@ import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilities;
 import io.flowcatalyst.framework.objectstore.ObjectStoreUnsupportedException;
 import io.flowcatalyst.framework.objectstore.ObjectStores;
 import io.flowcatalyst.framework.objectstore.ReadUrlOptions;
+import io.flowcatalyst.framework.partitions.Interval;
+import io.flowcatalyst.framework.partitions.Key;
 import io.flowcatalyst.framework.partitions.Partitions;
+import io.flowcatalyst.framework.partitions.Retention;
 import io.flowcatalyst.framework.partitions.Table;
 import io.flowcatalyst.framework.pipeline.Middleware;
 import io.flowcatalyst.framework.usecase.ModuleStep;
 import io.flowcatalyst.framework.usecase.Tx;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.security.SecureRandom;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -61,23 +67,81 @@ import org.slf4j.LoggerFactory;
  */
 public final class DocumentLinks {
 
-  /** The module id. */
-  public static final String ID = DocumentLinksModule.ID;
+  /** The module's id; it claims the configuration component {@code document-links}. */
+  public static final String ID = "document-links";
+
+  /** {@code document-links.path}'s default. */
+  public static final String DEFAULT_PATH = "/document-links";
+
+  /**
+   * {@code document-links.public-base-url}: where readers reach the application. Unset or blank, it
+   * is {@code auth.public-base-url}.
+   */
+  public static final Setting<String> PUBLIC_BASE_URL =
+      Setting.string("document-links.public-base-url")
+          .describedAs(
+              "Where readers reach the application: an absolute https URL without query or fragment (http only when APP_ENV is local or test). Defaults to auth.public-base-url.");
+
+  /** {@code document-links.path}: the route's base path. */
+  public static final Setting<String> PATH =
+      Setting.string("document-links.path")
+          .withDefault(DEFAULT_PATH)
+          .describedAs("The base path of the document-link route: literal segments, starting with / and not ending with one.");
 
   private static final Pattern LITERAL_PATH = Pattern.compile("(/[A-Za-z0-9][A-Za-z0-9._-]*)+");
   private static final ClientId PREFIX_CHECK_CLIENT = new ClientId("client-prefix-check");
 
+  /**
+   * {@code clients/{client}/}, the layout of the client-lifecycle exports and purge prefixes: the
+   * default client prefix.
+   *
+   * @param client the client
+   * @return the prefix
+   */
+  public static String defaultClientPrefix(ClientId client) {
+    return "clients/" + client.value() + "/";
+  }
+
+  /** What is wrong with a public base URL; null when nothing is. */
+  static @Nullable String checkBaseUrl(String raw, boolean local) {
+    URI u;
+    try {
+      u = new URI(raw);
+    } catch (URISyntaxException e) {
+      return "must be an absolute URL without user, query or fragment";
+    }
+    if (u.getHost() == null
+        || u.getRawUserInfo() != null
+        || u.getRawQuery() != null
+        || u.getRawFragment() != null
+        || raw.contains("?")) {
+      return "must be an absolute URL without user, query or fragment";
+    }
+    String scheme = u.getScheme();
+    if ("https".equals(scheme) || ("http".equals(scheme) && local)) {
+      return null;
+    }
+    if ("http".equals(scheme)) {
+      return "must be https (http is allowed only when APP_ENV is local or test)";
+    }
+    return "must be an https URL";
+  }
+
   /** Partition table declaration for {@code fw_document_links}. */
   public static Table table() {
-    return DocumentLinksModule.table();
+    return Table.named(TABLE_NAME)
+        .by(Key.byId(ID_PREFIX))
+        .interval(Interval.WEEK)
+        .ahead(4)
+        .retention(Retention.dropAfter(RETENTION));
   }
 
   /** Declares {@code document-links.*} settings and the {@code fw_document_links} migration. */
   public static void declare(FwApp app) {
     Declarer d = app.module(ID);
     d.claimComponent(ID);
-    d.declare(DocumentLinksModule.PUBLIC_BASE_URL);
-    d.declare(DocumentLinksModule.PATH);
+    d.declare(PUBLIC_BASE_URL);
+    d.declare(PATH);
     MigrationSet.contribute(d, DocumentLinks.class, "db/migration/document-links");
   }
 
@@ -94,7 +158,7 @@ public final class DocumentLinks {
     private final Partitions partitions;
     private final ObjectStores stores;
     private @Nullable Middleware<Request, Response> limit;
-    private Function<ClientId, String> prefix = DocumentLinksModule::defaultClientPrefix;
+    private Function<ClientId, String> prefix = DocumentLinks::defaultClientPrefix;
     private @Nullable ClientGate clientGate;
     private @Nullable Function<Locale, byte @Nullable []> page;
 
@@ -136,20 +200,20 @@ public final class DocumentLinks {
         problems.add(
             Problem.of(
                 ID,
-                DocumentLinksModule.PUBLIC_BASE_URL.key(),
+                PUBLIC_BASE_URL.key(),
                 "no public base URL: set document-links.public-base-url (or auth.public-base-url), where readers reach the application"));
       } else {
-        String wrong = DocumentLinksModule.checkBaseUrl(base, local);
+        String wrong = checkBaseUrl(base, local);
         if (wrong != null) {
-          problems.add(Problem.of(ID, DocumentLinksModule.PUBLIC_BASE_URL.key(), wrong));
+          problems.add(Problem.of(ID, PUBLIC_BASE_URL.key(), wrong));
         }
       }
-      String path = config.get(DocumentLinksModule.PATH);
+      String path = config.get(PATH);
       if (!LITERAL_PATH.matcher(path).matches()) {
         problems.add(
             Problem.of(
                 ID,
-                DocumentLinksModule.PATH.key(),
+                PATH.key(),
                 "must be literal segments, starting with / and not ending with one, such as /document-links"));
       }
       if (limit == null) {
@@ -225,7 +289,7 @@ public final class DocumentLinks {
     }
 
     private static String publicBaseUrl(Config config) {
-      String own = config.find(DocumentLinksModule.PUBLIC_BASE_URL).orElse("").strip();
+      String own = config.find(PUBLIC_BASE_URL).orElse("").strip();
       if (!own.isEmpty()) {
         return own;
       }
@@ -268,9 +332,6 @@ public final class DocumentLinks {
    * drop live links.
    */
   public static final Duration RETENTION = Duration.ofDays(105);
-
-  /** {@code document-links.path}'s default. */
-  public static final String DEFAULT_PATH = "/document-links";
 
   static final Logger LOG = LoggerFactory.getLogger(DocumentLinks.class);
 

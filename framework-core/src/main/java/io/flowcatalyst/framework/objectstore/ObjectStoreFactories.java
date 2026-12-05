@@ -1,20 +1,18 @@
 package io.flowcatalyst.framework.objectstore;
 
-import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.core.Boot;
-import io.flowcatalyst.framework.core.Lookup;
 import java.io.IOException;
 import java.time.InstantSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * The object store drivers of {@code framework-objectstore}, chosen in code. Each is a record: its
+ * The object store drivers of {@code framework-core}, chosen in code. Each is a record: its
  * values are checked when it is built, and {@code with...} methods return copies. The S3 driver is
  * {@code S3ObjectStores.s3} in {@code framework-objectstore-s3}.
  *
  * <pre>{@code
- * ObjectStoresModule.builder().store("test", ObjectStoreFactories.memory()).build()
+ * ObjectStores.builder(boot).store("test", ObjectStoreFactories.memory()).build()
  * }</pre>
  */
 public final class ObjectStoreFactories {
@@ -73,7 +71,7 @@ public final class ObjectStoreFactories {
    * @param maxStreamBytes the largest value a streamed write, a write URL or a multipart upload may
    *     store; {@code 0} means {@code maxBytes} (the memory driver holds every value in memory)
    */
-  public record MemoryStore(int maxBytes, long maxStreamBytes) implements ObjectStoreFactory {
+  public record MemoryStore(int maxBytes, long maxStreamBytes) {
 
     /** Checks the limits. */
     public MemoryStore {
@@ -112,12 +110,6 @@ public final class ObjectStoreFactories {
       return new MemoryStore(maxBytes, checkStreamLimit(value));
     }
 
-    @Override
-    public ObjectStore create(String name, Lookup lookup) {
-      long stream = maxStreamBytes == 0 ? maxBytes : maxStreamBytes;
-      return new MemoryObjectStore(name, maxBytes, stream, lookup.get(InstantSource.class));
-    }
-
     /** Linear-boot factory method. */
     public ObjectStore create(String name, Boot boot) {
       long stream = maxStreamBytes == 0 ? maxBytes : maxStreamBytes;
@@ -133,7 +125,7 @@ public final class ObjectStoreFactories {
    * @param maxStreamBytes the largest value a streamed write, a write URL or a multipart upload may
    *     store
    */
-  public record FolderStore(Path directory, int maxBytes, long maxStreamBytes) implements ObjectStoreFactory {
+  public record FolderStore(Path directory, int maxBytes, long maxStreamBytes) {
 
     /** Checks the path and the limits. */
     public FolderStore {
@@ -172,11 +164,6 @@ public final class ObjectStoreFactories {
      */
     public FolderStore withMaxStreamBytes(long value) {
       return new FolderStore(directory, maxBytes, value);
-    }
-
-    @Override
-    public ObjectStore create(String name, Lookup lookup) {
-      return createWith(name, lookup.get(Config.class).environment(), lookup.get(InstantSource.class));
     }
 
     /** Linear-boot factory method. */

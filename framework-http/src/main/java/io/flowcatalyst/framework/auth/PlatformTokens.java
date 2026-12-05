@@ -28,7 +28,7 @@ import tools.jackson.databind.JsonNode;
  * built with {@link #forEnvironment} (which allows it only for {@code APP_ENV} local and test) or
  * {@link #createAllowingPlainHttp}.
  *
- * <p>Thread-safe; build one per platform and keep it, so the keys are cached. {@link AuthModule}
+ * <p>Thread-safe; build one per platform and keep it, so the keys are cached. {@link Auth.Service}
  * provides one.
  */
 public final class PlatformTokens {
@@ -68,7 +68,7 @@ public final class PlatformTokens {
 
   /**
    * Creates a verifier, allowing a plain {@code http} issuer only when {@code environment} is
-   * {@code local} or {@code test}. This is the check {@link AuthModule} makes, so an application
+   * {@code local} or {@code test}. This is the check {@link Auth} makes, so an application
    * passes {@code config.environment()} instead of writing it.
    *
    * @param environment the application's environment ({@code APP_ENV})

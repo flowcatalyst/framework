@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.flowcatalyst.framework.admin.Admin;
-import io.flowcatalyst.framework.admin.AdminModule;
 import io.flowcatalyst.framework.admin.AdminSection;
 import io.flowcatalyst.framework.auth.PermissionMapper;
 import io.flowcatalyst.framework.context.ApplicationCode;
@@ -17,7 +16,7 @@ import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.Outcome;
 import io.flowcatalyst.framework.http.Routes;
-import io.flowcatalyst.framework.partitions.admin.PartitionsAdminModule;
+import io.flowcatalyst.framework.partitions.admin.PartitionsAdmin;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -87,12 +86,12 @@ class OperatorsOnlyGuardTest {
   }
 
   /**
-   * The real partitions section (its five operations and permissions, as an application lists
-   * {@code PartitionsAdminModule}), registered without the partitions module behind it: the guard
-   * reads the registry, not the handlers.
+   * The real partitions section (its five operations and permissions, as an application declares
+   * {@code PartitionsAdmin}), registered without the partitions module behind it: the guard reads
+   * the registry, not the handlers.
    */
   static Extra realPartitionsSection() {
-    return app -> Admin.section(app.module("partitions-section"), PartitionsAdminModule.section(APP));
+    return app -> Admin.section(app.module("partitions-section"), PartitionsAdmin.section(APP));
   }
 
   static Extra define(Consumer<Definitions> contribute) {
@@ -364,7 +363,7 @@ class OperatorsOnlyGuardTest {
         FwApp.create(
             "orders",
             AppOptions.builder().configDirectory(dir).environment(Contributor.env(platform)).build());
-    var admin = Admin.declare(fw, APP, AdminModule.Option.OPERATORS_ONLY);
+    var admin = Admin.declare(fw, APP, Admin.Option.OPERATORS_ONLY);
     for (Extra e : extra) {
       e.declare(fw);
     }

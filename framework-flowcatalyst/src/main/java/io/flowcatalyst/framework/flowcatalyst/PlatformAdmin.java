@@ -12,86 +12,164 @@ import org.jspecify.annotations.Nullable;
  */
 public final class PlatformAdmin {
 
+  /** The module id for the event-types &amp; roles admin sections. */
+  public static final String ID = PlatformEventTypesAndRolesAdmin.ID;
+
+  /** The module id for the users admin section. */
+  public static final String USERS_ID = PlatformUsersAdmin.ID;
+
+  /** The module id for the activity admin section. */
+  public static final String ACTIVITY_ID = PlatformActivityAdmin.ID;
+
+  /** The module id for the platform-config admin section. */
+  public static final String CONFIG_ID = PlatformConfigAdmin.ID;
+
   private PlatformAdmin() {}
 
   /** Declares the {@code event-types} and {@code roles} admin sections. */
   public static EventTypesAndRoles declareEventTypesAndRoles(
       FwApp app, ApplicationCode application) {
-    PlatformAdminModule mod = PlatformAdminModule.of(application);
-    mod.declare(app.module(PlatformAdminModule.ID));
-    return new EventTypesAndRoles(mod);
+    PlatformEventTypesAndRolesAdmin section = new PlatformEventTypesAndRolesAdmin(application);
+    section.declare(app.module(PlatformEventTypesAndRolesAdmin.ID));
+    return new EventTypesAndRoles(section);
   }
 
   /** Declares the {@code users} admin section. */
   public static Users declareUsers(FwApp app, ApplicationCode application) {
-    PlatformUsersAdminModule mod = PlatformUsersAdminModule.of(application);
-    mod.declare(app.module(PlatformUsersAdminModule.ID));
-    return new Users(mod);
+    PlatformUsersAdmin section = new PlatformUsersAdmin(application);
+    section.declare(app.module(PlatformUsersAdmin.ID));
+    return new Users(section);
   }
 
   /** Declares the {@code activity} admin section. */
   public static Activity declareActivity(FwApp app, ApplicationCode application) {
-    PlatformActivityAdminModule mod = PlatformActivityAdminModule.of(application);
-    mod.declare(app.module(PlatformActivityAdminModule.ID));
-    return new Activity(mod);
+    PlatformActivityAdmin section = new PlatformActivityAdmin(application);
+    section.declare(app.module(PlatformActivityAdmin.ID));
+    return new Activity(section);
   }
 
   /** Declares the {@code platform-config} admin section. */
   public static ConfigSection declareConfig(FwApp app, ApplicationCode application) {
-    PlatformConfigAdminModule mod = PlatformConfigAdminModule.of(application);
-    mod.declare(app.module(PlatformConfigAdminModule.ID));
-    return new ConfigSection(mod);
+    PlatformConfigAdmin section = new PlatformConfigAdmin(application);
+    section.declare(app.module(PlatformConfigAdmin.ID));
+    return new ConfigSection(section);
+  }
+
+  /** The permission that opens the event types section: {@code {app}:admin:event-types:view}. */
+  public static String eventTypesView(ApplicationCode application) {
+    return PlatformEventTypesAndRolesAdmin.eventTypesView(application);
+  }
+
+  /** The permission that opens the roles section: {@code {app}:admin:roles:view}. */
+  public static String rolesView(ApplicationCode application) {
+    return PlatformEventTypesAndRolesAdmin.rolesView(application);
   }
 
   public static final class EventTypesAndRoles {
-    private final PlatformAdminModule mod;
+    public static final String ID = PlatformEventTypesAndRolesAdmin.ID;
 
-    private EventTypesAndRoles(PlatformAdminModule mod) {
-      this.mod = mod;
+    private final PlatformEventTypesAndRolesAdmin section;
+
+    private EventTypesAndRoles(PlatformEventTypesAndRolesAdmin section) {
+      this.section = section;
+    }
+
+    public static String eventTypesView(ApplicationCode application) {
+      return PlatformEventTypesAndRolesAdmin.eventTypesView(application);
+    }
+
+    public static String rolesView(ApplicationCode application) {
+      return PlatformEventTypesAndRolesAdmin.rolesView(application);
     }
 
     public void mount(Routes routes, PlatformClient client) {
-      mod.mount(routes, client);
+      section.mount(routes, client);
     }
   }
 
   public static final class Users {
-    private final PlatformUsersAdminModule mod;
+    public static final String ID = PlatformUsersAdmin.ID;
 
-    private Users(PlatformUsersAdminModule mod) {
-      this.mod = mod;
+    private final PlatformUsersAdmin section;
+
+    private Users(PlatformUsersAdmin section) {
+      this.section = section;
+    }
+
+    public static String view(ApplicationCode application) {
+      return PlatformUsersAdmin.view(application);
+    }
+
+    public static String invite(ApplicationCode application) {
+      return PlatformUsersAdmin.invite(application);
+    }
+
+    public static String resend(ApplicationCode application) {
+      return PlatformUsersAdmin.resend(application);
+    }
+
+    public static String revoke(ApplicationCode application) {
+      return PlatformUsersAdmin.revoke(application);
     }
 
     public void mount(Routes routes, PlatformClient client) {
-      mod.mount(routes, client);
+      section.mount(routes, client);
     }
   }
 
   public static final class Activity {
-    private final PlatformActivityAdminModule mod;
+    public static final String ID = PlatformActivityAdmin.ID;
 
-    private Activity(PlatformActivityAdminModule mod) {
-      this.mod = mod;
+    private final PlatformActivityAdmin section;
+
+    private Activity(PlatformActivityAdmin section) {
+      this.section = section;
+    }
+
+    public static String view(ApplicationCode application) {
+      return PlatformActivityAdmin.view(application);
+    }
+
+    static String withoutSecrets(String url) {
+      return PlatformActivityAdmin.withoutSecrets(url);
     }
 
     public void mount(Routes routes, PlatformClient client) {
-      mod.mount(routes, client);
+      section.mount(routes, client);
     }
   }
 
   public static final class ConfigSection {
-    private final PlatformConfigAdminModule mod;
+    public static final String ID = PlatformConfigAdmin.ID;
 
-    private ConfigSection(PlatformConfigAdminModule mod) {
-      this.mod = mod;
+    private final PlatformConfigAdmin section;
+
+    private ConfigSection(PlatformConfigAdmin section) {
+      this.section = section;
+    }
+
+    public static String view(ApplicationCode application) {
+      return PlatformConfigAdmin.view(application);
+    }
+
+    public static String manage(ApplicationCode application) {
+      return PlatformConfigAdmin.manage(application);
+    }
+
+    public static String reveal(ApplicationCode application) {
+      return PlatformConfigAdmin.reveal(application);
+    }
+
+    public static String allClients(ApplicationCode application) {
+      return PlatformConfigAdmin.allClients(application);
     }
 
     public void mount(Routes routes, PlatformClient client) {
-      mod.mount(routes, client, null);
+      section.mount(routes, client, null);
     }
 
     public void mount(Routes routes, PlatformClient client, @Nullable SecretResolver secrets) {
-      mod.mount(routes, client, secrets);
+      section.mount(routes, client, secrets);
     }
   }
 }

@@ -5,11 +5,11 @@ import io.flowcatalyst.framework.httpclient.RetryPolicy;
 import java.time.Duration;
 
 /**
- * How a client named in {@link HttpClientModule} behaves (config-and-code contract, section 3.6).
+ * How a client named in {@link ServiceClients} behaves (config-and-code contract, section 3.6).
  * Its base URL and credentials stay configuration.
  *
  * <pre>{@code
- * HttpClientModule.builder()
+ * ServiceClients.builder(boot)
  *     .client("billing", HttpClientOptions.defaults()
  *         .withRequestTimeout(Duration.ofSeconds(10))
  *         .withRetry(RetryPolicy.defaults().withMaxAttempts(3))

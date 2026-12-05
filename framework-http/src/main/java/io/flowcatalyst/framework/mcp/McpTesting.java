@@ -1,6 +1,5 @@
 package io.flowcatalyst.framework.mcp;
 
-import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Declarations;
 import io.flowcatalyst.framework.core.FwApp;
 import java.io.IOException;
@@ -29,17 +28,6 @@ public final class McpTesting {
 
   private McpTesting() {}
 
-  /**
-   * The tool list the builder's modules declare, as {@code mcp-tools} prints it.
-   *
-   * @param app the application's builder, not started; it is used up
-   * @return the document
-   * @throws AssertionError with every problem: a tool that breaks a rule, no {@link McpModule}
-   */
-  public static String toolsDocument(AppBuilder app) {
-    return toolsDocument(app.declarations());
-  }
-
   /** The tool list declared on {@code app}, as {@code mcp-tools} prints it. */
   public static String toolsDocument(FwApp app) {
     return toolsDocument(app.declarations());
@@ -47,22 +35,11 @@ public final class McpTesting {
 
   /** The tool list in {@code declarations}, as {@code mcp-tools} prints it. */
   public static String toolsDocument(Declarations declarations) {
-    ToolSpecs.Compiled compiled = McpModule.compiled(declarations);
+    ToolSpecs.Compiled compiled = Mcp.compiled(declarations);
     if (!compiled.problems().isEmpty()) {
       throw new AssertionError("the tools cannot be listed:\n  - " + String.join("\n  - ", compiled.problems()));
     }
     return ToolSpecs.document(compiled.specs());
-  }
-
-  /**
-   * Fails unless the committed tool list equals the one the builder's modules declare.
-   *
-   * @param app the application's builder, not started; it is used up
-   * @param committed the committed file, for example {@code web/mcp-tools.json}
-   * @throws AssertionError with every problem, or naming the first line that differs
-   */
-  public static void assertCommitted(AppBuilder app, Path committed) {
-    assertCommitted(app.declarations(), committed);
   }
 
   /** Fails unless the committed tool list equals the one declared on {@code app}. */

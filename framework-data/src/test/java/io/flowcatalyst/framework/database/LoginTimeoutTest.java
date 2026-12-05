@@ -75,8 +75,8 @@ class LoginTimeoutTest {
 
   @Test
   void theDefaultIsTenSecondsAndSitsInsideTheRange() {
-    assertThat(DatabaseModule.DEFAULT_LOGIN_TIMEOUT).isEqualTo(Duration.ofSeconds(10));
-    assertThat(DatabaseModule.DEFAULT_LOGIN_TIMEOUT)
-        .isBetween(DatabaseModule.MIN_LOGIN_TIMEOUT, DatabaseModule.MAX_LOGIN_TIMEOUT);
+    assertThat(Databases.DEFAULT_LOGIN_TIMEOUT).isEqualTo(Duration.ofSeconds(10));
+    assertThat(Databases.DEFAULT_LOGIN_TIMEOUT)
+        .isBetween(Databases.MIN_LOGIN_TIMEOUT, Databases.MAX_LOGIN_TIMEOUT);
   }
 }

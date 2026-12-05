@@ -20,7 +20,7 @@ import org.slf4j.LoggerFactory;
  * The real {@link ContextResolver} (contract section 7.1): a platform bearer token wins and never
  * falls back to the cookie; with field workers enabled, so does the {@code DPoP} scheme (section
  * 15); else the session cookie; else {@code 401 UNAUTHENTICATED}, which
- * {@link AuthModule}'s middleware turns into a {@code 302} for an HTML navigation. It is also the
+ * {@link Auth}'s middleware turns into a {@code 302} for an HTML navigation. It is also the
  * {@link ResourceResolver} of a route that is a protected resource of its own (the MCP endpoint).
  */
 public final class AuthContextResolver implements ResourceResolver {

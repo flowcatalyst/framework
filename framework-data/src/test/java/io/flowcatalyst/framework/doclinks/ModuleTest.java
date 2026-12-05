@@ -104,7 +104,7 @@ class ModuleTest {
     assertThat(t.ahead()).isEqualTo(4);
     assertThat(DocumentLinks.RETENTION).isEqualTo(Duration.ofDays(105));
     assertThat(DocumentLinks.MAX_EXPIRY.plusDays(15)).as("the longest expiry and 15 days").isEqualTo(DocumentLinks.RETENTION);
-    assertThat(DocumentLinksModule.defaultClientPrefix(new ClientId("c1"))).isEqualTo("clients/c1/");
+    assertThat(DocumentLinks.defaultClientPrefix(new ClientId("c1"))).isEqualTo("clients/c1/");
   }
 
   @Test

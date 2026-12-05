@@ -422,7 +422,7 @@ class MeteringTest {
     rig.close();
     try (LogCapture logs = LogCapture.start()) {
       rig = Rig.start(pg, dir, Map.of("METERING_DRIVER", "log"), Rig.module(platform));
-      assertThat(rig.meters.driver()).isEqualTo(MeteringModule.Driver.LOG);
+      assertThat(rig.meters.driver()).isEqualTo(Meters.Driver.LOG);
       rig.record(DISPATCHED, "shp_1", 3);
       long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
       while (!logs.text().contains("usage recorded (log driver)") && System.nanoTime() < deadline) {

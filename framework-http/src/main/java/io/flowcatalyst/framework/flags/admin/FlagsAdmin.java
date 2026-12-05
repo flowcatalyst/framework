@@ -16,21 +16,21 @@ import io.flowcatalyst.framework.http.openapi.Schema;
 /** Linear Declare &rarr; Build entry point for the feature-flags admin section. */
 public final class FlagsAdmin {
 
-  public static final String ID = FlagsAdminModule.ID;
-  public static final String SECTION_ID = FlagsAdminModule.SECTION_ID;
+  public static final String ID = "admin-flags";
+  public static final String SECTION_ID = "flags";
 
   private FlagsAdmin() {}
 
   public static String view(ApplicationCode application) {
-    return FlagsAdminModule.view(application);
+    return application.value() + ":admin:flags:view";
   }
 
   public static String manageClient(ApplicationCode application) {
-    return FlagsAdminModule.manageClient(application);
+    return application.value() + ":admin:flags:manage-client";
   }
 
   public static String manage(ApplicationCode application) {
-    return FlagsAdminModule.manage(application);
+    return application.value() + ":admin:flags:manage";
   }
 
   /** Declares the flags admin section (client + operator permissions). */

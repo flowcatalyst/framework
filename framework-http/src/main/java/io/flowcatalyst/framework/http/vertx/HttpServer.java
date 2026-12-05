@@ -41,8 +41,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The running Vert.x 5 server. Provided by {@link VertxHttpModule}; started in its {@code serve}
- * and stopped in its {@code stopServing}.
+ * The running Vert.x 5 server. Built by {@link io.flowcatalyst.framework.http.Http}; started on
+ * serve and stopped on stopServing.
  *
  * <p>Uses one Netty/Vert.x event loop solely for socket I/O, HTTP framing and response writes,
  * dispatching every request onto its own virtual thread and marshalling response writes back via

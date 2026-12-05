@@ -4,7 +4,6 @@ import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.config.SettingStatus;
-import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.http.sse.EventStreams;
@@ -116,26 +115,6 @@ public final class HttpSettings {
   public static final Pattern LITERAL_PATH = Pattern.compile("(/[A-Za-z0-9._~-]+)+");
 
   private HttpSettings() {}
-
-  /** Declares the {@code http} component and all shared {@code http.*} settings on {@code app}. */
-  public static void declareAll(AppBuilder app) {
-    app.claimComponent("http");
-    app.declare(HOST);
-    app.declare(PORT);
-    app.declare(MAX_BODY_BYTES);
-    app.declare(MAX_CONNECTIONS);
-    app.declare(REQUEST_TIMEOUT);
-    app.declare(SHUTDOWN_GRACE);
-    app.declare(METRICS_ENABLED);
-    app.declare(METRICS_PATH);
-    app.declare(METRICS_BEARER_TOKEN);
-    app.declare(SSE_HEARTBEAT);
-    app.declare(CORS_ALLOWED_ORIGINS);
-    app.declare(CORS_ALLOWED_METHODS);
-    app.declare(CORS_ALLOWED_HEADERS);
-    app.declare(CORS_EXPOSED_HEADERS);
-    app.declare(CORS_MAX_AGE);
-  }
 
   /**
    * Validates {@code http.max-connections} (must be {@code >= 0}, and when positive must be at

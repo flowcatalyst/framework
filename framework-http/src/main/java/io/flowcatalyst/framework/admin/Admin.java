@@ -12,13 +12,11 @@ import io.flowcatalyst.framework.config.SettingStatus;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
-import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarations;
 import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.HealthReport;
-import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.http.HttpException;
@@ -37,34 +35,60 @@ import java.util.TreeSet;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The registry of admin sections (admin contract section 2). A module registers its sections in
- * {@code register}, like {@code OpenApi.declare}, so the {@code openapi} command sees them without
+ * The registry of admin sections (admin contract section 2). Sections are registered during linear
+ * declaration, like {@code OpenApi.declare}, so the {@code openapi} command sees them without
  * configuration; registering also declares each section's operations in the OpenAPI document. The
- * handlers are bound in {@code boot} with {@code Routes.bind}.
+ * handlers are bound during build with {@code Routes.bind}.
  *
  * <pre>{@code
- * // register(AppBuilder app)
- * Admin.section(app, AdminSection.of("users", "Users", "/admin/users", "acme:admin:users:view")
+ * var admin = Admin.declare(app, application);
+ * admin.section(AdminSection.of("users", "Users", "/admin/users", "acme:admin:users:view")
  *     .icon("i-lucide-users").serving(LIST_USERS));
  * }</pre>
  */
 public final class Admin {
 
+  /** The admin module id. */
+  public static final String ID = "admin";
+
+  /** The admin config module id. */
+  public static final String CONFIG_ID = "admin-config";
+
+  /** How the admin area is declared. */
+  public enum Option {
+    /**
+     * The whole admin area is for platform operators only (admin contract section 3a, rule 6): the
+     * framework's own {@code about} section, with the navigation and the about operation, is
+     * operators-only (a caller whose tier is not {@code ANCHOR} gets {@code 403 FORBIDDEN} after the
+     * permission check), so {@code {app}:admin:console:view} becomes an operators-only permission
+     * that no client-managed role may carry; and every registered section that is not itself
+     * operators-only is a start-up problem. The framework's config section and the platform
+     * sections of the FlowCatalyst module are not operators-only, so an application that wants
+     * them cannot declare an operators-only area.
+     */
+    OPERATORS_ONLY
+  }
+
   private Admin() {}
 
   /**
-   * Registers sections and declares their operations.
+   * The permission that opens the admin area at all: {@code {app}:admin:console:view}.
    *
-   * @param app the builder, inside {@code register}
-   * @param sections the sections, in navigation order
+   * @param application the application code
+   * @return the permission
    */
-  public static void section(AppBuilder app, AdminSection... sections) {
-    for (AdminSection section : sections) {
-      app.contribute(AdminSection.class, section);
-      if (!section.operations().isEmpty()) {
-        OpenApi.declare(app, section.operations().toArray(Operation<?, ?>[]::new));
-      }
-    }
+  public static String consoleView(ApplicationCode application) {
+    return application.value() + ":admin:console:view";
+  }
+
+  /**
+   * The permission that opens the config section: {@code {app}:admin:config:view}.
+   *
+   * @param application the application code
+   * @return the permission
+   */
+  public static String configView(ApplicationCode application) {
+    return application.value() + ":admin:config:view";
   }
 
   /** Registers sections and declares their operations through a linear {@link Declarer}. */
@@ -77,26 +101,15 @@ public final class Admin {
     }
   }
 
-  /**
-   * The registered sections.
-   *
-   * @param lookup the service lookup
-   * @return the sections in registration order
-   */
-  public static List<AdminSection> sections(Lookup lookup) {
-    return lookup.contributions(AdminSection.class);
-  }
-
   /** The registered sections, from {@link Boot}. */
   public static List<AdminSection> sections(Boot boot) {
     return boot.contributions(AdminSection.class);
   }
 
   /** Declares the application's admin area ({@code about} + navigation) for linear assembly. */
-  public static Declared declare(
-      FwApp app, ApplicationCode application, AdminModule.Option... options) {
-    boolean operatorsOnly = Arrays.asList(options).contains(AdminModule.Option.OPERATORS_ONLY);
-    String view = AdminModule.consoleView(application);
+  public static Declared declare(FwApp app, ApplicationCode application, Option... options) {
+    boolean operatorsOnly = Arrays.asList(options).contains(Option.OPERATORS_ONLY);
+    String view = consoleView(application);
     AdminApi.Operations operations = new AdminApi.Operations(view, operatorsOnly);
     AdminSection about =
         AdminSection.of("about", "About", "/admin/about", view)
@@ -106,7 +119,7 @@ public final class Admin {
       about = about.operatorsOnly();
     }
     about = about.serving(operations.navigation, operations.about);
-    Declarer declarer = app.module(AdminModule.ID);
+    Declarer declarer = app.module(ID);
     section(declarer, about);
     return new Declared(app, declarer, application, operatorsOnly, operations);
   }
@@ -162,7 +175,7 @@ public final class Admin {
       if (configOps != null) {
         throw new IllegalStateException("admin config section is already declared");
       }
-      String view = AdminConfigModule.viewPermission(application);
+      String view = configView(application);
       AdminConfigApi.Operations ops = new AdminConfigApi.Operations(view);
       AdminSection sec =
           AdminSection.of("config", "Configuration", "/admin/config", view)
@@ -170,7 +183,7 @@ public final class Admin {
               .description(
                   "The settings the application runs with, where they came from, and secret status.")
               .serving(ops.list, ops.get);
-      Admin.section(app.module(AdminConfigModule.ID), sec);
+      Admin.section(app.module(CONFIG_ID), sec);
       this.configOps = ops;
       this.configShowValues = showValues;
       return this;
@@ -189,7 +202,7 @@ public final class Admin {
       AdminRegistry registry = new AdminRegistry(all, operatorsOnly);
       Instant startedAt = boot.clock().instant();
       String environment = boot.config().environment();
-      Routes own = routes.forModule(AdminModule.ID);
+      Routes own = routes.forModule(ID);
 
       own.bind(
           operations.navigation,
@@ -221,7 +234,7 @@ public final class Admin {
       AdminConfigApi.Operations cfgOps = this.configOps;
       if (cfgOps != null) {
         boolean values = this.configShowValues;
-        Routes cfgRoutes = routes.forModule(AdminConfigModule.ID);
+        Routes cfgRoutes = routes.forModule(CONFIG_ID);
         cfgRoutes.bind(
             cfgOps.list,
             r -> {
@@ -424,7 +437,7 @@ public final class Admin {
                 "section " + section.id(),
                 "admin section '"
                     + section.id()
-                    + "' is not operators-only, but the admin area is declared operators-only (AdminModule.Option.OPERATORS_ONLY):"
+                    + "' is not operators-only, but the admin area is declared operators-only (Admin.Option.OPERATORS_ONLY):"
                     + " every section of it must be"));
       }
       if (!ids.add(section.id())) {

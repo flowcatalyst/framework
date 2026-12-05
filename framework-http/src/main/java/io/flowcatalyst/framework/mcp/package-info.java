@@ -1,6 +1,6 @@
 /**
  * Some of an application's typed operations served to agents as tools of the Model Context Protocol
- * (MCP contract, {@code docs/contracts/mcp.md}): {@link io.flowcatalyst.framework.mcp.McpModule} and
+ * (MCP contract, {@code docs/contracts/mcp.md}): {@link io.flowcatalyst.framework.mcp.Mcp} and
  * {@link io.flowcatalyst.framework.mcp.McpTool}. A tool call runs the operation's own route in
  * process; the endpoint speaks the protocol itself, with no MCP SDK.
  */

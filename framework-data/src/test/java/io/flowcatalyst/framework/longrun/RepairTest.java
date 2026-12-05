@@ -31,7 +31,7 @@ class RepairTest extends Rigs {
   @BeforeAll
   static void firstPassAtOnce() {
     // a repair loop that is switched on makes its first pass at once, not a minute after start-up
-    LongRunModule.repairFirstDelay = Duration.ofMillis(30);
+    LongRuns.repairFirstDelay = Duration.ofMillis(30);
   }
 
   @Test

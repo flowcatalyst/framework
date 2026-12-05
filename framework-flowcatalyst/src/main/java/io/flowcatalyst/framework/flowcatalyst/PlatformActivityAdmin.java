@@ -4,9 +4,7 @@ import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.admin.AdminApi;
 import io.flowcatalyst.framework.admin.AdminSection;
 import io.flowcatalyst.framework.context.ApplicationCode;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.flowcatalyst.PlatformActivityApi.AdminAttempt;
 import io.flowcatalyst.framework.flowcatalyst.PlatformActivityApi.AdminContextEntry;
 import io.flowcatalyst.framework.flowcatalyst.PlatformActivityApi.AdminDispatchJob;
@@ -23,24 +21,10 @@ import java.util.List;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
-/**
- * The admin <b>activity</b> section (M4e slice 4, admin contract section 12): the application's own
- * events and the dispatch jobs that deliver them, with each job's attempts, read-only, through the
- * application's service account after the framework has checked the signed-in user's permission {@code
- * {app}:admin:activity:view}. List it after {@code AdminModule} and {@code FlowCatalystModule}.
- *
- * <p>Only this application's records are returned, whatever the platform sends: an event whose type
- * does not start with {@code {app}:}, or a job whose code's first segment is not the application's,
- * is dropped from lists and is a {@code 404} by id (the attempts of a job are asked for only after
- * its code has been checked). A job is the application's because its code is the application's event
- * type; its <b>target</b> may be another application's subscriber, and is shown (without user info
- * or query) as the delivery target. Payloads and subscriber responses are shown, bounded (20 000
- * and 4 000 characters), to the holders of the permission.
- */
-public final class PlatformActivityAdminModule implements Module {
+/** Implementation of the platform-projected {@code activity} admin section. */
+final class PlatformActivityAdmin {
 
-  /** The module id. */
-  public static final String ID = "admin-platform-activity";
+  static final String ID = "admin-platform-activity";
 
   private static final int DATA_LIMIT = 20_000;
   private static final int BODY_LIMIT = 4_000;
@@ -50,7 +34,7 @@ public final class PlatformActivityAdminModule implements Module {
   private final PlatformActivityApi.Operations operations;
   private final AdminSection activity;
 
-  private PlatformActivityAdminModule(ApplicationCode application) {
+  PlatformActivityAdmin(ApplicationCode application) {
     this.application = application;
     this.operations = new PlatformActivityApi.Operations(view(application));
     this.activity =
@@ -60,43 +44,12 @@ public final class PlatformActivityAdminModule implements Module {
             .serving(operations.listEvents, operations.getEvent, operations.listJobs, operations.getJob);
   }
 
-  /**
-   * The module for an application.
-   *
-   * @param application the application code; it must equal {@code flowcatalyst.application}
-   * @return the module
-   */
-  public static PlatformActivityAdminModule of(ApplicationCode application) {
-    return new PlatformActivityAdminModule(application);
-  }
-
-  /**
-   * The permission that opens the activity section.
-   *
-   * @param application the application code
-   * @return {@code {app}:admin:activity:view}
-   */
-  public static String view(ApplicationCode application) {
+  static String view(ApplicationCode application) {
     return application.value() + ":admin:activity:view";
   }
 
-  @Override
-  public String id() {
-    return ID;
-  }
-
-  void declare(io.flowcatalyst.framework.core.Declarer d) {
+  void declare(Declarer d) {
     Admin.section(d, activity);
-  }
-
-  @Override
-  public void register(AppBuilder app) {
-    Admin.section(app, activity);
-  }
-
-  @Override
-  public void boot(App app) {
-    mount(app.get(Routes.class), app.get(PlatformClient.class));
   }
 
   void mount(Routes allRoutes, PlatformClient client) {
@@ -120,7 +73,6 @@ public final class PlatformActivityAdminModule implements Module {
           String since = time(r.query(PlatformActivityApi.SINCE));
           String until = time(r.query(PlatformActivityApi.UNTIL));
           if (type != null && !type.startsWith(own + ":")) {
-            // Another application's type matches nothing here; the platform is not asked.
             return Outcome.ok(new AdminApi.Page<AdminEvent>(List.of(), null));
           }
           List<PlatformAdminData.EventInfo> found =
@@ -145,18 +97,22 @@ public final class PlatformActivityAdminModule implements Module {
               items.add(event(e));
             }
           }
-          return Outcome.ok(new AdminApi.Page<>(List.copyOf(items), found.size() > limit ? String.valueOf(offset + limit) : null));
+          return Outcome.ok(
+              new AdminApi.Page<>(
+                  List.copyOf(items), found.size() > limit ? String.valueOf(offset + limit) : null));
         });
 
     routes.bind(
         operations.getEvent,
         r -> {
           String id = AdminPlatform.id(r.path(PlatformActivityApi.ID), "EVENT_NOT_FOUND", "there is no such event");
-          PlatformAdminData.EventDetail detail = AdminPlatform.call(client, () -> client.event(id), "EVENT_NOT_FOUND", "there is no such event");
+          PlatformAdminData.EventDetail detail =
+              AdminPlatform.call(client, () -> client.event(id), "EVENT_NOT_FOUND", "there is no such event");
           if (!ownsEvent(own, detail.event())) {
             throw new HttpException(404, "EVENT_NOT_FOUND", "there is no such event");
           }
-          List<PlatformAdminData.JobInfo> jobs = AdminPlatform.call(client, () -> client.dispatchJobsOfEvent(id), null, null);
+          List<PlatformAdminData.JobInfo> jobs =
+              AdminPlatform.call(client, () -> client.dispatchJobsOfEvent(id), null, null);
           List<AdminDispatchJob> mine = new ArrayList<>();
           for (PlatformAdminData.JobInfo j : jobs) {
             if (ownsJob(own, j)) {
@@ -187,7 +143,8 @@ public final class PlatformActivityAdminModule implements Module {
           String code = AdminPlatform.blankToNull(r.query(PlatformActivityApi.CODE));
           String status = AdminPlatform.blankToNull(r.query(PlatformActivityApi.STATUS));
           if (status != null && !STATUS.matcher(status).matches()) {
-            throw new HttpException(400, "INVALID_STATUS", "the status is an upper-case word, such as COMPLETED");
+            throw new HttpException(
+                400, "INVALID_STATUS", "the status is an upper-case word, such as COMPLETED");
           }
           String since = time(r.query(PlatformActivityApi.SINCE));
           String until = time(r.query(PlatformActivityApi.UNTIL));
@@ -216,21 +173,34 @@ public final class PlatformActivityAdminModule implements Module {
               items.add(job(j));
             }
           }
-          return Outcome.ok(new AdminApi.Page<>(List.copyOf(items), found.size() > limit ? String.valueOf(offset + limit) : null));
+          return Outcome.ok(
+              new AdminApi.Page<>(
+                  List.copyOf(items), found.size() > limit ? String.valueOf(offset + limit) : null));
         });
 
     routes.bind(
         operations.getJob,
         r -> {
-          String id = AdminPlatform.id(r.path(PlatformActivityApi.ID), "DISPATCH_JOB_NOT_FOUND", "there is no such dispatch job");
+          String id =
+              AdminPlatform.id(
+                  r.path(PlatformActivityApi.ID),
+                  "DISPATCH_JOB_NOT_FOUND",
+                  "there is no such dispatch job");
           PlatformAdminData.JobInfo found =
-              AdminPlatform.call(client, () -> client.dispatchJob(id), "DISPATCH_JOB_NOT_FOUND", "there is no such dispatch job");
+              AdminPlatform.call(
+                  client,
+                  () -> client.dispatchJob(id),
+                  "DISPATCH_JOB_NOT_FOUND",
+                  "there is no such dispatch job");
           if (!ownsJob(own, found)) {
-            // Not even its attempts are asked for.
             throw new HttpException(404, "DISPATCH_JOB_NOT_FOUND", "there is no such dispatch job");
           }
           List<PlatformAdminData.AttemptInfo> attempts =
-              AdminPlatform.call(client, () -> client.dispatchJobAttempts(id), "DISPATCH_JOB_NOT_FOUND", "there is no such dispatch job");
+              AdminPlatform.call(
+                  client,
+                  () -> client.dispatchJobAttempts(id),
+                  "DISPATCH_JOB_NOT_FOUND",
+                  "there is no such dispatch job");
           List<AdminAttempt> out = new ArrayList<>();
           for (PlatformAdminData.AttemptInfo a : attempts) {
             String body = a.responseBody();
@@ -249,7 +219,14 @@ public final class PlatformActivityAdminModule implements Module {
                     a.errorType()));
           }
           return Outcome.ok(
-              new AdminDispatchJobDetail(job(found), found.protocol(), found.timeoutSeconds(), found.maxRetries(), found.retryStrategy(), found.lastError(), List.copyOf(out)));
+              new AdminDispatchJobDetail(
+                  job(found),
+                  found.protocol(),
+                  found.timeoutSeconds(),
+                  found.maxRetries(),
+                  found.retryStrategy(),
+                  found.lastError(),
+                  List.copyOf(out)));
         });
   }
 
@@ -263,7 +240,8 @@ public final class PlatformActivityAdminModule implements Module {
   }
 
   private static AdminEvent event(PlatformAdminData.EventInfo e) {
-    return new AdminEvent(e.id(), e.type(), e.source(), e.subject(), e.time(), e.messageGroup(), e.correlationId(), e.clientId());
+    return new AdminEvent(
+        e.id(), e.type(), e.source(), e.subject(), e.time(), e.messageGroup(), e.correlationId(), e.clientId());
   }
 
   private static AdminDispatchJob job(PlatformAdminData.JobInfo j) {
@@ -314,7 +292,10 @@ public final class PlatformActivityAdminModule implements Module {
       OffsetDateTime.parse(text);
       return text;
     } catch (DateTimeParseException e) {
-      throw new HttpException(400, "INVALID_TIMESTAMP", "since and until are RFC 3339 times, such as 2026-10-16T08:00:00Z");
+      throw new HttpException(
+          400,
+          "INVALID_TIMESTAMP",
+          "since and until are RFC 3339 times, such as 2026-10-16T08:00:00Z");
     }
   }
 }

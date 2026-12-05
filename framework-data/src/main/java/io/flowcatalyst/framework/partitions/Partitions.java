@@ -45,11 +45,20 @@ public final class Partitions {
   /** The name of the background loop (health check {@code background:partitions}). */
   public static final String LOOP_NAME = "partitions";
 
-  /** The service lock that admits one replica to a pass, when {@link PartitionsModule.Builder#locks()} is given. */
+  /** The service lock that admits one replica to a pass, when {@link Builder#locks(LockStore)} is given. */
   public static final String LOCK_NAME = "fw-partitions";
 
-  /** The module id. */
-  public static final String ID = PartitionsModule.ID;
+  /** The module id; the migration history is keyed by it. */
+  public static final String ID = "partitions";
+
+  /** The default wait between passes of the loop. */
+  public static final Duration DEFAULT_EVERY = Duration.ofHours(1);
+
+  /** The default compressed size at which an archive is cut into another object: 16 MiB. */
+  public static final int DEFAULT_SEGMENT_BYTES = 16 << 20;
+
+  /** The wait before the loop's first pass: start-up already ran an ensure pass, so the first is for retention. */
+  static final Duration FIRST_PASS_DELAY = Duration.ofMinutes(1);
 
   /** Declares the {@code fw_partition_archives} / {@code fw_partition_passes} migration set. */
   public static void declare(FwApp app) {
@@ -66,8 +75,8 @@ public final class Partitions {
     private final Boot boot;
     private final Databases databases;
     private final List<Table> tables = new ArrayList<>();
-    private Duration every = PartitionsModule.DEFAULT_EVERY;
-    private int segmentBytes = PartitionsModule.DEFAULT_SEGMENT_BYTES;
+    private Duration every = DEFAULT_EVERY;
+    private int segmentBytes = DEFAULT_SEGMENT_BYTES;
     private @Nullable ObjectStores objectStores;
     private @Nullable LockStore lockStore;
 
@@ -232,9 +241,9 @@ public final class Partitions {
         LoopOptions options =
             LoopOptions.every(every)
                 .initialDelay(
-                    every.compareTo(PartitionsModule.FIRST_PASS_DELAY) < 0
+                    every.compareTo(FIRST_PASS_DELAY) < 0
                         ? every
-                        : PartitionsModule.FIRST_PASS_DELAY);
+                        : FIRST_PASS_DELAY);
         if (lockStore != null) {
           options = options.gatedBy(LockGate.of(lockStore, LockKey.service(LOCK_NAME), LOCK_LEASE));
         }

@@ -303,7 +303,7 @@ class LongRunReceiverTest {
     Locks.declare(fw);
     Partitions.declare(fw);
     LongRuns.Declared lrDecl = LongRuns.declare(fw);
-    LongRunReceiverModule.declare(fw);
+    LongRunReceiver.declare(fw);
     if (extra.define() != null) {
       extra.define().accept(Definitions.in(fw.module("orders")));
     }

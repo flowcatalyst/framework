@@ -8,7 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The browser session of a request (contract section 7.1, step 3). Provided by {@link AuthModule}.
+ * The browser session of a request (contract section 7.1, step 3). Provided by {@link Auth.Service}.
  * Routes that require a context get it through the resolver; other handlers call {@link
  * #current}. On an unsafe method the CSRF rules run first.
  */

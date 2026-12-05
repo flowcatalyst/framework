@@ -74,20 +74,6 @@ final class TraceExport implements AutoCloseable {
    * @throws StartupException listing every setting that is wrong
    */
   static TraceExport build(
-      Lookup lookup, @Nullable String name, @Nullable String version, @Nullable Exporter given) {
-    return build(
-        lookup.get(Config.class),
-        lookup.get(Metrics.class),
-        lookup.get(InstantSource.class),
-        lookup.get(MonotonicClock.class),
-        lookup.get(Health.class),
-        lookup.get(Ids.class),
-        name,
-        version,
-        given);
-  }
-
-  static TraceExport build(
       Config config,
       Metrics metrics,
       InstantSource clock,
@@ -164,7 +150,7 @@ final class TraceExport implements AutoCloseable {
           }
         },
         Criticality.INFORMATIONAL);
-    return new TraceExport(tracer.build(), queue, config.get(CoreModule.SHUTDOWN_DRAIN));
+    return new TraceExport(tracer.build(), queue, config.get(FwApp.SHUTDOWN_DRAIN));
   }
 
   /** The exporter the setting names, or null for none; what is wrong goes to {@code problems}. */
@@ -297,6 +283,6 @@ final class TraceExport implements AutoCloseable {
   }
 
   private static Problem problem(String key, String message) {
-    return Problem.of(CoreModule.ID, key, message);
+    return Problem.of(FwApp.CORE_ID, key, message);
   }
 }

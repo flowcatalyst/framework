@@ -29,6 +29,11 @@ import org.slf4j.LoggerFactory;
  */
 public final class DatabaseSessionStore implements SessionStore {
 
+  /** The module id; the migration history is keyed by it. */
+  public static final String ID = "auth-database";
+
+  static final int PURGE_BATCH = 1000;
+
   static final String CREATE = "INSERT INTO fw_session (id_hash, kind, data, expires_at) VALUES (?, ?, ?::jsonb, ?)";
   static final String READ = "SELECT data::text FROM fw_session WHERE id_hash = ? AND kind = ? AND expires_at > ?";
   static final String TAKE = "DELETE FROM fw_session WHERE id_hash = ? AND kind = ? RETURNING data::text, expires_at";
@@ -50,8 +55,7 @@ public final class DatabaseSessionStore implements SessionStore {
 
   /** Declares the {@code fw_session} migration on an application for linear assembly. */
   public static void declare(FwApp app) {
-    MigrationSet.contribute(
-        app.module(AuthDatabaseModule.ID), DatabaseSessionStore.class, "db/migration/auth");
+    MigrationSet.contribute(app.module(ID), DatabaseSessionStore.class, "db/migration/auth");
   }
 
   /** Creates a PostgreSQL-backed session store and registers the 10-minute expired-session purge loop. */
@@ -65,9 +69,9 @@ public final class DatabaseSessionStore implements SessionStore {
               int total = 0;
               int deleted;
               do {
-                deleted = store.purge(AuthDatabaseModule.PURGE_BATCH);
+                deleted = store.purge(PURGE_BATCH);
                 total += deleted;
-              } while (deleted == AuthDatabaseModule.PURGE_BATCH && !tick.stopping());
+              } while (deleted == PURGE_BATCH && !tick.stopping());
               if (total > 0) {
                 LOG.debug("purged {} expired sessions and login records", total);
               }

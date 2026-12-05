@@ -4,9 +4,7 @@ import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.admin.AdminApi;
 import io.flowcatalyst.framework.admin.AdminSection;
 import io.flowcatalyst.framework.context.ApplicationCode;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.flowcatalyst.PlatformAdminApi.AdminEventType;
 import io.flowcatalyst.framework.flowcatalyst.PlatformAdminApi.AdminEventTypeDetail;
 import io.flowcatalyst.framework.flowcatalyst.PlatformAdminApi.AdminRole;
@@ -23,29 +21,17 @@ import java.util.Locale;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
-/**
- * The admin sections projected from the platform (M4e slice 2): the application's <b>event types</b>
- * and <b>roles</b>, read-only, through the application's own service account ({@link
- * PlatformClient}) after the framework has checked the signed-in user's admin permission (admin
- * contract section 9, decision 4). List it after {@code AdminModule} and {@code FlowCatalystModule}.
- *
- * <p>Permissions: {@code {app}:admin:event-types:view} and {@code {app}:admin:roles:view}. Only the
- * application's own event types and roles are ever returned, whatever the platform sends; asking for
- * another application's record answers {@code 404}. A platform refusal or outage answers {@code 502
- * PLATFORM_ERROR} with a message that names no host or token (the cause is logged); a disabled
- * FlowCatalyst module answers {@code 503 PLATFORM_NOT_CONFIGURED}.
- */
-public final class PlatformAdminModule implements Module {
+/** Implementation of the platform-projected {@code event-types} and {@code roles} admin sections. */
+final class PlatformEventTypesAndRolesAdmin {
 
-  /** The module id. */
-  public static final String ID = "admin-platform";
+  static final String ID = "admin-platform";
 
   private final ApplicationCode application;
   private final PlatformAdminApi.Operations operations;
   private final AdminSection eventTypes;
   private final AdminSection roles;
 
-  private PlatformAdminModule(ApplicationCode application) {
+  PlatformEventTypesAndRolesAdmin(ApplicationCode application) {
     this.application = application;
     String eventTypesView = eventTypesView(application);
     String rolesView = rolesView(application);
@@ -62,54 +48,16 @@ public final class PlatformAdminModule implements Module {
             .serving(operations.listRoles, operations.getRole);
   }
 
-  /**
-   * The module for an application.
-   *
-   * @param application the application code; the permissions start with it and it must equal {@code
-   *     flowcatalyst.application}
-   * @return the module
-   */
-  public static PlatformAdminModule of(ApplicationCode application) {
-    return new PlatformAdminModule(application);
-  }
-
-  /**
-   * The permission that opens the event types section.
-   *
-   * @param application the application code
-   * @return {@code {app}:admin:event-types:view}
-   */
-  public static String eventTypesView(ApplicationCode application) {
+  static String eventTypesView(ApplicationCode application) {
     return application.value() + ":admin:event-types:view";
   }
 
-  /**
-   * The permission that opens the roles section.
-   *
-   * @param application the application code
-   * @return {@code {app}:admin:roles:view}
-   */
-  public static String rolesView(ApplicationCode application) {
+  static String rolesView(ApplicationCode application) {
     return application.value() + ":admin:roles:view";
   }
 
-  @Override
-  public String id() {
-    return ID;
-  }
-
-  void declare(io.flowcatalyst.framework.core.Declarer d) {
+  void declare(Declarer d) {
     Admin.section(d, eventTypes, roles);
-  }
-
-  @Override
-  public void register(AppBuilder app) {
-    Admin.section(app, eventTypes, roles);
-  }
-
-  @Override
-  public void boot(App app) {
-    mount(app.get(Routes.class), app.get(PlatformClient.class));
   }
 
   void mount(Routes allRoutes, PlatformClient client) {
@@ -135,8 +83,6 @@ public final class PlatformAdminModule implements Module {
               platform(client, () -> client.eventTypes(own, status == null ? null : status.name(), subdomain, aggregate));
           List<AdminEventType> items = new ArrayList<>();
           for (PlatformClient.EventTypeInfo e : found) {
-            // The filters were sent to the platform; applying them here too keeps the answer right
-            // whatever the platform does with them.
             if (!e.application().equals(own)
                 || (status != null && !status.name().equalsIgnoreCase(e.status()))
                 || (subdomain != null && !subdomain.equals(e.subdomain()))
@@ -155,7 +101,12 @@ public final class PlatformAdminModule implements Module {
     routes.bind(
         operations.getEventType,
         r -> {
-          PlatformClient.EventTypeInfo e = platformOrNotFound(client, () -> client.eventType(r.path(PlatformAdminApi.ID)), "EVENT_TYPE_NOT_FOUND", "there is no such event type");
+          PlatformClient.EventTypeInfo e =
+              platformOrNotFound(
+                  client,
+                  () -> client.eventType(r.path(PlatformAdminApi.ID)),
+                  "EVENT_TYPE_NOT_FOUND",
+                  "there is no such event type");
           if (!e.application().equals(own)) {
             throw new HttpException(404, "EVENT_TYPE_NOT_FOUND", "there is no such event type");
           }
@@ -197,7 +148,9 @@ public final class PlatformAdminModule implements Module {
           if (!name.startsWith(own + ":")) {
             throw new HttpException(404, "ROLE_NOT_FOUND", "there is no such role");
           }
-          PlatformClient.RoleInfo role = platformOrNotFound(client, () -> client.role(name), "ROLE_NOT_FOUND", "there is no such role");
+          PlatformClient.RoleInfo role =
+              platformOrNotFound(
+                  client, () -> client.role(name), "ROLE_NOT_FOUND", "there is no such role");
           if (!ownsRole(own, role)) {
             throw new HttpException(404, "ROLE_NOT_FOUND", "there is no such role");
           }
@@ -213,13 +166,29 @@ public final class PlatformAdminModule implements Module {
   }
 
   private static AdminEventType eventType(PlatformClient.EventTypeInfo e) {
-    EventTypeStatus status = "ARCHIVED".equalsIgnoreCase(e.status()) ? EventTypeStatus.ARCHIVED : EventTypeStatus.CURRENT;
+    EventTypeStatus status =
+        "ARCHIVED".equalsIgnoreCase(e.status()) ? EventTypeStatus.ARCHIVED : EventTypeStatus.CURRENT;
     return new AdminEventType(
-        e.id(), e.code(), e.name(), blankToNull(e.description()), e.subdomain(), e.aggregate(), e.event(), status, e.specVersions().size());
+        e.id(),
+        e.code(),
+        e.name(),
+        blankToNull(e.description()),
+        e.subdomain(),
+        e.aggregate(),
+        e.event(),
+        status,
+        e.specVersions().size());
   }
 
   private static AdminRole role(PlatformClient.RoleInfo r) {
-    return new AdminRole(r.id(), r.name(), r.displayName(), blankToNull(r.description()), r.source(), r.clientManaged(), r.permissions().size());
+    return new AdminRole(
+        r.id(),
+        r.name(),
+        r.displayName(),
+        blankToNull(r.description()),
+        r.source(),
+        r.clientManaged(),
+        r.permissions().size());
   }
 
   private static @Nullable String blankToNull(@Nullable String text) {
@@ -242,13 +211,15 @@ public final class PlatformAdminModule implements Module {
     return false;
   }
 
-  /** Runs a platform read; a failure is the standard 502 (or 503 when there is no connection). */
   private static <T> T platform(PlatformClient client, Supplier<T> read) {
     return AdminPlatform.call(client, read, null, null);
   }
 
   private static <T> T platformOrNotFound(
-      PlatformClient client, Supplier<T> read, @Nullable String notFoundCode, @Nullable String notFoundMessage) {
+      PlatformClient client,
+      Supplier<T> read,
+      @Nullable String notFoundCode,
+      @Nullable String notFoundMessage) {
     return AdminPlatform.call(client, read, notFoundCode, notFoundMessage);
   }
 }

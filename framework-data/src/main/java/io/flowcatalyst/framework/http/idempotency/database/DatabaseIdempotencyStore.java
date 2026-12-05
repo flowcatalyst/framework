@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.http.idempotency.database;
 
 import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.core.FwApp;
@@ -36,6 +37,33 @@ import org.slf4j.LoggerFactory;
  */
 public final class DatabaseIdempotencyStore implements IdempotencyStore {
 
+  /** The module id; the migration history is keyed by it (the Go framework's is the same). */
+  public static final String ID = "http-idempotency";
+
+  /** {@code idempotency.retention}: how long a key and its answer are kept. */
+  public static final Setting<Duration> RETENTION =
+      Setting.duration("idempotency.retention")
+          .withDefault(Idempotency.DEFAULT_RETENTION)
+          .describedAs("How long an Idempotency-Key and its answer are kept; a repeat after that runs again.");
+
+  /** {@code idempotency.wait}: how long a repeat waits for the first request with its key. */
+  public static final Setting<Duration> WAIT =
+      Setting.duration("idempotency.wait")
+          .withDefault(Idempotency.DEFAULT_WAIT)
+          .describedAs(
+              "How long a repeat that arrives while the first request with its Idempotency-Key runs waits for"
+                  + " its answer; then 409 IDEMPOTENCY_IN_PROGRESS.");
+
+  /** {@code idempotency.in-flight-timeout}: how long an unfinished reservation holds its key. */
+  public static final Setting<Duration> IN_FLIGHT_TIMEOUT =
+      Setting.duration("idempotency.in-flight-timeout")
+          .withDefault(Idempotency.DEFAULT_IN_FLIGHT_TIMEOUT)
+          .describedAs(
+              "How long a request that took an Idempotency-Key and has not finished holds it (its process may"
+                  + " have stopped); after it another request takes the key over.");
+
+  static final int PRUNE_BATCH = 1000;
+
   private static final Logger LOG = LoggerFactory.getLogger(DatabaseIdempotencyStore.class);
 
   /** Built idempotency store, validated options, and ready-to-mount middleware. */
@@ -46,11 +74,11 @@ public final class DatabaseIdempotencyStore implements IdempotencyStore {
 
   /** Declares {@code idempotency.*} settings and the {@code fw_idempotency_keys} migration. */
   public static void declare(FwApp app) {
-    Declarer d = app.module(IdempotencyDatabaseModule.ID);
+    Declarer d = app.module(ID);
     d.claimComponent("idempotency");
-    d.declare(IdempotencyDatabaseModule.RETENTION);
-    d.declare(IdempotencyDatabaseModule.WAIT);
-    d.declare(IdempotencyDatabaseModule.IN_FLIGHT_TIMEOUT);
+    d.declare(RETENTION);
+    d.declare(WAIT);
+    d.declare(IN_FLIGHT_TIMEOUT);
     MigrationSet.contribute(d, DatabaseIdempotencyStore.class, "db/migration/http-idempotency");
   }
 
@@ -59,9 +87,9 @@ public final class DatabaseIdempotencyStore implements IdempotencyStore {
     Config config = boot.config();
     Idempotency.Options options =
         new Idempotency.Options(
-            config.get(IdempotencyDatabaseModule.RETENTION),
-            config.get(IdempotencyDatabaseModule.WAIT),
-            config.get(IdempotencyDatabaseModule.IN_FLIGHT_TIMEOUT));
+            config.get(RETENTION),
+            config.get(WAIT),
+            config.get(IN_FLIGHT_TIMEOUT));
     DatabaseIdempotencyStore store = new DatabaseIdempotencyStore(database.dataSource());
     Duration retention = options.retention();
     InstantSource clock = boot.clock();
@@ -73,9 +101,9 @@ public final class DatabaseIdempotencyStore implements IdempotencyStore {
               int total = 0;
               int deleted;
               do {
-                deleted = store.prune(clock.instant().minus(retention), IdempotencyDatabaseModule.PRUNE_BATCH);
+                deleted = store.prune(clock.instant().minus(retention), PRUNE_BATCH);
                 total += deleted;
-              } while (deleted == IdempotencyDatabaseModule.PRUNE_BATCH && !tick.stopping());
+              } while (deleted == PRUNE_BATCH && !tick.stopping());
               if (total > 0) {
                 LOG.debug("forgot {} idempotency keys older than {}", total, retention);
               }

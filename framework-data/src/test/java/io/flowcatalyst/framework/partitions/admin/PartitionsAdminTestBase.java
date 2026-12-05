@@ -1,7 +1,6 @@
 package io.flowcatalyst.framework.partitions.admin;
 
 import io.flowcatalyst.framework.admin.Admin;
-import io.flowcatalyst.framework.admin.AdminModule;
 import io.flowcatalyst.framework.admin.AdminRegistry;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
@@ -181,7 +180,7 @@ abstract class PartitionsAdminTestBase {
     OpenApi.securityScheme(http, "session", SecurityScheme.cookie("__Host-fw_session"));
     Admin.Declared admin =
         operatorsOnlyArea
-            ? Admin.declare(fw, APP, AdminModule.Option.OPERATORS_ONLY)
+            ? Admin.declare(fw, APP, Admin.Option.OPERATORS_ONLY)
             : Admin.declare(fw, APP);
     Databases.declare(fw);
     ObjectStores.declare(fw);

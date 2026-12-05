@@ -1,25 +1,22 @@
 package io.flowcatalyst.framework.http.openapi;
 
-import io.flowcatalyst.framework.core.AppBuilder;
 import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.DeclarationCommand;
 import io.flowcatalyst.framework.core.Declarations;
 import io.flowcatalyst.framework.core.Declarer;
-import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.http.Operation;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Declares typed operations and what the OpenAPI document needs about them, in a module's {@code
- * register} (OpenAPI contract section 3), so the document is written without configuration, a
- * service or a database. Operations are bound to handlers in {@code boot} with {@code
- * Routes.bind}.
+ * Declares typed operations and what the OpenAPI document needs about them during linear
+ * declaration (OpenAPI contract section 3), so the document is written without configuration, a
+ * service or a database. Operations are bound to handlers during build with {@code Routes.bind}.
  *
  * <pre>{@code
- * // register(AppBuilder app)
- * OpenApi.declare(app, LIST, READ, PLACE);
- * OpenApi.info(app, "orders-demo", "1");   // once per application
+ * Declarer d = app.module("orders");
+ * OpenApi.declare(d, LIST, READ, PLACE);
+ * OpenApi.info(d, "orders-demo", "1");   // once per application
  * }</pre>
  */
 public final class OpenApi {
@@ -29,14 +26,9 @@ public final class OpenApi {
   /**
    * Declares operations. Each must then be bound exactly once with {@code Routes.bind}.
    *
-   * @param app the builder, inside {@code register}
+   * @param d the module declarer
    * @param operations the operations
    */
-  public static void declare(AppBuilder app, Operation<?, ?>... operations) {
-    app.contribute(Contribution.class, new Contribution.Operations(app.moduleId(), List.of(operations)));
-  }
-
-  /** Declares operations through a linear {@link Declarer}. */
   public static void declare(Declarer d, Operation<?, ?>... operations) {
     d.contribute(Contribution.class, new Contribution.Operations(d.moduleId(), List.of(operations)));
   }
@@ -45,15 +37,10 @@ public final class OpenApi {
    * The document's title and version; once per application (a missing or a second one is a dump
    * problem).
    *
-   * @param app the builder, inside {@code register}
+   * @param d the module declarer
    * @param title the title, for example the application code
    * @param version the API version
    */
-  public static void info(AppBuilder app, String title, String version) {
-    app.contribute(Contribution.class, new Contribution.Info(app.moduleId(), title, version));
-  }
-
-  /** Declares the document's title and version through a linear {@link Declarer}. */
   public static void info(Declarer d, String title, String version) {
     d.contribute(Contribution.class, new Contribution.Info(d.moduleId(), title, version));
   }
@@ -64,15 +51,10 @@ public final class OpenApi {
    * Money}) is written inline wherever the type appears. Jackson annotations on a registered type
    * are not checked: the schema is the application's word for what Jackson writes.
    *
-   * @param app the builder, inside {@code register}
+   * @param d the module declarer
    * @param type the type
    * @param schema its schema
    */
-  public static void schema(AppBuilder app, Class<?> type, Schema schema) {
-    app.contribute(Contribution.class, new Contribution.TypeSchema(app.moduleId(), type, schema));
-  }
-
-  /** Registers a custom type schema through a linear {@link Declarer}. */
   public static void schema(Declarer d, Class<?> type, Schema schema) {
     d.contribute(Contribution.class, new Contribution.TypeSchema(d.moduleId(), type, schema));
   }
@@ -81,15 +63,10 @@ public final class OpenApi {
    * Gives a record, enum or sealed interface another component name, to resolve two types that
    * produce one name.
    *
-   * @param app the builder, inside {@code register}
+   * @param d the module declarer
    * @param type the type
    * @param name the component name
    */
-  public static void name(AppBuilder app, Class<?> type, String name) {
-    app.contribute(Contribution.class, new Contribution.TypeName(app.moduleId(), type, name));
-  }
-
-  /** Registers a component name override through a linear {@link Declarer}. */
   public static void name(Declarer d, Class<?> type, String name) {
     d.contribute(Contribution.class, new Contribution.TypeName(d.moduleId(), type, name));
   }
@@ -98,16 +75,11 @@ public final class OpenApi {
    * Replaces the schema of one record component (whether it is required still follows {@code
    * @Nullable}), for example a property whose value is fixed: {@code Schema.bool().constant(true)}.
    *
-   * @param app the builder, inside {@code register}
+   * @param d the module declarer
    * @param record the record class
    * @param component the record component's name
    * @param schema its schema
    */
-  public static void property(AppBuilder app, Class<? extends Record> record, String component, Schema schema) {
-    app.contribute(Contribution.class, new Contribution.PropertySchema(app.moduleId(), record, component, schema));
-  }
-
-  /** Replaces a record property schema through a linear {@link Declarer}. */
   public static void property(Declarer d, Class<? extends Record> record, String component, Schema schema) {
     d.contribute(Contribution.class, new Contribution.PropertySchema(d.moduleId(), record, component, schema));
   }
@@ -117,27 +89,12 @@ public final class OpenApi {
    * ({@code framework-auth} contributes {@code session} and {@code bearer}; an application with its
    * own resolver contributes its own).
    *
-   * @param app the builder, inside {@code register}
+   * @param d the module declarer
    * @param name the scheme name, {@code [A-Za-z][A-Za-z0-9_-]*}
    * @param scheme the scheme
    */
-  public static void securityScheme(AppBuilder app, String name, SecurityScheme scheme) {
-    app.contribute(Contribution.class, new Contribution.Security(app.moduleId(), name, scheme));
-  }
-
-  /** Contributes a security scheme through a linear {@link Declarer}. */
   public static void securityScheme(Declarer d, String name, SecurityScheme scheme) {
     d.contribute(Contribution.class, new Contribution.Security(d.moduleId(), name, scheme));
-  }
-
-  /**
-   * The operations modules declared, for the HTTP module to pass to {@code Routes.declare}.
-   *
-   * @param lookup the service lookup
-   * @return the operations, in registration order
-   */
-  public static List<Operation<?, ?>> operations(Lookup lookup) {
-    return operations(lookup.contributions(Contribution.class));
   }
 
   /** The operations declared on the application, from {@link Boot}. */
@@ -192,16 +149,11 @@ public final class OpenApi {
    * Object} component, a raw or wildcard type, an array other than {@code byte[]}, two types with
    * one component name...) fails start-up instead of only the {@code openapi} command. A missing
    * {@code OpenApi.info} and a missing security scheme are not checked here; the command and {@link
-   * OpenApiTesting} report them. The HTTP module runs it before it opens the port.
+   * OpenApiTesting} report them. The HTTP server runs it before it opens the port.
    *
-   * @param lookup the service lookup
+   * @param boot the boot context
    * @return every problem, or empty when no operation is declared or the document builds
    */
-  public static List<String> check(Lookup lookup) {
-    return checkContributions(lookup.contributions(Contribution.class));
-  }
-
-  /** Start-up OpenAPI check from {@link Boot}. */
   public static List<String> check(Boot boot) {
     return checkContributions(boot.contributions(Contribution.class));
   }
@@ -226,16 +178,6 @@ public final class OpenApi {
    */
   public static OpenApiDocument operationsDocument(Declarations declarations) {
     return Emitter.emit(declarations.contributions(Contribution.class), true);
-  }
-
-  /**
-   * {@link #operationsDocument(Declarations)} from the service lookup, while services are built.
-   *
-   * @param lookup the service lookup
-   * @return the document text or the problems
-   */
-  public static OpenApiDocument operationsDocument(Lookup lookup) {
-    return Emitter.emit(lookup.contributions(Contribution.class), true);
   }
 
   /** {@link #operationsDocument(Declarations)} from {@link Boot}. */

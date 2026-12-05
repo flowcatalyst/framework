@@ -125,16 +125,6 @@ public final class Instances<T> implements AutoCloseable {
     return new Instances<>(capability.getSimpleName(), built, resolvedDefault);
   }
 
-  public static <T> Instances<T> build(
-      Class<T> capability, String section, Lookup lookup, InstanceFactory<T> factory) {
-    return build(
-        capability,
-        lookup.moduleId(),
-        section,
-        lookup.get(Config.class),
-        (name, ic, built) -> factory.create(name, ic, lookup, built));
-  }
-
   private static @Nullable String resolveDefault(
       String section,
       String module,

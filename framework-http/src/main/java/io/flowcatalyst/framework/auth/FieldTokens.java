@@ -15,10 +15,10 @@ import tools.jackson.databind.JsonNode;
  * platform's published keys (the same key cache and issuer as {@link PlatformTokens}), JOSE {@code
  * typ} {@code fc-field+jwt}, audience the application's code, {@code token_use} {@code field}, the
  * worker, client, device and session claims, and no {@code pcr} claim. The device's DPoP proof is
- * checked by the request resolver ({@link AuthModule.Builder#fieldWorkers}); this class answers
+ * checked by the request resolver ({@link Auth.Builder#fieldWorkers}); this class answers
  * only "is this the platform's field token for this application".
  *
- * <p>Thread-safe. {@link AuthModule} provides one when field workers are enabled.
+ * <p>Thread-safe. {@link Auth.Service} provides one when field workers are enabled.
  */
 public final class FieldTokens {
 

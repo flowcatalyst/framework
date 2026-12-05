@@ -15,8 +15,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Where modules register handlers for what the platform delivers to this application, in
- * {@code boot} (flowcatalyst contract, section 4). Provided by {@link FlowCatalystModule}, which
- * mounts the receiver routes under {@code flowcatalyst.receivers.path} (default {@code /fc}).
+ * {@code boot} (flowcatalyst contract, section 4). Provided by {@link FlowCatalyst}, which mounts
+ * the receiver routes under {@code flowcatalyst.receivers.path} (default {@code /fc}).
  *
  * <pre>{@code
  * Receivers receivers = app.get(Receivers.class);
@@ -183,7 +183,7 @@ public final class Receivers {
     String base = targetBase;
     if (base == null) {
       throw new IllegalStateException(
-          FlowCatalystModule.SUBSCRIPTION_TARGET_BASE_URL.key()
+          FlowCatalyst.SUBSCRIPTION_TARGET_BASE_URL.key()
               + " is not set: a dispatch job's target must be an absolute URL, so set it to the"
               + " address the platform reaches this service at");
     }
@@ -192,9 +192,9 @@ public final class Receivers {
       return new URI(target);
     } catch (URISyntaxException e) {
       throw new IllegalStateException(
-          FlowCatalystModule.SUBSCRIPTION_TARGET_BASE_URL.key()
+          FlowCatalyst.SUBSCRIPTION_TARGET_BASE_URL.key()
               + " and "
-              + FlowCatalystModule.RECEIVERS_PATH.key()
+              + FlowCatalyst.RECEIVERS_PATH.key()
               + " do not make a URL: "
               + e.getReason(),
           e);

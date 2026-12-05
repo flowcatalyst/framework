@@ -192,11 +192,11 @@ class MailModuleTest {
 
   @Test
   void theDriverIsLogInLocalAndTestAndPlatformElsewhereUnlessSet() throws Exception {
-    assertThat(start(Map.of()).services().mails().driver()).isEqualTo(MailModule.Driver.LOG);
+    assertThat(start(Map.of()).services().mails().driver()).isEqualTo(Mails.Driver.LOG);
     app.close();
-    assertThat(start(Map.of("MAIL_DRIVER", "platform")).services().mails().driver()).isEqualTo(MailModule.Driver.PLATFORM);
+    assertThat(start(Map.of("MAIL_DRIVER", "platform")).services().mails().driver()).isEqualTo(Mails.Driver.PLATFORM);
     app.close();
-    assertThat(start(Map.of("APP_ENV", "ci")).services().mails().driver()).isEqualTo(MailModule.Driver.PLATFORM);
+    assertThat(start(Map.of("APP_ENV", "ci")).services().mails().driver()).isEqualTo(Mails.Driver.PLATFORM);
     app.close();
     app = null;
     assertThat(String.join("\n", refused(Map.of("APP_ENV", "production", "MAIL_DRIVER", "log"), List.of())))

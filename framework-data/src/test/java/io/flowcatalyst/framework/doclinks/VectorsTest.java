@@ -77,10 +77,10 @@ class VectorsTest {
   @Test
   void aPublicBaseUrlIsChecked() {
     Map<String, Boolean> fine = Map.of("https://a.example", false, "http://localhost:8080", true, "https://a.example/billing", false);
-    fine.forEach((raw, local) -> assertThat(DocumentLinksModule.checkBaseUrl(raw, local)).as(raw).isNull());
+    fine.forEach((raw, local) -> assertThat(DocumentLinks.checkBaseUrl(raw, local)).as(raw).isNull());
     for (String raw :
         List.of("http://a.example", "https://user@a.example", "https://a.example#x", "https://a.example?", "/relative", "ftp://a.example")) {
-      assertThat(DocumentLinksModule.checkBaseUrl(raw, false)).as(raw + " outside local and test").isNotNull();
+      assertThat(DocumentLinks.checkBaseUrl(raw, false)).as(raw + " outside local and test").isNotNull();
     }
   }
 

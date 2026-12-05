@@ -19,8 +19,8 @@ import org.jspecify.annotations.Nullable;
  * role. Permissions reach the platform only through roles, so the role is what makes them exist.
  *
  * <p>The role can be named or declined (admin contract section 3): {@link
- * FlowCatalystModule#adminRoleName}, {@link FlowCatalystModule#adminRoleDisplayName} and {@link
- * FlowCatalystModule#withoutAdminRole}. An application that declares a role of the chosen name
+ * FlowCatalyst.Builder#adminRoleName}, {@link FlowCatalyst.Builder#adminRoleDisplayName} and {@link
+ * FlowCatalyst.Builder#withoutAdminRole}. An application that declares a role of the chosen name
  * itself keeps it as declared and gets nothing added: it owns the decision. With no admin sections
  * registered nothing is added.
  */

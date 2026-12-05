@@ -37,13 +37,31 @@ import org.slf4j.LoggerFactory;
 public final class Auth {
 
   /** The module id. */
-  public static final String ID = AuthModule.ID;
+  public static final String ID = "auth";
 
-  public static final Setting<URI> ISSUER = AuthModule.ISSUER;
-  public static final Setting<String> CLIENT_ID = AuthModule.CLIENT_ID;
-  public static final Setting<Secret> CLIENT_SECRET = AuthModule.CLIENT_SECRET;
-  public static final Setting<URI> PUBLIC_BASE_URL = AuthModule.PUBLIC_BASE_URL;
-  public static final Setting<Secret> COOKIE_KEYS = AuthModule.COOKIE_KEYS;
+  /** The platform's base URL, which is also the issuer of its tokens. */
+  public static final Setting<URI> ISSUER =
+      Setting.uri("auth.issuer").asRequired().describedAs("The FlowCatalyst platform's base URL; the issuer of its tokens.");
+
+  /** The OAuth client id of the application's login client. */
+  public static final Setting<String> CLIENT_ID =
+      Setting.string("auth.client-id").asRequired().describedAs("The OAuth client id of this application's login client.");
+
+  /** The login client's secret; unset for a PUBLIC client. */
+  public static final Setting<Secret> CLIENT_SECRET =
+      Setting.secret("auth.client-secret")
+          .describedAs("The login client's secret for a CONFIDENTIAL client; leave unset for a PUBLIC client.");
+
+  /** The application's public origin as browsers see it. */
+  public static final Setting<URI> PUBLIC_BASE_URL =
+      Setting.uri("auth.public-base-url")
+          .asRequired()
+          .describedAs("This application's public base URL, for example https://ingest.example.com.");
+
+  /** The keys of the cookie session store. */
+  public static final Setting<Secret> COOKIE_KEYS =
+      Setting.secret("auth.cookie-keys")
+          .describedAs("Keys that seal session cookies: <kid>:<base64url of 32 bytes>, comma-separated, the sealing key first.");
 
   private static final Logger LOG = LoggerFactory.getLogger(Auth.class);
 

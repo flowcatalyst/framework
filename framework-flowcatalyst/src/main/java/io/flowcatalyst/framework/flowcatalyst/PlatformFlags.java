@@ -1,7 +1,6 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.context.Context;
-import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.flags.FlagDefinition;
 import io.flowcatalyst.framework.flags.FlagException;
 import io.flowcatalyst.framework.flags.FlagManager;
@@ -16,7 +15,6 @@ import io.flowcatalyst.framework.flags.FlagModel.Rollout;
 import io.flowcatalyst.framework.flags.FlagModel.Rule;
 import io.flowcatalyst.framework.flags.FlagModel.UpdateFlagInput;
 import io.flowcatalyst.framework.flags.Flags;
-import io.flowcatalyst.framework.flags.FlagsModule;
 import io.flowcatalyst.framework.flags.SnapshotSource;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -43,9 +41,8 @@ import tools.jackson.databind.json.JsonMapper;
  * The {@code platform} feature-flags driver (flags contract section 5):
  *
  * <pre>{@code
- * FlagsModule.builder()
- *     .flag(FLAG_LOCATING)
- *     .driver(PlatformFlags.driver())
+ * Flags.builder(boot, declared)
+ *     .driver(PlatformFlags.driver(fc.client()))
  *     .build()
  * }</pre>
  *
@@ -60,11 +57,6 @@ public final class PlatformFlags {
 
   private PlatformFlags() {}
 
-  /**
-   * Returns a {@link FlagsModule.DriverFactory} backed by the FlowCatalyst platform.
-   *
-   * @return the platform driver factory
-   */
   /** Linear boot driver factory backed by the given {@link PlatformClient}. */
   public static Flags.BootDriverFactory driver(PlatformClient client) {
     return (boot, definitions) -> {
@@ -73,18 +65,6 @@ public final class PlatformFlags {
       }
       PlatformFlagsDriver drv = new PlatformFlagsDriver(client, definitions, boot.clock());
       return new Flags.Driver(drv, drv, "platform");
-    };
-  }
-
-  public static FlagsModule.DriverFactory driver() {
-    return (Lookup lookup, List<FlagDefinition> definitions) -> {
-      PlatformClient client = lookup.get(PlatformClient.class);
-      if (!client.isEnabled()) {
-        throw new IllegalStateException("the flowcatalyst module is disabled (flowcatalyst.enabled)");
-      }
-      InstantSource clock = lookup.get(InstantSource.class);
-      PlatformFlagsDriver drv = new PlatformFlagsDriver(client, definitions, clock);
-      return new FlagsModule.Driver(drv, drv, "platform");
     };
   }
 

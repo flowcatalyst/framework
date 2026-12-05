@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
- * How a client named in {@link HttpClientModule} authenticates (config-and-code contract, section
+ * How a client named in {@link ServiceClients} authenticates (config-and-code contract, section
  * 3.6). The strategy is code; its credentials are configuration, under {@code
  * http-clients.instances.<name>.auth}:
  *

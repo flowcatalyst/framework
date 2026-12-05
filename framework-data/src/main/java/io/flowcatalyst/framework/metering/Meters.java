@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.metering;
 
 import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.Boot;
@@ -47,8 +48,74 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class Meters {
 
-  /** The module id. */
-  public static final String ID = MeteringModule.ID;
+  /** The module's id; it claims the configuration component {@code metering}. */
+  public static final String ID = "metering";
+
+  /** The values of {@code metering.driver}. */
+  public enum Driver {
+    /**
+     * The default: {@code USAGE} rows are delivered by the platform's outbox processor and a check
+     * asks the platform. It needs the platform ({@link Builder#platform}), enabled.
+     */
+    PLATFORM,
+    /**
+     * For local development and tests only ({@code APP_ENV} local or test): a {@code USAGE} row is
+     * written as usual and, in place of delivery, the module logs one INFO line for it and marks it
+     * handled; every check is allowed.
+     */
+    LOG
+  }
+
+  /** {@code metering.driver}. */
+  public static final Setting<Driver> DRIVER =
+      Setting.enumOf("metering.driver", List.of(Driver.values()))
+          .withDefault(Driver.PLATFORM)
+          .describedAs(
+              "Where usage goes: platform (the platform's outbox processor delivers USAGE rows and a quota check asks the platform) or log (local and test only: each row is logged in place of delivery and every check is allowed).");
+
+  /** {@code metering.check.cache-ttl}. */
+  public static final Setting<Duration> CHECK_CACHE_TTL =
+      Setting.duration("metering.check.cache-ttl")
+          .withDefault(Duration.ofSeconds(10))
+          .describedAs(
+              "How long a quota check's answer is kept in the process per client and meter (0 to 5m; 0 keeps none). An exceeded answer is kept at most until its window ends.");
+
+  /** {@code metering.check.timeout}. */
+  public static final Setting<Duration> CHECK_TIMEOUT =
+      Setting.duration("metering.check.timeout")
+          .withDefault(Duration.ofMillis(500))
+          .describedAs(
+              "Longest wait for the platform's answer to a quota check (50ms to 5s); a check that takes longer is unavailable.");
+
+  /** {@code metering.refusals.interval}. */
+  public static final Setting<Duration> REFUSALS_INTERVAL =
+      Setting.duration("metering.refusals.interval")
+          .withDefault(Duration.ofMinutes(1))
+          .describedAs(
+              "How often the platform driver looks in the outbox for USAGE rows the platform refused, to count and log each once (10s to 1h); 0s turns the loop off.");
+
+  /** Makes the platform during linear boot and optionally contributes meters to definition sync. */
+  @FunctionalInterface
+  public interface PlatformFactory {
+
+    /**
+     * Makes the platform.
+     *
+     * @param boot the boot context
+     * @return the platform
+     */
+    MeteringPlatform create(Boot boot);
+
+    /**
+     * Called once while declaring, with the declared meters, so that the platform can add them to
+     * what it sends at the sync ({@code PlatformMetering} contributes them as the category {@code
+     * METERS}). The default does nothing.
+     *
+     * @param declarer the declarer for the metering module
+     * @param meters the declared meters, in order
+     */
+    default void register(Declarer declarer, List<Meter> meters) {}
+  }
 
   /** Declared meters returned by {@link #declare(FwApp, Meter...)}. */
   public record Declared(List<Meter> meters) {}
@@ -62,10 +129,10 @@ public final class Meters {
   public static Declared declare(FwApp app, List<Meter> meters) {
     Declarer d = app.module(ID);
     d.claimComponent("metering");
-    d.declare(MeteringModule.DRIVER);
-    d.declare(MeteringModule.CHECK_CACHE_TTL);
-    d.declare(MeteringModule.CHECK_TIMEOUT);
-    d.declare(MeteringModule.REFUSALS_INTERVAL);
+    d.declare(DRIVER);
+    d.declare(CHECK_CACHE_TTL);
+    d.declare(CHECK_TIMEOUT);
+    d.declare(REFUSALS_INTERVAL);
     return new Declared(List.copyOf(meters));
   }
 
@@ -101,27 +168,27 @@ public final class Meters {
     public Meters build() {
       Config config = boot.config();
       List<Problem> problems = new ArrayList<>();
-      MeteringModule.Driver driver = config.get(MeteringModule.DRIVER);
-      Duration ttl = config.get(MeteringModule.CHECK_CACHE_TTL);
+      Driver driver = config.get(DRIVER);
+      Duration ttl = config.get(CHECK_CACHE_TTL);
       if (ttl.isNegative() || ttl.compareTo(Duration.ofMinutes(5)) > 0) {
         problems.add(
-            Problem.of(ID, MeteringModule.CHECK_CACHE_TTL.key(), "must be 0s to 5m, was " + ttl));
+            Problem.of(ID, CHECK_CACHE_TTL.key(), "must be 0s to 5m, was " + ttl));
       }
-      Duration timeout = config.get(MeteringModule.CHECK_TIMEOUT);
+      Duration timeout = config.get(CHECK_TIMEOUT);
       if (timeout.compareTo(Duration.ofMillis(50)) < 0
           || timeout.compareTo(Duration.ofSeconds(5)) > 0) {
         problems.add(
             Problem.of(
-                ID, MeteringModule.CHECK_TIMEOUT.key(), "must be 50ms to 5s, was " + timeout));
+                ID, CHECK_TIMEOUT.key(), "must be 50ms to 5s, was " + timeout));
       }
-      Duration refusalsEvery = config.get(MeteringModule.REFUSALS_INTERVAL);
+      Duration refusalsEvery = config.get(REFUSALS_INTERVAL);
       if (!refusalsEvery.isZero()
           && (refusalsEvery.compareTo(Duration.ofSeconds(10)) < 0
               || refusalsEvery.compareTo(Duration.ofHours(1)) > 0)) {
         problems.add(
             Problem.of(
                 ID,
-                MeteringModule.REFUSALS_INTERVAL.key(),
+                REFUSALS_INTERVAL.key(),
                 "must be 0s (off) or from 10s to 1h, was " + refusalsEvery));
       }
       String env = config.environment();
@@ -133,7 +200,7 @@ public final class Meters {
             problems.add(
                 Problem.of(
                     ID,
-                    MeteringModule.DRIVER.key(),
+                    DRIVER.key(),
                     "the log driver is allowed only when APP_ENV is local or test (it is '"
                         + env
                         + "'); elsewhere usage goes to the platform"));
@@ -145,7 +212,7 @@ public final class Meters {
             problems.add(
                 Problem.of(
                     ID,
-                    MeteringModule.DRIVER.key(),
+                    DRIVER.key(),
                     "the platform driver needs the FlowCatalyst module, enabled: pass"
                         + " Meters.builder(...).platform(...), or set metering.driver to log"
                         + " (APP_ENV local or test only)"));
@@ -192,7 +259,7 @@ public final class Meters {
           new Meters(
               driver,
               map,
-              driver == MeteringModule.Driver.PLATFORM ? made : null,
+              driver == Driver.PLATFORM ? made : null,
               boot.ids(),
               boot.clock(),
               ttl,
@@ -207,7 +274,7 @@ public final class Meters {
                       ? new Unavailability.Result(null)
                       : null);
       DataSource ds = database.dataSource();
-      if (driver == MeteringModule.Driver.LOG) {
+      if (driver == Driver.LOG) {
         LOG.atInfo()
             .addKeyValue("environment", env)
             .log(
@@ -303,7 +370,7 @@ public final class Meters {
       RETURNING o.id, o.status, COALESCE(o.error_message, ''), o.payload, COALESCE(o.client_id, '')"""
           .formatted(REFUSAL_COUNTED_KEY);
 
-  private final MeteringModule.Driver driver;
+  private final Driver driver;
   private final Map<String, Meter> meters;
   private final @Nullable MeteringPlatform platform;
   private final Ids ids;
@@ -316,7 +383,7 @@ public final class Meters {
   private final Map<CacheKey, Cached> cache = new HashMap<>();
 
   Meters(
-      MeteringModule.Driver driver,
+      Driver driver,
       Map<String, Meter> meters,
       @Nullable MeteringPlatform platform,
       Ids ids,
@@ -343,7 +410,7 @@ public final class Meters {
    *
    * @return the driver
    */
-  public MeteringModule.Driver driver() {
+  public Driver driver() {
     return driver;
   }
 
@@ -505,7 +572,7 @@ public final class Meters {
     Meter declared = declared(context, meter);
     quantity(declared, quantity);
     String code = declared.code();
-    if (driver == MeteringModule.Driver.LOG || platform == null) {
+    if (driver == Driver.LOG || platform == null) {
       count(code, "allowed");
       return Answer.Allowed.PLAIN;
     }

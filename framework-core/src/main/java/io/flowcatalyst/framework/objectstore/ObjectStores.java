@@ -40,13 +40,40 @@ public final class ObjectStores implements AutoCloseable {
   /** The name of the loop that aborts abandoned multipart uploads. */
   public static final String CLEANUP_LOOP = "object-stores-upload-cleanup";
 
-  public static final Setting<Secret> SIGNED_URLS_KEY = ObjectStoresModule.SIGNED_URLS_KEY;
+  /** {@code object-stores.signed-urls.key}: the keys that sign the URLs of the memory and folder stores. */
+  public static final Setting<Secret> SIGNED_URLS_KEY =
+      Setting.secret("object-stores.signed-urls.key")
+          .describedAs(
+              "The keys that sign the URLs of the memory and folder stores: <kid>:<base64url of 32 to 64 random bytes>,"
+                  + " comma-separated, the current key first, then the previous one. Without it each process signs with"
+                  + " a random key of its own (allowed only when APP_ENV is local or test).");
+
+  /** {@code object-stores.signed-urls.public-base-url}: where clients reach the application. */
   public static final Setting<String> SIGNED_URLS_PUBLIC_BASE_URL =
-      ObjectStoresModule.SIGNED_URLS_PUBLIC_BASE_URL;
-  public static final Setting<String> SIGNED_URLS_PATH = ObjectStoresModule.SIGNED_URLS_PATH;
-  public static final Setting<Duration> UPLOADS_MAX_AGE = ObjectStoresModule.UPLOADS_MAX_AGE;
+      Setting.string("object-stores.signed-urls.public-base-url")
+          .describedAs(
+              "Where clients reach the application (an absolute URL), for the signed URLs of the memory and folder"
+                  + " stores; defaults to auth.public-base-url.");
+
+  /** {@code object-stores.signed-urls.path}: the base path of the signed routes. */
+  public static final Setting<String> SIGNED_URLS_PATH =
+      Setting.string("object-stores.signed-urls.path")
+          .withDefault(DEFAULT_SIGNED_PATH)
+          .describedAs("The base path of the signed routes of the memory and folder stores.");
+
+  /** {@code object-stores.uploads.max-age}: an unfinished multipart upload older than this is aborted. */
+  public static final Setting<Duration> UPLOADS_MAX_AGE =
+      Setting.duration("object-stores.uploads.max-age")
+          .withDefault(Duration.ofHours(24))
+          .checked(Setting.between(Duration.ofHours(1), Duration.ofHours(168)))
+          .describedAs("An unfinished multipart upload older than this is aborted (1h to 168h).");
+
+  /** {@code object-stores.uploads.cleanup-interval}: how often abandoned uploads are looked for. */
   public static final Setting<Duration> UPLOADS_CLEANUP_INTERVAL =
-      ObjectStoresModule.UPLOADS_CLEANUP_INTERVAL;
+      Setting.duration("object-stores.uploads.cleanup-interval")
+          .withDefault(Duration.ofHours(1))
+          .checked(Setting.between(Duration.ofMinutes(1), Duration.ofHours(24)))
+          .describedAs("How often abandoned uploads are looked for (1m to 24h).");
 
   private static final Logger LOG = LoggerFactory.getLogger(ObjectStores.class);
   private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
@@ -328,7 +355,7 @@ public final class ObjectStores implements AutoCloseable {
   private final String signedPath;
 
   ObjectStores(Map<String, ObjectStore> stores, @Nullable String defaultName) {
-    this(stores, defaultName, null, ObjectStoresModule.DEFAULT_SIGNED_PATH);
+    this(stores, defaultName, null, DEFAULT_SIGNED_PATH);
   }
 
   ObjectStores(Map<String, ObjectStore> stores, @Nullable String defaultName, @Nullable UrlSigner signer, String signedPath) {
