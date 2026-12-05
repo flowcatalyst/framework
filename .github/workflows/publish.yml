@@ -45,6 +45,9 @@ jobs:
           server-username-env-var: GITHUB_ACTOR
           server-password-env-var: GITHUB_TOKEN
 
+      - name: Install redis-server for embedded tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends redis-server
+
       - name: Work out the version from the tag
         id: version
         run: |
@@ -59,7 +62,11 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          sdk=$(./mvnw -B -q -f framework-bom/pom.xml help:evaluate -Dexpression=flowcatalyst-sdk.version -DforceStdout)
+          sdk=$(sed -n 's/.*<flowcatalyst-sdk.version>\([^<]*\)<\/flowcatalyst-sdk.version>.*/\1/p' framework-bom/pom.xml)
+          if [ -z "$sdk" ]; then
+            echo "could not read flowcatalyst-sdk.version from framework-bom/pom.xml" >&2
+            exit 1
+          fi
           echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
 
       # framework-flowcatalyst depends on io.flowcatalyst:flowcatalyst-sdk. From 0.0.30 the
@@ -79,11 +86,15 @@ jobs:
         run: ./mvnw -B -f platform/clients/java-sdk/pom.xml install -DskipTests
 
       - name: Set the version of every module
-        run: >
-          ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.19.1:set
-          -DnewVersion=${{ steps.version.outputs.version }}
-          -DprocessAllModules=true
-          -DgenerateBackupPoms=false
+        run: |
+          ./mvnw -B org.codehaus.mojo:versions-maven-plugin:2.19.1:set \
+            -DnewVersion=${{ steps.version.outputs.version }} \
+            -DprocessAllModules=true \
+            -DgenerateBackupPoms=false
+          ./mvnw -B -f framework-app-parent/pom.xml org.codehaus.mojo:versions-maven-plugin:2.19.1:set-property \
+            -Dproperty=framework.version \
+            -DnewVersion=${{ steps.version.outputs.version }} \
+            -DgenerateBackupPoms=false
 
       # Everything is built and every test runs BEFORE anything is uploaded: Maven deploys module by
       # module, so a test failing in the middle of a single "deploy" run would leave a version

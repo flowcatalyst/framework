@@ -33,6 +33,7 @@
   </distributionManagement>
 
   <properties>
+    <framework.version>0.1.0-SNAPSHOT</framework.version>
     <maven.compiler.release>25</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <errorprone.version>2.52.0</errorprone.version>
@@ -47,7 +48,7 @@
       <dependency>
         <groupId>io.flowcatalyst.framework</groupId>
         <artifactId>framework-bom</artifactId>
-        <version>${project.version}</version>
+        <version>${framework.version}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -64,7 +65,7 @@
         <plugin>
           <groupId>io.flowcatalyst.framework</groupId>
           <artifactId>framework-sql-maven-plugin</artifactId>
-          <version>${project.version}</version>
+          <version>${framework.version}</version>
         </plugin>
       </plugins>
     </pluginManagement>
@@ -89,7 +90,7 @@
             <path>
               <groupId>io.flowcatalyst.framework</groupId>
               <artifactId>framework-errorprone</artifactId>
-              <version>${project.version}</version>
+              <version>${framework.version}</version>
             </path>
           </annotationProcessorPaths>
         </configuration>

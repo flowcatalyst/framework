@@ -23,6 +23,7 @@ func startWithPlatform(t *testing.T) (*site, *fakeplatform.Platform) {
 	t.Cleanup(p.Close)
 	s := startSite(t, map[string]string{
 		"FLOWCATALYST_ENABLED":                  "true",
+		"FLOWCATALYST_SYNC_ON_BOOT":             "false",
 		"FLOWCATALYST_BASE_URL":                 p.BaseURL(),
 		"FLOWCATALYST_CLIENT_ID":                fakeplatform.ClientID,
 		"FLOWCATALYST_CLIENT_SECRET":            fakeplatform.ClientSecret,
