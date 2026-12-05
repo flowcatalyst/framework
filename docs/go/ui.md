@@ -608,19 +608,22 @@ password with a strength meter (`UInput` + `UProgress`), file import (`UFileUplo
 ## 11. Theming: Nuxt UI variables, with the kit's values as the start
 
 The theme is `@flowcatalyst/ui/theme.css` (was `theme/kit.css`). It sets **only Nuxt UI's variables**
-(`--ui-*`: the five colour aliases, text, backgrounds, borders, `--ui-radius` 2px), light and dark, plus
+(`--ui-*`: the five colour aliases, text, backgrounds, borders, `--ui-radius` 4px, which makes Nuxt UI's
+`rounded-md` the kit's 6px control and `rounded-xl` its 12px card), light and dark, plus
 self-hosted IBM Plex Sans and the `navy` palette the sidebar uses. Component looks are Nuxt UI variants in
 `fcComponentTheme`, passed by `nuxtUiOptions()` to the Vite plugin's `ui` option: `tabs` (bordered),
 `pageHeader` (compact), `alert` (description at full opacity).
 
 - **Values:** the kit's, checked by a unit test against `ui-kit/theme/tokens.css` (the file stays the
-  source of the values), except the contrast changes below.
-- **Contrast:** the failing pairs are one shade darker, hue kept (light: emerald-700 primary, green-700
-  success, sky-700 info, orange-700 warning, red-700 error; dark error red-400). Strict axe, WCAG 2.2 AA,
-  passes on every page in both themes. Light success and warning text on their own 10 % tint
-  (`soft`/`subtle`) stays just under AA (4.38, 4.48) and is not used; the theme test pins the ratios.
+  source of the values), with no exception since the kit's look of 2026-12-05 (the brand's blue as the
+  primary colour, navy text; server-rendered UI contract section 18 rule 4a).
+- **Contrast:** until 2026-12-05 the failing pairs were one shade darker than the kit's, hue kept (light:
+  emerald-700 primary, green-700 success, sky-700 info, orange-700 warning, red-700 error; dark error
+  red-400; owner ruling 2026-10-14). The kit's values pass 4.5:1 themselves now, so the theme takes them
+  as they are. Light success and warning text on their own 10 % tint (`soft`/`subtle`) stays under AA
+  (4.35, 4.03) and is not used; the theme test pins the ratios.
   Tables of ratios: [`../ui/u1.md`](../ui/u1.md).
-- **Text scale:** Nuxt UI's defaults. The kit's 12.6 px scale is **not** applied (owner ruling).
+- **Text scale:** Nuxt UI's defaults. The kit's scale (a 12.6 px root then, 14 px since 2026-12-05) is **not** applied (owner ruling).
 - **Licences:** `THIRD-PARTY-NOTICES` is generated.
 - **Toolchain:** `tsc` runs on TypeScript 7; `vue-tsc` and typescript-eslint stay on the TypeScript 6
   API (section 3.3; `ui/README.md`).

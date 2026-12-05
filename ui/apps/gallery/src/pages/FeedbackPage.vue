@@ -80,7 +80,7 @@ async function fail(id: "fail-403" | "fail-500" | "fail-network"): Promise<void>
 
     <GallerySection :behaviours="['empty-state']" title="Empty state (UEmpty)" description="What is missing and the next step. A list's empty state (FwListPage) adds Clear filters while filtered.">
       <div class="grid gap-4 sm:grid-cols-2">
-        <div class="rounded-[2px] border border-default">
+        <div class="rounded-lg border border-default">
           <UEmpty
             v-if="!imported"
             icon="i-lucide-inbox"
@@ -92,7 +92,7 @@ async function fail(id: "fail-403" | "fail-500" | "fail-network"): Promise<void>
           />
           <UEmpty v-else icon="i-lucide-check" title="Import started" variant="naked" />
         </div>
-        <div class="rounded-[2px] border border-default">
+        <div class="rounded-lg border border-default">
           <UEmpty icon="i-lucide-search-x" description="No orders match these filters." variant="naked" />
         </div>
       </div>

@@ -132,7 +132,7 @@ function discard(): void {
         @error="onError"
       >
         <div role="alert" data-testid="fw-form-error">
-          <p v-if="formError !== undefined" class="flex items-start gap-2 rounded-[2px] border border-error px-3 py-2 text-sm text-error">
+          <p v-if="formError !== undefined" class="flex items-start gap-2 rounded-md border border-error px-3 py-2 text-sm text-error">
             {{ formError }}
           </p>
         </div>

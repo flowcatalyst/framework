@@ -29,7 +29,7 @@ const heading = computed(() => `h${String(level)}`);
 
 <template>
   <section
-    :class="['mb-4 last:mb-0', card ? 'rounded-[2px] border border-default bg-default p-4' : 'border-b border-default pb-4 last:border-b-0']"
+    :class="['mb-4 last:mb-0', card ? 'rounded-lg border border-default bg-default p-4' : 'border-b border-default pb-4 last:border-b-0']"
     data-testid="fw-form-section"
   >
     <header class="mb-3 flex items-start justify-between gap-3">

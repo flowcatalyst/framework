@@ -44,13 +44,13 @@ function toggle(item: PickItem, on: boolean | "indeterminate"): void {
 
 <template>
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2" data-testid="fw-pick-list">
-    <section class="flex min-w-0 flex-col overflow-hidden rounded-[2px] border border-default" :aria-labelledby="`${id}-available`">
+    <section class="flex min-w-0 flex-col overflow-hidden rounded-lg border border-default" :aria-labelledby="`${id}-available`">
       <header class="flex flex-col gap-2 border-b border-default bg-muted px-3 py-2">
         <h4 :id="`${id}-available`" class="text-xs font-semibold tracking-wide text-toned uppercase">{{ availableTitle }}</h4>
         <UInput v-model="query" type="search" icon="i-lucide-search" size="sm" :placeholder="filterLabel" :aria-label="filterLabel" data-testid="fw-pick-filter" />
       </header>
       <ul class="h-[200px] overflow-y-auto p-1" data-testid="fw-pick-available">
-        <li v-for="item in visible" :key="item.value" class="rounded-[2px] px-2 py-1.5 hover:bg-elevated has-[[data-state=checked]]:bg-primary/10">
+        <li v-for="item in visible" :key="item.value" class="rounded-md px-2 py-1.5 hover:bg-elevated has-[[data-state=checked]]:bg-primary/10">
           <UCheckbox
             :id="`${id}-${item.value}`"
             :model-value="pickedSet.has(item.value)"
@@ -62,14 +62,14 @@ function toggle(item: PickItem, on: boolean | "indeterminate"): void {
         <li v-if="visible.length === 0" class="px-2 py-1.5 text-sm text-muted">No match</li>
       </ul>
     </section>
-    <section class="flex min-w-0 flex-col overflow-hidden rounded-[2px] border border-default" :aria-labelledby="`${id}-selected`">
+    <section class="flex min-w-0 flex-col overflow-hidden rounded-lg border border-default" :aria-labelledby="`${id}-selected`">
       <header class="border-b border-default bg-muted px-3 py-2">
         <h4 :id="`${id}-selected`" class="text-xs font-semibold tracking-wide text-toned uppercase">
           {{ selectedTitle }} <span aria-live="polite" data-testid="fw-pick-count">({{ pickedItems.length }})</span>
         </h4>
       </header>
       <ul class="h-[200px] overflow-y-auto p-1" data-testid="fw-pick-selected">
-        <li v-for="item in pickedItems" :key="item.value" class="flex items-center justify-between gap-2 rounded-[2px] px-2 py-1">
+        <li v-for="item in pickedItems" :key="item.value" class="flex items-center justify-between gap-2 rounded-md px-2 py-1">
           <span class="min-w-0 truncate text-sm">{{ item.label }}</span>
           <UButton
             icon="i-lucide-x"

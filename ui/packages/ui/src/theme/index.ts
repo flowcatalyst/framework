@@ -7,7 +7,9 @@
 
 /** Nuxt UI colour aliases mapped to Tailwind palettes (ui-kit tokens: section 11 of docs/go/ui.md). */
 export const fcColors = {
-  primary: "emerald",
+  // The alias itself is the brand's blue (--ui-primary in theme.css); blue is the nearest Tailwind palette
+  // for the numbered shades Nuxt UI derives.
+  primary: "blue",
   // The kit has no secondary colour; Nuxt UI's default is kept.
   secondary: "blue",
   success: "green",
@@ -102,12 +104,12 @@ export const fcIcons = [
 export const fcComponentTheme = {
   tabs: {
     defaultVariants: { color: "neutral" as const },
-    variants: { variant: { pill: { list: "bg-transparent border border-default rounded-[2px]" } } },
+    variants: { variant: { pill: { list: "bg-transparent border border-default rounded-md" } } },
     compoundVariants: [
       {
         color: "neutral" as const,
         variant: "pill" as const,
-        class: { indicator: "bg-accented rounded-[2px] shadow-none", trigger: "data-[state=active]:text-highlighted" },
+        class: { indicator: "bg-accented rounded-sm shadow-none", trigger: "data-[state=active]:text-highlighted" },
       },
     ],
   },

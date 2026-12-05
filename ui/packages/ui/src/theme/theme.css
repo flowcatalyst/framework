@@ -7,9 +7,8 @@
 
    Only Nuxt UI's own variables are set here (--ui-*), plus the font and the navy palette of the
    shell's sidebar. Component looks are Nuxt UI variants, set in the Vite plugin options
-   (`fcComponentTheme` in ./index.ts; Nuxt's app.config `ui` key). The values start from the ui-kit
-   tokens (ui-kit/theme/tokens.css): test/theme-css.test.ts fails when a value differs from the kit's
-   other than by the shade changes it lists. The variables are set outside any cascade layer, so they
+   (`fcComponentTheme` in ./index.ts; Nuxt's app.config `ui` key). The values are the ui-kit
+   tokens' (ui-kit/theme/tokens.css): test/theme-css.test.ts fails when one differs from the kit's. The variables are set outside any cascade layer, so they
    win over Nuxt UI's `@layer theme` defaults and the generated colour stylesheet. */
 
 /* Self-hosted IBM Plex Sans (font-src 'self'; no third-party font host). */
@@ -40,43 +39,43 @@
 }
 
 :root {
-  /* Colour aliases. One shade darker than the kit's 600s (owner ruling 2026-10-14), same hue: each
-     failed WCAG AA 4.5:1 in the gallery (white on the fill, the colour as text on white, on its 10 %
-     tint or at 90 % opacity). */
-  --ui-primary: #047857; /* emerald-700; kit emerald-600 #059669 */
-  --ui-success: #15803d; /* green-700; kit green-600 #16a34a */
-  --ui-info: #0369a1; /* sky-700; kit sky-600 #0284c7 */
-  --ui-warning: #c2410c; /* orange-700; kit orange-600 #ea580c */
-  --ui-error: #b91c1c; /* red-700; kit red-600 #dc2626 */
+  /* Colour aliases: the kit's values (ui-kit/theme/tokens.css), unchanged. Since the kit's look of
+     2026-12-05 each passes WCAG AA 4.5:1 as it is (white on the fill; the colour as text on white), so
+     the one-shade-darker changes of the owner ruling of 2026-10-14 are no longer needed. */
+  --ui-primary: #0967d2; /* the brand's blue (accent-500) */
+  --ui-success: #12804a;
+  --ui-info: #0b7285;
+  --ui-warning: #c2540a;
+  --ui-error: #c9271b;
 
   /* Text, backgrounds and borders: the kit's values. */
-  --ui-text: #1e293b;
-  --ui-text-muted: #64748b;
-  --ui-text-toned: #475569;
+  --ui-text: #1c3148;
+  --ui-text-muted: #54708c;
+  --ui-text-toned: #486581;
   --ui-bg: #ffffff;
-  --ui-bg-muted: #f8fafc;
-  --ui-border: #e2e8f0;
-  --ui-border-accented: #94a3b8;
+  --ui-bg-muted: #f6f8fb;
+  --ui-border: #e1e8ef;
+  --ui-border-accented: #748ca4;
 
-  --ui-radius: 2px;
+  /* The kit's radii through Nuxt UI's scale: rounded-md 6px (a control), rounded-lg 8px, rounded-xl 12px
+     (a card). */
+  --ui-radius: 4px;
 }
 
 .dark {
   color-scheme: dark;
 
-  --ui-primary: #10b981;
-  --ui-success: #22c55e;
-  --ui-info: #0ea5e9;
-  --ui-warning: #f97316;
-  /* red-400; kit red-500 #ef4444 read 3.9:1 on the card. On the dark background "one shade" toward
-     contrast is the lighter one. */
-  --ui-error: #f87171;
+  --ui-primary: #5ba3f0;
+  --ui-success: #34c27a;
+  --ui-info: #3cc0d6;
+  --ui-warning: #f08a3c;
+  --ui-error: #f47067;
 
-  --ui-text: #e2e8f0;
-  --ui-text-muted: #94a3b8;
-  --ui-text-toned: #cbd5e1;
-  --ui-bg: #1e293b;
-  --ui-bg-muted: #0f172a;
-  --ui-border: #334155;
-  --ui-border-accented: #475569;
+  --ui-text: #dfe7ef;
+  --ui-text-muted: #9fb3c8;
+  --ui-text-toned: #c5d2df;
+  --ui-bg: #102437;
+  --ui-bg-muted: #0b1a2a;
+  --ui-border: #1f3b57;
+  --ui-border-accented: #5b7a9a;
 }

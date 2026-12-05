@@ -129,7 +129,7 @@ function cancel(): void {
       <UProgress animation="carousel" aria-label="Loading" />
       <span class="sr-only">Loading…</span>
     </div>
-    <p v-else-if="error !== undefined" role="alert" class="mt-6 flex items-start gap-2 rounded-[2px] border border-error px-3 py-2 text-sm text-error" data-testid="fw-form-load-error">
+    <p v-else-if="error !== undefined" role="alert" class="mt-6 flex items-start gap-2 rounded-md border border-error px-3 py-2 text-sm text-error" data-testid="fw-form-load-error">
       {{ error }}
     </p>
     <div v-else :class="slots.aside === undefined ? 'max-w-3xl' : 'grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]'" class="mt-6">
@@ -145,7 +145,7 @@ function cancel(): void {
         @error="onError"
       >
         <div role="alert" data-testid="fw-form-error">
-          <p v-if="formError !== undefined" class="flex items-start gap-2 rounded-[2px] border border-error px-3 py-2 text-sm text-error">
+          <p v-if="formError !== undefined" class="flex items-start gap-2 rounded-md border border-error px-3 py-2 text-sm text-error">
             {{ formError }}
           </p>
         </div>

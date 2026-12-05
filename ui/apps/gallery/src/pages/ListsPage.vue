@@ -61,7 +61,7 @@ const picked = shallowRef<string[]>(["orders:clerk"]);
     <UPageHeader title="List parts" description="Table toolbar, cursor pager, paginator and pick list: FlowCatalyst list behaviour on Nuxt UI parts" />
 
     <GallerySection :behaviours="['list-filter-count', 'list-clear-all']" title="Table toolbar (FwTableToolbar)" description="Search left; size, refresh, Clear all and Filters (with the active count) right. Clear all moves focus to the search box.">
-      <div class="rounded-[2px] border border-default">
+      <div class="rounded-lg border border-default">
         <FwTableToolbar v-model:search="search" v-model:size="size" :size-options="[50, 100, 200, 500]" :active-filter-count="activeFilters" @refresh="refreshes += 1" @clear="clearAll">
           <template #filters>
             <UFormField label="Status">
@@ -75,7 +75,7 @@ const picked = shallowRef<string[]>(["orders:clerk"]);
     </GallerySection>
 
     <GallerySection :behaviours="['cursor-paging', 'cursor-race']" title="Cursor pager (FwCursorPager + useCursorPagination)" description="Newest, Newer (from the in-session stack) and Older; an unusable control stays focusable (aria-disabled). Older pages answer slowly here: Older then Start again shows the first page, not the late answer.">
-      <div class="rounded-[2px] border border-default">
+      <div class="rounded-lg border border-default">
         <div class="flex items-start justify-between gap-2 px-3 py-2">
           <ul class="text-sm" data-testid="pager-items">
             <li v-for="item in pager.items.value" :key="item">{{ item }}</li>
@@ -95,7 +95,7 @@ const picked = shallowRef<string[]>(["orders:clerk"]);
     </GallerySection>
 
     <GallerySection :behaviours="['offset-paging']" title="Paginator (FwPaginator)" description="UPagination with a rows-per-page USelect and the report.">
-      <div class="rounded-[2px] border border-default">
+      <div class="rounded-lg border border-default">
         <FwPaginator v-model:page="page" v-model:page-size="pageSize" :total="1234" noun="orders" />
       </div>
     </GallerySection>

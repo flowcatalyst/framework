@@ -128,7 +128,7 @@ function onSorting(next: SortingState | undefined): void {
     <UPageHeader :title="title" v-bind="subtitle === undefined ? {} : { description: subtitle }">
       <template v-if="slots.actions !== undefined" #links><slot name="actions" /></template>
     </UPageHeader>
-    <div class="overflow-hidden rounded-[2px] border border-default bg-default">
+    <div class="overflow-hidden rounded-lg border border-default bg-default">
       <FwTableToolbar
         v-model:search="search"
         :active-filter-count="activeFilterCount"
