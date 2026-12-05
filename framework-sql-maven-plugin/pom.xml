@@ -18,8 +18,8 @@
       <artifactId>framework-sql</artifactId>
     </dependency>
     <dependency>
-      <groupId>org.testcontainers</groupId>
-      <artifactId>testcontainers-postgresql</artifactId>
+      <groupId>io.zonky.test</groupId>
+      <artifactId>embedded-postgres</artifactId>
     </dependency>
     <dependency>
       <groupId>org.apache.maven</groupId>
@@ -41,8 +41,7 @@
     </dependency>
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-database</artifactId>
-      <type>test-jar</type>
+      <artifactId>framework-testing</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

@@ -19,7 +19,7 @@ The admin registry and its permissions: <https://docs.flowcatalyst.tech/framewor
 1. The application has the server-rendered UI and its shell (Go `fwui` with `views.WithShell`, Java
    `Views.builder(assets).shell(...)`); the pages edit that shell's navigation for admin pages only.
 2. The admin sections are registered: Go `admin.Declare(web, code)` with `adm.Config()` and the
-   platform's sections; Java `AdminModule`, `AdminConfigModule` and the platform's admin modules.
+   platform's sections; Java `Admin.declare(app, code).config()` and `PlatformAdmin`'s sections.
    A page is mounted only for a standard section the registry has.
 3. Requests resolve a `Context` (the auth module). Every admin route requires one.
 
@@ -37,12 +37,13 @@ srv, err := httpfw.NewServer(b, web,
 	httpfw.WithResolver(demoAdministrator{}))
 ```
 
-Java, from `OrdersAdminModule` in `examples/orders-demo-jte`:
+Java, from `OrdersJteDemo` in `examples/orders-demo-jte`:
 
 ```java
-AdminPages pages = AdminPages.builder(OrdersUiModule.views(assets), app.get(AdminRegistry.class)).backTo("/orders").build();
-Routes routes = app.get(Routes.class).forModule(ID);
-pages.routes(routes);
+AdminRegistry registry = admin.mount(b, routes);
+AdminPages pages = AdminPages.builder(views, registry).backTo("/orders").build();
+Routes adminRoutes = routes.forModule("orders-admin");
+pages.routes(adminRoutes);
 ```
 
 Give the pages' routes to the **same server** as the admin operations' routes: a page calls them in

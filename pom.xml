@@ -37,48 +37,15 @@
 
   <modules>
     <module>framework-bom</module>
+    <module>framework-app-parent</module>
     <module>framework-errorprone</module>
+    <module>framework-testing</module>
     <module>framework-core</module>
     <module>framework-logging-logback</module>
-    <module>framework-measure</module>
-    <module>framework-database</module>
-    <module>framework-redis</module>
-    <module>framework-locks</module>
-    <module>framework-locks-database</module>
-    <module>framework-locks-redis</module>
-    <module>framework-partitions</module>
-    <module>framework-partitions-admin</module>
-    <module>framework-objectstore</module>
-    <module>framework-objectstore-s3</module>
-    <module>framework-protect</module>
-    <module>framework-usecase</module>
-    <module>framework-client-settings</module>
-    <module>framework-flags</module>
-    <module>framework-flags-database</module>
-    <module>framework-flags-redis</module>
-    <module>framework-flags-admin</module>
     <module>framework-http</module>
-    <module>framework-http-jetty</module>
-    <module>framework-http-vertx</module>
-    <module>framework-objectstore-routes</module>
-    <module>framework-ratelimit-redis</module>
-    <module>framework-mcp</module>
-    <module>framework-mcp-interop</module>
-    <module>framework-idempotency-database</module>
-    <module>framework-httpclient</module>
-    <module>framework-httpclient-module</module>
-    <module>framework-admin</module>
-    <module>framework-push</module>
-    <module>framework-push-redis</module>
-    <module>framework-longrun</module>
-    <module>framework-metering</module>
-    <module>framework-mail</module>
-    <module>framework-document-links</module>
-    <module>framework-client-lifecycle</module>
+    <module>framework-data</module>
+    <module>framework-objectstore-s3</module>
     <module>framework-flowcatalyst</module>
-    <module>framework-auth</module>
-    <module>framework-auth-database</module>
-    <module>framework-auth-redis</module>
     <module>framework-ui</module>
     <module>framework-sql</module>
     <module>framework-sql-maven-plugin</module>
@@ -193,12 +160,12 @@
                   <bannedDependencies>
                     <searchTransitive>true</searchTransitive>
                     <excludes>
-                      <exclude>io.flowcatalyst.framework:framework-usecase</exclude>
-                      <exclude>io.flowcatalyst.framework:framework-database</exclude>
+                      <exclude>io.flowcatalyst.framework:framework-data</exclude>
                       <exclude>com.zaxxer:HikariCP</exclude>
                       <exclude>org.postgresql:postgresql</exclude>
+                      <exclude>redis.clients:jedis</exclude>
                     </excludes>
-                    <message>framework-http must depend on framework-core only (MA item 8): no write path, database module, HikariCP or PostgreSQL driver.</message>
+                    <message>framework-http must depend on framework-core only (MA item 8): no write path, database/Redis module, HikariCP, Jedis or PostgreSQL driver.</message>
                   </bannedDependencies>
                 </rules>
               </configuration>

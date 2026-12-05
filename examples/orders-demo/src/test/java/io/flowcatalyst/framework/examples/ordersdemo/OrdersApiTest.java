@@ -5,9 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.HttpException;
@@ -35,7 +35,7 @@ class OrdersApiTest {
 
   static PostgresFixture pg;
 
-  App app;
+  Running<Routes> running;
   TestClient client;
 
   @BeforeAll
@@ -48,58 +48,51 @@ class OrdersApiTest {
     pg.close();
   }
 
-  /** Routes that know the declared operations, and a context from X-Client / X-Perms headers. */
-  static Module http() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "http";
+  /** A context from X-Client / X-Perms headers. */
+  static ContextResolver resolver() {
+    return request -> {
+      String perms = request.header("X-Perms");
+      if (perms == null) {
+        throw new HttpException(401, "UNAUTHENTICATED", "sign in");
       }
-
-      @Override
-      public void register(AppBuilder app) {
-        app.provide(Routes.class, lookup -> {
-          Routes routes = new Routes();
-          routes.declare(OpenApi.operations(lookup));
-          return routes;
-        });
-        app.provide(
-            ContextResolver.class,
-            lookup ->
-                request -> {
-                  String perms = request.header("X-Perms");
-                  if (perms == null) {
-                    throw new HttpException(401, "UNAUTHENTICATED", "sign in");
-                  }
-                  return Context.of(new ClientId(request.header("X-Client") == null ? "acme" : request.header("X-Client")))
-                      .withPrincipal(new PrincipalId("usr_1"))
-                      .withPermissions(Set.of(perms.split(",")));
-                });
-      }
+      return Context.of(new ClientId(request.header("X-Client") == null ? "acme" : request.header("X-Client")))
+          .withPrincipal(new PrincipalId("usr_1"))
+          .withPermissions(Set.of(perms.split(",")));
     };
   }
 
   @BeforeEach
   void start() {
     pg.reset();
-    app =
-        OrdersDemo.builder()
-            .module(http())
-            .module(new OrdersApiModule())
-            .configDirectory(Path.of("config"))
-            .environment(
-                Map.of(
-                    "DATABASE_INSTANCES_MAIN_URL", pg.jdbcUrl(),
-                    "DATABASE_INSTANCES_MAIN_USERNAME", pg.username(),
-                    "DATABASE_INSTANCES_MAIN_PASSWORD", pg.password()))
-            .instantSource(() -> Instant.parse("2026-10-14T10:00:00Z"))
-            .start();
-    client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
+    App app =
+        App.create(
+            "orders-demo",
+            AppOptions.builder()
+                .configDirectory(Path.of("config"))
+                .environment(
+                    Map.of(
+                        "DATABASE_INSTANCES_MAIN_URL", pg.jdbcUrl(),
+                        "DATABASE_INSTANCES_MAIN_USERNAME", pg.username(),
+                        "DATABASE_INSTANCES_MAIN_PASSWORD", pg.password()))
+                .instantSource(() -> Instant.parse("2026-10-14T10:00:00Z"))
+                .build());
+    OrdersDemo.declare(app);
+    OrdersWeb.declareOrdersApi(app.module("orders-api"));
+    running =
+        app.start(
+            boot -> {
+              OrdersDemo.Services core = OrdersDemo.build(boot);
+              Routes routes = new Routes();
+              routes.declare(OpenApi.operations(boot));
+              OrdersWeb.bindOrdersApi(routes, core);
+              return routes;
+            });
+    client = TestClient.of(running.services(), resolver());
   }
 
   @AfterEach
   void stop() {
-    app.close();
+    running.close();
   }
 
   static final String MANAGE = "orders:order:*";

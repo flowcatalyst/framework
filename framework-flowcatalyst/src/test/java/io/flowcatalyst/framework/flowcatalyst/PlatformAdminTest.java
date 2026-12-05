@@ -2,14 +2,16 @@ package io.flowcatalyst.framework.flowcatalyst;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.admin.AdminModule;
+import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.ContextResolver;
 import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.Routes;
@@ -43,7 +45,7 @@ class PlatformAdminTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Routes> app;
   TestClient client;
 
   @BeforeEach
@@ -59,15 +61,25 @@ class PlatformAdminTest {
         role("rol_1", "orders:clerk", "orders", "Clerk", "SDK", "orders:sales:order:write", "orders:sales:order:read"));
     platform.respondGet("/api/roles/billing:admin", 200, role("rol_9", "billing:admin", "billing", "Billing admin", "SDK", "billing:x:y:z"));
     app = starting(Map.of());
-    client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
+    client = TestClient.of(app.services(), permsResolver());
   }
 
-  App starting(Map<String, String> more) {
+  Running<Routes> starting(Map<String, String> more) {
     Map<String, String> env = new java.util.HashMap<>(Receiving.env(platform));
     env.putAll(more);
-    AppBuilder b = App.builder().configDirectory(dir).environment(env);
-    b.module(http()).module(AdminModule.of(APP)).module(PlatformAdminModule.of(APP)).module(new FlowCatalystModule());
-    return b.start();
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+    declareHttp(fw);
+    var admin = Admin.declare(fw, APP);
+    var pa = PlatformAdmin.declareEventTypesAndRoles(fw, APP);
+    FlowCatalyst.declare(fw);
+    return fw.start(
+        b -> {
+          Routes routes = buildRoutes(b);
+          admin.mount(b, routes);
+          FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+          pa.mount(routes, fc.client());
+          return routes;
+        });
   }
 
   @AfterEach
@@ -76,37 +88,27 @@ class PlatformAdminTest {
     platform.close();
   }
 
-  static Module http() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "http";
-      }
+  static void declareHttp(App app) {
+    Declarer d = app.module("http");
+    OpenApi.info(d, "orders", "1");
+    OpenApi.securityScheme(d, "session", SecurityScheme.cookie("__Host-fw_session"));
+  }
 
-      @Override
-      public void register(AppBuilder b) {
-        OpenApi.info(b, "orders", "1");
-        OpenApi.securityScheme(b, "session", SecurityScheme.cookie("__Host-fw_session"));
-        b.provide(
-            Routes.class,
-            lookup -> {
-              Routes routes = new Routes();
-              routes.declare(OpenApi.operations(lookup));
-              return routes;
-            });
-        b.provide(
-            ContextResolver.class,
-            lookup ->
-                request -> {
-                  String perms = request.header("X-Perms");
-                  if (perms == null) {
-                    throw new HttpException(401, "UNAUTHENTICATED", "sign in");
-                  }
-                  return Context.of(new ClientId("orders"))
-                      .withPrincipal(new PrincipalId("usr_1"))
-                      .withPermissions(perms.isEmpty() ? Set.of() : Set.of(perms.split(",")));
-                });
+  static Routes buildRoutes(Boot boot) {
+    Routes routes = new Routes();
+    routes.declare(OpenApi.operations(boot));
+    return routes;
+  }
+
+  static ContextResolver permsResolver() {
+    return request -> {
+      String perms = request.header("X-Perms");
+      if (perms == null) {
+        throw new HttpException(401, "UNAUTHENTICATED", "sign in");
       }
+      return Context.of(new ClientId("orders"))
+          .withPrincipal(new PrincipalId("usr_1"))
+          .withPermissions(perms.isEmpty() ? Set.of() : Set.of(perms.split(",")));
     };
   }
 
@@ -304,7 +306,7 @@ class PlatformAdminTest {
   void withoutAPlatformConnectionTheAnswerIs503() {
     app.close();
     app = starting(Map.of("FLOWCATALYST_ENABLED", "false"));
-    client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
+    client = TestClient.of(app.services(), permsResolver());
 
     TestResponse r = get("/api/admin/roles", ROLES);
 

@@ -4,8 +4,8 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -37,7 +37,7 @@ class FlowCatalystSettingsTest {
     platform.close();
   }
 
-  private App start(String... env) {
+  private Running<Receiving.Rig> start(String... env) {
     return Receiving.start(dir, Receiving.env(platform, env), () -> NOW);
   }
 
@@ -49,21 +49,21 @@ class FlowCatalystSettingsTest {
 
   @Test
   void theDefaults() {
-    try (App app = start()) {
+    try (Running<Receiving.Rig> app = start()) {
       var c = app.config();
-      assertThat(c.get(FlowCatalystModule.ENABLED)).isTrue();
-      assertThat(c.get(FlowCatalystModule.TIMEOUT)).isEqualTo(Duration.ofSeconds(30));
-      assertThat(c.get(FlowCatalystModule.SYNC_ON_BOOT)).isFalse();
-      assertThat(c.get(FlowCatalystModule.OUTBOX_STALE_AFTER)).isEqualTo(Duration.ofMinutes(5));
-      assertThat(c.get(FlowCatalystModule.RECEIVERS_ENABLED)).isTrue();
-      assertThat(c.get(FlowCatalystModule.RECEIVERS_PATH)).isEqualTo("/fc");
-      assertThat(c.get(FlowCatalystModule.RECEIVERS_REQUIRE_SIGNATURE)).isTrue();
-      assertThat(c.get(FlowCatalystModule.RECEIVERS_DISPATCH_TIMEOUT)).isEqualTo(Duration.ofSeconds(25));
-      assertThat(c.get(FlowCatalystModule.RECEIVERS_JOB_TIMEOUT)).isEqualTo(Duration.ofMinutes(10));
-      assertThat(c.get(FlowCatalystModule.RECEIVERS_JOB_LOCK_LEASE)).isEqualTo(Duration.ofMinutes(10));
-      assertThat(c.get(FlowCatalystModule.RECEIVERS_COMPLETION_RETRY_DELAY)).isEqualTo(Duration.ofSeconds(1));
-      assertThat(c.get(FlowCatalystModule.RECEIVERS_ONCE_RETENTION)).isEqualTo(Duration.ofDays(30));
-      assertThat(c.get(FlowCatalystModule.RECEIVERS_ONCE_PURGE_INTERVAL)).isEqualTo(Duration.ofHours(1));
+      assertThat(c.get(FlowCatalyst.ENABLED)).isTrue();
+      assertThat(c.get(FlowCatalyst.TIMEOUT)).isEqualTo(Duration.ofSeconds(30));
+      assertThat(c.get(FlowCatalyst.SYNC_ON_BOOT)).isFalse();
+      assertThat(c.get(FlowCatalyst.OUTBOX_STALE_AFTER)).isEqualTo(Duration.ofMinutes(5));
+      assertThat(c.get(FlowCatalyst.RECEIVERS_ENABLED)).isTrue();
+      assertThat(c.get(FlowCatalyst.RECEIVERS_PATH)).isEqualTo("/fc");
+      assertThat(c.get(FlowCatalyst.RECEIVERS_REQUIRE_SIGNATURE)).isTrue();
+      assertThat(c.get(FlowCatalyst.RECEIVERS_DISPATCH_TIMEOUT)).isEqualTo(Duration.ofSeconds(25));
+      assertThat(c.get(FlowCatalyst.RECEIVERS_JOB_TIMEOUT)).isEqualTo(Duration.ofMinutes(10));
+      assertThat(c.get(FlowCatalyst.RECEIVERS_JOB_LOCK_LEASE)).isEqualTo(Duration.ofMinutes(10));
+      assertThat(c.get(FlowCatalyst.RECEIVERS_COMPLETION_RETRY_DELAY)).isEqualTo(Duration.ofSeconds(1));
+      assertThat(c.get(FlowCatalyst.RECEIVERS_ONCE_RETENTION)).isEqualTo(Duration.ofDays(30));
+      assertThat(c.get(FlowCatalyst.RECEIVERS_ONCE_PURGE_INTERVAL)).isEqualTo(Duration.ofHours(1));
     }
   }
 
@@ -88,25 +88,25 @@ class FlowCatalystSettingsTest {
             once-retention: 7d
             once-purge-interval: 30m
         """);
-    try (App app = start()) {
-      assertThat(app.config().get(FlowCatalystModule.TIMEOUT)).isEqualTo(Duration.ofSeconds(10));
-      assertThat(app.config().get(FlowCatalystModule.RECEIVERS_PATH)).isEqualTo("/hooks/flowcatalyst");
-      assertThat(app.config().get(FlowCatalystModule.RECEIVERS_ONCE_RETENTION)).isEqualTo(Duration.ofDays(7));
+    try (Running<Receiving.Rig> app = start()) {
+      assertThat(app.config().get(FlowCatalyst.TIMEOUT)).isEqualTo(Duration.ofSeconds(10));
+      assertThat(app.config().get(FlowCatalyst.RECEIVERS_PATH)).isEqualTo("/hooks/flowcatalyst");
+      assertThat(app.config().get(FlowCatalyst.RECEIVERS_ONCE_RETENTION)).isEqualTo(Duration.ofDays(7));
     }
   }
 
   @Test
   void theEnvironmentVariablesAreTheOldNames() {
-    try (App app =
+    try (Running<Receiving.Rig> app =
         start(
             "FLOWCATALYST_TIMEOUT", "3s",
             "FLOWCATALYST_OUTBOX_STALE_AFTER", "1m",
             "FLOWCATALYST_RECEIVERS_JOB_LOCK_LEASE", "30s",
             "FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL", "5m")) {
-      assertThat(app.config().get(FlowCatalystModule.TIMEOUT)).isEqualTo(Duration.ofSeconds(3));
-      assertThat(app.config().get(FlowCatalystModule.OUTBOX_STALE_AFTER)).isEqualTo(Duration.ofMinutes(1));
-      assertThat(app.config().get(FlowCatalystModule.RECEIVERS_JOB_LOCK_LEASE)).isEqualTo(Duration.ofSeconds(30));
-      assertThat(app.config().get(FlowCatalystModule.RECEIVERS_ONCE_PURGE_INTERVAL)).isEqualTo(Duration.ofMinutes(5));
+      assertThat(app.config().get(FlowCatalyst.TIMEOUT)).isEqualTo(Duration.ofSeconds(3));
+      assertThat(app.config().get(FlowCatalyst.OUTBOX_STALE_AFTER)).isEqualTo(Duration.ofMinutes(1));
+      assertThat(app.config().get(FlowCatalyst.RECEIVERS_JOB_LOCK_LEASE)).isEqualTo(Duration.ofSeconds(30));
+      assertThat(app.config().get(FlowCatalyst.RECEIVERS_ONCE_PURGE_INTERVAL)).isEqualTo(Duration.ofMinutes(5));
     }
   }
 
@@ -162,7 +162,7 @@ class FlowCatalystSettingsTest {
   @Test
   void receiversOffInAFileMountsNothing() throws IOException {
     Files.writeString(dir.resolve("application.yaml"), "flowcatalyst:\n  receivers:\n    enabled: false\n");
-    try (App app = start()) {
+    try (Running<Receiving.Rig> app = start()) {
       assertThat(Receiving.client(app).post("/fc/dispatch").body("{}").send().status()).isEqualTo(404);
     }
   }

@@ -5,6 +5,7 @@ import io.flowcatalyst.framework.database.MigrationSet;
 import io.flowcatalyst.framework.sql.CheckedSql;
 import io.flowcatalyst.framework.sql.GenerationFailures;
 import io.flowcatalyst.framework.sql.Layout;
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import java.io.File;
 import java.io.IOException;
 import java.net.MalformedURLException;
@@ -22,8 +23,6 @@ import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.project.MavenProject;
 import org.jspecify.annotations.Nullable;
-import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.testcontainers.utility.DockerImageName;
 
 /** What {@code generate} and {@code check} share: the layout, the database and the description. */
 abstract class SqlMojoSupport extends AbstractMojo {
@@ -126,25 +125,31 @@ abstract class SqlMojoSupport extends AbstractMojo {
 
   private Map<String, String> describeInContainer(Layout layout, List<MigrationSet> sets)
       throws MojoExecutionException {
-    PostgreSQLContainer container;
+    EmbeddedPostgres pg;
     try {
-      container = new PostgreSQLContainer(DockerImageName.parse(image));
-      container.start();
-    } catch (RuntimeException e) {
+      pg =
+          EmbeddedPostgres.builder()
+              .setServerConfig("fsync", "off")
+              .setServerConfig("synchronous_commit", "off")
+              .setServerConfig("full_page_writes", "off")
+              .start();
+    } catch (IOException | RuntimeException e) {
       throw new MojoExecutionException(
-          "Cannot start a throwaway PostgreSQL ("
-              + image
-              + "): "
+          "Cannot start throwaway embedded PostgreSQL: "
               + e.getMessage()
-              + ". Start Docker, or point FW_SQL_DATABASE_URL at an empty database.",
+              + ". Point FW_SQL_DATABASE_URL at an empty database to override.",
           e);
     }
     try {
-      getLog().info("Describing queries against a throwaway " + image);
-      return CheckedSql.generate(
-          layout, container.getJdbcUrl(), container.getUsername(), container.getPassword(), sets);
+      String url = pg.getJdbcUrl("postgres", "postgres");
+      getLog().info("Describing queries against throwaway embedded PostgreSQL");
+      return CheckedSql.generate(layout, url, "postgres", "postgres", sets);
     } finally {
-      container.stop();
+      try {
+        pg.close();
+      } catch (IOException e) {
+        getLog().warn("Failed to stop embedded PostgreSQL: " + e.getMessage());
+      }
     }
   }
 

@@ -1,9 +1,9 @@
 package io.flowcatalyst.framework.http;
 
 /**
- * The running HTTP server (implemented by {@code framework-http-vertx} and {@code
- * framework-http-jetty}). Modules that need lifecycle hooks (such as {@code PushModule} ending SSE
- * streams on drain) depend on this interface rather than a specific server backend.
+ * The running HTTP server (implemented by {@code framework-http-vertx}). Modules that need
+ * lifecycle hooks (such as {@code PushModule} ending SSE streams on drain) depend on this interface
+ * rather than a specific server backend.
  */
 public interface HttpServer {
 

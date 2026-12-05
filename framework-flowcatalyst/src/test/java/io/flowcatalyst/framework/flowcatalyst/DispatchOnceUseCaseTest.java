@@ -6,21 +6,22 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.TS;
 import static io.flowcatalyst.framework.flowcatalyst.Receiving.sign;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
+import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.usecase.AggregateId;
 import io.flowcatalyst.framework.usecase.DomainEvent;
 import io.flowcatalyst.framework.usecase.EventMetadata;
 import io.flowcatalyst.framework.usecase.EventType;
 import io.flowcatalyst.framework.usecase.Events;
-import io.flowcatalyst.framework.usecase.OutboxModule;
 import io.flowcatalyst.framework.usecase.Plan;
 import io.flowcatalyst.framework.usecase.Tx;
 import io.flowcatalyst.framework.usecase.UseCase;
-import io.flowcatalyst.framework.usecase.UseCaseModule;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
 import io.flowcatalyst.framework.usecase.UseCases;
 import java.io.IOException;
@@ -56,7 +57,7 @@ class DispatchOnceUseCaseTest {
 
   final AtomicInteger useCaseRuns = new AtomicInteger();
   FakePlatform platform;
-  App app;
+  Running<Routes> app;
 
   @BeforeAll
   static void startPostgres() {
@@ -103,39 +104,51 @@ class DispatchOnceUseCaseTest {
   /** The handler: once per job, the use case in the same transaction; optionally fails afterwards. */
   private void start(boolean failAfterTheUseCase) {
     AtomicInteger deliveries = new AtomicInteger();
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Receiving.env(platform))
+                .instantSource(() -> NOW)
+                .build());
+    Databases.declare(fw);
+    UseCases.declare(fw);
+    FlowCatalyst.declare(fw);
     app =
-        Receiving.start(
-            dir,
-            Receiving.env(platform),
-            () -> NOW,
-            new DatabaseModule(),
-            new OutboxModule(),
-            new UseCaseModule(),
-            Receiving.handlers(
-                r ->
-                    r.onDispatch(
-                        TYPE,
-                        (ctx, d) -> {
-                          OnceResult<UseCaseResult<InvoiceSent>> once =
-                              d.once(
-                                  app.get(Databases.class).defaultInstance(),
-                                  "send-invoice",
-                                  connection -> {
-                                    UseCaseResult<InvoiceSent> result =
-                                        app.get(UseCases.class)
-                                            .run(sendInvoice(app.get(Events.class)), ctx, new SendInvoice("42"), Tx.of(connection));
-                                    if (failAfterTheUseCase && deliveries.incrementAndGet() == 1) {
-                                      throw new IllegalStateException("the notification service is down");
-                                    }
-                                    return result;
-                                  });
-                          return DispatchResult.ack();
-                        })));
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              Database db = Databases.build(b).defaultInstance();
+              UseCases useCases = UseCases.build(b, db);
+              Events events = Events.create(b);
+              FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).database(db).build();
+              fc.receivers()
+                  .onDispatch(
+                      TYPE,
+                      (ctx, d) -> {
+                        OnceResult<UseCaseResult<InvoiceSent>> once =
+                            d.once(
+                                db,
+                                "send-invoice",
+                                connection -> {
+                                  UseCaseResult<InvoiceSent> result =
+                                      useCases.run(
+                                          sendInvoice(events), ctx, new SendInvoice("42"), Tx.of(connection));
+                                  if (failAfterTheUseCase && deliveries.incrementAndGet() == 1) {
+                                    throw new IllegalStateException("the notification service is down");
+                                  }
+                                  return result;
+                                });
+                        return DispatchResult.ack();
+                      });
+              return routes;
+            });
   }
 
   private int deliver(String job) {
     String body = "{\"id\":\"" + job + "\",\"type\":\"" + TYPE + "\",\"attemptNumber\":1}";
-    return Receiving.client(app)
+    return TestClient.of(app.services())
         .post("/fc/dispatch")
         .header("X-Dispatch-Job-Id", job)
         .header("X-Event-Type", TYPE)

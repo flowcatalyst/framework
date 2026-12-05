@@ -4,11 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.auth.AuthTesting;
 import io.flowcatalyst.framework.auth.TestOidcProvider;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.flowcatalyst.FakePlatform;
-import io.flowcatalyst.framework.http.ContextResolver;
-import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import io.flowcatalyst.framework.mcp.McpTesting;
@@ -54,7 +53,7 @@ class OrdersMcpTest {
   /** Run with {@code -Dmcp.update=true} to rewrite {@code web/mcp-tools.json} after changing a tool. */
   @Test
   void theCommittedToolListIsCurrent() throws Exception {
-    McpTesting.assertCommitted(OrdersWeb.builder(), TOOLS);
+    McpTesting.assertCommitted(OrdersWeb.declare(), TOOLS);
     // the same bytes as the Go orders demo's: one tool list, whichever framework serves it
     assertThat(Files.readString(TOOLS, StandardCharsets.UTF_8))
         .isEqualTo(Files.readString(Path.of("../../go/examples/orders-demo/web/mcp-tools.json"), StandardCharsets.UTF_8));
@@ -76,10 +75,13 @@ class OrdersMcpTest {
             "AUTH_CLIENT_ID", "orders-web",
             "AUTH_PUBLIC_BASE_URL", "http://127.0.0.1:4400",
             "MCP_ENABLED", "true"));
-    try (App app = OrdersWeb.builder().configDirectory(Path.of("config")).environment(env).start()) {
-      TestClient client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
+    try (Running<OrdersWeb.Services> running =
+        OrdersWeb.start(AppOptions.builder().configDirectory(Path.of("config")).environment(env).build())) {
+      TestClient client = running.services().http().testClient();
       String clerk =
-          AuthTesting.of(app).cookie(AuthTesting.clientUser("prn_clerk", "clt_demo", "demo", "orders-demo:clerk"));
+          DemoPlatform.sessionCookie(
+              running.services().sessions(),
+              AuthTesting.clientUser("prn_clerk", "clt_demo", "demo", "orders-demo:clerk"));
       TestResponse placed =
           client
               .post("/api/orders")

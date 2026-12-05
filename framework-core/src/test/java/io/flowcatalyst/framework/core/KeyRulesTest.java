@@ -22,20 +22,20 @@ class KeyRulesTest {
 
   @TempDir Path dir;
 
-  private AppBuilder builder(Map<String, String> env) {
-    return App.builder().configDirectory(dir).environment(env);
+  private App createApp(Map<String, String> env) {
+    return App.create("key-rules", AppOptions.builder().configDirectory(dir).environment(env).build());
   }
 
-  private AppBuilder builder() {
-    return builder(Map.of());
+  private App createApp() {
+    return createApp(Map.of());
   }
 
   private void file(String name, String yaml) throws IOException {
     Files.writeString(dir.resolve(name), yaml);
   }
 
-  private static StartupException failure(AppBuilder b) {
-    Throwable t = catchThrowable(b::start);
+  private static StartupException failure(App app) {
+    Throwable t = catchThrowable(() -> app.startAction(b -> {}));
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;
   }
@@ -60,32 +60,31 @@ class KeyRulesTest {
   @Test
   void aRemovedKeyInAFileFailsStartUpNamingWhereItWent() throws IOException {
     file("application.yaml", "locks:\n  default: main\nsecrets:\n  default: env\n");
-    StartupException e = failure(builder());
+    StartupException e = failure(createApp());
     assertThat(e.problems()).extracting(Problem::key).containsExactlyInAnyOrder("locks.default", "secrets.default");
     assertThat(e.problems()).allSatisfy(p -> assertThat(p.message()).startsWith("moved to code: "));
     assertThat(e.getMessage())
-        .contains("LocksModule.builder().defaultStore(name)")
-        .contains("SecretsModule.builder().defaultStore(name)")
+        .contains("defaultStore(name)")
         .contains("application.yaml");
   }
 
   @Test
   void aRemovedKeyInTheEnvironmentFailsStartUp() {
     StartupException e =
-        failure(builder(Map.of("LOCKS_DEFAULT", "main", "HTTP_CLIENTS_DEFAULT", "billing")));
+        failure(createApp(Map.of("LOCKS_DEFAULT", "main", "HTTP_CLIENTS_DEFAULT", "billing")));
     assertThat(e.problems())
         .extracting(Problem::key)
         .containsExactlyInAnyOrder("locks.default", "http-clients.default");
     assertThat(e.getMessage())
         .contains("environment variable HTTP_CLIENTS_DEFAULT")
         .contains("environment variable LOCKS_DEFAULT")
-        .contains("HttpClientModule.builder().client(name, options)");
+        .contains("client(name, options)");
   }
 
   @Test
-  void aRemovedKeyOfAModuleThatIsNotListedStillFails() throws IOException {
+  void aRemovedKeyOfAnUnlistedCapabilityStillFails() throws IOException {
     file("application.yaml", "rate-limits:\n  default: api\n  instances:\n    api: { limit: 5, colour: red }\n");
-    StartupException e = failure(builder());
+    StartupException e = failure(createApp());
     assertThat(e.problems())
         .extracting(Problem::key)
         .containsExactlyInAnyOrder("rate-limits.default", "rate-limits.instances.api.limit", "rate-limits.instances.api.colour");
@@ -97,7 +96,7 @@ class KeyRulesTest {
     // an instance named only in a file (the key itself is not removed: the whole component is)
     file("application.yaml", "rate-limits:\n  instances:\n    api: {}\n");
     StartupException e =
-        failure(builder(Map.of("RATE_LIMITS_INSTANCES_API_BURST", "4", "RATE_LIMITS_INSTANCES_OTHER_BURST", "4")));
+        failure(createApp(Map.of("RATE_LIMITS_INSTANCES_API_BURST", "4", "RATE_LIMITS_INSTANCES_OTHER_BURST", "4")));
     assertThat(e.problems())
         .filteredOn(p -> p.source() != null && p.source().startsWith("environment"))
         .singleElement()
@@ -110,28 +109,29 @@ class KeyRulesTest {
 
   @Test
   void aOneSegmentPatternIsNotLookedUpInTheEnvironment() {
-    builder(Map.of("LOCKS", "x", "SECRETS", "y", "RATE_LIMITS", "z")).start().close();
+    createApp(Map.of("LOCKS", "x", "SECRETS", "y", "RATE_LIMITS", "z")).startAction(b -> {}).close();
   }
 
   @Test
-  void aKeyThatAModuleDeclaresIsNeverARemovedKey() throws IOException {
+  void aKeyDeclaredByACapabilityIsNeverARemovedKey() throws IOException {
     Setting<Integer> own = Setting.integer("locks.default");
     file("application.yaml", "locks:\n  default: 3\n");
-    App app = builder().module(Mod.of("mine").register(b -> b.declare(own))).start();
-    assertThat(app.config().get(own)).isEqualTo(3);
+    App app = createApp();
+    app.module("mine").declare(own);
+    try (Running<?> running = app.startAction(b -> {})) {
+      assertThat(running.config().get(own)).isEqualTo(3);
+    }
   }
 
   @Test
   void anEmptySectionAboveDeclaredKeysIsNotReported() throws IOException {
     Setting<String> own = Setting.string("mail.name");
     file("application.yaml", "app:\nmail:\n");
-    builder()
-        .module(Mod.of("mine").register(b -> {
-          b.declare(own);
-          b.claimComponent("mail");
-        }))
-        .start()
-        .close();
+    App app = createApp();
+    Declarer d = app.module("mine");
+    d.declare(own);
+    d.claimComponent("mail");
+    app.startAction(b -> {}).close();
   }
 
   // ---- claimed components ------------------------------------------------------------------
@@ -139,7 +139,7 @@ class KeyRulesTest {
   @Test
   void aMisspeltKeyUnderAClaimedComponentFailsStartUpListingTheDeclaredKeys() throws IOException {
     file("application.yaml", "app:\n  shutdown:\n    drian: 5s\nother:\n  colour: green\n");
-    StartupException e = failure(builder());
+    StartupException e = failure(createApp());
     assertThat(e.problems()).singleElement().satisfies(p -> {
       assertThat(p.key()).isEqualTo("app.shutdown.drian");
       assertThat(p.module()).isEqualTo("core");
@@ -148,14 +148,14 @@ class KeyRulesTest {
   }
 
   @Test
-  void aModuleClaimsAComponentAndItsDeclaredKeysAreListed() throws IOException {
+  void aDeclarerClaimsAComponentAndItsDeclaredKeysAreListed() throws IOException {
     Setting<String> host = Setting.string("mail.host");
     file("application.yaml", "mail:\n  host: smtp\n  hots: smtp\n");
-    StartupException e =
-        failure(builder().module(Mod.of("mail").register(b -> {
-          b.declare(host);
-          b.claimComponent("mail");
-        })));
+    App app = createApp();
+    Declarer mail = app.module("mail");
+    mail.declare(host);
+    mail.claimComponent("mail");
+    StartupException e = failure(app);
     assertThat(e.problems()).singleElement().satisfies(p -> {
       assertThat(p.key()).isEqualTo("mail.hots");
       assertThat(p.module()).isEqualTo("mail");
@@ -164,12 +164,11 @@ class KeyRulesTest {
   }
 
   @Test
-  void twoModulesClaimingOneComponentFailStartUp() {
-    StartupException e =
-        failure(
-            builder()
-                .module(Mod.of("a").register(b -> b.claimComponent("mail")))
-                .module(Mod.of("b").register(b -> b.claimComponent("mail"))));
+  void twoDeclarersClaimingOneComponentFailStartUp() {
+    App app = createApp();
+    app.module("a").claimComponent("mail");
+    app.module("b").claimComponent("mail");
+    StartupException e = failure(app);
     assertThat(e.problems()).singleElement().satisfies(p -> {
       assertThat(p.module()).isEqualTo("b");
       assertThat(p.message()).contains("already claimed by module 'a'");
@@ -178,14 +177,23 @@ class KeyRulesTest {
 
   @Test
   void claimingTheCoreComponentFailsAndBadNamesAreRefused() {
-    StartupException e = failure(builder().module(Mod.of("a").register(b -> b.claimComponent("app"))));
+    App app1 = createApp();
+    app1.module("a").claimComponent("app");
+    StartupException e = failure(app1);
     assertThat(e.getMessage()).contains("already claimed by module 'core'");
-    StartupException bad = failure(builder().module(Mod.of("a").register(b -> b.claimComponent("Mail.x"))));
+
+    App app2 = createApp();
+    app2.module("a").claimComponent("Mail.x");
+    StartupException bad = failure(app2);
     assertThat(bad.getMessage()).contains("component");
   }
 
   @Test
-  void claimComponentIsOnlyForTheRegisterPhase() {
-    assertThatIllegalStateException().isThrownBy(() -> builder().claimComponent("mail"));
+  void claimComponentIsOnlyForTheDeclarePhase() {
+    App app = createApp();
+    Declarer d = app.module("mail");
+    try (Running<?> running = app.startAction(b -> {})) {
+      assertThatIllegalStateException().isThrownBy(() -> d.claimComponent("mail"));
+    }
   }
 }

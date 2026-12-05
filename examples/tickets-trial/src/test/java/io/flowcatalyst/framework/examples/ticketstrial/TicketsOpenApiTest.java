@@ -16,6 +16,6 @@ class TicketsOpenApiTest {
 
   @Test
   void theCommittedDocumentIsCurrent() {
-    OpenApiTesting.assertCommitted(TicketsWeb.builder(), DOCUMENT);
+    OpenApiTesting.assertCommitted(TicketsWeb.declare(), DOCUMENT);
   }
 }

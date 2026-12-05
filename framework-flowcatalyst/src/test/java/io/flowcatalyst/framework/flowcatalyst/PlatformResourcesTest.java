@@ -5,11 +5,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.context.ApplicationCode;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.flowcatalyst.CategoryResult.Outcome;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Category;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Mode;
-import io.flowcatalyst.framework.mcp.McpModule;
+import io.flowcatalyst.framework.http.Routes;
+import io.flowcatalyst.framework.mcp.Mcp;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +30,7 @@ class PlatformResourcesTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<FlowCatalyst.Service> app;
 
   @BeforeEach
   void start() {
@@ -44,7 +47,7 @@ class PlatformResourcesTest {
     platform.close();
   }
 
-  App app(String... extra) {
+  Running<FlowCatalyst.Service> app(String... extra) {
     String[] base = {
       "APP_ENV", "test",
       "MCP_ENABLED", "true",
@@ -54,19 +57,33 @@ class PlatformResourcesTest {
     String[] all = new String[base.length + extra.length];
     System.arraycopy(base, 0, all, 0, base.length);
     System.arraycopy(extra, 0, all, base.length, extra.length);
-    McpModule mcp =
-        McpModule.builder(new ApplicationCode("orders"))
-            .limit((request, next) -> next.handle(request))
-            .sync(PlatformResources.sync())
-            .build();
-    app = Receiving.start(dir, Receiving.env(platform, all), () -> NOW, mcp);
+    ApplicationCode appCode = new ApplicationCode("orders");
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Receiving.env(platform, all))
+                .instantSource(() -> NOW)
+                .build());
+    FlowCatalyst.Declared fcDecl = FlowCatalyst.declare(fw);
+    Mcp.Declared mcpDecl = Mcp.declare(fw, appCode);
+    PlatformResources.declare(fcDecl.declarer(), appCode);
+    app =
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+              Mcp.builder(b, mcpDecl).limit((request, next) -> next.handle(request)).mount(routes);
+              return fc;
+            });
     return app;
   }
 
   @Test
   void theEndpointIsSyncedAsTheApplicationsResourceLast() {
     app();
-    SyncReport report = app.get(DefinitionSync.class).run(Mode.APPLY);
+    SyncReport report = app.services().sync().run(Mode.APPLY);
     List<CategoryResult> categories = report.categories();
     CategoryResult last = categories.getLast();
     assertThat(last.category()).isEqualTo(Category.RESOURCES);
@@ -84,7 +101,7 @@ class PlatformResourcesTest {
   @Test
   void aDryRunReportsTheResourceAndSendsNothing() {
     app();
-    SyncReport report = app.get(DefinitionSync.class).run(Mode.DRY_RUN);
+    SyncReport report = app.services().sync().run(Mode.DRY_RUN);
     CategoryResult res = report.of(Category.RESOURCES);
     assertThat(res.outcome()).isEqualTo(Outcome.WOULD_SYNC);
     assertThat(res.codes()).containsExactly("https://orders.example.com/mcp");
@@ -98,7 +115,7 @@ class PlatformResourcesTest {
   @Test
   void aDisabledEndpointIsNotSynced() {
     app("MCP_ENABLED", "false");
-    SyncReport report = app.get(DefinitionSync.class).run(Mode.APPLY);
+    SyncReport report = app.services().sync().run(Mode.APPLY);
     assertThat(report.of(Category.RESOURCES).outcome()).isEqualTo(Outcome.SKIPPED);
     assertThat(platform.syncRequests()).noneMatch(r -> r.isSyncOf("resources"));
   }
@@ -118,7 +135,7 @@ class PlatformResourcesTest {
             app.close();
           }
           app();
-          Throwable thrown = catchThrowable(() -> app.get(DefinitionSync.class).run(Mode.APPLY));
+          Throwable thrown = catchThrowable(() -> app.services().sync().run(Mode.APPLY));
           assertThat(thrown).as(code).isInstanceOf(SyncException.class);
           SyncReport report = ((SyncException) thrown).report();
           CategoryResult res = report.of(Category.RESOURCES);

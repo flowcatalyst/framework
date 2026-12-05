@@ -7,9 +7,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.config.Secret;
+import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.context.ClientId;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -21,6 +25,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,16 +42,24 @@ class SecretsTest {
   final ClientId acme = new ClientId("acme");
   final ClientId globex = new ClientId("globex");
 
-  private App start(SecretsModule module, Map<String, String> env) {
-    AppBuilder b = App.builder().configDirectory(dir).environment(env).module(module);
-    return b.start();
+  private App createApp(Map<String, String> env) {
+    App app =
+        App.create("secrets-test", AppOptions.builder().configDirectory(dir).environment(env).build());
+    SecretResolver.declare(app);
+    return app;
   }
 
-  private App files(UnaryOperator<SecretStores.FileStore> adjust) {
-    return start(SecretsModule.builder().store("files", adjust.apply(SecretStores.file(secrets))).build(), Map.of());
+  private Running<SecretResolver> start(Function<Boot, SecretResolver> build, Map<String, String> env) {
+    return createApp(env).start(build::apply);
   }
 
-  private App files() {
+  private Running<SecretResolver> files(UnaryOperator<SecretStores.FileStore> adjust) {
+    return start(
+        b -> SecretResolver.builder(b).store("files", adjust.apply(SecretStores.file(secrets))).build(),
+        Map.of());
+  }
+
+  private Running<SecretResolver> files() {
     return files(f -> f);
   }
 
@@ -84,8 +97,8 @@ class SecretsTest {
   void aFileIsReadForTheCallersClientOnlyWithOneTrailingNewlineRemoved() throws IOException {
     write("acme", "sftp-password", VALUE + "\n");
     write("globex", "sftp-password", "globex-value\r\n");
-    try (App app = files()) {
-      SecretResolver r = app.get(SecretResolver.class);
+    try (Running<SecretResolver> running = files()) {
+      SecretResolver r = running.services();
       assertThat(reveal(r.resolve(acme, SecretRef.parse("files:sftp-password")))).isEqualTo(VALUE);
       assertThat(reveal(r.resolve(globex, SecretRef.of("sftp-password")))).isEqualTo("globex-value");
       assertThat(r.resolve(new ClientId("initech"), SecretRef.of("sftp-password")))
@@ -97,8 +110,8 @@ class SecretsTest {
   @Test
   void clientIdsThatAreNotPlainDirectoryNamesAreRefused() throws IOException {
     write("acme", "x", VALUE);
-    try (App app = files()) {
-      SecretResolver r = app.get(SecretResolver.class);
+    try (Running<SecretResolver> running = files()) {
+      SecretResolver r = running.services();
       for (String client : new String[] {"..", ".", ".acme", "..acme"}) {
         assertThat(r.resolve(new ClientId(client), SecretRef.of("x")))
             .as(client)
@@ -116,9 +129,9 @@ class SecretsTest {
     Files.writeString(outside.resolve("token"), VALUE);
     ByteArrayOutputStream err = new ByteArrayOutputStream();
     PrintStream old = System.err;
-    try (App app = files()) {
+    try (Running<SecretResolver> running = files()) {
       System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
-      SecretResolver r = app.get(SecretResolver.class);
+      SecretResolver r = running.services();
       assertThat(r.resolve(acme, SecretRef.of("stolen"))).isInstanceOf(SecretResult.NotFound.class);
       assertThat(r.resolve(new ClientId("evil"), SecretRef.of("token")))
           .isInstanceOf(SecretResult.NotFound.class);
@@ -135,8 +148,8 @@ class SecretsTest {
     Files.writeString(dated.resolve("sftp-password"), VALUE);
     Files.createSymbolicLink(secrets.resolve("..data"), secrets.resolve("..2026_10_10"));
     Files.createSymbolicLink(secrets.resolve("acme"), Path.of("..data", "acme"));
-    try (App app = files()) {
-      assertThat(reveal(app.get(SecretResolver.class).resolve(acme, SecretRef.of("sftp-password"))))
+    try (Running<SecretResolver> running = files()) {
+      assertThat(reveal(running.services().resolve(acme, SecretRef.of("sftp-password"))))
           .isEqualTo(VALUE);
     }
   }
@@ -147,8 +160,8 @@ class SecretsTest {
     Files.createDirectories(secrets.resolve("acme"));
     Files.createSymbolicLink(
         secrets.resolve("acme").resolve("api-key"), secrets.resolve("globex").resolve("api-key"));
-    try (App app = files()) {
-      assertThat(app.get(SecretResolver.class).resolve(acme, SecretRef.of("api-key")))
+    try (Running<SecretResolver> running = files()) {
+      assertThat(running.services().resolve(acme, SecretRef.of("api-key")))
           .isInstanceOf(SecretResult.NotFound.class);
     }
   }
@@ -156,9 +169,9 @@ class SecretsTest {
   @Test
   void aClientDifferingOnlyByCaseNeverReadsAnotherClientsFile() throws IOException {
     write("acme", "api-key", VALUE);
-    try (App app = files()) {
+    try (Running<SecretResolver> running = files()) {
       // On a case-insensitive file system ACME/api-key opens acme/api-key; the real-path check refuses it.
-      assertThat(app.get(SecretResolver.class).resolve(new ClientId("ACME"), SecretRef.of("api-key")))
+      assertThat(running.services().resolve(new ClientId("ACME"), SecretRef.of("api-key")))
           .isInstanceOf(SecretResult.NotFound.class);
     }
   }
@@ -168,8 +181,8 @@ class SecretsTest {
     write("acme", "big", VALUE + "x".repeat(100));
     Files.createDirectories(secrets.resolve("acme"));
     Files.write(secrets.resolve("acme").resolve("binary"), new byte[] {'s', '3', (byte) 0xC3, (byte) 0x28});
-    try (App app = files(f -> f.withMaxBytes(50))) {
-      SecretResolver r = app.get(SecretResolver.class);
+    try (Running<SecretResolver> running = files(f -> f.withMaxBytes(50))) {
+      SecretResolver r = running.services();
       Throwable big = catchThrowable(() -> r.resolve(acme, SecretRef.of("big")));
       assertThat(big).isInstanceOf(SecretStoreException.class).hasMessageContaining("maxBytes");
       assertThat(big.getMessage()).doesNotContain(VALUE);
@@ -183,8 +196,8 @@ class SecretsTest {
   void emptyFilesAndDirectoriesAreNotFound() throws IOException {
     write("acme", "empty", "\n");
     Files.createDirectories(secrets.resolve("acme").resolve("a-dir"));
-    try (App app = files()) {
-      SecretResolver r = app.get(SecretResolver.class);
+    try (Running<SecretResolver> running = files()) {
+      SecretResolver r = running.services();
       assertThat(r.resolve(acme, SecretRef.of("empty"))).isInstanceOf(SecretResult.NotFound.class);
       assertThat(r.resolve(acme, SecretRef.of("a-dir"))).isInstanceOf(SecretResult.NotFound.class);
     }
@@ -197,20 +210,24 @@ class SecretsTest {
         .withMessageContaining("directory");
     Throwable t =
         catchThrowable(
-            () -> start(SecretsModule.builder().store("files", SecretStores.file(outside.resolve("missing"))).build(), Map.of()));
+            () ->
+                start(
+                    b -> SecretResolver.builder(b).store("files", SecretStores.file(outside.resolve("missing"))).build(),
+                    Map.of()));
     assertThat(t).isInstanceOf(StartupException.class).hasMessageContaining("directory").hasMessageContaining("secret store 'files'");
   }
 
   // ---- env driver ------------------------------------------------------------------------
 
   @Test
-  void envVariablesAreNamedInjectivelyAndOnlyUnderThePrefix() throws IOException {
+  void envVariablesAreNamedInjectivelyAndOnlyUnderThePrefix() {
     Map<String, String> env = new HashMap<>();
     env.put("CLIENT_SECRET_ACME_CORP__SFTP_PASSWORD", VALUE);
     env.put("CLIENT_SECRET_ACME__CORP_SFTP_PASSWORD", "other");
     env.put("DATABASE_INSTANCES_MAIN_PASSWORD", "db-password");
-    try (App app = start(SecretsModule.builder().store("env", SecretStores.env("CLIENT_SECRET_")).build(), env)) {
-      SecretResolver r = app.get(SecretResolver.class);
+    try (Running<SecretResolver> running =
+        start(b -> SecretResolver.builder(b).store("env", SecretStores.env("CLIENT_SECRET_")).build(), env)) {
+      SecretResolver r = running.services();
       assertThat(reveal(r.resolve(new ClientId("acme-corp"), SecretRef.of("sftp-password"))))
           .isEqualTo(VALUE);
       // client "acme", name "corp-sftp-password" maps to CLIENT_SECRET_ACME__CORP_SFTP_PASSWORD,
@@ -288,8 +305,8 @@ class SecretsTest {
   @Test
   void theResolverEvictsThroughToTheStore() throws IOException {
     write("acme", "k", "one");
-    try (App app = files(f -> f.withCache(CachePolicy.of(Duration.ofHours(1), 10_000)))) {
-      SecretResolver r = app.get(SecretResolver.class);
+    try (Running<SecretResolver> running = files(f -> f.withCache(CachePolicy.of(Duration.ofHours(1), 10_000)))) {
+      SecretResolver r = running.services();
       assertThat(reveal(r.resolve(acme, SecretRef.of("k")))).isEqualTo("one");
       write("acme", "k", "two");
       assertThat(reveal(r.resolve(acme, SecretRef.of("k")))).isEqualTo("one");
@@ -304,22 +321,22 @@ class SecretsTest {
   // ---- the resolver and the platform driver ------------------------------------------------
 
   @Test
-  void thePlatformPlaceholderFailsAtStartAndNamesThePlatformSecretsDriver() throws IOException {
+  void thePlatformPlaceholderFailsAtStartAndNamesThePlatformSecretsDriver() {
     Throwable t =
         catchThrowable(
-            () -> start(SecretsModule.builder().store("p", SecretStores.platform()).build(), Map.of()));
+            () -> start(b -> SecretResolver.builder(b).store("p", SecretStores.platform()).build(), Map.of()));
     assertThat(t).isInstanceOf(StartupException.class).hasMessageContaining("PlatformSecrets.store()");
   }
 
   @Test
   void withoutInstancesOrWithAnUnknownStoreResolvingFails() throws IOException {
-    try (App app = start(SecretsModule.builder().build(), Map.of())) {
-      SecretResolver r = app.get(SecretResolver.class);
+    try (Running<SecretResolver> running = start(b -> SecretResolver.builder(b).build(), Map.of())) {
+      SecretResolver r = running.services();
       assertThatIllegalStateException().isThrownBy(() -> r.resolve(acme, SecretRef.of("x")));
     }
     write("acme", "x", VALUE);
-    try (App app = files()) {
-      SecretResolver r = app.get(SecretResolver.class);
+    try (Running<SecretResolver> running = files()) {
+      SecretResolver r = running.services();
       assertThatIllegalArgumentException().isThrownBy(() -> r.resolve(acme, SecretRef.parse("nope:x")));
     }
   }
@@ -327,8 +344,8 @@ class SecretsTest {
   @Test
   void requireNamesTheSecretButNeverShowsAValue() throws IOException {
     write("acme", "present", VALUE);
-    try (App app = files()) {
-      SecretResolver r = app.get(SecretResolver.class);
+    try (Running<SecretResolver> running = files()) {
+      SecretResolver r = running.services();
       assertThatThrownBy(() -> r.require(globex, SecretRef.of("present")))
           .isInstanceOf(SecretNotFoundException.class)
           .hasMessageContaining("present")
@@ -374,8 +391,8 @@ class SecretsTest {
   @Test
   void withoutACacheARotatedFileIsReadAtOnce() throws IOException {
     write("acme", "k", "one");
-    try (App app = files(f -> f.withCache(CachePolicy.none()))) {
-      SecretResolver r = app.get(SecretResolver.class);
+    try (Running<SecretResolver> running = files(f -> f.withCache(CachePolicy.none()))) {
+      SecretResolver r = running.services();
       assertThat(reveal(r.resolve(acme, SecretRef.of("k")))).isEqualTo("one");
       write("acme", "k", "two");
       assertThat(reveal(r.resolve(acme, SecretRef.of("k")))).isEqualTo("two");
@@ -385,8 +402,8 @@ class SecretsTest {
   @Test
   void withTheDefaultCacheARotatedFileIsReadAfterTheTtl() throws IOException {
     write("acme", "k", "one");
-    try (App app = files()) {
-      SecretResolver r = app.get(SecretResolver.class);
+    try (Running<SecretResolver> running = files()) {
+      SecretResolver r = running.services();
       assertThat(reveal(r.resolve(acme, SecretRef.of("k")))).isEqualTo("one");
       write("acme", "k", "two");
       assertThat(reveal(r.resolve(acme, SecretRef.of("k")))).isEqualTo("one");
@@ -396,49 +413,43 @@ class SecretsTest {
   @Test
   void theDefaultStoreRulesAreCheckedWhenBuilt() throws IOException {
     write("acme", "x", VALUE);
-    SecretsModule.Builder two =
-        SecretsModule.builder().store("files", SecretStores.file(secrets)).store("env", SecretStores.env("CLIENT_SECRET_"));
-    assertThatIllegalArgumentException().isThrownBy(two::build).withMessageContaining("defaultStore");
-    assertThatIllegalArgumentException()
-        .isThrownBy(() -> SecretsModule.builder().store("files", SecretStores.file(secrets)).defaultStore("nope").build())
-        .withMessageContaining("'nope'");
-    assertThatIllegalArgumentException()
-        .isThrownBy(() -> SecretsModule.builder().store("files", SecretStores.file(secrets)).store("files", SecretStores.file(secrets)));
-    try (App app = start(two.defaultStore("files").build(), Map.of())) {
-      assertThat(reveal(app.get(SecretResolver.class).resolve(acme, SecretRef.of("x")))).isEqualTo(VALUE);
+    try (Running<SecretResolver> running =
+        start(
+            b -> {
+              SecretResolver.Builder two =
+                  SecretResolver.builder(b)
+                      .store("files", SecretStores.file(secrets))
+                      .store("env", SecretStores.env("CLIENT_SECRET_"));
+              assertThatIllegalArgumentException().isThrownBy(two::build).withMessageContaining("defaultStore");
+              assertThatIllegalArgumentException()
+                  .isThrownBy(
+                      () -> SecretResolver.builder(b).store("files", SecretStores.file(secrets)).defaultStore("nope").build())
+                  .withMessageContaining("'nope'");
+              assertThatIllegalArgumentException()
+                  .isThrownBy(
+                      () ->
+                          SecretResolver.builder(b)
+                              .store("files", SecretStores.file(secrets))
+                              .store("files", SecretStores.file(secrets)));
+              return two.defaultStore("files").build();
+            },
+            Map.of())) {
+      assertThat(reveal(running.services().resolve(acme, SecretRef.of("x")))).isEqualTo(VALUE);
     }
   }
 
-  static final io.flowcatalyst.framework.config.Setting<String> DIRECTORY =
-      io.flowcatalyst.framework.config.Setting.string("demo.secrets-directory").asRequired();
+  static final Setting<String> DIRECTORY = Setting.string("demo.secrets-directory").asRequired();
 
   @Test
   void aDeploymentSpecificDirectoryIsTheApplicationsOwnSetting() throws IOException {
     write("acme", "x", VALUE);
-    io.flowcatalyst.framework.core.Module demo =
-        new io.flowcatalyst.framework.core.Module() {
-          @Override
-          public String id() {
-            return "demo";
-          }
-
-          @Override
-          public void register(AppBuilder app) {
-            app.declare(DIRECTORY);
-          }
-        };
-    SecretStoreFactory fromSetting =
-        (name, lookup) ->
-            SecretStores.file(Path.of(lookup.get(io.flowcatalyst.framework.config.Config.class).get(DIRECTORY)))
-                .create(name, lookup);
-    try (App app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of("DEMO_SECRETS_DIRECTORY", secrets.toString()))
-            .module(SecretsModule.builder().store("files", fromSetting).build())
-            .module(demo)
-            .start()) {
-      assertThat(reveal(app.get(SecretResolver.class).resolve(acme, SecretRef.of("x")))).isEqualTo(VALUE);
+    App app = createApp(Map.of("DEMO_SECRETS_DIRECTORY", secrets.toString()));
+    app.module("demo").declare(DIRECTORY);
+    SecretResolver.BootFactory fromSetting =
+        (name, boot) -> SecretStores.file(Path.of(boot.config().get(DIRECTORY))).create(name, boot);
+    try (Running<SecretResolver> running =
+        app.start(b -> SecretResolver.builder(b).storeFactory("files", fromSetting).build())) {
+      assertThat(reveal(running.services().resolve(acme, SecretRef.of("x")))).isEqualTo(VALUE);
     }
   }
 
@@ -447,10 +458,12 @@ class SecretsTest {
     Files.writeString(
         dir.resolve("application.yaml"),
         "secrets:\n  default: env\n  instances:\n    env: { driver: env, prefix: CLIENT_SECRET_, cache-ttl: 1m }\n");
-    Throwable t = catchThrowable(() -> start(SecretsModule.builder().build(), Map.of("SECRETS_INSTANCES_ENV_CACHE_MAX", "5")));
+    Throwable t =
+        catchThrowable(
+            () -> start(b -> SecretResolver.builder(b).build(), Map.of("SECRETS_INSTANCES_ENV_CACHE_MAX", "5")));
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(((StartupException) t).problems())
-        .extracting(io.flowcatalyst.framework.core.Problem::key)
+        .extracting(Problem::key)
         .containsExactlyInAnyOrder(
             "secrets.default",
             "secrets.instances.env.driver",

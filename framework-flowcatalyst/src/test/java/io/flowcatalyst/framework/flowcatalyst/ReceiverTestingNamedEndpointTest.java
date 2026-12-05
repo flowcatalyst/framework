@@ -5,7 +5,7 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.SECRET;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import java.nio.file.Path;
@@ -32,7 +32,7 @@ class ReceiverTestingNamedEndpointTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Receiving.Rig> app;
   TestClient client;
   final List<String> handled = new CopyOnWriteArrayList<>();
 
@@ -44,13 +44,12 @@ class ReceiverTestingNamedEndpointTest {
             dir,
             Receiving.env(platform),
             () -> NOW,
-            Receiving.handlers(
-                r -> {
-                  // the same job code on the default endpoint and on two named ones
-                  r.onDispatch(TYPE, (ctx, d) -> ack("default", ctx.client().value(), d));
-                  r.onDispatch("reminders", TYPE, (ctx, d) -> ack("reminders", ctx.client().value(), d));
-                  r.onDispatch("notices", TYPE, (ctx, d) -> ack("notices", ctx.client().value(), d));
-                }));
+            r -> {
+              // the same job code on the default endpoint and on two named ones
+              r.onDispatch(TYPE, (ctx, d) -> ack("default", ctx.client().value(), d));
+              r.onDispatch("reminders", TYPE, (ctx, d) -> ack("reminders", ctx.client().value(), d));
+              r.onDispatch("notices", TYPE, (ctx, d) -> ack("notices", ctx.client().value(), d));
+            });
     client = Receiving.client(app);
   }
 

@@ -11,7 +11,9 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.CorrelationId;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.flags.BoolFlag;
 import io.flowcatalyst.framework.flags.EnumFlag;
 import io.flowcatalyst.framework.flags.FlagDefinition;
@@ -19,7 +21,6 @@ import io.flowcatalyst.framework.flags.FlagException;
 import io.flowcatalyst.framework.flags.FlagManager;
 import io.flowcatalyst.framework.flags.FlagModel.ClientOverrideInput;
 import io.flowcatalyst.framework.flags.Flags;
-import io.flowcatalyst.framework.flags.FlagsModule;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -208,25 +209,35 @@ class PlatformFlagsTest {
     }
   }
 
-  private App startApp() {
-    return App.builder()
-        .configDirectory(dir)
-        .environment(
-            Map.of(
-                "APP_ENV", "test",
-                "FLOWCATALYST_BASE_URL", baseUrl,
-                "FLOWCATALYST_APPLICATION", "orders",
-                "FLOWCATALYST_CLIENT_ID", "orders-svc",
-                "FLOWCATALYST_CLIENT_SECRET", "orders-secret"))
-        .module(new FlowCatalystModule())
-        .module(
-            FlagsModule.builder()
-                .flag(FLAG_LOCATING)
-                .flag(FLAG_SOLVER)
-                .driver(PlatformFlags.driver())
-                .pollInterval(Duration.ofSeconds(10))
-                .build())
-        .start();
+  record Rig(FlowCatalyst.Service fc, Flags flags) {}
+
+  private Running<Rig> startApp() {
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(
+                    Map.of(
+                        "APP_ENV", "test",
+                        "FLOWCATALYST_BASE_URL", baseUrl,
+                        "FLOWCATALYST_APPLICATION", "orders",
+                        "FLOWCATALYST_CLIENT_ID", "orders-svc",
+                        "FLOWCATALYST_CLIENT_SECRET", "orders-secret"))
+                .build());
+    FlowCatalyst.declare(fw);
+    Flags.Declared fd = Flags.declare(fw).flag(FLAG_LOCATING).flag(FLAG_SOLVER);
+    return fw.start(
+        b -> {
+          FlowCatalyst.Service fc = FlowCatalyst.builder(b).build();
+          Flags flags =
+              Flags.build(
+                  b,
+                  fd,
+                  PlatformFlags.driver(fc.client()),
+                  Flags.Options.defaults().withPollInterval(Duration.ofSeconds(10)));
+          return new Rig(fc, flags);
+        });
   }
 
   private static Context ctxFor(String client, String principal) {
@@ -243,8 +254,8 @@ class PlatformFlagsTest {
 
   @Test
   void syncAndDryRunReportFlagsCategory() {
-    try (App app = startApp()) {
-      DefinitionSync sync = app.get(DefinitionSync.class);
+    try (Running<Rig> app = startApp()) {
+      DefinitionSync sync = app.services().fc().sync();
       SyncReport dry = sync.run(DefinitionSync.Mode.DRY_RUN);
       CategoryResult dryFlags = dry.of(DefinitionSync.Category.FLAGS);
       assertThat(dryFlags.outcome()).isEqualTo(CategoryResult.Outcome.WOULD_SYNC);
@@ -266,9 +277,9 @@ class PlatformFlagsTest {
 
   @Test
   void snapshotEtagAndLiveSseWatchUpdateEvaluations() throws InterruptedException {
-    try (App app = startApp()) {
-      Flags flags = app.get(Flags.class);
-      PlatformClient client = app.get(PlatformClient.class);
+    try (Running<Rig> app = startApp()) {
+      Flags flags = app.services().flags();
+      PlatformClient client = app.services().fc().client();
 
       assertThat(flags.enabled(ctxFor("clt_0ACME", "usr_1"), FLAG_LOCATING)).isTrue();
       assertThat(flags.enabled(ctxFor("acme", "usr_1"), FLAG_LOCATING)).isTrue();
@@ -302,8 +313,8 @@ class PlatformFlagsTest {
   @Test
   void coldStartResilienceAndStaleIfError() {
     failSnapshot.set(true);
-    try (App app = startApp()) {
-      Flags flags = app.get(Flags.class);
+    try (Running<Rig> app = startApp()) {
+      Flags flags = app.services().flags();
       assertThat(flags.enabled(ctxFor("clt_0ACME", "usr_1"), FLAG_LOCATING)).isFalse();
       assertThatThrownBy(flags::healthCheck).isInstanceOf(IllegalStateException.class);
 
@@ -321,8 +332,8 @@ class PlatformFlagsTest {
 
   @Test
   void managerProxyForwardsOnBehalfOfExplicitFalseAndMapsErrors() {
-    try (App app = startApp()) {
-      FlagManager mgr = app.get(Flags.class).manager().orElseThrow();
+    try (Running<Rig> app = startApp()) {
+      FlagManager mgr = app.services().flags().manager().orElseThrow();
       Context cx = ctxFor("clt_0ACME", "usr_admin42");
 
       mgr.setClientOverride(

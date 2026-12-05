@@ -5,11 +5,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.conformance.JsonVectors;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Mode;
-import io.flowcatalyst.framework.locks.LockStores;
-import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.http.Routes;
+import io.flowcatalyst.framework.locks.Locks;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -142,19 +144,35 @@ class JobTargetsConformanceTest {
                 }
               });
       Throwable[] started = new Throwable[1];
-      App[] app = new App[1];
+      @SuppressWarnings("unchecked")
+      Running<FlowCatalyst.Service>[] app = new Running[1];
       started[0] =
           catchThrowable(
-              () ->
-                  app[0] =
-                      Receiving.start(
-                          dir,
-                          env,
-                          () -> NOW,
-                          LocksModule.builder().store("local", LockStores.memory()).build(),
-                          Receiving.handlers(
-                              r -> c.handlers().forEach(code -> r.onScheduledJob(code, (ctx, f) -> JobResult.success()))),
-                          jobs));
+              () -> {
+                App fw =
+                    App.create(
+                        "orders",
+                        AppOptions.builder()
+                            .configDirectory(dir)
+                            .environment(env)
+                            .instantSource(() -> NOW)
+                            .build());
+                Locks.declare(fw);
+                FlowCatalyst.declare(fw);
+                jobs.declare(fw);
+                app[0] =
+                    fw.start(
+                        b -> {
+                          Routes routes = new Routes();
+                          Locks locks = Locks.builder().store("local", Locks.memory(b)).build();
+                          FlowCatalyst.Service fc =
+                              FlowCatalyst.builder(b).routes(routes).locks(locks).build();
+                          c.handlers()
+                              .forEach(
+                                  code -> fc.receivers().onScheduledJob(code, (ctx, f) -> JobResult.success()));
+                          return fc;
+                        });
+              });
       if (c.problem() != null) {
         assertThat(started[0]).as(c.name()).isInstanceOf(StartupException.class);
         assertThat(((StartupException) started[0]).problems().toString()).as(c.name()).contains(c.problem());
@@ -162,8 +180,8 @@ class JobTargetsConformanceTest {
         return expect;
       }
       assertThat(started[0]).as(c.name()).isNull();
-      try (App a = app[0]) {
-        a.get(DefinitionSync.class).run(Mode.APPLY);
+      try (Running<FlowCatalyst.Service> a = app[0]) {
+        a.services().sync().run(Mode.APPLY);
         JsonNode sent =
             platform.syncRequests().stream()
                 .filter(r -> r.isSyncOf("scheduled-jobs"))

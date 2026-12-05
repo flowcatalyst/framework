@@ -2,15 +2,16 @@ package io.flowcatalyst.framework.flowcatalyst;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.admin.AdminModule;
+import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.context.ApplicationCode;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.http.ContextResolver;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Method;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
+import io.flowcatalyst.framework.secrets.SecretResolver;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -40,7 +41,7 @@ class PlatformConfigAdminTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Routes> app;
   TestClient client;
 
   @BeforeEach
@@ -52,13 +53,23 @@ class PlatformConfigAdminTest {
     platform.respondTo("DELETE", PROP, 204, "");
     platform.respondTo("GET", PROP + "/secret", 200, revealed());
     app = starting();
-    client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
+    client = TestClient.of(app.services(), PlatformAdminTest.permsResolver());
   }
 
-  App starting() {
-    AppBuilder b = App.builder().configDirectory(dir).environment(Receiving.env(platform));
-    b.module(PlatformAdminTest.http()).module(AdminModule.of(APP)).module(PlatformConfigAdminModule.of(APP)).module(new FlowCatalystModule());
-    return b.start();
+  Running<Routes> starting() {
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
+    PlatformAdminTest.declareHttp(fw);
+    var admin = Admin.declare(fw, APP);
+    var cfg = PlatformAdmin.declareConfig(fw, APP);
+    FlowCatalyst.declare(fw);
+    return fw.start(
+        b -> {
+          Routes routes = PlatformAdminTest.buildRoutes(b);
+          admin.mount(b, routes);
+          FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+          cfg.mount(routes, fc.client());
+          return routes;
+        });
   }
 
   @AfterEach
@@ -373,9 +384,22 @@ class PlatformConfigAdminTest {
 
   @Test
   void aModuleForAnotherApplicationThanTheConfiguredOneFailsStartUp() {
-    AppBuilder b = App.builder().configDirectory(dir).environment(Receiving.env(platform));
-    b.module(PlatformAdminTest.http()).module(AdminModule.of(new ApplicationCode("billing"))).module(PlatformConfigAdminModule.of(new ApplicationCode("billing"))).module(new FlowCatalystModule());
-    org.assertj.core.api.Assertions.assertThatThrownBy(b::start).hasMessageContaining("permission code must start with the application 'orders'");
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
+    PlatformAdminTest.declareHttp(fw);
+    var admin = Admin.declare(fw, new ApplicationCode("billing"));
+    var cfg = PlatformAdmin.declareConfig(fw, new ApplicationCode("billing"));
+    FlowCatalyst.declare(fw);
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () ->
+                fw.start(
+                    b -> {
+                      Routes routes = PlatformAdminTest.buildRoutes(b);
+                      admin.mount(b, routes);
+                      FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+                      cfg.mount(routes, fc.client());
+                      return routes;
+                    }))
+        .hasMessageContaining("permission code must start with the application 'orders'");
   }
 
   // ---- the client rule (contract section 4, Validation) -------------------------------------------
@@ -478,32 +502,46 @@ class PlatformConfigAdminTest {
   @Test
   void aWriteOrDeleteDropsTheCachedSecretOfThatClientSoTheNextLookupSeesIt() {
     app.close();
-    AppBuilder b = App.builder().configDirectory(dir).environment(Receiving.env(platform));
-    b.module(PlatformAdminTest.http())
-        .module(AdminModule.of(APP))
-        .module(PlatformConfigAdminModule.of(APP))
-        .module(new FlowCatalystModule())
-        .module(io.flowcatalyst.framework.secrets.SecretsModule.builder().store("platform", PlatformSecrets.store()).build());
-    app = b.start();
-    client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
-    var resolver = app.get(io.flowcatalyst.framework.secrets.SecretResolver.class);
-    var acme = new io.flowcatalyst.framework.context.ClientId("clt_1");
-    var ref = io.flowcatalyst.framework.secrets.SecretRef.of("api-key");
-    String path = "/api/config/orders/secrets/api-key";
-    platform.respondTo("GET", path + "/secret", 200, revealed("v1"));
-    platform.respondTo("PUT", path, 200, item("secrets", "api-key", "clt_1", "SECRET", "***", null));
-    platform.respondTo("DELETE", path, 204, "");
+    record Rig(Routes routes, SecretResolver secrets) {}
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
+    PlatformAdminTest.declareHttp(fw);
+    var admin = Admin.declare(fw, APP);
+    var cfg = PlatformAdmin.declareConfig(fw, APP);
+    FlowCatalyst.declare(fw);
+    SecretResolver.declare(fw);
+    try (Running<Rig> withSecrets =
+        fw.start(
+            b -> {
+              Routes routes = PlatformAdminTest.buildRoutes(b);
+              admin.mount(b, routes);
+              FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+              SecretResolver secrets =
+                  SecretResolver.builder(b)
+                      .storeFactory("platform", PlatformSecrets.store().withClient(fc.client()))
+                      .build();
+              cfg.mount(routes, fc.client(), secrets);
+              return new Rig(routes, secrets);
+            })) {
+      client = TestClient.of(withSecrets.services().routes(), PlatformAdminTest.permsResolver());
+      var resolver = withSecrets.services().secrets();
+      var acme = new io.flowcatalyst.framework.context.ClientId("clt_1");
+      var ref = io.flowcatalyst.framework.secrets.SecretRef.of("api-key");
+      String path = "/api/config/orders/secrets/api-key";
+      platform.respondTo("GET", path + "/secret", 200, revealed("v1"));
+      platform.respondTo("PUT", path, 200, item("secrets", "api-key", "clt_1", "SECRET", "***", null));
+      platform.respondTo("DELETE", path, 204, "");
 
-    assertThat(resolver.require(acme, ref).reveal()).isEqualTo("v1");
-    platform.respondTo("GET", path + "/secret", 200, revealed("v2"));
-    assertThat(resolver.require(acme, ref).reveal()).isEqualTo("v1"); // cached
+      assertThat(resolver.require(acme, ref).reveal()).isEqualTo("v1");
+      platform.respondTo("GET", path + "/secret", 200, revealed("v2"));
+      assertThat(resolver.require(acme, ref).reveal()).isEqualTo("v1"); // cached
 
-    assertThat(send("PUT", "/api/admin/platform-config/secrets/api-key?clientId=clt_1", MANAGE, SET_BODY).status()).isEqualTo(200);
-    assertThat(resolver.require(acme, ref).reveal()).isEqualTo("v2");
+      assertThat(send("PUT", "/api/admin/platform-config/secrets/api-key?clientId=clt_1", MANAGE, SET_BODY).status()).isEqualTo(200);
+      assertThat(resolver.require(acme, ref).reveal()).isEqualTo("v2");
 
-    platform.respondTo("GET", path + "/secret", 404, "{\"error\":\"Config_NOT_FOUND\"}");
-    assertThat(send("DELETE", "/api/admin/platform-config/secrets/api-key?clientId=clt_1", MANAGE, null).status()).isEqualTo(204);
-    assertThat(resolver.resolve(acme, ref)).isInstanceOf(io.flowcatalyst.framework.secrets.SecretResult.NotFound.class);
+      platform.respondTo("GET", path + "/secret", 404, "{\"error\":\"Config_NOT_FOUND\"}");
+      assertThat(send("DELETE", "/api/admin/platform-config/secrets/api-key?clientId=clt_1", MANAGE, null).status()).isEqualTo(204);
+      assertThat(resolver.resolve(acme, ref)).isInstanceOf(io.flowcatalyst.framework.secrets.SecretResult.NotFound.class);
+    }
   }
 
   private static String revealed(String value) {

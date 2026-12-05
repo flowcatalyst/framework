@@ -14,7 +14,7 @@
   <dependencies>
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-database</artifactId>
+      <artifactId>framework-data</artifactId>
     </dependency>
     <dependency>
       <groupId>org.postgresql</groupId>
@@ -22,8 +22,7 @@
     </dependency>
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-database</artifactId>
-      <type>test-jar</type>
+      <artifactId>framework-testing</artifactId>
       <scope>test</scope>
     </dependency>
     <!-- TraceRig: the test that a generated query's span and metric carry the query's name. -->
@@ -31,11 +30,6 @@
       <groupId>io.flowcatalyst.framework</groupId>
       <artifactId>framework-core</artifactId>
       <type>test-jar</type>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>io.zonky.test</groupId>
-      <artifactId>embedded-postgres</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

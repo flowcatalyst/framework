@@ -4,19 +4,15 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.NOW;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.DatabaseModule;
-import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.locks.AcquireResult;
 import io.flowcatalyst.framework.locks.LockKey;
 import io.flowcatalyst.framework.locks.LockStore;
-import io.flowcatalyst.framework.locks.Locks;
-import io.flowcatalyst.framework.locks.LockStores;
-import io.flowcatalyst.framework.locks.LocksModule;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,7 +33,7 @@ class OncePurgeTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Receiving.Rig> app;
 
   @BeforeAll
   static void startPostgres() {
@@ -77,9 +73,7 @@ class OncePurgeTest {
     all[0] = "FLOWCATALYST_RECEIVERS_ONCE_PURGE_INTERVAL";
     all[1] = "1h";
     System.arraycopy(env, 0, all, 2, env.length);
-    app =
-        Receiving.start(
-            dir, Receiving.env(platform, all), () -> NOW, new DatabaseModule(), LocksModule.builder().store("local", LockStores.memory()).build());
+    app = Receiving.start(dir, Receiving.env(platform, all), () -> NOW, MonotonicClock.system(), true, true, null);
   }
 
   private static void row(String job, Instant processedAt) {
@@ -93,10 +87,10 @@ class OncePurgeTest {
   }
 
   private OncePurge purge(Duration retention, boolean withLocks) {
-    Database db = app.get(Databases.class).defaultInstance();
+    Database db = app.services().database();
     return new OncePurge(
         db,
-        withLocks ? app.get(Locks.class) : null,
+        withLocks ? app.services().locks() : null,
         retention,
         Duration.ofHours(1),
         () -> NOW);
@@ -160,7 +154,7 @@ class OncePurgeTest {
   void aRunWhileAnotherReplicaHoldsTheLockDeletesNothing() throws Exception {
     start();
     row("old", NOW.minus(Duration.ofDays(60)));
-    LockStore store = app.get(Locks.class).defaultInstance();
+    LockStore store = app.services().locks().defaultInstance();
     AcquireResult held =
         store.tryAcquire(LockKey.service(OncePurge.LOCK_NAME), Duration.ofMinutes(1));
     assertThat(held).isInstanceOf(AcquireResult.Acquired.class);

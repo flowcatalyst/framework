@@ -1,11 +1,11 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Lookup;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.metering.CheckRefusedException;
 import io.flowcatalyst.framework.metering.Meter;
-import io.flowcatalyst.framework.metering.MeteringModule;
 import io.flowcatalyst.framework.metering.MeteringPlatform;
+import io.flowcatalyst.framework.metering.Meters;
 import io.flowcatalyst.framework.metering.Window;
 import io.flowcatalyst.framework.trace.Attr;
 import io.flowcatalyst.framework.trace.Kind;
@@ -25,12 +25,16 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * The platform half of metering (metering contract sections 5 and 7): the quota check and the sync
- * of the declared meters. Give it to the metering module:
+ * of the declared meters.
  *
  * <pre>{@code
- * MeteringModule.builder()
- *     .meter(SHIPMENTS_DISPATCHED)
- *     .platform(PlatformMetering.platform())
+ * // Declare phase:
+ * var metersDecl = Meters.declare(fw, SHIPMENTS_DISPATCHED);
+ * PlatformMetering.declare(fc.declarer(), metersDecl.meters());
+ *
+ * // Build phase:
+ * Meters.builder(boot, metersDecl, db)
+ *     .platform(PlatformMetering.platform(fc.client()))
  *     .build()
  * }</pre>
  *
@@ -55,29 +59,36 @@ public final class PlatformMetering {
 
   private PlatformMetering() {}
 
-  /**
-   * The platform for {@code MeteringModule.builder().platform(...)}: the application's {@link
-   * PlatformClient}, which must be enabled for the platform driver.
-   *
-   * @return the factory
-   */
-  public static MeteringModule.PlatformFactory platform() {
-    return new MeteringModule.PlatformFactory() {
+  /** Contributes declared meters for platform definition sync during linear declaration. */
+  public static void declare(Declarer declarer, List<Meter> meters) {
+    for (Meter m : meters) {
+      declarer.contribute(
+          MeterDefinition.class,
+          new MeterDefinition(m.code(), m.name(), m.description(), m.unit()));
+    }
+  }
+
+  /** Creates a {@link MeteringPlatform} backed by the given {@link PlatformClient} for linear boot. */
+  public static MeteringPlatform platform(PlatformClient client) {
+    return new Checks(client);
+  }
+
+  /** Creates a {@link Meters.PlatformFactory} backed by the given {@link PlatformClient}. */
+  public static Meters.PlatformFactory factory(PlatformClient client) {
+    return new Meters.PlatformFactory() {
       @Override
-      public MeteringPlatform create(Lookup lookup) {
-        return new Checks(lookup.get(PlatformClient.class));
+      public MeteringPlatform create(Boot boot) {
+        return new Checks(client);
       }
 
       @Override
-      public void register(AppBuilder app, List<Meter> meters) {
-        for (Meter m : meters) {
-          app.contribute(MeterDefinition.class, new MeterDefinition(m.code(), m.name(), m.description(), m.unit()));
-        }
+      public void register(Declarer declarer, List<Meter> meters) {
+        declare(declarer, meters);
       }
     };
   }
 
-  /** A meter as the sync sends it; contributed by {@link #platform()} for each declared meter. */
+  /** A meter as the sync sends it; contributed by {@link #declare} for each declared meter. */
   record MeterDefinition(String code, String name, String description, String unit) {}
 
   /** The check over the platform client. */

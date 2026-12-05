@@ -9,9 +9,9 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.config.Setting;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.http.Request;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.RouteOptions;
@@ -539,38 +539,32 @@ class RateLimitTest {
 
   // ---- building limiters in code -----------------------------------------------------------
 
-  /** The application's own module: its settings, and its limiters built from them. */
-  static final class IngestModule implements Module {
-    static final Setting<Integer> LIMIT = Setting.integer("ingest.rate-limit").withDefault(100);
-    static final Setting<Duration> PERIOD = Setting.duration("ingest.rate-period").withDefault(Duration.ofMinutes(1));
+  /** The application's own settings, and its limiters built from them. */
+  static final Setting<Integer> INGEST_LIMIT = Setting.integer("ingest.rate-limit").withDefault(100);
+  static final Setting<Duration> INGEST_PERIOD = Setting.duration("ingest.rate-period").withDefault(Duration.ofMinutes(1));
 
-    /** The application's limiters, held in its own wiring. */
-    record Limiters(RateLimiter api) {}
-
-    @Override
-    public String id() {
-      return "ingest";
-    }
-
-    @Override
-    public void register(AppBuilder app) {
-      app.declare(LIMIT);
-      app.declare(PERIOD);
-      app.provide(
-          Limiters.class,
-          lookup -> {
-            Config config = lookup.get(Config.class);
-            return new Limiters(
-                MemoryRateLimiter.create("api", RateLimitPolicy.of(config.get(LIMIT), config.get(PERIOD))));
-          });
-    }
-  }
+  /** The application's limiters, held in its own wiring. */
+  record Limiters(RateLimiter api) {}
 
   @Test
   void limitersAreBuiltInCodeFromTheApplicationsOwnSettings() throws IOException {
     Files.writeString(dir.resolve("application.yaml"), "ingest:\n  rate-limit: 20\n  rate-period: 10s\n");
-    try (App app = App.builder().configDirectory(dir).environment(Map.of()).module(new IngestModule()).start()) {
-      RateLimiter api = app.get(IngestModule.Limiters.class).api();
+    App app =
+        App.create(
+            "ingest",
+            AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    Declarer ingest = app.module("ingest");
+    ingest.declare(INGEST_LIMIT);
+    ingest.declare(INGEST_PERIOD);
+    try (var running =
+        app.start(
+            boot -> {
+              Config config = boot.config();
+              return new Limiters(
+                  MemoryRateLimiter.create(
+                      "api", RateLimitPolicy.of(config.get(INGEST_LIMIT), config.get(INGEST_PERIOD))));
+            })) {
+      RateLimiter api = running.services().api();
       assertThat(api.name()).isEqualTo("api");
       assertThat(api.policy()).isEqualTo(new RateLimitPolicy(20, Duration.ofSeconds(10), 20));
     }

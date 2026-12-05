@@ -15,9 +15,9 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The orders API as typed operations (OpenAPI contract): values written once, declared by {@link
- * OrdersApiModule} in {@code register} and bound in {@code boot}. The committed document, {@code
- * web/openapi.json}, is written from them; the SPA's client is generated from that file.
+ * The orders API as typed operations (OpenAPI contract): values written once, declared and bound
+ * by {@link OrdersWeb}. The committed document, {@code web/openapi.json}, is written from them;
+ * the SPA's client is generated from that file.
  *
  * <p>The records are the wire types, separate from the aggregate: {@link Order} has methods such as
  * {@code isOpen()} that Jackson would write as properties.

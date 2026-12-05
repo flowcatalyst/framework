@@ -3,7 +3,9 @@ package io.flowcatalyst.framework.objectstore.s3;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
 import io.flowcatalyst.framework.objectstore.ListOptions;
@@ -27,7 +29,6 @@ import java.util.ArrayList;
 import java.util.List;
 import io.flowcatalyst.framework.objectstore.ObjectStoreException;
 import io.flowcatalyst.framework.objectstore.ObjectStores;
-import io.flowcatalyst.framework.objectstore.ObjectStoresModule;
 import io.flowcatalyst.framework.objectstore.StoredObject;
 import java.nio.file.Path;
 import java.util.Map;
@@ -43,7 +44,7 @@ import org.junit.jupiter.api.io.TempDir;
 class S3ObjectStoreTest extends ObjectStoreCapabilityContract {
 
   private static FakeS3 s3;
-  private static App app;
+  private static Running<ObjectStores> app;
   private static ObjectStore store;
 
   @TempDir static Path dir;
@@ -53,16 +54,20 @@ class S3ObjectStoreTest extends ObjectStoreCapabilityContract {
     System.setProperty("aws.accessKeyId", "test");
     System.setProperty("aws.secretAccessKey", "test");
     s3 = new FakeS3("test-bucket");
-    app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .module(
-                ObjectStoresModule.builder()
-                    .store("s3", S3ObjectStores.s3("test-bucket").withEndpoint(s3.endpoint()).withRegion("us-east-1").withPrefix("p/q").withMaxBytes(4096).withMaxStreamBytes(REQUIRED_STREAM_LIMIT))
-                    .build())
-            .start();
-    store = app.get(ObjectStores.class).get("s3");
+    var s3Store =
+        S3ObjectStores.s3("test-bucket")
+            .withEndpoint(s3.endpoint())
+            .withRegion("us-east-1")
+            .withPrefix("p/q")
+            .withMaxBytes(4096)
+            .withMaxStreamBytes(REQUIRED_STREAM_LIMIT);
+    App fw =
+        App.create(
+            "s3-object-store-test",
+            AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    ObjectStores.declare(fw);
+    app = fw.start(b -> ObjectStores.builder(b).storeFactory("s3", s3Store::create).build());
+    store = app.services().get("s3");
   }
 
   @AfterAll
@@ -111,31 +116,38 @@ class S3ObjectStoreTest extends ObjectStoreCapabilityContract {
 
   @Test
   void aMissingBucketFailsStartupNamingTheStore() throws Exception {
+    var lostStore =
+        S3ObjectStores.s3("no-such-bucket").withEndpoint(s3.endpoint()).withRegion("us-east-1");
     Throwable t =
         org.assertj.core.api.Assertions.catchThrowable(
-            () ->
-                App.builder()
-                    .configDirectory(dir)
-                    .environment(Map.of())
-                    .module(ObjectStoresModule.builder().store("lost", S3ObjectStores.s3("no-such-bucket").withEndpoint(s3.endpoint()).withRegion("us-east-1")).build())
-                    .start()
-                    .close());
+            () -> {
+              App fw =
+                  App.create(
+                      "s3-missing-bucket",
+                      AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+              ObjectStores.declare(fw);
+              fw.start(b -> ObjectStores.builder(b).storeFactory("lost", lostStore::create).build())
+                  .close();
+            });
     assertThat(t).isInstanceOf(StartupException.class);
     assertThat(t.getMessage()).contains("object store 'lost'").contains("no-such-bucket");
   }
 
   @Test
   void verifyAtStartupCanBeTurnedOff() {
-    try (App a =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .module(
-                ObjectStoresModule.builder()
-                    .store("quiet", S3ObjectStores.s3("no-such-bucket").withEndpoint(s3.endpoint()).withRegion("us-east-1").withVerifyAtStartup(false))
-                    .build())
-            .start()) {
-      assertThat(a.get(ObjectStores.class).get("quiet")).isNotNull();
+    var quietStore =
+        S3ObjectStores.s3("no-such-bucket")
+            .withEndpoint(s3.endpoint())
+            .withRegion("us-east-1")
+            .withVerifyAtStartup(false);
+    App fw =
+        App.create(
+            "s3-no-verify",
+            AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    ObjectStores.declare(fw);
+    try (Running<ObjectStores> a =
+        fw.start(b -> ObjectStores.builder(b).storeFactory("quiet", quietStore::create).build())) {
+      assertThat(a.services().get("quiet")).isNotNull();
     }
   }
 
@@ -220,16 +232,19 @@ class S3ObjectStoreTest extends ObjectStoreCapabilityContract {
   @Test
   void theCleanupLoopCanBeToldToLeaveAStoreToItsLifecycleRule() {
     assertThat(((Multiparter) store).cleansUploads()).isTrue();
-    try (App a =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .module(
-                ObjectStoresModule.builder()
-                    .store("quiet", S3ObjectStores.s3("test-bucket").withEndpoint(s3.endpoint()).withRegion("us-east-1").withUploadCleanup(false))
-                    .build())
-            .start()) {
-      assertThat(((Multiparter) a.get(ObjectStores.class).get("quiet")).cleansUploads()).isFalse();
+    var quietStore =
+        S3ObjectStores.s3("test-bucket")
+            .withEndpoint(s3.endpoint())
+            .withRegion("us-east-1")
+            .withUploadCleanup(false);
+    App fw =
+        App.create(
+            "s3-no-cleanup",
+            AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    ObjectStores.declare(fw);
+    try (Running<ObjectStores> a =
+        fw.start(b -> ObjectStores.builder(b).storeFactory("quiet", quietStore::create).build())) {
+      assertThat(((Multiparter) a.services().get("quiet")).cleansUploads()).isFalse();
     }
     assertThatThrownBy(() -> S3ObjectStores.s3("good-name").withMaxStreamBytes(0)).isInstanceOf(IllegalArgumentException.class);
   }

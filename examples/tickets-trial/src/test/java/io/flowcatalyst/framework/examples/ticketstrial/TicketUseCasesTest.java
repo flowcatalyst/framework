@@ -7,10 +7,9 @@ import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PerClient;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
-import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.examples.ticketstrial.Commands.AddComment;
 import io.flowcatalyst.framework.examples.ticketstrial.Commands.AssignTicket;
@@ -63,7 +62,7 @@ class TicketUseCasesTest {
   final AtomicReference<Instant> now = new AtomicReference<>(START);
   final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
 
-  App app;
+  Running<TicketsCore.Services> running;
   Database db;
   UseCases useCases;
   TicketUseCases tickets;
@@ -82,26 +81,27 @@ class TicketUseCasesTest {
   void start() {
     pg.reset();
     now.set(START);
-    app =
-        TicketsCore.builder()
-            .configDirectory(Path.of("config"))
-            .environment(
-                Map.of(
-                    "APP_ENV", "ci",
-                    "DATABASE_INSTANCES_MAIN_URL", pg.jdbcUrl(),
-                    "DATABASE_INSTANCES_MAIN_USERNAME", pg.username(),
-                    "DATABASE_INSTANCES_MAIN_PASSWORD", pg.password()))
-            .instantSource(now::get)
-            .start();
-    db = app.get(Databases.class).defaultInstance();
-    useCases = app.get(UseCases.class);
-    tickets = app.get(TicketUseCases.class);
+    running =
+        TicketsCore.start(
+            AppOptions.builder()
+                .configDirectory(Path.of("config"))
+                .environment(
+                    Map.of(
+                        "APP_ENV", "ci",
+                        "DATABASE_INSTANCES_MAIN_URL", pg.jdbcUrl(),
+                        "DATABASE_INSTANCES_MAIN_USERNAME", pg.username(),
+                        "DATABASE_INSTANCES_MAIN_PASSWORD", pg.password()))
+                .instantSource(now::get)
+                .build());
+    db = running.services().db();
+    useCases = running.services().useCases();
+    tickets = running.services().tickets();
   }
 
   @AfterEach
   void stop() {
     threads.close();
-    app.close();
+    running.close();
   }
 
   // ---- contexts: who is acting -----------------------------------------------------------------
@@ -411,7 +411,7 @@ class TicketUseCasesTest {
 
   private TicketUseCases gated(GatedRepository repository, TicketUseCases.Policies policies) {
     return new TicketUseCases(
-        repository, app.get(io.flowcatalyst.framework.settings.ClientSettingsRepository.class), db, app.get(Events.class), app.get(Ids.class), now::get, policies);
+        repository, running.services().settings(), db, running.services().events(), running.ids(), now::get, policies);
   }
 
   @Test

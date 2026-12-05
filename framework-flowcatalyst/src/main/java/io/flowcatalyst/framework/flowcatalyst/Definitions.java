@@ -1,23 +1,21 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
-import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.usecase.EventType;
 
 /**
- * Where a module declares what its application contributes to the platform, during
- * {@code register}:
+ * Where a module declares what its application contributes to the platform during linear
+ * declaration:
  *
  * <pre>{@code
- * public void register(AppBuilder app) {
- *   Definitions.in(app)
- *       .eventType("orders:sales:order:placed", "Order placed", "A customer placed an order.")
- *       .permission("orders:sales:order:read", "Read orders")
- *       .role("order-clerk", "orders:sales:order:read")
- *       .dispatchPool(new Definition.DispatchPool("orders-pool", "Orders", null, 300, 10));
- * }
+ * Definitions.in(declarer)
+ *     .eventType("orders:sales:order:placed", "Order placed", "A customer placed an order.")
+ *     .permission("orders:sales:order:read", "Read orders")
+ *     .role("order-clerk", "orders:sales:order:read")
+ *     .dispatchPool(new Definition.DispatchPool("orders-pool", "Orders", null, 300, 10));
  * }</pre>
  *
- * <p>Nothing is checked here: settings are not readable during {@code register}, and a code must be
+ * <p>Nothing is checked here: settings are not readable during declaration, and a code must be
  * compared with {@code flowcatalyst.application}. All definitions are validated together when the
  * application starts (see {@link DefinitionCatalog}), and every problem names the module that
  * contributed it.
@@ -27,23 +25,17 @@ public final class Definitions {
   /** One definition and the module that contributed it. */
   record Contribution(String module, Definition definition) {}
 
-  private final AppBuilder app;
+  private final Declarer declarer;
   private final String module;
 
-  private Definitions(AppBuilder app) {
-    this.app = app;
-    this.module = app.moduleId();
+  private Definitions(Declarer declarer) {
+    this.declarer = declarer;
+    this.module = declarer.moduleId();
   }
 
-  /**
-   * Starts contributing on behalf of the module being registered.
-   *
-   * @param app the builder passed to {@code register}
-   * @return the contributor, valid inside this {@code register} call
-   * @throws IllegalStateException outside a module's {@code register} hook
-   */
-  public static Definitions in(AppBuilder app) {
-    return new Definitions(app);
+  /** Starts contributing platform definitions through a linear {@link Declarer}. */
+  public static Definitions in(Declarer declarer) {
+    return new Definitions(declarer);
   }
 
   /**
@@ -167,7 +159,7 @@ public final class Definitions {
   }
 
   private Definitions add(Definition definition) {
-    app.contribute(Contribution.class, new Contribution(module, definition));
+    declarer.contribute(Contribution.class, new Contribution(module, definition));
     return this;
   }
 }

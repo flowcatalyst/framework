@@ -57,33 +57,23 @@ class FailedLaunchTest {
 
   private final Holder holder = new Holder();
 
-  private AppBuilder builder(Mod module) {
-    Mod withLoop =
-        Mod.of("loop")
-            .register(
-                b ->
-                    b.provide(
-                        EventLoop.class,
-                        lookup -> {
-                          holder.loop = new EventLoop();
-                          return holder.loop;
-                        }));
-    return App.builder().configDirectory(dir).environment(Map.of()).module(withLoop).module(module);
+  private App createApp() {
+    return App.create("failed-launch", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
   }
 
   private interface Body {
     int run();
   }
 
-  private static Command command(String name, Body body) {
-    return new Command() {
+  private static Boot.BootCommand bootCommand(String name, Body body) {
+    return new Boot.BootCommand() {
       @Override
       public String name() {
         return name;
       }
 
       @Override
-      public int run(App app, List<String> args, PrintStream out) {
+      public int run(List<String> args, PrintStream out) {
         return body.run();
       }
     };
@@ -91,45 +81,56 @@ class FailedLaunchTest {
 
   @Test
   void aCommandThatThrowsAnErrorExitsWithOneAndClosesTheServices() {
-    Mod m = Mod.of("m").register(b -> b.command(command("sync", () -> {
-      throw new NoClassDefFoundError("io/example/Missing");
-    })));
+    App app = createApp();
+    App.LaunchResult<?> result =
+        app.launchAction(
+            new String[] {"sync"},
+            b -> {
+              holder.loop = b.onClose("loop", new EventLoop());
+              b.command(
+                  bootCommand(
+                      "sync",
+                      () -> {
+                        throw new NoClassDefFoundError("io/example/Missing");
+                      }));
+            });
 
-    Launch launch = builder(m).launch("sync");
-
-    assertThat(launch).isEqualTo(new Launch.Ran(1));
+    assertThat(result).isEqualTo(new App.LaunchResult.Ran<>(1));
     assertThat(holder.loop.running()).isFalse();
   }
 
   @Test
   void aDeclarationCommandThatThrowsAnErrorExitsWithOne() {
-    Mod m =
-        Mod.of("m")
-            .register(
-                b ->
-                    b.command(
-                        new DeclarationCommand() {
-                          @Override
-                          public String name() {
-                            return "decl";
-                          }
+    App app = createApp();
+    app.module("m")
+        .declarationCommand(
+            new DeclarationCommand() {
+              @Override
+              public String name() {
+                return "decl";
+              }
 
-                          @Override
-                          public int run(Declarations declarations, List<String> args, PrintStream out) {
-                            throw new NoClassDefFoundError("io/example/Missing");
-                          }
-                        }));
+              @Override
+              public int run(Declarations declarations, List<String> args, PrintStream out) {
+                throw new NoClassDefFoundError("io/example/Missing");
+              }
+            });
 
-    assertThat(builder(m).launch("decl")).isEqualTo(new Launch.Ran(1));
+    assertThat(app.launchAction(new String[] {"decl"}, b -> {})).isEqualTo(new App.LaunchResult.Ran<>(1));
   }
 
   @Test
-  void anErrorOutOfBootClosesTheServicesAndPropagates() {
-    Mod m = Mod.of("m").boot(a -> {
-      throw new NoClassDefFoundError("io/example/Missing");
-    });
-
-    Throwable t = catchThrowable(() -> builder(m).launch());
+  void anErrorOutOfBuildClosesRegisteredResourcesAndPropagates() {
+    App app = createApp();
+    Throwable t =
+        catchThrowable(
+            () ->
+                app.launchAction(
+                    new String[0],
+                    b -> {
+                      holder.loop = b.onClose("loop", new EventLoop());
+                      throw new NoClassDefFoundError("io/example/Missing");
+                    }));
 
     assertThat(t).isInstanceOf(NoClassDefFoundError.class);
     assertThat(holder.loop.running()).isFalse();
@@ -137,30 +138,39 @@ class FailedLaunchTest {
 
   @Test
   void anErrorOutOfStartedClosesTheServicesAndPropagates() {
-    Mod m = Mod.of("m").started(a -> {
-      throw new NoClassDefFoundError("io/example/Missing");
-    });
-
-    Throwable t = catchThrowable(() -> builder(m).start());
+    App app = createApp();
+    Throwable t =
+        catchThrowable(
+            () ->
+                app.startAction(
+                    b -> {
+                      holder.loop = b.onClose("loop", new EventLoop());
+                      b.onStarted(
+                          "m",
+                          () -> {
+                            throw new NoClassDefFoundError("io/example/Missing");
+                          });
+                    }));
 
     assertThat(t).isInstanceOf(NoClassDefFoundError.class);
     assertThat(holder.loop.running()).isFalse();
   }
 
   @Test
-  void anErrorOutOfAProviderClosesTheServicesBuiltBeforeIt() {
-    Mod m =
-        Mod.of("m")
-            .register(
-                b ->
-                    b.provide(
-                        String.class,
-                        lookup -> {
-                          lookup.get(EventLoop.class);
-                          throw new NoClassDefFoundError("io/example/Missing");
-                        }));
-
-    Throwable t = catchThrowable(() -> builder(m).start());
+  void anErrorOutOfServeClosesTheServicesAndPropagates() {
+    App app = createApp();
+    Throwable t =
+        catchThrowable(
+            () ->
+                app.startAction(
+                    b -> {
+                      holder.loop = b.onClose("loop", new EventLoop());
+                      b.onServe(
+                          "m",
+                          () -> {
+                            throw new NoClassDefFoundError("io/example/Missing");
+                          });
+                    }));
 
     assertThat(t).isInstanceOf(NoClassDefFoundError.class);
     assertThat(holder.loop.running()).isFalse();

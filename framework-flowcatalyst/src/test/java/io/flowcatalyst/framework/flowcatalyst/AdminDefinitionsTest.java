@@ -2,14 +2,15 @@ package io.flowcatalyst.framework.flowcatalyst;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.flowcatalyst.framework.admin.AdminConfigModule;
-import io.flowcatalyst.framework.admin.AdminModule;
+import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.context.ApplicationCode;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.flowcatalyst.CategoryResult.Outcome;
-import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Mode;
 import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Category;
+import io.flowcatalyst.framework.flowcatalyst.DefinitionSync.Mode;
+import io.flowcatalyst.framework.http.Routes;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -47,25 +48,31 @@ class AdminDefinitionsTest {
     platform.close();
   }
 
-  App start(Module... extra) {
-    var b =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Contributor.env(platform))
-            .module(PlatformAdminTest.http())
-            .module(AdminModule.of(APP))
-            .module(AdminConfigModule.of(APP))
-            .module(PlatformAdminModule.of(APP));
-    for (Module m : extra) {
-      b.module(m);
+  Running<FlowCatalyst.Service> start(Contributor... extra) {
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder().configDirectory(dir).environment(Contributor.env(platform)).build());
+    var admin = Admin.declare(fw, APP).config();
+    var pa = PlatformAdmin.declareEventTypesAndRoles(fw, APP);
+    for (Contributor c : extra) {
+      c.declare(fw);
     }
-    return b.module(new FlowCatalystModule()).start();
+    FlowCatalyst.declare(fw);
+    return fw.start(
+        b -> {
+          Routes routes = new Routes();
+          admin.mount(b, routes);
+          FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+          pa.mount(routes, fc.client());
+          return fc;
+        });
   }
 
   @Test
   void theCatalogHoldsTheAdminPermissionsAndOneAdminRoleGrantingThemExplicitly() {
-    try (App app = start()) {
-      DefinitionCatalog catalog = app.get(DefinitionCatalog.class);
+    try (Running<FlowCatalyst.Service> app = start()) {
+      DefinitionCatalog catalog = app.services().catalog();
 
       assertThat(catalog.permissions()).extracting(Definition.Permission::code).containsExactlyElementsOf(ADMIN_PERMISSIONS);
       assertThat(catalog.roles()).hasSize(1);
@@ -79,8 +86,8 @@ class AdminDefinitionsTest {
 
   @Test
   void theNamesObeyThePlatformsRules() {
-    try (App app = start()) {
-      DefinitionCatalog catalog = app.get(DefinitionCatalog.class);
+    try (Running<FlowCatalyst.Service> app = start()) {
+      DefinitionCatalog catalog = app.services().catalog();
       // letters, digits and _.- per segment, colon-separated, no whitespace; the role has no prefix (the platform adds it)
       assertThat(catalog.roles().get(0).name()).matches("[A-Za-z0-9_.-]+");
       assertThat(catalog.permissions()).allSatisfy(p -> assertThat(p.code()).matches("[a-z0-9_-]+(:[a-z0-9_-]+){3}"));
@@ -89,8 +96,8 @@ class AdminDefinitionsTest {
 
   @Test
   void aDryRunReportsTheAdminRoleAndCallsNothing() {
-    try (App app = start()) {
-      SyncReport report = app.get(DefinitionSync.class).run(Mode.DRY_RUN);
+    try (Running<FlowCatalyst.Service> app = start()) {
+      SyncReport report = app.services().sync().run(Mode.DRY_RUN);
 
       assertThat(platform.syncRequests()).isEmpty();
       assertThat(report.of(Category.ROLES).outcome()).isEqualTo(Outcome.WOULD_SYNC);
@@ -100,8 +107,8 @@ class AdminDefinitionsTest {
 
   @Test
   void applyingSendsTheRoleWithAllAdminPermissions() {
-    try (App app = start()) {
-      app.get(DefinitionSync.class).run(Mode.APPLY);
+    try (Running<FlowCatalyst.Service> app = start()) {
+      app.services().sync().run(Mode.APPLY);
 
       JsonNode role =
           platform.syncRequests().stream().filter(r -> r.isSyncOf("roles")).findFirst().orElseThrow().json().get("roles").get(0);
@@ -114,8 +121,8 @@ class AdminDefinitionsTest {
   void anApplicationThatDeclaresItsOwnAdminRoleKeepsIt() {
     Contributor own =
         Contributor.of("own", d -> d.permission("orders:admin:console:view", "Open the admin").role("admin", "orders:admin:console:view"));
-    try (App app = start(own)) {
-      DefinitionCatalog catalog = app.get(DefinitionCatalog.class);
+    try (Running<FlowCatalyst.Service> app = start(own)) {
+      DefinitionCatalog catalog = app.services().catalog();
 
       assertThat(catalog.roles()).hasSize(1);
       assertThat(catalog.roles().get(0).permissions()).containsExactly("orders:admin:console:view");
@@ -125,10 +132,14 @@ class AdminDefinitionsTest {
 
   @Test
   void withoutAdminSectionsNothingIsAdded() {
-    var b = App.builder().configDirectory(dir).environment(Contributor.env(platform)).module(new FlowCatalystModule());
-    try (App app = b.start()) {
-      assertThat(app.get(DefinitionCatalog.class).roles()).isEmpty();
-      assertThat(app.get(DefinitionCatalog.class).permissions()).isEmpty();
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder().configDirectory(dir).environment(Contributor.env(platform)).build());
+    FlowCatalyst.declare(fw);
+    try (Running<FlowCatalyst.Service> app = fw.start(b -> FlowCatalyst.builder(b).build())) {
+      assertThat(app.services().catalog().roles()).isEmpty();
+      assertThat(app.services().catalog().permissions()).isEmpty();
     }
   }
 }

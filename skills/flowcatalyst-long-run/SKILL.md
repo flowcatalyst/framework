@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-long-run
-description: Use when a request in an application built on the FlowCatalyst framework starts work that takes minutes (an export, an import, a bulk change, a report) and the caller wants its progress, its result or a way to cancel it, or when a page must show such work (Go `longrun` with `flowcatalyst.ServeLongRuns`, Java `framework-longrun` with `LongRunReceiverModule`). Covers declaring a kind, starting a run inside a use case, the 202 route, bounded steps and their checkpoint, failures, who may read a run, progress pushes, the progress component of the UI kits, large results, the event when a run ends, the repair loop, the local driver and tests.
+description: Use when a request in an application built on the FlowCatalyst framework starts work that takes minutes (an export, an import, a bulk change, a report) and the caller wants its progress, its result or a way to cancel it, or when a page must show such work (Go `longrun` with `flowcatalyst.ServeLongRuns`, Java `framework-data` `LongRuns` with `LongRunReceiver` in `framework-flowcatalyst`). Covers declaring a kind, starting a run inside a use case, the 202 route, bounded steps and their checkpoint, failures, who may read a run, progress pushes, the progress component of the UI kits, large results, the event when a run ends, the repair loop, the local driver and tests.
 ---
 
 # Work a caller waits minutes for: a run
@@ -10,7 +10,7 @@ platform delivers it as dispatch jobs, and your code does the work one bounded *
 **checkpoint** with each, so a restart goes on where it stopped. Do not build a status table, a polling loop, an
 in-process worker, a workflow engine or a progress page of your own.
 
-Both languages have every part below (Java: `framework-longrun`, `LongRunReceiverModule` from
+Both languages have every part below (Java: `framework-data` `LongRuns`, `LongRunReceiver` from
 `framework-flowcatalyst`). Full page: <https://docs.flowcatalyst.tech/framework/core/long-running-operations/>.
 
 ## Before you start
@@ -19,7 +19,7 @@ Both languages have every part below (Java: `framework-longrun`, `LongRunReceive
 2. A run needs the platform to deliver its jobs: the FlowCatalyst module enabled, its receivers
    enabled, and `flowcatalyst.subscription-target-base-url` set.
 3. A complete example (kind, step, use case, route, wiring) is in the framework's tests:
-   `go/longrun/harness_test.go`, Java `framework-longrun/src/test/java/io/flowcatalyst/framework/longrun/Rig.java`.
+   `go/longrun/harness_test.go`, Java `framework-data/src/test/java/io/flowcatalyst/framework/longrun/Rig.java`.
 
 ## Is it a run
 
@@ -37,10 +37,10 @@ Both languages have every part below (Java: `framework-longrun`, `LongRunReceive
 | Part | Go | Java |
 |---|---|---|
 | Kind: the parameters, the checkpoint and the result, stored as JSON | a package-level `longrun.NewKind[P, C, R](name, opts...)`; limits `longrun.MaxActive`, `longrun.TimeLimit`, `longrun.StepAttempts` | a constant `Kind.of(name, P.class, C.class, R.class)`; `maxActive`, `timeLimit`, `stepAttempts` |
-| Step function, one per kind | `longrun.Handle(runs, kind, step)` | a `StepFunction`, given to `LongRuns.handle` in a module's `boot` |
+| Step function, one per kind | `longrun.Handle(runs, kind, step)` | a `StepFunction`, given to `LongRuns.handle` during build |
 | Start, in a use case's execute | `longrun.Start(runs, cx, kind, params)` | `runs.start(cx, kind, params)`, a sealed `Starting` |
 | Your route with status `202`: it runs the use case and answers | `runs.Accepted(ctx, cx, in.ResponseHeader, id)` | `runs.accepted(cx, id)` |
-| Wiring | `longrun.Declare`; `partitions.WithTable(longrun.Table(retention))`; `Build`; `runs.Routes()` mounted; `flowcatalyst.ServeLongRuns(fc, runs)` before `fc.Routes()` | `PartitionsModule.builder().table(LongRunModule.table(retention))`; `LongRunModule.builder()...build()`; `LongRunReceiverModule` after it |
+| Wiring | `longrun.Declare`; `partitions.WithTable(longrun.Table(retention))`; `Build`; `runs.Routes()` mounted; `flowcatalyst.ServeLongRuns(fc, runs)` before `fc.Routes()` | `LongRuns.declare(app)` and `LongRunReceiver.declare(app)`; `Partitions.builder(boot, dbs).table(LongRuns.table(retention)).build()`; `LongRuns.builder(boot, decl, db, parts)...mount(routes)`; `fc.serveLongRuns(runs)` |
 
 A step, from the framework's tests; the use case that starts the run (`requestExport`, with `started.Step()` in
 its plan) is beside it in `go/longrun/harness_test.go`:
@@ -94,23 +94,23 @@ func exportPage(ctx context.Context, cx fw.Context, s *longrun.Step[ExportParams
   (`longrun.CancelAll` to cancel); another client always gets `404`. Add no read route that skips this, and
   never expose `runs.Read` to callers: it applies the client rule only. Server code uses `runs.View`,
   `runs.List` and `runs.Cancel`.
-- **Progress is a push, not a poll.** Build with `longrun.WithPushes` (Java `pushes()`) and allow the topics
+- **Progress is a push, not a poll.** Build with `longrun.WithPushes` (Java `pushes(pushes)`) and allow the topics
   with `longrun.OwnTopicPattern` and `longrun.AnyTopicPattern`. Show it with the component below.
 - **A large result is an object.** The step writes it with `objectstore.Write` under
   `longrun.ObjectKey(cx.Client(), s.Run, fileName)` (Java `ResultObject.key(cx.client(), s.run(), fileName)`; the
   client segment lets a client's purge find it) and ends with `s.DoneWithObject`; the module is built with `longrun.WithObjectStores` and
-  `longrun.WithSignedResults()` (Java `objectStores()`, `signedResults()`). A signed URL is a credential: never
+  `longrun.WithSignedResults()` (Java `objectStores(stores)`, `signedResults()`). A signed URL is a credential: never
   put one in a view, a push, an event or the result. Link to the result route, which redirects.
 - **React to a run's end by subscribing to `{application}:long-run:run:ended`** (`longrun.Ended`,
   `longrun.EndedType(app)`) on a named dispatch endpoint of your own, not in the last step: a run that fails, is
   cancelled or times out has no last step. Filter on `kind` and read `state`. Do not declare the type
-  (`ServeLongRuns` and `LongRunReceiverModule` do) or add data to it: read the run for the rest.
+  (`ServeLongRuns` and `LongRunReceiver` do) or add data to it: read the run for the rest.
 - **The endpoint `long-runs` is the module's.** Register nothing else on it, and do not handle a run's jobs on
   the default dispatch endpoint.
 - **The repair loop is a repair, not the deadline** (`longrun.repair-interval`, hourly; `longrun.repair-grace`).
   Do not shorten it, add another sweep over `fw_long_runs`, or add a second way to end a run. Alert on any rise
   of `fw_longrun_repaired_total`: dispatch jobs were lost. With more than one replica, build with
-  `longrun.WithLocks` (Java `locks()`).
+  `longrun.WithLocks` (Java `locks(lockStore)`).
 - **`longrun.WithLocalDelivery()` (Java `localDelivery()`) is for `APP_ENV` `local` and `test` only.** Choose it
   in code from the environment, never from a setting: start-up refuses it anywhere else and beside the
   platform's receiver. It delivers one job at a time and not the end event, so read no timing, ordering or pool
@@ -124,7 +124,7 @@ the failure, the result link and the cancel button, re-renders on the run's push
 | Kit | Wiring | On the page |
 |---|---|---|
 | Go, server-rendered | `fwui.NewLongRuns(ui, runs, pushes, fwui.LongRunTitle(fn))`; its `Routes()` among the server's tables | `lr.Show(ctx, cx, id)` in a page handler (a `404` for a run the reader may not read), or `lr.Component(view)` |
-| Java, server-rendered (`framework-ui`; declare `framework-longrun`) | `LongRunViews.builder(views, runs).pushes(pushes).title(fn).build()`, then `routes(routes)` | `runViews.show(cx, id)`, or `runViews.component(view)` |
+| Java, server-rendered (`framework-ui`; with `framework-data`) | `LongRunViews.builder(views, runs).pushes(pushes).title(fn).build()`, then `routes(routes)` | `runViews.show(cx, id)`, or `runViews.component(view)` |
 | SPA kit (Vue) | `useLongRun({ load, cancel, initial })` over the page's push hub; `load` and `cancel` call your generated `getLongRun` and `cancelLongRun` | `<FwLongRun :run="run" title="Orders export" />` |
 
 - Give it the view answered to the page's reader: its `canCancel` decides the button (the cancel route still

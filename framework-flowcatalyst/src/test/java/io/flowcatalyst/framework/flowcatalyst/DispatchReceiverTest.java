@@ -12,9 +12,11 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.HealthResult;
 import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
@@ -51,7 +53,7 @@ class DispatchReceiverTest {
 
   FakePlatform platform;
   LogCapture logs;
-  App app;
+  Running<Receiving.Rig> app;
 
   @BeforeEach
   void setUp() {
@@ -71,7 +73,7 @@ class DispatchReceiverTest {
   }
 
   private TestClient start(Consumer<Receivers> registrar, String... env) {
-    app = Receiving.start(dir, Receiving.env(platform, env), () -> NOW, Receiving.handlers(registrar));
+    app = Receiving.start(dir, Receiving.env(platform, env), () -> NOW, registrar);
     return Receiving.client(app);
   }
 
@@ -553,7 +555,7 @@ class DispatchReceiverTest {
     platform.tokenPrincipal("prn_0ROTATEDSVC01", "SERVICE");
     // still the cached token: still the first principal
     assertThat(deliver(client).status()).isEqualTo(200);
-    app.get(PlatformClient.class).clearToken();
+    app.services().client().clearToken();
     assertThat(deliver(client).status()).isEqualTo(200);
     assertThat(seen.stream().map(c -> c.principal().value()).toList())
         .containsExactly(
@@ -731,7 +733,7 @@ class DispatchReceiverTest {
   private StartupException failure(Consumer<Receivers> registrar, String... env) {
     Throwable t =
         catchThrowable(
-            () -> Receiving.start(dir, Receiving.env(platform, env), () -> NOW, Receiving.handlers(registrar)).close());
+            () -> Receiving.start(dir, Receiving.env(platform, env), () -> NOW, registrar).close());
     assertThat(t).isInstanceOf(StartupException.class);
     return (StartupException) t;
   }
@@ -787,14 +789,20 @@ class DispatchReceiverTest {
   void handlersWithoutAnHttpModuleFailStartUp() {
     Throwable t =
         catchThrowable(
-            () ->
-                io.flowcatalyst.framework.core.App.builder()
-                    .configDirectory(dir)
-                    .environment(Receiving.env(platform))
-                    .module(Receiving.handlers(r -> r.onDispatch(TYPE, (ctx, d) -> DispatchResult.ack())))
-                    .module(new FlowCatalystModule())
-                    .start()
-                    .close());
+            () -> {
+              App fw =
+                  App.create(
+                      "orders",
+                      AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
+              FlowCatalyst.declare(fw);
+              fw.start(
+                      b -> {
+                        FlowCatalyst.Service fc = FlowCatalyst.builder(b).build();
+                        fc.receivers().onDispatch(TYPE, (ctx, d) -> DispatchResult.ack());
+                        return fc;
+                      })
+                  .close();
+            });
     assertThat(t).isInstanceOf(StartupException.class).hasMessageContaining("no HTTP module");
   }
 
@@ -833,7 +841,7 @@ class DispatchReceiverTest {
   void registeringAfterStartUpIsRefused() {
     start((ctx, d) -> DispatchResult.ack());
     assertThatIllegalStateException()
-        .isThrownBy(() -> app.get(Receivers.class).onDispatch("orders:x:y:z", (ctx, d) -> DispatchResult.ack()));
+        .isThrownBy(() -> app.services().receivers().onDispatch("orders:x:y:z", (ctx, d) -> DispatchResult.ack()));
   }
 
   @Test
@@ -864,14 +872,13 @@ class DispatchReceiverTest {
             dir,
             Map.of("FLOWCATALYST_ENABLED", "false"),
             () -> NOW,
-            Receiving.handlers(
-                r ->
-                    r.onDispatch(
-                        TYPE,
-                        (ctx, d) -> {
-                          called.set(true);
-                          return DispatchResult.ack();
-                        })));
+            r ->
+                r.onDispatch(
+                    TYPE,
+                    (ctx, d) -> {
+                      called.set(true);
+                      return DispatchResult.ack();
+                    }));
     assertThat(deliver(Receiving.client(app)).status()).isEqualTo(404);
     assertThat(called).isFalse();
   }

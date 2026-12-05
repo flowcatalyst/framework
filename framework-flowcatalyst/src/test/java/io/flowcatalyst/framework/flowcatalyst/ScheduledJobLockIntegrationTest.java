@@ -6,14 +6,17 @@ import static io.flowcatalyst.framework.flowcatalyst.Receiving.TS;
 import static io.flowcatalyst.framework.flowcatalyst.Receiving.sign;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
+import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
-import io.flowcatalyst.framework.locks.LocksModule;
+import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.locks.database.DatabaseLockStores;
-import io.flowcatalyst.framework.locks.database.LocksDatabaseModule;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,7 +47,7 @@ class ScheduledJobLockIntegrationTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  final List<App> apps = new ArrayList<>();
+  final List<Running<Routes>> apps = new ArrayList<>();
 
   @BeforeAll
   static void startPostgres() {
@@ -72,22 +75,36 @@ class ScheduledJobLockIntegrationTest {
 
   @AfterEach
   void tearDown() {
-    apps.forEach(App::close);
+    apps.forEach(Running::close);
     platform.close();
   }
 
   private TestClient replica(ScheduledJobHandler handler, String... env) {
-    App app =
-        Receiving.start(
-            dir,
-            Receiving.env(platform, env),
-            () -> NOW,
-            new DatabaseModule(),
-            LocksModule.builder().store("main", DatabaseLockStores.database()).build(),
-            new LocksDatabaseModule(),
-            Receiving.handlers(r -> r.onScheduledJob(CODE, handler)));
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Receiving.env(platform, env))
+                .instantSource(() -> NOW)
+                .build());
+    Databases.declare(fw);
+    Locks.declare(fw);
+    DatabaseLockStores.declare(fw);
+    FlowCatalyst.declare(fw);
+    Running<Routes> app =
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              Database db = Databases.build(b).defaultInstance();
+              Locks locks = Locks.builder().store("main", DatabaseLockStores.store(db, b)).build();
+              FlowCatalyst.Service fc =
+                  FlowCatalyst.builder(b).routes(routes).database(db).locks(locks).build();
+              fc.receivers().onScheduledJob(CODE, handler);
+              return routes;
+            });
     apps.add(app);
-    return Receiving.client(app);
+    return TestClient.of(app.services());
   }
 
   private static String envelope(String instanceId) {

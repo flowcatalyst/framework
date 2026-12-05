@@ -1,11 +1,14 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.core.MonotonicClock;
+import io.flowcatalyst.framework.core.Running;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
+import io.flowcatalyst.framework.locks.Locks;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -13,8 +16,9 @@ import java.time.InstantSource;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
+import org.jspecify.annotations.Nullable;
 
-/** Starts an application with the FlowCatalyst module and receivers, for receiver tests. */
+/** Starts an application with the FlowCatalyst linear API and receivers, for receiver tests. */
 final class Receiving {
 
   /** The signing secret the tests configure. Not a real secret. */
@@ -26,37 +30,31 @@ final class Receiving {
   /** {@link #NOW} as the platform formats it. */
   static final String TS = "2026-10-09T12:00:00.000Z";
 
+  /** Built services held by a running receiver test app. */
+  record Rig(
+      FlowCatalyst.Service fc,
+      Routes routes,
+      @Nullable Database database,
+      @Nullable Locks locks) {
+
+    PlatformClient client() {
+      return fc.client();
+    }
+
+    Receivers receivers() {
+      return fc.receivers();
+    }
+
+    DefinitionSync sync() {
+      return fc.sync();
+    }
+
+    DefinitionCatalog catalog() {
+      return fc.catalog();
+    }
+  }
+
   private Receiving() {}
-
-  /** A module that provides {@link Routes}, as the HTTP module would. */
-  static Module routes() {
-    return new Module() {
-      @Override
-      public String id() {
-        return "http";
-      }
-
-      @Override
-      public void register(AppBuilder app) {
-        app.provide(Routes.class, lookup -> new Routes());
-      }
-    };
-  }
-
-  /** A module that registers receivers in {@code boot}. */
-  static Module handlers(Consumer<Receivers> registrar) {
-    return new Module() {
-      @Override
-      public String id() {
-        return "handlers";
-      }
-
-      @Override
-      public void boot(App app) {
-        registrar.accept(app.get(Receivers.class));
-      }
-    };
-  }
 
   static Map<String, String> env(FakePlatform platform, String... extra) {
     Map<String, String> env = new HashMap<>();
@@ -75,24 +73,64 @@ final class Receiving {
     return env;
   }
 
-  static App start(Path dir, Map<String, String> env, InstantSource clock, Module... modules) {
-    return start(dir, env, clock, MonotonicClock.system(), modules);
+  static Running<Rig> start(Path dir, Map<String, String> env, InstantSource clock) {
+    return start(dir, env, clock, MonotonicClock.system(), null);
   }
 
-  static App start(
-      Path dir, Map<String, String> env, InstantSource clock, MonotonicClock monotonic, Module... modules) {
-    AppBuilder b =
-        App.builder().configDirectory(dir).environment(env).instantSource(clock).monotonicClock(monotonic);
-    b.module(routes());
-    for (Module m : modules) {
-      b.module(m);
+  static Running<Rig> start(
+      Path dir, Map<String, String> env, InstantSource clock, @Nullable Consumer<Receivers> handlers) {
+    return start(dir, env, clock, MonotonicClock.system(), handlers);
+  }
+
+  static Running<Rig> start(
+      Path dir,
+      Map<String, String> env,
+      InstantSource clock,
+      MonotonicClock monotonic,
+      @Nullable Consumer<Receivers> handlers) {
+    return start(dir, env, clock, monotonic, false, false, handlers);
+  }
+
+  static Running<Rig> start(
+      Path dir,
+      Map<String, String> env,
+      InstantSource clock,
+      MonotonicClock monotonic,
+      boolean withDatabase,
+      boolean withMemoryLocks,
+      @Nullable Consumer<Receivers> handlers) {
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(env)
+                .instantSource(clock)
+                .monotonicClock(monotonic)
+                .build());
+    if (withDatabase) {
+      Databases.declare(fw);
     }
-    b.module(new FlowCatalystModule());
-    return b.start();
+    if (withMemoryLocks) {
+      Locks.declare(fw);
+    }
+    FlowCatalyst.declare(fw);
+    return fw.start(
+        b -> {
+          Routes routes = new Routes();
+          Database db = withDatabase ? Databases.build(b).defaultInstance() : null;
+          Locks locks = withMemoryLocks ? Locks.builder().store("local", Locks.memory(b)).build() : null;
+          FlowCatalyst.Service fc =
+              FlowCatalyst.builder(b).routes(routes).database(db).locks(locks).build();
+          if (handlers != null) {
+            handlers.accept(fc.receivers());
+          }
+          return new Rig(fc, routes, db, locks);
+        });
   }
 
-  static TestClient client(App app) {
-    return TestClient.of(app.get(Routes.class));
+  static TestClient client(Running<Rig> app) {
+    return TestClient.of(app.services().routes());
   }
 
   static String sign(String secret, String timestamp, String body) {

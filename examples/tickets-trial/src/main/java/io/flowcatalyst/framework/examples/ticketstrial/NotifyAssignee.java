@@ -18,7 +18,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * The platform delivers {@code tickets-trial:support:ticket:assigned} here (through the
- * {@link TicketsDefinitionsModule#NOTIFY_SUBSCRIPTION} subscription). The handler tells the new
+ * {@link TicketsWeb#NOTIFY_SUBSCRIPTION} subscription). The handler tells the new
  * assignee through the notification service, as the delivery's client: the credential is that
  * client's own key, resolved by {@link SecretResolver}, never one shared by every client.
  *

@@ -14,7 +14,7 @@ import io.flowcatalyst.framework.http.Request;
 import io.flowcatalyst.framework.http.Response;
 import io.flowcatalyst.framework.http.RouteOptions;
 import io.flowcatalyst.framework.http.Routes;
-import io.flowcatalyst.framework.ui.UiModule;
+import io.flowcatalyst.framework.ui.UiAssets;
 import io.flowcatalyst.framework.ui.Views;
 import io.flowcatalyst.framework.ui.i18n.Messages;
 import io.flowcatalyst.framework.ui.kit.Markup;
@@ -272,7 +272,7 @@ public final class AdminPages {
    * @param routes the application's routes
    */
   public void routes(Routes routes) {
-    Routes mine = routes.forModule(UiModule.ID);
+    Routes mine = routes.forModule(UiAssets.ID);
     RouteOptions page = RouteOptions.requiresContext();
     RouteOptions form = RouteOptions.requiresContext().acceptingForms();
     mine.get(BASE, this::index, page);

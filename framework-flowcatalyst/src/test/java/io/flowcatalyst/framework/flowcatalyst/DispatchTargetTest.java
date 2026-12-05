@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.usecase.DispatchJob;
 import java.net.URI;
 import java.nio.file.Path;
@@ -29,7 +29,7 @@ class DispatchTargetTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Receiving.Rig> app;
 
   @BeforeEach
   void setUp() {
@@ -52,14 +52,13 @@ class DispatchTargetTest {
             dir,
             Receiving.env(platform, BASE, "https://orders.example.com"),
             () -> NOW,
-            Receiving.handlers(
-                receivers -> {
-                  receivers.onDispatch("reminders", "orders:reminders:*", (ctx, d) -> DispatchResult.ack());
-                  // the application asks for the endpoint's address once, in boot, and gives it to
-                  // the use case that writes the job as a value
-                  URI target = receivers.dispatchTarget("reminders");
-                  wired.set(target);
-                }));
+            receivers -> {
+              receivers.onDispatch("reminders", "orders:reminders:*", (ctx, d) -> DispatchResult.ack());
+              // the application asks for the endpoint's address once, in boot, and gives it to
+              // the use case that writes the job as a value
+              URI target = receivers.dispatchTarget("reminders");
+              wired.set(target);
+            });
 
     assertThat(wired.get()).isEqualTo(URI.create("https://orders.example.com/fc/dispatch/reminders"));
     // it is a target a dispatch job accepts
@@ -115,7 +114,7 @@ class DispatchTargetTest {
   @Test
   void aMalformedNameIsRefusedInTheWordsOfARegistration() {
     app = Receiving.start(dir, Map.of("FLOWCATALYST_ENABLED", "false", BASE, "https://orders.example.com"), () -> NOW);
-    Receivers receivers = app.get(Receivers.class);
+    Receivers receivers = app.services().receivers();
 
     for (String name : new String[] {"BadName", "a/b", "-reminders", "a b", "../scheduled-jobs", "a".repeat(65)}) {
       assertThatIllegalArgumentException()
@@ -134,7 +133,7 @@ class DispatchTargetTest {
   @Test
   void aServiceWithoutABaseUrlIsRefusedEnabledOrNot() {
     app = Receiving.start(dir, Receiving.env(platform), () -> NOW);
-    Receivers enabled = app.get(Receivers.class);
+    Receivers enabled = app.services().receivers();
     for (String endpoint : new String[] {"reminders", ""}) {
       assertThatIllegalStateException()
           .isThrownBy(() -> enabled.dispatchTarget(endpoint))
@@ -144,7 +143,7 @@ class DispatchTargetTest {
     app.close();
 
     app = Receiving.start(dir, Map.of("FLOWCATALYST_ENABLED", "false"), () -> NOW);
-    Receivers disabled = app.get(Receivers.class);
+    Receivers disabled = app.services().receivers();
     assertThatIllegalStateException()
         .isThrownBy(() -> disabled.dispatchTarget("reminders"))
         .withMessageContaining("flowcatalyst.subscription-target-base-url is not set");
@@ -156,6 +155,6 @@ class DispatchTargetTest {
 
   private URI target(Map<String, String> env, String endpoint) {
     app = Receiving.start(dir, env, () -> NOW);
-    return app.get(Receivers.class).dispatchTarget(endpoint);
+    return app.services().receivers().dispatchTarget(endpoint);
   }
 }

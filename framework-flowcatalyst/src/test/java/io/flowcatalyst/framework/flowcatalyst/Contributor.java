@@ -1,13 +1,12 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
+import io.flowcatalyst.framework.core.App;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 
-/** A module that contributes definitions, plus helpers to start an app around the fake platform. */
-final class Contributor implements Module {
+/** A helper that contributes definitions to an {@link App}, plus environment helpers for {@link FakePlatform}. */
+final class Contributor {
 
   private final String id;
   private final Consumer<Definitions> contribute;
@@ -21,14 +20,8 @@ final class Contributor implements Module {
     return new Contributor(id, contribute);
   }
 
-  @Override
-  public String id() {
-    return id;
-  }
-
-  @Override
-  public void register(AppBuilder app) {
-    contribute.accept(Definitions.in(app));
+  void declare(App app) {
+    contribute.accept(Definitions.in(app.module(id)));
   }
 
   /** Environment pointing the module at a fake platform, as application {@code orders}. */

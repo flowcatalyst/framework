@@ -10,11 +10,13 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.context.PrincipalKind;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.core.MonotonicClock;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import io.flowcatalyst.framework.locks.AcquireResult;
@@ -23,8 +25,6 @@ import io.flowcatalyst.framework.locks.LockKey;
 import io.flowcatalyst.framework.locks.LockStore;
 import io.flowcatalyst.framework.locks.LockStoreUnavailableException;
 import io.flowcatalyst.framework.locks.Locks;
-import io.flowcatalyst.framework.locks.LockStores;
-import io.flowcatalyst.framework.locks.LocksModule;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,9 +60,9 @@ class ScheduledJobReceiverTest {
 
   FakePlatform platform;
   LogCapture logs;
-  App app;
+  Running<Receiving.Rig> app;
   /** The lock stores each start uses; a test replaces it with none to see the start-up rule. */
-  LocksModule locks = LocksModule.builder().store("local", LockStores.memory()).build();
+  Function<Boot, Locks> locks = b -> Locks.builder().store("local", Locks.memory(b)).build();
   final AtomicLong skew = new AtomicLong();
   final MonotonicClock monotonic = () -> System.nanoTime() + skew.get();
 
@@ -86,14 +87,26 @@ class ScheduledJobReceiverTest {
     all[0] = "FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY";
     all[1] = "10ms";
     System.arraycopy(env, 0, all, 2, env.length);
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Receiving.env(platform, all))
+                .instantSource(() -> NOW)
+                .monotonicClock(monotonic)
+                .build());
+    Locks.declare(fw);
+    FlowCatalyst.declare(fw);
     app =
-        Receiving.start(
-            dir,
-            Receiving.env(platform, all),
-            () -> NOW,
-            monotonic,
-            locks,
-            Receiving.handlers(registrar));
+        fw.start(
+            b -> {
+              Routes routes = new Routes();
+              Locks builtLocks = locks.apply(b);
+              FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).locks(builtLocks).build();
+              registrar.accept(fc.receivers());
+              return new Receiving.Rig(fc, routes, null, builtLocks);
+            });
     return Receiving.client(app);
   }
 
@@ -163,7 +176,7 @@ class ScheduledJobReceiverTest {
   }
 
   private LockStore lockStore() {
-    return app.get(Locks.class).defaultInstance();
+    return app.services().locks().defaultInstance();
   }
 
   /** A value Jackson cannot write. */
@@ -673,7 +686,7 @@ class ScheduledJobReceiverTest {
               runs.incrementAndGet();
               return JobResult.success();
             });
-    lockStore().tryAcquire(KEY, Duration.ofMinutes(1));
+    var _ = lockStore().tryAcquire(KEY, Duration.ofMinutes(1));
     fire(client, envelope("i1", false, Map.of()));
     Thread.sleep(200);
     assertThat(runs).hasValue(0);
@@ -752,7 +765,7 @@ class ScheduledJobReceiverTest {
               seen.set(f);
               return JobResult.success();
             });
-    lockStore().tryAcquire(KEY, Duration.ofMinutes(1));
+    var _ = lockStore().tryAcquire(KEY, Duration.ofMinutes(1));
     fire(client, envelope("i1", true, Map.of("concurrent", true)));
     assertThat(completion(0).get("status").asString()).isEqualTo("SUCCESS");
     assertThat(seen.get().fencingToken()).isEmpty();
@@ -808,25 +821,17 @@ class ScheduledJobReceiverTest {
   @Test
   void aLockStoreThatIsDownMeansTheJobDoesNotRun() throws Exception {
     AtomicInteger runs = new AtomicInteger();
-    LocksModule broken =
-        LocksModule.builder()
-            .store("down", (name, lookup) -> new LockStore(new DownDriver(), lookup.get(MonotonicClock.class)))
-            .build();
-    app =
-        Receiving.start(
-            dir,
-            Receiving.env(platform, "FLOWCATALYST_RECEIVERS_COMPLETION_RETRY_DELAY", "10ms"),
-            () -> NOW,
-            broken,
-            Receiving.handlers(
-                r ->
-                    r.onScheduledJob(
-                        CODE,
-                        (ctx, f) -> {
-                          runs.incrementAndGet();
-                          return JobResult.success();
-                        })));
-    fire(Receiving.client(app), envelope("i1"));
+    locks = b -> Locks.builder().store("down", new LockStore(new DownDriver(), b.monotonicClock())).build();
+    TestClient client =
+        start(
+            r ->
+                r.onScheduledJob(
+                    CODE,
+                    (ctx, f) -> {
+                      runs.incrementAndGet();
+                      return JobResult.success();
+                    }));
+    fire(client, envelope("i1"));
     JsonNode c = completion(0);
     assertThat(c.get("status").asString()).isEqualTo("FAILURE");
     assertThat(c.get("result").get("error").asString()).isEqualTo("the overlap lock could not be taken; the job did not run");
@@ -855,7 +860,7 @@ class ScheduledJobReceiverTest {
 
   @Test
   void anAlwaysConcurrentJobNeedsNoLockInstanceAndRunsWithoutOne() throws Exception {
-    locks = LocksModule.builder().build();
+    locks = b -> Locks.builder().build();
     AtomicInteger runs = new AtomicInteger();
     TestClient client =
         start(
@@ -885,7 +890,7 @@ class ScheduledJobReceiverTest {
                       return JobResult.success();
                     },
                     JobOptions.alwaysConcurrent()));
-    lockStore().tryAcquire(KEY, Duration.ofMinutes(1));
+    var _ = lockStore().tryAcquire(KEY, Duration.ofMinutes(1));
     fire(client, envelope("i1", true, Map.of("concurrent", true)));
     assertThat(completion(0).get("status").asString()).isEqualTo("SUCCESS");
     assertThat(seen.get().fencingToken()).isEmpty();
@@ -936,7 +941,7 @@ class ScheduledJobReceiverTest {
 
   @Test
   void onlyExclusiveJobsNeedTheLockAtStartUp() throws IOException {
-    locks = LocksModule.builder().build();
+    locks = b -> Locks.builder().build();
     Throwable t =
         catchThrowable(
             () ->
@@ -957,7 +962,7 @@ class ScheduledJobReceiverTest {
 
   @Test
   void aJobHandlerWithoutALockInstanceFailsStartUp() throws IOException {
-    locks = LocksModule.builder().build();
+    locks = b -> Locks.builder().build();
     Throwable withoutInstances = catchThrowable(() -> start((ctx, f) -> JobResult.success()));
     assertThat(withoutInstances).isInstanceOf(StartupException.class).hasMessageContaining("no lock store is given");
     Throwable withoutModule =
@@ -967,7 +972,7 @@ class ScheduledJobReceiverTest {
                         dir,
                         Receiving.env(platform),
                         () -> NOW,
-                        Receiving.handlers(r -> r.onScheduledJob(CODE, (ctx, f) -> JobResult.success())))
+                        r -> r.onScheduledJob(CODE, (ctx, f) -> JobResult.success()))
                     .close());
     assertThat(withoutModule).isInstanceOf(StartupException.class).hasMessageContaining("no lock store is given");
     app = null;

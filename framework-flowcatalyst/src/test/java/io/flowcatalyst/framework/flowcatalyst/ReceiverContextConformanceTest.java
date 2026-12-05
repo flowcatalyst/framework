@@ -8,7 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.conformance.JsonVectors;
 import io.flowcatalyst.framework.context.Context;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import java.nio.file.Path;
@@ -197,29 +197,28 @@ class ReceiverContextConformanceTest {
       } else {
         platform.tokenPrincipal(t.sub(), t.type());
       }
-      try (App app =
+      try (Running<Receiving.Rig> app =
           Receiving.start(
               dir,
               Receiving.env(platform),
               () -> NOW,
-              Receiving.handlers(
-                  r -> {
-                    r.onDispatch(
-                        DISPATCH_TYPE,
-                        (ctx, d) -> {
-                          seen.set(ctx);
-                          ran.countDown();
-                          return DispatchResult.ack();
-                        });
-                    r.onScheduledJob(
-                        JOB_CODE,
-                        (ctx, f) -> {
-                          seen.set(ctx);
-                          ran.countDown();
-                          return JobResult.success();
-                        },
-                        JobOptions.alwaysConcurrent());
-                  }))) {
+              r -> {
+                r.onDispatch(
+                    DISPATCH_TYPE,
+                    (ctx, d) -> {
+                      seen.set(ctx);
+                      ran.countDown();
+                      return DispatchResult.ack();
+                    });
+                r.onScheduledJob(
+                    JOB_CODE,
+                    (ctx, f) -> {
+                      seen.set(ctx);
+                      ran.countDown();
+                      return JobResult.success();
+                    },
+                    JobOptions.alwaysConcurrent());
+              })) {
         TestClient client = Receiving.client(app);
         TestClient.Call call =
             client.post(c.receiver().equals("dispatch") ? "/fc/dispatch" : "/fc/scheduled-jobs");

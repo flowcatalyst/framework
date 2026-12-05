@@ -3,11 +3,11 @@ package io.flowcatalyst.framework.examples.ticketstrial;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.flowcatalyst.framework.auth.AuthTesting;
+import io.flowcatalyst.framework.auth.Principal;
 import io.flowcatalyst.framework.auth.TestOidcProvider;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.PostgresFixture;
-import io.flowcatalyst.framework.http.ContextResolver;
-import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import io.flowcatalyst.framework.http.ratelimit.RateLimitPolicy;
@@ -32,9 +32,8 @@ class TicketsApiTest {
   static PostgresFixture pg;
   static TestOidcProvider provider;
 
-  App app;
+  Running<TicketsWeb.Services> running;
   TestClient client;
-  AuthTesting auth;
 
   @BeforeAll
   static void startServices() {
@@ -64,32 +63,35 @@ class TicketsApiTest {
             "AUTH_CLIENT_ID", "tickets-web",
             "AUTH_PUBLIC_BASE_URL", "http://127.0.0.1:4410");
     // Comments are limited to 3 in a burst here, so the test can see the limit.
-    app =
-        TicketsWeb.builder(a -> a, new TicketsWeb.Tuning(new RateLimitPolicy(3, Duration.ofHours(1), 3), Duration.ofSeconds(30)))
-            .configDirectory(Path.of("config"))
-            .environment(env)
-            .start();
-    client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
-    auth = AuthTesting.of(app);
+    running =
+        TicketsWeb.start(
+            AppOptions.builder().configDirectory(Path.of("config")).environment(env).build(),
+            a -> a,
+            new TicketsWeb.Tuning(new RateLimitPolicy(3, Duration.ofHours(1), 3), Duration.ofSeconds(30)));
+    client = running.services().http().testClient();
   }
 
   @AfterEach
   void stop() {
-    app.close();
+    running.close();
   }
 
   // ---- people: a session cookie each, in the client of their sign-in ----------------------------
 
+  String cookie(Principal principal) {
+    return Deliveries.sessionCookie(running.services().sessions(), Instant.now(), principal);
+  }
+
   String requester(String client, String id) {
-    return auth.cookie(AuthTesting.clientUser(id, "clt_" + client, client, "tickets-trial:requester"));
+    return cookie(AuthTesting.clientUser(id, "clt_" + client, client, "tickets-trial:requester"));
   }
 
   String agent(String client) {
-    return auth.cookie(AuthTesting.clientUser("agent_" + client, "clt_" + client, client, "tickets-trial:agent"));
+    return cookie(AuthTesting.clientUser("agent_" + client, "clt_" + client, client, "tickets-trial:agent"));
   }
 
   String lead(String client) {
-    return auth.cookie(AuthTesting.clientUser("lead_" + client, "clt_" + client, client, "tickets-trial:lead"));
+    return cookie(AuthTesting.clientUser("lead_" + client, "clt_" + client, client, "tickets-trial:lead"));
   }
 
   TestResponse get(String path, String cookie) {
@@ -179,7 +181,7 @@ class TicketsApiTest {
     assertThat(get("/api/admin/tickets/overview", agent("acme")).status()).isEqualTo(403);
     assertThat(client.get("/api/tickets").header("Accept", "application/json").header("Sec-Fetch-Mode", "cors").send().status()).isEqualTo(401);
     // a person with no role of this application can do nothing
-    String nobody = auth.cookie(AuthTesting.clientUser("prn_x", "clt_acme", "acme", "other-app:thing"));
+    String nobody = cookie(AuthTesting.clientUser("prn_x", "clt_acme", "acme", "other-app:thing"));
     assertThat(get("/api/tickets", nobody).status()).isEqualTo(403);
   }
 
@@ -277,7 +279,7 @@ class TicketsApiTest {
 
   @Test
   void theAdminOverviewCountsTheClientsTicketsAndTheNavigationListsItsSection() {
-    String admin = auth.cookie(AuthTesting.clientUser("prn_admin", "clt_acme", "acme", "tickets-trial:admin"));
+    String admin = cookie(AuthTesting.clientUser("prn_admin", "clt_acme", "acme", "tickets-trial:admin"));
     String ada = requester("acme", "prn_ada");
     String done = open(ada, "A", "LOW");
     open(ada, "B", "LOW");

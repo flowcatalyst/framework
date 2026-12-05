@@ -52,7 +52,7 @@ public final class DefinitionSync {
     ROLES,
     /** Event types. */
     EVENT_TYPES,
-    /** Mail message types declared on {@code MailModule} with {@link PlatformMail#sync()}. */
+    /** Mail message types declared on {@code Mails} with {@link PlatformMail#sync()}. */
     MAIL_TYPES,
     /** Connections. */
     CONNECTIONS,
@@ -66,12 +66,12 @@ public final class DefinitionSync {
     SCHEDULED_JOBS,
     /** Documentation pages; the Java SDK cannot sync these yet, so they are always skipped. */
     DOCS,
-    /** Feature flags declared via {@code FlagsModule}. */
+    /** Feature flags declared via {@code Flags}. */
     FLAGS,
-    /** Meters declared on {@code MeteringModule} with {@link PlatformMetering#platform()}. */
+    /** Meters declared on {@code Meters} with {@link PlatformMetering#declare}. */
     METERS,
     /**
-     * The MCP endpoint as the application's protected resource, declared on {@code McpModule} with
+     * The MCP endpoint as the application's protected resource, declared on {@code Mcp} with
      * {@link PlatformResources#sync()}; synced last (MCP contract section 4.5).
      */
     RESOURCES

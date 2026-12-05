@@ -6,15 +6,17 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.secrets.CachePolicy;
 import io.flowcatalyst.framework.secrets.SecretNotFoundException;
 import io.flowcatalyst.framework.secrets.SecretRef;
 import io.flowcatalyst.framework.secrets.SecretResolver;
 import io.flowcatalyst.framework.secrets.SecretResult;
 import io.flowcatalyst.framework.secrets.SecretStoreException;
-import io.flowcatalyst.framework.secrets.SecretsModule;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -33,7 +35,7 @@ class PlatformSecretsTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<SecretResolver> app;
 
   @BeforeEach
   void start() {
@@ -48,16 +50,17 @@ class PlatformSecretsTest {
     platform.close();
   }
 
-  App starting(PlatformSecrets.Store store, Map<String, String> more) {
+  Running<SecretResolver> starting(PlatformSecrets.Store store, Map<String, String> more) {
     Map<String, String> env = new java.util.HashMap<>(Receiving.env(platform));
     env.putAll(more);
-    return App.builder()
-        .configDirectory(dir)
-        .environment(env)
-        .module(Receiving.routes())
-        .module(new FlowCatalystModule())
-        .module(SecretsModule.builder().store("platform", store).build())
-        .start();
+    App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+    FlowCatalyst.declare(fw);
+    SecretResolver.declare(fw);
+    return fw.start(
+        b -> {
+          FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(new Routes()).build();
+          return SecretResolver.builder(b).storeFactory("platform", store.withClient(fc.client())).build();
+        });
   }
 
   static String revealed(String value) {
@@ -67,7 +70,7 @@ class PlatformSecretsTest {
   }
 
   SecretResolver resolver() {
-    return app.get(SecretResolver.class);
+    return app.services();
   }
 
   List<FakePlatform.Recorded> reveals() {
@@ -246,12 +249,18 @@ class PlatformSecretsTest {
   void theCorePlaceholderPointsAtThisDriver() {
     Throwable t =
         catchThrowable(
-            () ->
-                App.builder()
-                    .configDirectory(dir)
-                    .environment(Receiving.env(platform))
-                    .module(SecretsModule.builder().store("p", io.flowcatalyst.framework.secrets.SecretStores.platform()).build())
-                    .start());
+            () -> {
+              App fw =
+                  App.create(
+                      "orders",
+                      AppOptions.builder().configDirectory(dir).environment(Receiving.env(platform)).build());
+              SecretResolver.declare(fw);
+              fw.start(
+                  b ->
+                      SecretResolver.builder(b)
+                          .store("p", io.flowcatalyst.framework.secrets.SecretStores.platform())
+                          .build());
+            });
 
     assertThat(t).isInstanceOf(StartupException.class).hasMessageContaining("PlatformSecrets.store()");
   }

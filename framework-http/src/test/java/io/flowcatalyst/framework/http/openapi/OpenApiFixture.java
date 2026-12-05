@@ -21,9 +21,9 @@ import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.CorrelationId;
 import io.flowcatalyst.framework.context.PrincipalId;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.PathParam;
@@ -250,8 +250,8 @@ final class OpenApiFixture {
 
   static final List<Operation<?, ?>> ALL = List.of(LIST, READ, CREATE, REPLACE, NOTE, REMOVE, SHAPE, PING, BY_COLOUR);
 
-  /** The fixture application's register hook. */
-  static void register(AppBuilder app, List<Operation<?, ?>> operations) {
+  /** The fixture application's declare hook. */
+  static void register(Declarer app, List<Operation<?, ?>> operations) {
     OpenApi.info(app, "fixture", "1");
     OpenApi.declare(app, operations.toArray(Operation<?, ?>[]::new));
     OpenApi.schema(app, Money.class, Schema.string().pattern("^-?[0-9]+\\.[0-9]{2}$").description("an amount with two decimals"));
@@ -260,36 +260,25 @@ final class OpenApiFixture {
     OpenApi.securityScheme(app, "session", SecurityScheme.cookie("__Host-fw_session"));
   }
 
-  /** A builder with one module that registers with {@code register}. */
-  static AppBuilder app(Consumer<AppBuilder> register) {
-    return App.builder()
-        .environment(Map.of())
-        .module(
-            new Module() {
-              @Override
-              public String id() {
-                return "fixture";
-              }
-
-              @Override
-              public void register(AppBuilder app) {
-                register.accept(app);
-              }
-            });
+  /** An application with one module that declares with {@code register}. */
+  static App app(Consumer<Declarer> register) {
+    App app = App.create("fixture", AppOptions.builder().environment(Map.of()).build());
+    register.accept(app.module("fixture"));
+    return app;
   }
 
-  static OpenApiDocument document(Consumer<AppBuilder> register) {
+  static OpenApiDocument document(Consumer<Declarer> register) {
     return OpenApi.document(app(register).declarations());
   }
 
-  static String json(Consumer<AppBuilder> register) {
+  static String json(Consumer<Declarer> register) {
     return switch (document(register)) {
       case OpenApiDocument.Written w -> w.json();
       case OpenApiDocument.Refused r -> throw new AssertionError("refused:\n  " + String.join("\n  ", r.problems()));
     };
   }
 
-  static List<String> problems(Consumer<AppBuilder> register) {
+  static List<String> problems(Consumer<Declarer> register) {
     return switch (document(register)) {
       case OpenApiDocument.Written w -> throw new AssertionError("expected problems, got a document");
       case OpenApiDocument.Refused r -> r.problems();

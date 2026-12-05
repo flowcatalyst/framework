@@ -1,9 +1,9 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
-import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.core.Problem;
-import io.flowcatalyst.framework.mail.MailModule;
 import io.flowcatalyst.framework.mail.MailType;
+import io.flowcatalyst.framework.mail.Mails;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,7 +19,7 @@ import tools.jackson.databind.JsonNode;
  * flowcatalyst.application}.
  *
  * <pre>{@code
- * MailModule.builder().type(INVOICE_ISSUED).sync(PlatformMail.sync()).build()
+ * Mails.declare(fw, List.of(INVOICE_ISSUED), PlatformMail.sync());
  * }</pre>
  *
  * <p>Until the platform has the route, a sync of an application that declares mail types fails this
@@ -29,19 +29,22 @@ public final class PlatformMail {
 
   private PlatformMail() {}
 
+  /** Contributes declared mail types for platform definition sync during linear declaration. */
+  public static void declare(Declarer declarer, List<MailType> types) {
+    for (MailType t : types) {
+      declarer.contribute(
+          MailTypeDefinition.class,
+          new MailTypeDefinition(t.code(), t.name(), t.description(), t.repeatWindow().toSeconds()));
+    }
+  }
+
   /**
-   * The sync for {@code MailModule.builder().sync(...)}.
+   * The sync for {@link Mails#declare(io.flowcatalyst.framework.core.App, List, Mails.Sync)}.
    *
    * @return the sync
    */
-  public static MailModule.Sync sync() {
-    return (AppBuilder app, List<MailType> types) -> {
-      for (MailType t : types) {
-        app.contribute(
-            MailTypeDefinition.class,
-            new MailTypeDefinition(t.code(), t.name(), t.description(), t.repeatWindow().toSeconds()));
-      }
-    };
+  public static Mails.Sync sync() {
+    return PlatformMail::declare;
   }
 
   /** A message type as the sync sends it. */
@@ -54,7 +57,7 @@ public final class PlatformMail {
       int colon = d.code().indexOf(':');
       String first = colon < 0 ? d.code() : d.code().substring(0, colon);
       if (!first.equals(application)) {
-        out.add(Problem.of(FlowCatalystModule.ID, d.code(), "mail type code must start with the application '" + application + "'"));
+        out.add(Problem.of(FlowCatalyst.ID, d.code(), "mail type code must start with the application '" + application + "'"));
       }
     }
     return out;

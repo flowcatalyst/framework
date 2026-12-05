@@ -3,11 +3,10 @@ package io.flowcatalyst.framework.flowcatalyst;
 import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.config.Setting;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.trace.Tracer;
@@ -33,119 +32,132 @@ final class ReceiverMount {
   private ReceiverMount() {}
 
   /**
-   * Mounts {@code {path}/dispatch} and {@code {path}/scheduled-jobs} when an HTTP module provides
-   * {@link Routes}. Handlers may be registered after this (they are looked up per request);
-   * deliveries are answered 503 until {@link #open} has checked them.
+   * Mounts {@code {path}/dispatch} and {@code {path}/scheduled-jobs} when {@link Routes} is
+   * provided. Handlers may be registered after this (they are looked up per request); deliveries
+   * are answered 503 until {@link #open} has checked them.
    *
    * @return the scheduled-job runner, for the module to stop at shutdown; null when nothing was
    *     mounted
    */
-  static @Nullable ScheduledJobRunner mount(App app, PlatformClient client) {
-    Config config = app.config();
-    if (!config.get(FlowCatalystModule.RECEIVERS_ENABLED)) {
+  static @Nullable ScheduledJobRunner mount(
+      Boot boot,
+      PlatformClient client,
+      Receivers receivers,
+      @Nullable Routes routes,
+      @Nullable Locks locks) {
+    return mount(
+        boot.config(), boot.clock(), boot.tracer(), client, receivers, routes, locks);
+  }
+
+  private static @Nullable ScheduledJobRunner mount(
+      Config config,
+      InstantSource clock,
+      Tracer tracer,
+      PlatformClient client,
+      Receivers receivers,
+      @Nullable Routes routes,
+      @Nullable Locks locks) {
+    if (!config.get(FlowCatalyst.RECEIVERS_ENABLED)) {
       LOG.info(
           "flowcatalyst: {} is false, so the receiver routes are not mounted",
-          FlowCatalystModule.RECEIVERS_ENABLED.key());
+          FlowCatalyst.RECEIVERS_ENABLED.key());
       return null;
     }
     List<Problem> problems = new ArrayList<>();
-    String prefix = config.get(FlowCatalystModule.RECEIVERS_PATH);
+    String prefix = config.get(FlowCatalyst.RECEIVERS_PATH);
     if (!PATH.matcher(prefix).matches()) {
       problems.add(
           Problem.of(
-              FlowCatalystModule.ID,
-              FlowCatalystModule.RECEIVERS_PATH.key(),
+              FlowCatalyst.ID,
+              FlowCatalyst.RECEIVERS_PATH.key(),
               "must be a path of literal segments starting with '/' and without a trailing '/'"));
     }
-    Duration dispatchTimeout = config.get(FlowCatalystModule.RECEIVERS_DISPATCH_TIMEOUT);
+    Duration dispatchTimeout = config.get(FlowCatalyst.RECEIVERS_DISPATCH_TIMEOUT);
     if (dispatchTimeout.isZero() || dispatchTimeout.isNegative()) {
       problems.add(
           Problem.of(
-              FlowCatalystModule.ID,
-              FlowCatalystModule.RECEIVERS_DISPATCH_TIMEOUT.key(),
+              FlowCatalyst.ID,
+              FlowCatalyst.RECEIVERS_DISPATCH_TIMEOUT.key(),
               "must be positive"));
     }
-    Duration jobTimeout = config.get(FlowCatalystModule.RECEIVERS_JOB_TIMEOUT);
+    Duration jobTimeout = config.get(FlowCatalyst.RECEIVERS_JOB_TIMEOUT);
     if (jobTimeout.isZero() || jobTimeout.isNegative()) {
       problems.add(
           Problem.of(
-              FlowCatalystModule.ID, FlowCatalystModule.RECEIVERS_JOB_TIMEOUT.key(), "must be positive"));
+              FlowCatalyst.ID, FlowCatalyst.RECEIVERS_JOB_TIMEOUT.key(), "must be positive"));
     }
-    Duration lease = config.get(FlowCatalystModule.RECEIVERS_JOB_LOCK_LEASE);
+    Duration lease = config.get(FlowCatalyst.RECEIVERS_JOB_LOCK_LEASE);
     if (lease.compareTo(Duration.ofSeconds(1)) < 0 || lease.compareTo(Duration.ofHours(24)) > 0) {
       problems.add(
           Problem.of(
-              FlowCatalystModule.ID,
-              FlowCatalystModule.RECEIVERS_JOB_LOCK_LEASE.key(),
+              FlowCatalyst.ID,
+              FlowCatalyst.RECEIVERS_JOB_LOCK_LEASE.key(),
               "must be from 1s to 24h"));
     }
-    Duration retryDelay = config.get(FlowCatalystModule.RECEIVERS_COMPLETION_RETRY_DELAY);
+    Duration retryDelay = config.get(FlowCatalyst.RECEIVERS_COMPLETION_RETRY_DELAY);
     if (retryDelay.isNegative() || retryDelay.compareTo(Duration.ofMinutes(1)) > 0) {
       problems.add(
           Problem.of(
-              FlowCatalystModule.ID,
-              FlowCatalystModule.RECEIVERS_COMPLETION_RETRY_DELAY.key(),
+              FlowCatalyst.ID,
+              FlowCatalyst.RECEIVERS_COMPLETION_RETRY_DELAY.key(),
               "must be from 0 to 1m"));
     }
-    Duration retention = config.get(FlowCatalystModule.RECEIVERS_ONCE_RETENTION);
+    Duration retention = config.get(FlowCatalyst.RECEIVERS_ONCE_RETENTION);
     if (retention.isZero() || retention.isNegative()) {
       problems.add(
           Problem.of(
-              FlowCatalystModule.ID,
-              FlowCatalystModule.RECEIVERS_ONCE_RETENTION.key(),
+              FlowCatalyst.ID,
+              FlowCatalyst.RECEIVERS_ONCE_RETENTION.key(),
               "must be positive"));
     }
-    Duration purgeInterval = config.get(FlowCatalystModule.RECEIVERS_ONCE_PURGE_INTERVAL);
+    Duration purgeInterval = config.get(FlowCatalyst.RECEIVERS_ONCE_PURGE_INTERVAL);
     if (purgeInterval.isZero() || purgeInterval.isNegative()) {
       problems.add(
           Problem.of(
-              FlowCatalystModule.ID,
-              FlowCatalystModule.RECEIVERS_ONCE_PURGE_INTERVAL.key(),
+              FlowCatalyst.ID,
+              FlowCatalyst.RECEIVERS_ONCE_PURGE_INTERVAL.key(),
               "must be positive"));
     }
     if (!problems.isEmpty()) {
       throw new StartupException(problems);
     }
-    Optional<Routes> routes = app.find(Routes.class);
-    if (routes.isEmpty()) {
+    if (routes == null) {
       LOG.debug("flowcatalyst: no HTTP module, so no receivers are mounted");
       return null;
     }
-    boolean requireSignature = config.get(FlowCatalystModule.RECEIVERS_REQUIRE_SIGNATURE);
+    boolean requireSignature = config.get(FlowCatalyst.RECEIVERS_REQUIRE_SIGNATURE);
     if (!requireSignature) {
       LOG.warn(
           "flowcatalyst: {} is false: unsigned deliveries to {} are accepted. Anyone who can reach"
               + " these routes can run your handlers.",
-          FlowCatalystModule.RECEIVERS_REQUIRE_SIGNATURE.key(),
+          FlowCatalyst.RECEIVERS_REQUIRE_SIGNATURE.key(),
           prefix);
     }
-    InstantSource clock = app.get(InstantSource.class);
     ReceiverGate dispatchGate =
         new ReceiverGate(
             effective(
                 config,
-                FlowCatalystModule.RECEIVERS_DISPATCH_SIGNING_SECRET,
-                FlowCatalystModule.RECEIVERS_SIGNING_SECRET),
+                FlowCatalyst.RECEIVERS_DISPATCH_SIGNING_SECRET,
+                FlowCatalyst.RECEIVERS_SIGNING_SECRET),
             effective(
                 config,
-                FlowCatalystModule.RECEIVERS_DISPATCH_BEARER_TOKEN,
-                FlowCatalystModule.RECEIVERS_BEARER_TOKEN),
+                FlowCatalyst.RECEIVERS_DISPATCH_BEARER_TOKEN,
+                FlowCatalyst.RECEIVERS_BEARER_TOKEN),
             requireSignature,
             clock);
     ReceiverGate jobsGate =
         new ReceiverGate(
             effective(
                 config,
-                FlowCatalystModule.RECEIVERS_JOBS_SIGNING_SECRET,
-                FlowCatalystModule.RECEIVERS_SIGNING_SECRET),
+                FlowCatalyst.RECEIVERS_JOBS_SIGNING_SECRET,
+                FlowCatalyst.RECEIVERS_SIGNING_SECRET),
             effective(
                 config,
-                FlowCatalystModule.RECEIVERS_JOBS_BEARER_TOKEN,
-                FlowCatalystModule.RECEIVERS_BEARER_TOKEN),
+                FlowCatalyst.RECEIVERS_JOBS_BEARER_TOKEN,
+                FlowCatalyst.RECEIVERS_BEARER_TOKEN),
             requireSignature,
             clock);
-    Receivers receivers = app.get(Receivers.class);
-    Routes own = routes.get().forModule(FlowCatalystModule.ID);
+    Routes own = routes.forModule(FlowCatalyst.ID);
     String dispatch = prefix + "/dispatch";
     own.post(
         dispatch,
@@ -165,11 +177,11 @@ final class ReceiverMount {
         new ScheduledJobRunner(
             client,
             client.application(),
-            app.find(Locks.class).orElse(null),
+            locks,
             jobTimeout,
             lease,
             retryDelay,
-            app.get(Tracer.class));
+            tracer);
     String jobs = prefix + "/scheduled-jobs";
     own.post(
         jobs, new ScheduledJobReceiver(receivers, jobsGate, runner, client, client::servicePrincipal, jobs));
@@ -179,16 +191,20 @@ final class ReceiverMount {
 
   /**
    * Starts the background purge of old {@code fw_dispatch_once} rows when the default database has
-   * that table (the module's migration creates it whenever the database module is listed).
+   * that table.
    *
    * @return the running purge, for the module to stop at shutdown; null when there is no table
    */
-  static @Nullable OncePurge startOncePurge(App app) {
-    Optional<Databases> databases = app.find(Databases.class);
-    if (databases.isEmpty() || databases.get().names().isEmpty()) {
+  static @Nullable OncePurge startOncePurge(
+      Boot boot, @Nullable Database db, @Nullable Locks locks) {
+    return startOncePurge(boot.config(), boot.clock(), db, locks);
+  }
+
+  private static @Nullable OncePurge startOncePurge(
+      Config config, InstantSource clock, @Nullable Database db, @Nullable Locks locks) {
+    if (db == null) {
       return null;
     }
-    Database db = databases.get().defaultInstance();
     try {
       if (!db.tableExists(OncePurge.TABLE)) {
         LOG.info("flowcatalyst: no {} table in '{}', so no purge task", OncePurge.TABLE, db.name());
@@ -198,14 +214,13 @@ final class ReceiverMount {
       LOG.warn("flowcatalyst: could not look for table {}: {}; no purge task", OncePurge.TABLE, e.getMessage());
       return null;
     }
-    Config config = app.config();
     OncePurge purge =
         new OncePurge(
             db,
-            app.find(Locks.class).orElse(null),
-            config.get(FlowCatalystModule.RECEIVERS_ONCE_RETENTION),
-            config.get(FlowCatalystModule.RECEIVERS_ONCE_PURGE_INTERVAL),
-            app.get(InstantSource.class));
+            locks,
+            config.get(FlowCatalyst.RECEIVERS_ONCE_RETENTION),
+            config.get(FlowCatalyst.RECEIVERS_ONCE_PURGE_INTERVAL),
+            clock);
     purge.start();
     return purge;
   }
@@ -215,8 +230,12 @@ final class ReceiverMount {
    *
    * @throws StartupException when handlers are registered but cannot be served safely
    */
-  static void open(App app, PlatformClient client) {
-    Receivers receivers = app.get(Receivers.class);
+  static void open(Boot boot, PlatformClient client, Receivers receivers, @Nullable Locks locks) {
+    open(boot.config(), client, receivers, locks);
+  }
+
+  private static void open(
+      Config config, PlatformClient client, Receivers receivers, @Nullable Locks locks) {
     receivers.seal();
     boolean jobs = receivers.hasJobHandlers();
     boolean any = receivers.hasDispatchHandlers() || jobs;
@@ -227,52 +246,51 @@ final class ReceiverMount {
       return;
     }
     List<Problem> problems = new ArrayList<>();
-    Config config = app.config();
-    if (!config.get(FlowCatalystModule.RECEIVERS_ENABLED)) {
+    if (!config.get(FlowCatalyst.RECEIVERS_ENABLED)) {
       if (any) {
         LOG.warn(
             "flowcatalyst: handlers are registered (dispatch {}, scheduled jobs {}) but {} is false;"
                 + " nothing is mounted, so the platform cannot deliver to them",
             receivers.dispatchPatterns().stream().sorted().toList(),
             receivers.jobCodes().stream().sorted().toList(),
-            FlowCatalystModule.RECEIVERS_ENABLED.key());
+            FlowCatalyst.RECEIVERS_ENABLED.key());
       }
       return;
     }
     if (any && !receivers.isMounted()) {
       problems.add(
           Problem.of(
-              FlowCatalystModule.ID,
+              FlowCatalyst.ID,
               null,
               "receivers are registered but no HTTP module provides Routes to mount them on"));
     }
-    if (config.get(FlowCatalystModule.RECEIVERS_REQUIRE_SIGNATURE)) {
+    if (config.get(FlowCatalyst.RECEIVERS_REQUIRE_SIGNATURE)) {
       if (receivers.hasDispatchHandlers()
           && effective(
                   config,
-                  FlowCatalystModule.RECEIVERS_DISPATCH_SIGNING_SECRET,
-                  FlowCatalystModule.RECEIVERS_SIGNING_SECRET)
+                  FlowCatalyst.RECEIVERS_DISPATCH_SIGNING_SECRET,
+                  FlowCatalyst.RECEIVERS_SIGNING_SECRET)
               == null) {
-        problems.add(missingSecret(FlowCatalystModule.RECEIVERS_DISPATCH_SIGNING_SECRET, "dispatch"));
+        problems.add(missingSecret(FlowCatalyst.RECEIVERS_DISPATCH_SIGNING_SECRET, "dispatch"));
       }
       if (jobs
           && effective(
                   config,
-                  FlowCatalystModule.RECEIVERS_JOBS_SIGNING_SECRET,
-                  FlowCatalystModule.RECEIVERS_SIGNING_SECRET)
+                  FlowCatalyst.RECEIVERS_JOBS_SIGNING_SECRET,
+                  FlowCatalyst.RECEIVERS_SIGNING_SECRET)
               == null) {
-        problems.add(missingSecret(FlowCatalystModule.RECEIVERS_JOBS_SIGNING_SECRET, "scheduled-job"));
+        problems.add(missingSecret(FlowCatalyst.RECEIVERS_JOBS_SIGNING_SECRET, "scheduled-job"));
       }
     }
-    if (!receivers.exclusiveJobCodes().isEmpty() && !hasDefaultLockInstance(app)) {
+    if (!receivers.exclusiveJobCodes().isEmpty() && !hasDefaultLockInstance(locks)) {
       problems.add(
           Problem.of(
-              FlowCatalystModule.ID,
+              FlowCatalyst.ID,
               null,
               "scheduled-job handlers "
                   + receivers.exclusiveJobCodes().stream().sorted().toList()
-                  + " need the overlap lock, but no lock store is given: list"
-                  + " LocksModule.builder().store(...) with a default store (DatabaseLockStores or"
+                  + " need the overlap lock, but no lock store is given: configure"
+                  + " Locks.builder(boot).store(...) with a default store (DatabaseLockStores or"
                   + " RedisLockStores across replicas), or register them with"
                   + " JobOptions.alwaysConcurrent()"));
     }
@@ -316,14 +334,14 @@ final class ReceiverMount {
 
   private static Problem missingSecret(Setting<Secret> own, String receiver) {
     return Problem.of(
-        FlowCatalystModule.ID,
+        FlowCatalyst.ID,
         own.key(),
         "required while "
             + receiver
             + " handlers are registered and "
-            + FlowCatalystModule.RECEIVERS_REQUIRE_SIGNATURE.key()
+            + FlowCatalyst.RECEIVERS_REQUIRE_SIGNATURE.key()
             + " is true (or set the shared "
-            + FlowCatalystModule.RECEIVERS_SIGNING_SECRET.key()
+            + FlowCatalyst.RECEIVERS_SIGNING_SECRET.key()
             + ")");
   }
 
@@ -333,13 +351,12 @@ final class ReceiverMount {
     return mine != null ? mine : nonBlank(config.find(shared));
   }
 
-  private static boolean hasDefaultLockInstance(App app) {
-    Optional<Locks> locks = app.find(Locks.class);
-    if (locks.isEmpty()) {
+  private static boolean hasDefaultLockInstance(@Nullable Locks locks) {
+    if (locks == null) {
       return false;
     }
     try {
-      locks.get().defaultInstance();
+      locks.defaultInstance();
       return true;
     } catch (IllegalStateException e) {
       return false;

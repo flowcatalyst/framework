@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-schema
-description: Use when changing the database of an application built on the FlowCatalyst framework (Go `database`, `sqlfw` and `partitions`; Java `framework-database`, `framework-sql` with its Maven plugin, and `framework-partitions`). Covers a migration, a new table, column or index, a query written as checked SQL, a list query with optional filters, a table that only grows, and the choice between a column and JSONB.
+description: Use when changing the database of an application built on the FlowCatalyst framework (Go `database`, `sqlfw` and `partitions`; Java `framework-data` `Databases` and `Partitions`, and `framework-sql-maven-plugin`). Covers a migration, a new table, column or index, a query written as checked SQL, a list query with optional filters, a table that only grows, and the choice between a column and JSONB.
 ---
 
 # Changing the database
@@ -29,7 +29,7 @@ Partitioned tables: <https://docs.flowcatalyst.tech/framework/core/partitions/>.
 |---|---|
 | A table, a column, an index, a constraint | a new migration file |
 | A query whose text is the same every time | checked SQL: add it to a query file and regenerate |
-| A query whose text changes with the input (optional filters, a variable `IN` list) | a hand-written dynamic query: Go `database.Filter` or go-jet; Java the `Jdbc` helper in `framework-usecase` (`io.flowcatalyst.framework.usecase.jdbc`) |
+| A query whose text changes with the input (optional filters, a variable `IN` list) | a hand-written dynamic query: Go `database.Filter` or go-jet; Java the `Jdbc` helper in `framework-data` (`io.flowcatalyst.framework.usecase.jdbc`) |
 | A table that only grows (readings, history, audit, decisions) | a range-partitioned table, declared to the partition manager |
 | Where a field of a record goes | a column or JSONB (the last table below) |
 
@@ -37,10 +37,10 @@ Partitioned tables: <https://docs.flowcatalyst.tech/framework/core/partitions/>.
 
 A file is `V<version>__<description>.sql`, forward only, in the module's one migration set. In Go
 the module contributes its embedded directory with `app.Module(id).Migrations(files)` and the build
-function calls `database.Migrate(ctx, b, dbs)`. In Java `register` calls
-`MigrationSet.contribute(app, owner, location)` (a class from the jar that holds the files, and
-their classpath directory such as `db/migration/orders`), and `DatabaseModule` applies what is
-pending at start-up.
+function calls `database.Migrate(ctx, b, dbs)`. In Java declare calls
+`MigrationSet.contribute(app.module(id), owner, location)` (a class from the jar that holds the
+files, and their classpath directory such as `db/migration/orders`), and `Databases.build(boot)`
+applies what is pending at start-up.
 
 ## Checked SQL
 
@@ -90,9 +90,9 @@ partitions.WithTable(partitions.Table{
 
 In Java a table is `Table.named("readings").by(Key.byId("rdg")).interval(Interval.MONTH).ahead(3)`
 with `.retention(Retention.dropAfter(Duration.ofDays(90)))`, given to
-`PartitionsModule.builder().table(...)`. A retention is required: Go `partitions.DropAfter`,
-`ArchiveThenDropAfter` or `KeepForever`; Java `Retention.dropAfter`, `archiveThenDropAfter` or
-`keepForever`.
+`Partitions.builder(boot, dbs).table(...)` (after `Partitions.declare(app)`). A retention is
+required: Go `partitions.DropAfter`, `ArchiveThenDropAfter` or `KeepForever`; Java
+`Retention.dropAfter`, `archiveThenDropAfter` or `keepForever`.
 
 ## Column or JSONB
 
@@ -143,7 +143,7 @@ with `.retention(Retention.dropAfter(Duration.ofDays(90)))`, given to
 ## When you are done
 
 - The change is one new migration file, and a test starts the application on a real PostgreSQL (Go
-  `fwtest.NewDatabase(t)`, Java `PostgresFixture` from the `framework-database` test-jar).
+  `fwtest.NewDatabase(t)`, Java `PostgresFixture` from `framework-testing`).
 - The generated code is committed and the check passes (Go `go run ./tools/fwsql check`, Java
   `./mvnw verify`).
 - A new partitioned table is declared with a retention someone decided, its health check

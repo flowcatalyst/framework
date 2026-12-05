@@ -21,7 +21,7 @@ class OrdersOpenApiTest {
 
   @Test
   void theCommittedDocumentIsCurrent() throws Exception {
-    OpenApiTesting.assertCommitted(OrdersWeb.builder(), DOCUMENT);
+    OpenApiTesting.assertCommitted(OrdersWeb.declare(), DOCUMENT);
     // The same bytes with the admin area: the vector the Go framework compares once it builds admin (G6).
     Conformance.check("openapi/orders-demo-admin.json", Files.readString(DOCUMENT, StandardCharsets.UTF_8));
   }
@@ -30,7 +30,7 @@ class OrdersOpenApiTest {
   @Test
   void theApplicationWithoutItsAdminAreaIsTheSharedVector() {
     String json =
-        switch (OpenApi.document(OrdersWeb.withoutAdmin().declarations())) {
+        switch (OpenApi.document(OrdersWeb.declareWithoutAdmin().declarations())) {
           case OpenApiDocument.Written written -> written.json();
           case OpenApiDocument.Refused refused -> throw new AssertionError(refused.problems());
         };

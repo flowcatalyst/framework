@@ -168,7 +168,7 @@ public final class LongRunViews {
    * @param routes the application's routes
    */
   public void routes(Routes routes) {
-    Routes mine = routes.forModule(UiModule.ID);
+    Routes mine = routes.forModule(UiAssets.ID);
     mine.get(prefix + "/long-runs/{id}/live", this::live, RouteOptions.requiresContext());
     mine.post(prefix + "/long-runs/{id}/cancel", this::cancel, RouteOptions.requiresContext());
   }

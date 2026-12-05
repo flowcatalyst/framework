@@ -1,8 +1,6 @@
 package io.flowcatalyst.framework.secrets;
 
-import io.flowcatalyst.framework.config.Config;
-import io.flowcatalyst.framework.config.EnvironmentVariables;
-import io.flowcatalyst.framework.core.Lookup;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -14,7 +12,7 @@ import java.nio.file.Path;
  * methods return copies.
  *
  * <pre>{@code
- * SecretsModule.builder()
+ * SecretResolver.builder(boot)
  *     .store("files", SecretStores.file(Path.of("/run/secrets/clients")).withCache(CachePolicy.of(Duration.ofMinutes(1), 1000)))
  *     .store("env", SecretStores.env("CLIENT_SECRET_"))
  *     .defaultStore("files")
@@ -22,6 +20,11 @@ import java.nio.file.Path;
  * }</pre>
  */
 public final class SecretStores {
+
+  static final String BLOCKED =
+      "SecretStores.platform() cannot build the platform driver (framework-core does not depend on"
+          + " framework-flowcatalyst): use PlatformSecrets.store() from framework-flowcatalyst"
+          + " (secrets contract, section 4)";
 
   private SecretStores() {}
 
@@ -78,7 +81,7 @@ public final class SecretStores {
    * @param prefix the variables' prefix
    * @param cache how found values are cached
    */
-  public record EnvStore(String prefix, CachePolicy cache) implements SecretStoreFactory {
+  public record EnvStore(String prefix, CachePolicy cache) {
 
     /** Checks the prefix. */
     public EnvStore {
@@ -95,9 +98,9 @@ public final class SecretStores {
       return new EnvStore(prefix, value);
     }
 
-    @Override
-    public SecretStore create(String name, Lookup lookup) {
-      return cached(new EnvSecretStore(name, prefix, lookup.get(EnvironmentVariables.class)), cache, lookup);
+    /** Linear-boot factory method. */
+    public SecretStore create(String name, Boot boot) {
+      return cached(new EnvSecretStore(name, prefix, boot.environment()), cache, boot);
     }
   }
 
@@ -108,7 +111,7 @@ public final class SecretStores {
    * @param maxBytes the largest file read, 1 B to 1 MiB
    * @param cache how found values are cached
    */
-  public record FileStore(Path directory, int maxBytes, CachePolicy cache) implements SecretStoreFactory {
+  public record FileStore(Path directory, int maxBytes, CachePolicy cache) {
 
     /** Checks the path and the limit. */
     public FileStore {
@@ -140,8 +143,12 @@ public final class SecretStores {
       return new FileStore(directory, maxBytes, value);
     }
 
-    @Override
-    public SecretStore create(String name, Lookup lookup) {
+    /** Linear-boot factory method. */
+    public SecretStore create(String name, Boot boot) {
+      return createWith(name, boot.monotonicClock());
+    }
+
+    private SecretStore createWith(String name, MonotonicClock clock) {
       if (!Files.isDirectory(directory)) {
         throw new IllegalArgumentException("directory " + directory + " is not a directory");
       }
@@ -151,7 +158,9 @@ public final class SecretStores {
       } catch (IOException e) {
         throw new IllegalArgumentException("directory cannot be resolved", e);
       }
-      return cached(new FileSecretStore(name, root, maxBytes), cache, lookup);
+      return cache.ttl().isZero()
+          ? new FileSecretStore(name, root, maxBytes)
+          : new CachingSecretStore(new FileSecretStore(name, root, maxBytes), cache, clock);
     }
   }
 
@@ -161,7 +170,7 @@ public final class SecretStores {
    * @param store the store
    * @param cache how found values are cached
    */
-  public record MemoryStore(MemorySecretStore store, CachePolicy cache) implements SecretStoreFactory {
+  public record MemoryStore(MemorySecretStore store, CachePolicy cache) {
 
     /**
      * A copy with a cache policy, as the other stores have by default: a test of what another
@@ -174,16 +183,19 @@ public final class SecretStores {
       return new MemoryStore(store, value);
     }
 
-    @Override
-    public SecretStore create(String name, Lookup lookup) {
-      String environment = lookup.get(Config.class).environment();
+    /** Linear-boot factory method. */
+    public SecretStore create(String name, Boot boot) {
+      return createWith(boot.config().environment(), boot.monotonicClock());
+    }
+
+    private SecretStore createWith(String environment, MonotonicClock clock) {
       if (!environment.equals("local") && !environment.equals("test")) {
         throw new IllegalStateException(
             "the memory secret store is for tests and local development: APP_ENV is '"
                 + environment
                 + "', not local or test");
       }
-      return cached(store, cache, lookup);
+      return cache.ttl().isZero() ? store : new CachingSecretStore(store, cache, clock);
     }
   }
 
@@ -192,25 +204,18 @@ public final class SecretStores {
    *
    * @param cache unused
    */
-  public record PlatformStore(CachePolicy cache) implements SecretStoreFactory {
+  public record PlatformStore(CachePolicy cache) {
 
-    @Override
-    public SecretStore create(String name, Lookup lookup) {
-      throw new IllegalStateException(SecretsModule.BLOCKED);
+    /** Linear-boot factory method; fails naming PlatformSecrets. */
+    public SecretStore create(String name, Boot boot) {
+      throw new IllegalStateException(BLOCKED);
     }
   }
 
-  /**
-   * Wraps a store in the framework's cache, for a driver written outside this module.
-   *
-   * @param store the store
-   * @param cache how found values are kept; a zero time to live returns the store itself
-   * @param lookup typed access to services (the monotonic clock)
-   * @return the cached store
-   */
-  public static SecretStore cached(SecretStore store, CachePolicy cache, Lookup lookup) {
+  /** Wraps a store in the framework's cache using the boot monotonic clock. */
+  public static SecretStore cached(SecretStore store, CachePolicy cache, Boot boot) {
     return cache.ttl().isZero()
         ? store
-        : new CachingSecretStore(store, cache, lookup.get(MonotonicClock.class));
+        : new CachingSecretStore(store, cache, boot.monotonicClock());
   }
 }

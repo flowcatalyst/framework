@@ -1,10 +1,11 @@
 package io.flowcatalyst.framework.objectstore.s3;
 
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
 import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilityContract;
 import io.flowcatalyst.framework.objectstore.ObjectStores;
-import io.flowcatalyst.framework.objectstore.ObjectStoresModule;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.Map;
@@ -32,7 +33,7 @@ class S3LocalStackTest extends ObjectStoreCapabilityContract {
 
   private static final String BUCKET = "fw-objectstore-test-" + Long.toHexString(System.nanoTime());
   private static S3Client admin;
-  private static App app;
+  private static Running<ObjectStores> app;
   private static ObjectStore store;
 
   @TempDir static Path dir;
@@ -44,13 +45,20 @@ class S3LocalStackTest extends ObjectStoreCapabilityContract {
     URI endpoint = URI.create(System.getenv("FW_S3_ENDPOINT"));
     admin = S3Client.builder().endpointOverride(endpoint).region(Region.of("us-east-1")).forcePathStyle(true).build();
     admin.createBucket(CreateBucketRequest.builder().bucket(BUCKET).build());
-    app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of())
-            .module(ObjectStoresModule.builder().store("s3", S3ObjectStores.s3(BUCKET).withEndpoint(endpoint).withRegion("us-east-1").withPrefix("contract").withMaxBytes(4096).withMaxStreamBytes(REQUIRED_STREAM_LIMIT)).build())
-            .start();
-    store = app.get(ObjectStores.class).get("s3");
+    var s3Store =
+        S3ObjectStores.s3(BUCKET)
+            .withEndpoint(endpoint)
+            .withRegion("us-east-1")
+            .withPrefix("contract")
+            .withMaxBytes(4096)
+            .withMaxStreamBytes(REQUIRED_STREAM_LIMIT);
+    App fw =
+        App.create(
+            "s3-localstack-test",
+            AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    ObjectStores.declare(fw);
+    app = fw.start(b -> ObjectStores.builder(b).storeFactory("s3", s3Store::create).build());
+    store = app.services().get("s3");
   }
 
   @AfterAll

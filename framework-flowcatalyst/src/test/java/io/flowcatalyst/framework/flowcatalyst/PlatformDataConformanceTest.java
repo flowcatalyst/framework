@@ -1,10 +1,10 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
-import io.flowcatalyst.framework.admin.AdminModule;
+import io.flowcatalyst.framework.admin.Admin;
 import io.flowcatalyst.framework.conformance.Conformance;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.core.AppBuilder;
-import io.flowcatalyst.framework.http.ContextResolver;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.Method;
 import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.TestClient;
@@ -186,16 +186,28 @@ class PlatformDataConformanceTest {
     List<Map<String, Object>> out = new ArrayList<>();
     try (FakePlatform fake = FakePlatform.start()) {
       Map<String, String> env = new java.util.HashMap<>(Receiving.env(fake));
-      AppBuilder b = App.builder().configDirectory(dir).environment(env);
-      b.module(PlatformAdminTest.http()).module(AdminModule.of(PlatformUsersAdminTest.APP));
-      if (which.equals("users.json")) {
-        b.module(PlatformUsersAdminModule.of(PlatformUsersAdminTest.APP));
-      } else {
-        b.module(PlatformActivityAdminModule.of(PlatformUsersAdminTest.APP));
-      }
-      b.module(new FlowCatalystModule());
-      try (App app = b.start()) {
-        TestClient client = TestClient.of(app.get(Routes.class), app.get(ContextResolver.class));
+      App fw = App.create("orders", AppOptions.builder().configDirectory(dir).environment(env).build());
+      PlatformAdminTest.declareHttp(fw);
+      var admin = Admin.declare(fw, PlatformUsersAdminTest.APP);
+      PlatformAdmin.Users usersSection =
+          which.equals("users.json") ? PlatformAdmin.declareUsers(fw, PlatformUsersAdminTest.APP) : null;
+      PlatformAdmin.Activity activitySection =
+          which.equals("users.json") ? null : PlatformAdmin.declareActivity(fw, PlatformUsersAdminTest.APP);
+      FlowCatalyst.declare(fw);
+      try (Running<Routes> app =
+          fw.start(
+              b -> {
+                Routes routes = PlatformAdminTest.buildRoutes(b);
+                admin.mount(b, routes);
+                FlowCatalyst.Service fc = FlowCatalyst.builder(b).routes(routes).build();
+                if (usersSection != null) {
+                  usersSection.mount(routes, fc.client());
+                } else if (activitySection != null) {
+                  activitySection.mount(routes, fc.client());
+                }
+                return routes;
+              })) {
+        TestClient client = TestClient.of(app.services(), PlatformAdminTest.permsResolver());
         for (Case c : cases) {
           install(fake, platform, c.override());
           fake.clearRequests();

@@ -2,6 +2,7 @@ package io.flowcatalyst.framework.examples.ticketstrial;
 
 import io.flowcatalyst.framework.auth.E2eLauncher;
 import io.flowcatalyst.framework.auth.TestOidcProvider;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.flowcatalyst.FakePlatform;
 import io.flowcatalyst.framework.flowcatalyst.ReceiverTesting;
@@ -90,13 +91,14 @@ public final class TicketsE2e {
     // The clock moves in the suite: sessions must outlive the hours it skips, and a test run signs in
     // far more than 20 times a minute from one address.
     e2e.own(
-        TicketsWeb.builder(
-                auth -> auth.noRateLimit().idleTimeout(Duration.ofDays(30)).absoluteTimeout(Duration.ofDays(30)),
-                TicketsWeb.Tuning.defaults())
-            .configDirectory(Path.of("config"))
-            .environment(env)
-            .instantSource(clock)
-            .start());
+        TicketsWeb.start(
+            AppOptions.builder()
+                .configDirectory(Path.of("config"))
+                .environment(env)
+                .instantSource(clock)
+                .build(),
+            auth -> auth.noRateLimit().idleTimeout(Duration.ofDays(30)).absoluteTimeout(Duration.ofDays(30)),
+            TicketsWeb.Tuning.defaults()));
 
     HttpClient http = HttpClient.newHttpClient();
     List<String> delivered = new ArrayList<>();
@@ -124,7 +126,7 @@ public final class TicketsE2e {
             "/control/sweep",
             q -> {
               Instant now = clock.instant();
-              String body = ReceiverTesting.firingBody(now, TicketsDefinitionsModule.SLA_SWEEP, "si_e2e_" + (++sweeps[0]));
+              String body = ReceiverTesting.firingBody(now, TicketsWeb.SLA_SWEEP, "si_e2e_" + (++sweeps[0]));
               HttpResponse<String> response = post(http, appPort, "/fc/scheduled-jobs", body, ReceiverTesting.headers(Deliveries.SECRET, now, body));
               if (response.statusCode() != 202) {
                 throw new IllegalStateException("the service answered " + response.statusCode() + " " + response.body());

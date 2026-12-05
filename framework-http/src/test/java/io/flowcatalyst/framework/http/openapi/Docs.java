@@ -1,6 +1,6 @@
 package io.flowcatalyst.framework.http.openapi;
 
-import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.http.Json;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
@@ -22,12 +22,12 @@ final class Docs {
     return Operation.get("/x", response).id("getX").build();
   }
 
-  /** A register hook with info, the given operations and the session and bearer schemes. */
-  static Consumer<AppBuilder> app(Operation<?, ?>... operations) {
+  /** A declare hook with info, the given operations and the session and bearer schemes. */
+  static Consumer<Declarer> app(Operation<?, ?>... operations) {
     return app(x -> {}, operations);
   }
 
-  static Consumer<AppBuilder> app(Consumer<AppBuilder> more, Operation<?, ?>... operations) {
+  static Consumer<Declarer> app(Consumer<Declarer> more, Operation<?, ?>... operations) {
     return a -> {
       OpenApi.info(a, "test", "1");
       OpenApi.declare(a, operations);
@@ -37,7 +37,7 @@ final class Docs {
     };
   }
 
-  static JsonNode doc(Consumer<AppBuilder> register) {
+  static JsonNode doc(Consumer<Declarer> register) {
     return Json.mapper().readTree(OpenApiFixture.json(register));
   }
 
@@ -57,7 +57,7 @@ final class Docs {
     return OpenApiFixture.problems(app(operations));
   }
 
-  static List<String> problems(Consumer<AppBuilder> more, Operation<?, ?>... operations) {
+  static List<String> problems(Consumer<Declarer> more, Operation<?, ?>... operations) {
     return OpenApiFixture.problems(app(more, operations));
   }
 

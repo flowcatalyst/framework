@@ -2,11 +2,12 @@ package io.flowcatalyst.framework.flowcatalyst;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.httpclient.Auth;
 import io.flowcatalyst.framework.httpclient.ServiceClient;
 import io.flowcatalyst.framework.httpclient.ServiceOptions;
-import io.flowcatalyst.framework.httpclient.module.HttpClientModule;
 import io.flowcatalyst.framework.httpclient.module.ServiceClients;
 import java.nio.file.Path;
 import java.util.List;
@@ -33,25 +34,32 @@ class PlatformApiCallTest {
     platform.close();
   }
 
+  record Rig(PlatformClient platformClient, ServiceClients serviceClients) {}
+
   @Test
   void aRegisteredClientSendsThePlatformToken() {
-    try (App app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(
-                Map.of(
-                    "FLOWCATALYST_BASE_URL", platform.baseUrl(),
-                    "FLOWCATALYST_APPLICATION", "orders",
-                    "FLOWCATALYST_CLIENT_ID", FakePlatform.CLIENT_ID,
-                    "FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET))
-            .module(new FlowCatalystModule())
-            .module(new HttpClientModule())
-            .start()) {
-      PlatformClient platformClient = app.get(PlatformClient.class);
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(
+                    Map.of(
+                        "FLOWCATALYST_BASE_URL", platform.baseUrl(),
+                        "FLOWCATALYST_APPLICATION", "orders",
+                        "FLOWCATALYST_CLIENT_ID", FakePlatform.CLIENT_ID,
+                        "FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET))
+                .build());
+    FlowCatalyst.declare(fw);
+    ServiceClients.declare(fw);
+    try (Running<Rig> app =
+        fw.start(b -> new Rig(FlowCatalyst.builder(b).build().client(), ServiceClients.builder(b).build()))) {
+      PlatformClient platformClient = app.services().platformClient();
       ServiceClient api =
-          app.get(ServiceClients.class)
+          app.services()
+              .serviceClients()
               .register(
-                  ServiceOptions.builder("platform", app.config().get(FlowCatalystModule.BASE_URL))
+                  ServiceOptions.builder("platform", app.config().get(FlowCatalyst.BASE_URL))
                       .auth(Auth.bearer(platformClient::accessToken, platformClient::clearToken))
                       .build());
 
@@ -64,23 +72,27 @@ class PlatformApiCallTest {
     }
   }
 
-  private App start() {
-    return App.builder()
-        .configDirectory(dir)
-        .environment(
-            Map.of(
-                "FLOWCATALYST_BASE_URL", platform.baseUrl(),
-                "FLOWCATALYST_APPLICATION", "orders",
-                "FLOWCATALYST_CLIENT_ID", FakePlatform.CLIENT_ID,
-                "FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET))
-        .module(new FlowCatalystModule())
-        .start();
+  private Running<PlatformClient> start() {
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(
+                    Map.of(
+                        "FLOWCATALYST_BASE_URL", platform.baseUrl(),
+                        "FLOWCATALYST_APPLICATION", "orders",
+                        "FLOWCATALYST_CLIENT_ID", FakePlatform.CLIENT_ID,
+                        "FLOWCATALYST_CLIENT_SECRET", FakePlatform.CLIENT_SECRET))
+                .build());
+    FlowCatalyst.declare(fw);
+    return fw.start(b -> FlowCatalyst.builder(b).build().client());
   }
 
   @Test
   void theBaseUrlIsTheConfiguredOne() {
-    try (App app = start()) {
-      assertThat(app.get(PlatformClient.class).baseUrl()).isEqualTo(java.net.URI.create(platform.baseUrl()));
+    try (Running<PlatformClient> app = start()) {
+      assertThat(app.services().baseUrl()).isEqualTo(java.net.URI.create(platform.baseUrl()));
     }
   }
 
@@ -94,8 +106,8 @@ class PlatformApiCallTest {
             calls.getAndIncrement() == 0
                 ? new FakePlatform.Reply(401, "{\"error\":\"token expired\"}")
                 : new FakePlatform.Reply(200, PlatformAdminTest.roles()));
-    try (App app = start()) {
-      PlatformClient platformClient = app.get(PlatformClient.class);
+    try (Running<PlatformClient> app = start()) {
+      PlatformClient platformClient = app.services();
       String before = platformClient.accessToken(); // a cached token, as after any earlier call
       platform.clearRequests();
 
@@ -123,21 +135,24 @@ class PlatformApiCallTest {
             calls.getAndIncrement() == 0
                 ? new FakePlatform.Reply(503, "{\"error\":\"busy\"}")
                 : new FakePlatform.Reply(200, PlatformAdminTest.roles()));
-    try (App app = start()) {
-      assertThat(app.get(PlatformClient.class).sdk().roles().list().getRoles()).isNotEmpty();
+    try (Running<PlatformClient> app = start()) {
+      assertThat(app.services().sdk().roles().list().getRoles()).isNotEmpty();
       assertThat(calls).hasValue(2);
     }
   }
 
   @Test
   void aDisabledModuleHasNoBaseUrlOrSdkClient() {
-    try (App app =
-        App.builder()
-            .configDirectory(dir)
-            .environment(Map.of("FLOWCATALYST_ENABLED", "false"))
-            .module(new FlowCatalystModule())
-            .start()) {
-      PlatformClient platformClient = app.get(PlatformClient.class);
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder()
+                .configDirectory(dir)
+                .environment(Map.of("FLOWCATALYST_ENABLED", "false"))
+                .build());
+    FlowCatalyst.declare(fw);
+    try (Running<PlatformClient> app = fw.start(b -> FlowCatalyst.builder(b).build().client())) {
+      PlatformClient platformClient = app.services();
       org.assertj.core.api.Assertions.assertThatIllegalStateException().isThrownBy(platformClient::baseUrl);
       org.assertj.core.api.Assertions.assertThatIllegalStateException().isThrownBy(platformClient::sdk);
     }

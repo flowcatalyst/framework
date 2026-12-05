@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-mcp-tool
-description: Use when exposing an existing HTTP operation of an application built on the FlowCatalyst framework to AI agents as an MCP tool (Go `mcp`, Java `framework-mcp`), which means naming a tool, writing its description for a model, marking it as writing or destructive, the agent's role and permissions, the required rate limit, the `mcp.*` settings and the committed tool list.
+description: Use when exposing an existing HTTP operation of an application built on the FlowCatalyst framework to AI agents as an MCP tool (Go `mcp`, Java `framework-http` `Mcp`), which means naming a tool, writing its description for a model, marking it as writing or destructive, the agent's role and permissions, the required rate limit, the `mcp.*` settings and the committed tool list.
 ---
 
 # Exposing an operation as an MCP tool
@@ -24,7 +24,7 @@ The required limit: <https://docs.flowcatalyst.tech/framework/web/rate-limiting/
    derived from the operation's id.
 4. Find where the application declares its tools. The orders example in the framework's repository
    shows all of it: `go/examples/orders-demo/orders/api.go` (`DeclareTools`) and
-   `go/examples/orders-demo/ordersweb/app.go`; Java the `agents` method of `OrdersWeb` in `examples/orders-demo`.
+   `go/examples/orders-demo/ordersweb/app.go`; Java `OrdersWeb` in `examples/orders-demo`.
 
 ## Naming the tools
 
@@ -44,7 +44,7 @@ func DeclareTools(agents *mcp.Declared) {
 }
 ```
 
-Java, in `McpModule.builder(APPLICATION).instructions(...).tools(...).limit(...).build()`:
+Java, declared with `Mcp.declare(app, APPLICATION, tools)` and mounted with `Mcp.builder(boot, decl).instructions(...).limit(...).mount(routes)`:
 
 ```java
 McpTool.of(OrdersApi.CANCEL, "cancel_order",
@@ -83,7 +83,7 @@ tables := []*httpfw.Routes{mod.Routes(), rt, agentRoutes}
 ```
 
 Java: `.limit(RateLimit.by(MemoryRateLimiter.create("mcp", new RateLimitPolicy(120, Duration.ofMinutes(1), 30)),
-KeyResolvers.principal()).build())` on the builder, or `.limit(lookup -> ...)` for the Redis limiter.
+KeyResolvers.principal()).build())` on `Mcp.builder(boot, decl)` (or with `RedisRateLimiter`).
 
 The endpoint is off until `mcp.enabled` is true. `mcp.path` is `/mcp`. `mcp.public-url` and
 `mcp.authorization-server` default from the auth module's settings and are required without it.
@@ -92,7 +92,7 @@ The endpoint is off until `mcp.enabled` is true. `mcp.path` is `/mcp`. `mcp.publ
 
 Declare the endpoint to the platform, or no agent can get a token for it: Go
 `flowcatalyst.Build(ctx, b, fcd, flowcatalyst.WithMCP(d.agents))`, Java `.sync(PlatformResources.sync())`
-on the MCP builder. The sync then sends the canonical `mcp.public-url` as the application's
+on `Mcp.declare(...)`. The sync then sends the canonical `mcp.public-url` as the application's
 resource, last, while the endpoint is enabled.
 
 ## Who the agent is
@@ -150,7 +150,7 @@ A caller is listed only the tools it holds the permission for.
 - The tool list is regenerated and committed (`<app> mcp-tools --out web/mcp-tools.json`), and a
   test compares it with the command's output, as for the OpenAPI document
   (`TestTheCommittedToolListIsCurrent` in the example's `ordersweb/web_test.go`; Java
-  `McpTesting.assertCommitted(builder, file)`, `-Dmcp.update=true` to
+  `McpTesting.assertCommitted(app, file)`, `-Dmcp.update=true` to
   rewrite). A new tool then shows up in review as a change to that file.
 - A test through the endpoint shows the reach: which tools a role is listed, and that a tool outside
   the role is refused with `403`. Mint the token with `authtest.Provider.AccessToken` (Java

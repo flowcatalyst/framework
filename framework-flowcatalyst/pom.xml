@@ -9,39 +9,12 @@
   </parent>
   <artifactId>framework-flowcatalyst</artifactId>
   <name>framework-flowcatalyst</name>
-  <description>The FlowCatalyst platform client, definition sync, the outbox health check and the receivers. The only module that imports the SDK.</description>
+  <description>The FlowCatalyst platform client, definition sync, outbox health check, receivers, and platform admin projections. The only module that imports the SDK.</description>
 
   <dependencies>
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-core</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-database</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-http</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-locks</artifactId>
-    </dependency>
-    <!-- RequireLiveField reads who the request is authenticated as (a field worker, section 15.6). -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-auth</artifactId>
-    </dependency>
-    <!-- The admin sections projected from the platform (M4e): event types and roles. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-admin</artifactId>
-    </dependency>
-    <!-- Feature flags platform driver and DefinitionSync FLAGS category. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-flags</artifactId>
+      <artifactId>framework-data</artifactId>
     </dependency>
     <dependency>
       <groupId>io.flowcatalyst</groupId>
@@ -53,113 +26,20 @@
     </dependency>
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-database</artifactId>
-      <type>test-jar</type>
+      <artifactId>framework-testing</artifactId>
       <scope>test</scope>
     </dependency>
-    <!-- TestOidcProvider and TestFieldDevice, for the field-worker tests. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-auth</artifactId>
-      <type>test-jar</type>
-      <scope>test</scope>
-    </dependency>
-    <!-- The conformance vector helpers (conformance/receivers). -->
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
       <artifactId>framework-core</artifactId>
       <type>test-jar</type>
       <scope>test</scope>
     </dependency>
-    <!-- The data-protection module keeping its clients' keys on the platform (PlatformSecretsWriteTest). -->
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-protect</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <!-- Calling a platform API with the HTTP client and the platform token (guide example). -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-httpclient-module</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <!-- PushHolders (a field revocation to the push streams it ends); optional: an application that
-         does not use push does not get the push module. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-push</artifactId>
-      <optional>true</optional>
-    </dependency>
-    <!-- LongRunReceiverModule (the receiving half of long-running operations); optional: an
-         application without long runs does not get the long-run module. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-longrun</artifactId>
-      <optional>true</optional>
-    </dependency>
-    <!-- PlatformMetering (the usage check and the METERS sync); optional: an application that does
-         not meter does not get the metering module, and never loads PlatformMetering. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-metering</artifactId>
-      <optional>true</optional>
-    </dependency>
-    <!-- PlatformMail (the MAIL_TYPES sync); optional: an application that does not send mail does
-         not get the mail module. MailOutcomes needs nothing of it. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-mail</artifactId>
-      <optional>true</optional>
-    </dependency>
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-client-lifecycle</artifactId>
-      <optional>true</optional>
-    </dependency>
-    <!-- PlatformResources (the RESOURCES sync of the MCP endpoint); optional: an application without
-         an MCP endpoint does not get the MCP module. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-mcp</artifactId>
-      <optional>true</optional>
-    </dependency>
-    <!-- Write path types (EventType) for Definitions.eventType(EventType, ...) and outbox health tests. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-usecase</artifactId>
-    </dependency>
-    <!-- The scheduled-job overlap lock end to end on the PostgreSQL lock driver. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-locks-database</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <!-- The real partitions section, for the operators-only guard's test (a client-managed role may not hold its permissions). -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-partitions-admin</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>io.zonky.test</groupId>
-      <artifactId>embedded-postgres</artifactId>
+      <artifactId>framework-http</artifactId>
+      <type>test-jar</type>
       <scope>test</scope>
     </dependency>
   </dependencies>
-
-  <build>
-    <plugins>
-      <!-- The in-process fake platform is shared with the tests of later modules. -->
-      <plugin>
-        <artifactId>maven-jar-plugin</artifactId>
-        <executions>
-          <execution>
-            <goals>
-              <goal>test-jar</goal>
-            </goals>
-          </execution>
-        </executions>
-      </plugin>
-    </plugins>
-  </build>
 </project>

@@ -4,7 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.core.App;
-import io.flowcatalyst.framework.database.DatabaseModule;
+import io.flowcatalyst.framework.core.AppOptions;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.MigrationSet;
 import io.flowcatalyst.framework.database.PostgresFixture;
@@ -290,8 +291,8 @@ class CheckedSqlTest {
   // ---- a generated query is traced and timed under its own name -------------------------------
 
   /** How many times a query of the instance {@code main} was timed. */
-  private static long timed(App app, String query) {
-    for (MetricsSnapshot.Family f : app.get(Metrics.class).snapshot().families()) {
+  private static long timed(Running<?> app, String query) {
+    for (MetricsSnapshot.Family f : app.metrics().snapshot().families()) {
       if (f.name().equals("fw_db_query_duration_seconds")) {
         return f.samples().stream()
             .filter(s -> s.labelValues().equals(List.of("main", query)))
@@ -317,8 +318,10 @@ class CheckedSqlTest {
         """
             .formatted(pg.jdbcUrl(), pg.username(), pg.password()));
 
-    try (App app = App.builder().configDirectory(dir).environment(Map.of()).module(new DatabaseModule()).start()) {
-      DataSource ds = app.get(Databases.class).defaultInstance().dataSource();
+    App def = App.create("checked-sql", AppOptions.builder().configDirectory(dir).environment(Map.of()).build());
+    Databases.declare(def);
+    try (Running<Databases> app = def.start(Databases::build)) {
+      DataSource ds = app.services().defaultInstance().dataSource();
       long selectsBefore = timed(app, "SELECT");
       TraceRig rig = TraceRig.keepingAll();
       Span root = rig.tracer().root(Kind.SERVER, "GET /things", Origin.none());

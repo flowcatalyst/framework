@@ -5,11 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.context.PrincipalId;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.AppOptions;
 import io.flowcatalyst.framework.core.Criticality;
+import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.HealthReport;
 import io.flowcatalyst.framework.core.HealthResult;
 import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.core.StartupException;
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -46,12 +48,13 @@ class FlowCatalystModuleTest {
     return env;
   }
 
-  private App start(Map<String, String> env) {
-    return App.builder()
-        .configDirectory(dir)
-        .environment(env)
-        .module(new FlowCatalystModule())
-        .start();
+  private Running<FlowCatalyst.Service> start(Map<String, String> env) {
+    App fw =
+        App.create(
+            "orders",
+            AppOptions.builder().configDirectory(dir).environment(env).build());
+    FlowCatalyst.declare(fw);
+    return fw.start(b -> FlowCatalyst.builder(b).build());
   }
 
   private StartupException failure(Map<String, String> env) {
@@ -72,8 +75,8 @@ class FlowCatalystModuleTest {
 
   @Test
   void providesTheClientAndTheHealthCheckIsUp() {
-    try (App app = start(env(platform.baseUrl()))) {
-      PlatformClient client = app.get(PlatformClient.class);
+    try (Running<FlowCatalyst.Service> app = start(env(platform.baseUrl()))) {
+      PlatformClient client = app.services().client();
       assertThat(client.isEnabled()).isTrue();
       assertThat(client.application().value()).isEqualTo("orders");
       assertThat(app.health().check().results()).containsEntry("flowcatalyst", new HealthResult.Up());
@@ -82,7 +85,7 @@ class FlowCatalystModuleTest {
 
   @Test
   void theTokenRequestIsClientCredentialsWithTheSecretInTheBody() throws InterruptedException {
-    try (App app = start(env(platform.baseUrl()))) {
+    try (Running<FlowCatalyst.Service> app = start(env(platform.baseUrl()))) {
       awaitFirstTokenAttempt();
       FakePlatform.Recorded token = platform.requests().getFirst();
       assertThat(token.method()).isEqualTo("POST");
@@ -91,15 +94,15 @@ class FlowCatalystModuleTest {
           .contains("grant_type=client_credentials")
           .contains("client_id=" + FakePlatform.CLIENT_ID)
           .contains("client_secret=" + FakePlatform.CLIENT_SECRET);
-      assertThat(app.get(PlatformClient.class).isEnabled()).isTrue();
+      assertThat(app.services().client().isEnabled()).isTrue();
     }
   }
 
   @Test
   void theTokenIsCachedUntilCleared() throws InterruptedException {
-    try (App app = start(env(platform.baseUrl()))) {
+    try (Running<FlowCatalyst.Service> app = start(env(platform.baseUrl()))) {
       awaitFirstTokenAttempt();
-      PlatformClient client = app.get(PlatformClient.class);
+      PlatformClient client = app.services().client();
       String first = client.accessToken();
       assertThat(client.accessToken()).isEqualTo(first);
       assertThat(platform.tokenRequests()).isEqualTo(1);
@@ -113,7 +116,7 @@ class FlowCatalystModuleTest {
   void refusedCredentialsDoNotStopTheApplicationAndHealthIsDown() {
     Map<String, String> env = env(platform.baseUrl());
     env.put("FLOWCATALYST_CLIENT_SECRET", "wrong");
-    try (App app = start(env)) {
+    try (Running<FlowCatalyst.Service> app = start(env)) {
       HealthResult result = app.health().check().results().get("flowcatalyst");
       assertThat(result).isInstanceOf(HealthResult.Down.class);
       assertThat(((HealthResult.Down) result).reason()).contains("credentials").doesNotContain("wrong");
@@ -126,7 +129,7 @@ class FlowCatalystModuleTest {
     try (ServerSocket s = new ServerSocket(0)) {
       closedPort = s.getLocalPort();
     }
-    try (App app = start(env("http://127.0.0.1:" + closedPort))) {
+    try (Running<FlowCatalyst.Service> app = start(env("http://127.0.0.1:" + closedPort))) {
       HealthReport report = app.health().check();
       assertThat(report.results().get("flowcatalyst")).isInstanceOf(HealthResult.Down.class);
       // Informational by default: the platform being down does not make the application not ready.
@@ -143,7 +146,7 @@ class FlowCatalystModuleTest {
     }
     Map<String, String> env = env("http://127.0.0.1:" + closedPort);
     env.put("APP_HEALTH_CRITICAL", "flowcatalyst");
-    try (App app = start(env)) {
+    try (Running<FlowCatalyst.Service> app = start(env)) {
       HealthReport report = app.health().check();
       assertThat(report.criticality("flowcatalyst")).isEqualTo(Criticality.CRITICAL);
       assertThat(report.isReady()).isFalse();
@@ -153,7 +156,7 @@ class FlowCatalystModuleTest {
   @Test
   void healthRecoversWhenThePlatformDoes() throws InterruptedException {
     platform.failTokens(503);
-    try (App app = start(env(platform.baseUrl()))) {
+    try (Running<FlowCatalyst.Service> app = start(env(platform.baseUrl()))) {
       awaitFirstTokenAttempt();
       HealthResult down = app.health().check().results().get("flowcatalyst");
       assertThat(down).isInstanceOf(HealthResult.Down.class);
@@ -165,8 +168,8 @@ class FlowCatalystModuleTest {
 
   @Test
   void theServicePrincipalIsTheSubOfTheClientCredentialsToken() {
-    try (App app = start(env(platform.baseUrl()))) {
-      PlatformClient client = app.get(PlatformClient.class);
+    try (Running<FlowCatalyst.Service> app = start(env(platform.baseUrl()))) {
+      PlatformClient client = app.services().client();
       assertThat(client.servicePrincipal()).isEqualTo(new PrincipalId(FakePlatform.SERVICE_PRINCIPAL));
     }
   }
@@ -174,8 +177,8 @@ class FlowCatalystModuleTest {
   @Test
   void aUserTokenIsNoServicePrincipal() {
     platform.tokenPrincipal("prn_0HUMANUSER001", "USER");
-    try (App app = start(env(platform.baseUrl()))) {
-      Throwable t = catchThrowable(app.get(PlatformClient.class)::servicePrincipal);
+    try (Running<FlowCatalyst.Service> app = start(env(platform.baseUrl()))) {
+      Throwable t = catchThrowable(app.services().client()::servicePrincipal);
       assertThat(t).isInstanceOf(PlatformException.class).hasMessageContaining("type claim is not SERVICE");
     }
   }
@@ -184,15 +187,15 @@ class FlowCatalystModuleTest {
   void withoutReceiverHandlersTheHealthCheckDoesNotAskForTheServicePrincipal() {
     // a token-only application (an ingestor) keeps its health whatever kind its token is
     platform.tokenPrincipal("prn_0HUMANUSER001", "USER");
-    try (App app = start(env(platform.baseUrl()))) {
+    try (Running<FlowCatalyst.Service> app = start(env(platform.baseUrl()))) {
       assertThat(app.health().check().results().get("flowcatalyst")).isEqualTo(new HealthResult.Up());
     }
   }
 
   @Test
   void disabledNeedsNoSettingsAndAddsNoHealthCheck() {
-    try (App app = start(Map.of("FLOWCATALYST_ENABLED", "false"))) {
-      PlatformClient client = app.get(PlatformClient.class);
+    try (Running<FlowCatalyst.Service> app = start(Map.of("FLOWCATALYST_ENABLED", "false"))) {
+      PlatformClient client = app.services().client();
       assertThat(client.isEnabled()).isFalse();
       assertThat(app.health().check().results()).doesNotContainKey("flowcatalyst");
       assertThatIllegalStateException().isThrownBy(client::application).withMessageContaining("disabled");

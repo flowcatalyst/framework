@@ -25,18 +25,6 @@
       <artifactId>framework-ui</artifactId>
     </dependency>
     <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-admin</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-http</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-http-jetty</artifactId>
-    </dependency>
-    <dependency>
       <groupId>gg.jte</groupId>
       <artifactId>jte-runtime</artifactId>
     </dependency>
@@ -55,6 +43,18 @@
 
   <build>
     <plugins>
+      <plugin>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <annotationProcessorPaths combine.children="append">
+            <path>
+              <groupId>io.flowcatalyst.framework</groupId>
+              <artifactId>framework-errorprone</artifactId>
+              <version>${project.version}</version>
+            </path>
+          </annotationProcessorPaths>
+        </configuration>
+      </plugin>
       <plugin>
         <groupId>gg.jte</groupId>
         <artifactId>jte-maven-plugin</artifactId>

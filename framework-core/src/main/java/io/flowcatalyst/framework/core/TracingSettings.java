@@ -85,7 +85,7 @@ public final class TracingSettings {
 
   private TracingSettings() {}
 
-  static void declare(AppBuilder app) {
+  static void declare(Declarer app) {
     app.claimComponent("tracing");
     app.declare(EXPORTER);
     app.declare(OTLP_ENDPOINT);

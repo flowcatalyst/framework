@@ -2,12 +2,11 @@ package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
-import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.secrets.CachePolicy;
+import io.flowcatalyst.framework.secrets.SecretResolver;
 import io.flowcatalyst.framework.secrets.SecretResult;
 import io.flowcatalyst.framework.secrets.SecretStore;
 import io.flowcatalyst.framework.secrets.SecretStoreException;
-import io.flowcatalyst.framework.secrets.SecretStoreFactory;
 import io.flowcatalyst.framework.secrets.SecretStores;
 import io.flowcatalyst.framework.secrets.SecretWriter;
 import java.util.regex.Pattern;
@@ -20,9 +19,9 @@ import org.slf4j.LoggerFactory;
  * at that client's scope, read with the platform's reveal call as the application's service account.
  *
  * <pre>{@code
- * SecretsModule.builder()
- *     .store("platform", PlatformSecrets.store())
- *     .store("ftp", PlatformSecrets.store().section("ftp").withCache(CachePolicy.of(Duration.ofMinutes(1), 1000)))
+ * SecretResolver.builder(boot)
+ *     .storeFactory("platform", PlatformSecrets.store().withClient(fc.client()))
+ *     .storeFactory("ftp", PlatformSecrets.store().section("ftp").withCache(CachePolicy.of(Duration.ofMinutes(1), 1000)).withClient(fc.client()))
  *     .defaultStore("platform")
  *     .build()
  * }</pre>
@@ -66,7 +65,7 @@ public final class PlatformSecrets {
    * @param section the platform configuration section that holds the secrets, {@code [a-z][a-z0-9-]{0,63}}
    * @param cache how found values are cached
    */
-  public record Store(String section, CachePolicy cache) implements SecretStoreFactory {
+  public record Store(String section, CachePolicy cache) {
 
     /** Checks the section. */
     public Store {
@@ -95,13 +94,15 @@ public final class PlatformSecrets {
       return new Store(section, value);
     }
 
-    @Override
-    public SecretStore create(String name, Lookup lookup) {
-      PlatformClient client = lookup.get(PlatformClient.class);
-      if (!client.isEnabled()) {
-        throw new IllegalStateException("the flowcatalyst module is disabled (flowcatalyst.enabled)");
-      }
-      return SecretStores.cached(new PlatformSecretStore(name, client, section), cache, lookup);
+    /** Linear-boot factory method taking the {@link PlatformClient} explicitly. */
+    public SecretResolver.BootFactory withClient(PlatformClient client) {
+      return (name, boot) -> {
+        if (!client.isEnabled()) {
+          throw new IllegalStateException(
+              "the flowcatalyst module is disabled (flowcatalyst.enabled)");
+        }
+        return SecretStores.cached(new PlatformSecretStore(name, client, section), cache, boot);
+      };
     }
   }
 

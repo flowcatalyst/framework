@@ -8,10 +8,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import io.flowcatalyst.framework.context.CorrelationId;
-import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.MonotonicClock;
+import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.database.Database;
-import io.flowcatalyst.framework.database.DatabaseModule;
-import io.flowcatalyst.framework.database.Databases;
 import io.flowcatalyst.framework.database.PostgresFixture;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
@@ -41,7 +40,7 @@ class DispatchOnceTest {
   @TempDir Path dir;
 
   FakePlatform platform;
-  App app;
+  Running<Receiving.Rig> app;
   Database db;
 
   @BeforeAll
@@ -83,9 +82,11 @@ class DispatchOnceTest {
             dir,
             Receiving.env(platform),
             () -> NOW,
-            new DatabaseModule(),
-            Receiving.handlers(registrar));
-    db = app.get(Databases.class).defaultInstance();
+            MonotonicClock.system(),
+            true,
+            false,
+            registrar);
+    db = app.services().database();
   }
 
   private static DispatchDelivery delivery(String jobId) {
@@ -260,7 +261,7 @@ class DispatchOnceTest {
                 (ctx, d) -> {
                   calls.incrementAndGet();
                   d.once(
-                      app.get(Databases.class).defaultInstance(),
+                      app.services().database(),
                       "send-invoice",
                       tx -> send(tx, d.jobId()));
                   return DispatchResult.ack();

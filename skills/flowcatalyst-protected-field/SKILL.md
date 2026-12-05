@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-protected-field
-description: Use when storing personal data in an application built on the FlowCatalyst framework (Go `protect`, Java `framework-protect`), which means encrypting a field such as a name, an address, contact details or an identity or account number with a key per client, finding a row by a protected value, showing the value after a permission check, or erasing a client's data. Covers what to protect and what to leave plain, sealing and opening, equality search, every failure, erasure, and what must never be done with a plaintext or the key.
+description: Use when storing personal data in an application built on the FlowCatalyst framework (Go `protect`, Java `framework-core` `Protector`), which means encrypting a field such as a name, an address, contact details or an identity or account number with a key per client, finding a row by a protected value, showing the value after a permission check, or erasing a client's data. Covers what to protect and what to leave plain, sealing and opening, equality search, every failure, erasure, and what must never be done with a plaintext or the key.
 ---
 
 # Protecting a field
@@ -10,8 +10,8 @@ holds the plaintext it holds it in `protect.Value` (Java `ProtectedValue`), whic
 printed, logged or encoded as JSON. Destroying a client's key makes every protected value of that client unreadable in the
 database, in every replica and in every backup, without touching a row.
 
-Go `protect` and Java `framework-protect` share the stored form: either opens what the other sealed.
-Go names are used below; the Java names are under "In Java".
+Go `protect` and Java `framework-core` (`Protector`) share the stored form: either opens what the
+other sealed. Go names are used below; the Java names are under "In Java".
 
 Full page: <https://docs.flowcatalyst.tech/framework/core/data-protection/>.
 The key is a per-client secret: <https://docs.flowcatalyst.tech/framework/core/secrets/>.
@@ -132,12 +132,12 @@ Test the errors with `errors.Is`.
 
 ## In Java
 
-`ProtectModule.builder().fields(...).locks().build()` beside `SecretsModule` and `LocksModule`
-provides `Protector`. Fields are `static final` (`ProtectedField.of(label, String::strip)`); calls
-are `seal`, `open`, `index`, `searchValues`, `needsReseal`, `destroy`, with the `Context` first.
-`open` returns `Opening.Opened` or `Opening.Erased`; the failures are one `ProtectException` whose
-`kind()` is `NO_KEY`, `ERASED`, `UNAVAILABLE`, `MALFORMED` or `READ_ONLY`. Tests use
-`SecretStores.memory(new MemorySecretStore())`.
+`Protector.declare(app)` beside `SecretResolver.declare(app)` and `Locks.declare(app)`, then
+`Protector.builder(boot, secrets).fields(...).locks(lockStore).build()` builds `Protector`. Fields
+are `static final` (`ProtectedField.of(label, String::strip)`); calls are `seal`, `open`, `index`,
+`searchValues`, `needsReseal`, `destroy`, with the `Context` first. `open` returns `Opening.Opened`
+or `Opening.Erased`; the failures are one `ProtectException` whose `kind()` is `NO_KEY`, `ERASED`,
+`UNAVAILABLE`, `MALFORMED` or `READ_ONLY`. Tests use `SecretStores.memory(new MemorySecretStore())`.
 
 ## When you are done
 

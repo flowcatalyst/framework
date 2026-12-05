@@ -20,43 +20,7 @@
   <dependencies>
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-usecase</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-database</artifactId>
-    </dependency>
-    <!-- The web application (OrdersWeb): the server, sessions and login, the typed orders API. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-http</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-http-jetty</artifactId>
-    </dependency>
-    <!-- The orders operations as tools for agents (MCP contract); mcp.enabled turns the endpoint on. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-mcp</artifactId>
-    </dependency>
-    <!-- The application admin skeleton (M4d): the /admin area, here with one section of its own. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-admin</artifactId>
-    </dependency>
-    <!-- The admin sections projected from the platform (event types, roles) and the definition sync. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
       <artifactId>framework-flowcatalyst</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-auth</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-auth-database</artifactId>
     </dependency>
     <!-- An application chooses its logging backend; libraries bring none. -->
     <dependency>
@@ -66,33 +30,7 @@
     </dependency>
     <dependency>
       <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-database</artifactId>
-      <type>test-jar</type>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>io.zonky.test</groupId>
-      <artifactId>embedded-postgres</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-core</artifactId>
-      <type>test-jar</type>
-      <scope>test</scope>
-    </dependency>
-    <!-- FakePlatform: the platform's reads for the admin pages in the tests and the end-to-end launcher. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-flowcatalyst</artifactId>
-      <type>test-jar</type>
-      <scope>test</scope>
-    </dependency>
-    <!-- TestOidcProvider: the end-to-end launcher (OrdersE2e) signs in against it, not the platform. -->
-    <dependency>
-      <groupId>io.flowcatalyst.framework</groupId>
-      <artifactId>framework-auth</artifactId>
-      <type>test-jar</type>
+      <artifactId>framework-testing</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
@@ -114,6 +52,18 @@
       </resource>
     </resources>
     <plugins>
+      <plugin>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <annotationProcessorPaths combine.children="append">
+            <path>
+              <groupId>io.flowcatalyst.framework</groupId>
+              <artifactId>framework-errorprone</artifactId>
+              <version>${project.version}</version>
+            </path>
+          </annotationProcessorPaths>
+        </configuration>
+      </plugin>
       <!--
         Checked SQL: src/main/sql/**/*.sql is described against the migrated schema and the typed
         Java in src/main/java-generated is committed. add-source puts that directory on the
