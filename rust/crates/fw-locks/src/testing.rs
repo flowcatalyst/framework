@@ -13,7 +13,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use fw_core::{BoxFuture, ClientId};
+use tokio::task::JoinHandle;
 use tokio::time;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     Acquire, Lease, LeaseLength, Lock, LockKey, LockName, MaxWait, Refresh, Release, WithLock,
@@ -47,6 +49,32 @@ async fn acquired(lock: &Lock, k: &LockKey, ms: u64) -> Lease {
         Acquire::Acquired(l) => l,
         Acquire::Busy => panic!("expected to acquire {k}"),
     }
+}
+
+/// How long a case waits for another task before it fails.
+const WAIT: Duration = Duration::from_secs(10);
+
+/// Awaits `f`, failing the case with `what` when it takes longer than [`WAIT`]: a case that waits
+/// on another task fails with a message instead of hanging the run.
+async fn within<F: Future>(what: &str, f: F) -> F::Output {
+    match time::timeout(WAIT, f).await {
+        Ok(v) => v,
+        Err(_) => panic!("{what}: nothing after {WAIT:?}"),
+    }
+}
+
+/// Another holder that takes the key from a `with_lock` once its action has started (the action
+/// cancels `held`): it expires the lease in the store, then acquires the key. Waiting for the
+/// action, not for a fixed delay, is what makes the order certain: if it expired the key before
+/// `with_lock` had acquired it, it would find the key busy and fail, and `with_lock` would hold
+/// the key for good.
+fn take_once_held(lock: &Lock, k: &LockKey, held: &CancellationToken) -> JoinHandle<Lease> {
+    let (lock, k, held) = (lock.clone(), k.clone(), held.clone());
+    tokio::spawn(async move {
+        held.cancelled().await;
+        lock.expire_now(&k).await.unwrap();
+        acquired(&lock, &k, 10_000).await
+    })
 }
 
 async fn busy(lock: &Lock, k: &LockKey) -> bool {
@@ -246,28 +274,25 @@ pub mod cases {
         let lock = h.lock();
         let k = key("taken");
         let finished = Arc::new(AtomicBool::new(false));
-        let thief = {
-            let (lock, k) = (lock.clone(), k.clone());
-            tokio::spawn(async move {
-                time::sleep(Duration::from_millis(100)).await;
-                lock.expire_now(&k).await.unwrap();
-                acquired(&lock, &k, 10_000).await
-            })
-        };
+        let held = CancellationToken::new();
+        let thief = take_once_held(&lock, &k, &held);
         let f = Arc::clone(&finished);
-        let result = lock
-            .with_lock(&k, lease(600), MaxWait::ZERO, async move |_l: &Lease| {
+        let result = within(
+            "with_lock after its lease was taken",
+            lock.with_lock(&k, lease(600), MaxWait::ZERO, async move |_l: &Lease| {
+                held.cancel();
                 time::sleep(Duration::from_secs(30)).await;
                 f.store(true, Ordering::SeqCst);
-            })
-            .await
-            .unwrap();
+            }),
+        )
+        .await
+        .unwrap();
         assert_eq!(result, WithLock::Lost(None));
         assert!(
             !finished.load(Ordering::SeqCst),
             "the action's future was dropped"
         );
-        let thief_lease = thief.await.unwrap();
+        let thief_lease = within("the other holder", thief).await.unwrap();
         assert!(
             busy(&lock, &k).await,
             "a loss does not release the new holder's lock"
@@ -279,23 +304,21 @@ pub mod cases {
     pub async fn with_lock_lets_a_cooperative_action_return(h: &impl LockHarness) {
         let lock = h.lock();
         let k = key("cooperative");
-        let thief = {
-            let (lock, k) = (lock.clone(), k.clone());
-            tokio::spawn(async move {
-                time::sleep(Duration::from_millis(100)).await;
-                lock.expire_now(&k).await.unwrap();
-                acquired(&lock, &k, 10_000).await
-            })
-        };
-        let result = lock
-            .with_lock(&k, lease(600), MaxWait::ZERO, async |l: &Lease| {
+        let held = CancellationToken::new();
+        let thief = take_once_held(&lock, &k, &held);
+        let result = within(
+            "with_lock after its lease was taken",
+            lock.with_lock(&k, lease(600), MaxWait::ZERO, async move |l: &Lease| {
+                held.cancel();
                 l.lost().cancelled().await;
                 "stopped at a safe point"
-            })
-            .await
-            .unwrap();
+            }),
+        )
+        .await
+        .unwrap();
         assert_eq!(result, WithLock::Lost(Some("stopped at a safe point")));
-        lock.release(&thief.await.unwrap()).await.unwrap();
+        let thief_lease = within("the other holder", thief).await.unwrap();
+        lock.release(&thief_lease).await.unwrap();
     }
 
     /// An action's error is its value; the lock is released after it.
