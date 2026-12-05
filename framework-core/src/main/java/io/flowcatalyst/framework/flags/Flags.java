@@ -1,6 +1,10 @@
 package io.flowcatalyst.framework.flags;
 
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.Criticality;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.flags.FlagEvaluator.IndexedFlag;
 import io.flowcatalyst.framework.flags.FlagEvaluator.IndexedSnapshot;
 import io.flowcatalyst.framework.flags.FlagModel.ClientExposedSnapshot;
@@ -10,10 +14,13 @@ import io.flowcatalyst.framework.metrics.Metrics;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -334,6 +341,155 @@ public final class Flags implements AutoCloseable {
     EvalResult<Object> res = FlagEvaluator.evalIndexed(def, f, evalCtx);
     recordMetrics(def.key(), res.reason());
     return res;
+  }
+
+  /** Module id. */
+  public static final String ID = "flags";
+
+  /** Cold-start error handling policy. */
+  public enum BootErrorPolicy {
+    USE_DEFAULTS_AND_RETRY,
+    FAIL_BOOT
+  }
+
+  /** Driver result pairing a SnapshotSource, optional FlagManager, and driver name. */
+  public record Driver(SnapshotSource source, @Nullable FlagManager manager, String name) {}
+
+  /** Linear factory building a {@link Driver} given {@link Boot} and code-declared definitions. */
+  @FunctionalInterface
+  public interface BootDriverFactory {
+    Driver create(Boot boot, List<FlagDefinition> definitions);
+  }
+
+  /** Options for {@link #build(Boot, Declared, BootDriverFactory, Options)}. */
+  public record Options(
+      Duration pollInterval, Duration staleThreshold, BootErrorPolicy bootErrorPolicy) {
+    public static Options defaults() {
+      return new Options(
+          DEFAULT_POLL_INTERVAL, DEFAULT_STALE_THRESHOLD, BootErrorPolicy.USE_DEFAULTS_AND_RETRY);
+    }
+
+    public Options withPollInterval(Duration interval) {
+      return new Options(interval, staleThreshold, bootErrorPolicy);
+    }
+
+    public Options withStaleThreshold(Duration threshold) {
+      return new Options(pollInterval, threshold, bootErrorPolicy);
+    }
+
+    public Options withBootErrorPolicy(BootErrorPolicy policy) {
+      return new Options(pollInterval, staleThreshold, policy);
+    }
+  }
+
+  /** Declared feature flags returned by {@link #declare(FwApp)}. */
+  public static final class Declared {
+    private final Declarer declarer;
+    private final List<FlagDefinition> definitions = new ArrayList<>();
+    private final Set<String> keys = new LinkedHashSet<>();
+
+    private Declared(Declarer declarer) {
+      this.declarer = declarer;
+    }
+
+    public Declared flag(BoolFlag flag) {
+      return flag(flag.definition());
+    }
+
+    public Declared flag(EnumFlag<?> flag) {
+      return flag(flag.definition());
+    }
+
+    public Declared flag(FlagDefinition def) {
+      if (def.key().equals(TRACING_CAPTURE.key())) {
+        throw new IllegalArgumentException(
+            "flags: '"
+                + def.key()
+                + "' is the framework's own flag, declared by the flags module; an application does not declare it");
+      }
+      if (!keys.add(def.key())) {
+        throw new IllegalArgumentException("flags: duplicate flag key '" + def.key() + "'");
+      }
+      definitions.add(def);
+      declarer.contribute(FlagDefinition.class, def);
+      return this;
+    }
+
+    /** All declared definitions including the framework's {@link #TRACING_CAPTURE} flag. */
+    public List<FlagDefinition> definitions() {
+      List<FlagDefinition> all = new ArrayList<>(definitions);
+      all.add(TRACING_CAPTURE.definition());
+      return List.copyOf(all);
+    }
+  }
+
+  /** Declares the {@code flags} component on an application. */
+  public static Declared declare(FwApp app) {
+    Declarer d = app.module(ID);
+    d.claimComponent("flags");
+    d.contribute(FlagDefinition.class, TRACING_CAPTURE.definition());
+    return new Declared(d);
+  }
+
+  /** Memory driver backed by a fresh {@link FakeFlags}. */
+  public static BootDriverFactory memory() {
+    return memory(null);
+  }
+
+  /** Memory driver backed by the given {@link FakeFlags}. */
+  public static BootDriverFactory memory(@Nullable FakeFlags fake) {
+    return (boot, defs) -> {
+      FakeFlags f = fake != null ? fake : new FakeFlags(boot.clock());
+      f.syncDefinitions(defs);
+      return new Driver(f, f, "memory");
+    };
+  }
+
+  /** Builds {@link Flags} with default options and registers health, tracing capture, metrics, and lifecycle. */
+  public static Flags build(Boot boot, Declared declared, BootDriverFactory driverFactory) {
+    return build(boot, declared, driverFactory, Options.defaults());
+  }
+
+  /** Builds {@link Flags} with explicit options and registers health, tracing capture, metrics, and lifecycle. */
+  public static Flags build(
+      Boot boot, Declared declared, BootDriverFactory driverFactory, Options options) {
+    List<FlagDefinition> defs = declared.definitions();
+    Driver drv = driverFactory.create(boot, defs);
+    Metrics metrics = boot.metrics();
+    Flags flags =
+        new Flags(
+            defs,
+            drv.source(),
+            drv.manager(),
+            drv.name(),
+            boot.clock(),
+            metrics,
+            options.pollInterval(),
+            options.staleThreshold());
+    try {
+      flags.refresh();
+    } catch (RuntimeException e) {
+      if (options.bootErrorPolicy() == BootErrorPolicy.FAIL_BOOT) {
+        throw e;
+      }
+      LOG.warn(
+          "feature flags cold-start refresh failed (driver={}); serving code defaults",
+          drv.name(),
+          e);
+    }
+    boot.health().add(ID, flags::healthCheck, Criticality.INFORMATIONAL);
+    boot.tracer().captureWhen(flags::capturing);
+    metrics.gauge(
+        "fw_tracing_capture_clients",
+        "Clients the tracing-capture flag is switched on for by a client override.",
+        flags::captureClients);
+    metrics.gauge(
+        "fw_tracing_capture_all",
+        "1 when the tracing-capture flag is on for every client, else 0.",
+        () -> flags.captureAll() ? 1 : 0);
+    boot.onStarted(ID, flags::start);
+    boot.onClose(ID, flags);
+    return flags;
   }
 
   private void recordMetrics(String key, EvalReason reason) {

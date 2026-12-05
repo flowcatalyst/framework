@@ -2,8 +2,10 @@ package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.secrets.CachePolicy;
+import io.flowcatalyst.framework.secrets.SecretResolver;
 import io.flowcatalyst.framework.secrets.SecretResult;
 import io.flowcatalyst.framework.secrets.SecretStore;
 import io.flowcatalyst.framework.secrets.SecretStoreException;
@@ -102,6 +104,17 @@ public final class PlatformSecrets {
         throw new IllegalStateException("the flowcatalyst module is disabled (flowcatalyst.enabled)");
       }
       return SecretStores.cached(new PlatformSecretStore(name, client, section), cache, lookup);
+    }
+
+    /** Linear-boot factory method taking the {@link PlatformClient} explicitly. */
+    public SecretResolver.BootFactory withClient(PlatformClient client) {
+      return (name, boot) -> {
+        if (!client.isEnabled()) {
+          throw new IllegalStateException(
+              "the flowcatalyst module is disabled (flowcatalyst.enabled)");
+        }
+        return SecretStores.cached(new PlatformSecretStore(name, client, section), cache, boot);
+      };
     }
   }
 

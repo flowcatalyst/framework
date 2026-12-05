@@ -1,12 +1,33 @@
 package io.flowcatalyst.framework.push;
 
+import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.config.Setting;
+import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.Criticality;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.LoopOptions;
+import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.MigrationSet;
+import io.flowcatalyst.framework.http.Http;
+import io.flowcatalyst.framework.http.HttpServer;
+import io.flowcatalyst.framework.http.HttpSettings;
+import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.locks.LockGate;
+import io.flowcatalyst.framework.locks.LockKey;
+import io.flowcatalyst.framework.locks.LockStore;
+import io.flowcatalyst.framework.partitions.Partitions;
+import io.flowcatalyst.framework.partitions.Table;
 import io.flowcatalyst.framework.usecase.InvalidPushException;
 import io.flowcatalyst.framework.usecase.Push;
 import io.flowcatalyst.framework.usecase.PushOutbox;
 import io.flowcatalyst.framework.usecase.Tx;
+import io.flowcatalyst.framework.usecase.UseCases;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -17,8 +38,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The built push module: publishing, tickets, the cursor and the stream ends. Provided by
@@ -30,8 +54,301 @@ import org.jspecify.annotations.Nullable;
  */
 public final class Pushes {
 
+  /** The module id. */
+  public static final String ID = PushModule.ID;
+
+  private static final Logger LOG = LoggerFactory.getLogger(Pushes.class);
+  private static final long START_WAIT_MILLIS = 10_000;
+
   /** The longest a minted ticket may be used to subscribe: {@code exp - iat}. */
   public static final Duration TICKET_TTL = Duration.ofSeconds(TicketKeys.TTL_SECONDS);
+
+  /** Partition table declaration for {@code fw_push_log}. */
+  public static Table logTable() {
+    return PushModule.logTable();
+  }
+
+  /** Declares {@code push.*} settings and the {@code fw_push_outbox}/{@code fw_push_log} migrations. */
+  public static void declare(FwApp app) {
+    Declarer d = app.module(ID);
+    d.claimComponent("push");
+    d.declare(PushModule.DRIVER);
+    d.declare(PushModule.REDIS_INSTANCE);
+    d.declare(PushModule.RETENTION);
+    d.declare(PushModule.MAX_DATA_BYTES);
+    d.declare(PushModule.MAX_TOPICS);
+    d.declare(PushModule.RELAY_BATCH);
+    d.declare(PushModule.RELAY_INTERVAL);
+    d.declare(PushModule.RELAY_LEASE);
+    d.declare(PushModule.STREAM_BUFFER);
+    d.declare(PushModule.STREAM_MAX_LIFETIME);
+    d.declare(PushModule.RECENT);
+    d.declare(PushModule.MAX_STREAMS);
+    d.declare(PushModule.MAX_STREAMS_PER_PRINCIPAL);
+    d.declare(PushModule.STREAM_SECRET);
+    d.declare(PushModule.TICKET_KEY);
+    MigrationSet.contribute(d, Pushes.class, "db/migration/push");
+  }
+
+  /** Starts a linear builder for {@link Pushes}. */
+  public static Builder builder(Boot boot, Database database, LockStore lockStore) {
+    return new Builder(boot, database, lockStore);
+  }
+
+  /** Linear builder for {@link Pushes}. */
+  public static final class Builder {
+    private final Boot boot;
+    private final Database database;
+    private final LockStore lockStore;
+    private @Nullable ApplicationCode application;
+    private String basePath = "";
+    private @Nullable PushAuthenticator authenticator;
+    private @Nullable Log log;
+    private @Nullable Supplier<Log> redisLog;
+    private @Nullable Partitions partitions;
+    private @Nullable UseCases useCases;
+    private final List<Rule> rules = new ArrayList<>();
+    private final List<String> problems = new ArrayList<>();
+
+    private Builder(Boot boot, Database database, LockStore lockStore) {
+      this.boot = boot;
+      this.database = database;
+      this.lockStore = lockStore;
+    }
+
+    public Builder application(ApplicationCode code) {
+      this.application = code;
+      return this;
+    }
+
+    public Builder basePath(String path) {
+      this.basePath = path;
+      return this;
+    }
+
+    public Builder authenticate(@Nullable PushAuthenticator authenticator) {
+      this.authenticator = authenticator;
+      return this;
+    }
+
+    public Builder partitions(@Nullable Partitions partitions) {
+      this.partitions = partitions;
+      return this;
+    }
+
+    public Builder useCases(@Nullable UseCases useCases) {
+      this.useCases = useCases;
+      return this;
+    }
+
+    public Builder redis(Supplier<Log> supplier) {
+      this.redisLog = supplier;
+      return this;
+    }
+
+    public Builder log(@Nullable Log log) {
+      this.log = log;
+      return this;
+    }
+
+    public Builder topic(String pattern, String... requires) {
+      try {
+        rules.add(Rule.of(pattern, requires));
+      } catch (IllegalArgumentException e) {
+        problems.add(String.valueOf(e.getMessage()));
+      }
+      return this;
+    }
+
+    public Builder publicTopic(String pattern) {
+      try {
+        rules.add(Rule.open(pattern));
+      } catch (IllegalArgumentException e) {
+        problems.add(String.valueOf(e.getMessage()));
+      }
+      return this;
+    }
+
+    /** Builds {@link Pushes}, registers loops/health/lifecycle, and mounts onto {@link Http.Server}. */
+    public Pushes mount(Http.Server http) {
+      return mount(http.routes(), http.server());
+    }
+
+    /** Builds {@link Pushes}, registers loops/health/lifecycle, and mounts onto {@code routes}. */
+    public Pushes mount(Routes routes, @Nullable HttpServer server) {
+      Config config = boot.config();
+      List<Problem> allProblems = new ArrayList<>();
+      for (String message : problems) {
+        allProblems.add(Problem.of(ID, null, message));
+      }
+      ApplicationCode appCode = application;
+      if (appCode == null) {
+        allProblems.add(
+            Problem.of(
+                ID,
+                null,
+                "the application code is required: Pushes.builder(...).application(new ApplicationCode(...))"));
+      } else {
+        for (Rule r : rules) {
+          if (!r.application().equals(appCode.value())) {
+            allProblems.add(
+                Problem.of(
+                    ID,
+                    null,
+                    "push rule "
+                        + r.pattern()
+                        + ": a topic starts with the application's code ("
+                        + appCode.value()
+                        + ")"));
+          }
+        }
+      }
+      if (!basePath.isEmpty() && (!basePath.startsWith("/") || basePath.endsWith("/"))) {
+        allProblems.add(
+            Problem.of(
+                ID, null, "the base path starts with / and does not end with one: " + basePath));
+      }
+      Duration retention = config.get(PushModule.RETENTION);
+      rangeOf(allProblems, PushModule.RETENTION, retention, Duration.ofMinutes(10), Duration.ofHours(24));
+      int maxData = config.get(PushModule.MAX_DATA_BYTES);
+      range(allProblems, PushModule.MAX_DATA_BYTES.key(), maxData, 1, Push.MAX_DATA_BYTES);
+      int maxTopics = config.get(PushModule.MAX_TOPICS);
+      range(allProblems, PushModule.MAX_TOPICS.key(), maxTopics, 1, 1000);
+      int batch = config.get(PushModule.RELAY_BATCH);
+      range(allProblems, PushModule.RELAY_BATCH.key(), batch, 1, 5000);
+      Duration interval = config.get(PushModule.RELAY_INTERVAL);
+      rangeOf(allProblems, PushModule.RELAY_INTERVAL, interval, Duration.ofMillis(50), Duration.ofSeconds(10));
+      Duration lease = config.get(PushModule.RELAY_LEASE);
+      rangeOf(allProblems, PushModule.RELAY_LEASE, lease, Duration.ofSeconds(1), Duration.ofMinutes(1));
+      int buffer = config.get(PushModule.STREAM_BUFFER);
+      range(allProblems, PushModule.STREAM_BUFFER.key(), buffer, 16, 10_000);
+      Duration maxLifetime = config.get(PushModule.STREAM_MAX_LIFETIME);
+      rangeOf(allProblems, PushModule.STREAM_MAX_LIFETIME, maxLifetime, Duration.ofMinutes(1), Duration.ofHours(24));
+      int recent = config.get(PushModule.RECENT);
+      range(allProblems, PushModule.RECENT.key(), recent, 0, 1_000_000);
+      int maxStreams = config.get(PushModule.MAX_STREAMS);
+      range(allProblems, PushModule.MAX_STREAMS.key(), maxStreams, 1, Integer.MAX_VALUE);
+      int perPrincipal = config.get(PushModule.MAX_STREAMS_PER_PRINCIPAL);
+      range(allProblems, PushModule.MAX_STREAMS_PER_PRINCIPAL.key(), perPrincipal, 1, Integer.MAX_VALUE);
+      String secret = config.get(PushModule.STREAM_SECRET).reveal();
+      if (secret.length() < 32) {
+        allProblems.add(
+            Problem.of(ID, PushModule.STREAM_SECRET.key(), "must be at least 32 characters"));
+      }
+      TicketKeys keys = null;
+      try {
+        keys = TicketKeys.parse(config.get(PushModule.TICKET_KEY).reveal());
+      } catch (IllegalArgumentException e) {
+        allProblems.add(Problem.of(ID, PushModule.TICKET_KEY.key(), String.valueOf(e.getMessage())));
+      }
+      PushModule.Driver driver = config.get(PushModule.DRIVER);
+      if (log == null && driver == PushModule.Driver.REDIS && redisLog == null) {
+        allProblems.add(
+            Problem.of(
+                ID,
+                PushModule.DRIVER.key(),
+                "is redis, but Pushes.builder(...).redis(...) was not given the redis driver"));
+      }
+      if (log == null
+          && driver == PushModule.Driver.POSTGRES
+          && (partitions == null || !partitions.tables().contains(PostgresLog.TABLE))) {
+        allProblems.add(
+            Problem.of(
+                ID,
+                PostgresLog.TABLE,
+                "the table "
+                    + PostgresLog.TABLE
+                    + " is not registered with the partition manager: pass Partitions with Pushes.logTable()"));
+      }
+      if (!allProblems.isEmpty() || keys == null || appCode == null) {
+        throw new StartupException(allProblems);
+      }
+      DataSource dataSource = database.dataSource();
+      InstantSource clock = boot.clock();
+      PushMetrics metrics = new PushMetrics(boot.metrics());
+      Log chosenLog =
+          log != null
+              ? log
+              : (driver == PushModule.Driver.REDIS && redisLog != null
+                  ? redisLog.get()
+                  : new PostgresLog(dataSource));
+      Hub hub =
+          new Hub(
+              chosenLog,
+              metrics,
+              new Hub.Config(buffer, recent, maxStreams, perPrincipal, interval.toMillis()));
+      Relay relay = new Relay(dataSource, chosenLog, clock, metrics, batch, interval.toMillis());
+      Granter granter = new Granter(appCode.value(), rules, keys, maxLifetime);
+      Pushes pushes =
+          new Pushes(
+              appCode.value(),
+              dataSource,
+              chosenLog,
+              hub,
+              relay,
+              granter,
+              new StreamTokens(secret),
+              keys,
+              authenticator,
+              clock,
+              metrics,
+              new Settings(
+                  maxData,
+                  maxTopics,
+                  retention,
+                  interval,
+                  LockGate.of(lockStore, LockKey.service(Relay.LOOP), lease)));
+      hub.warm();
+      if (useCases != null) {
+        useCases.pushMaxDataBytes(maxData);
+      }
+      boot.background()
+          .loop(
+              Relay.LOOP,
+              LoopOptions.every(interval).gatedBy(pushes.settings().relayGate()),
+              relay::run);
+      boot.background()
+          .loop(
+              "push-retention",
+              LoopOptions.every(Duration.ofMinutes(1)),
+              tick -> chosenLog.prune(clock.instant().minus(retention)));
+      boot.health().add("push:log", chosenLog::ping, Criticality.INFORMATIONAL);
+      Routes own = routes.forModule(ID);
+      PushHttp pushHttp = pushes.http();
+      pushHttp.heartbeat = config.get(HttpSettings.SSE_HEARTBEAT);
+      own.post(basePath + "/push/subscriptions", pushHttp::subscribe);
+      own.get(basePath + "/push/stream", pushHttp::listen);
+      own.get(basePath + "/push/keys", pushHttp::keys);
+      if (server != null) {
+        server.beforeDrain(hub::drain);
+      }
+      boot.onStarted(
+          ID,
+          () -> {
+            hub.start();
+            if (!hub.awaitFollowing(START_WAIT_MILLIS)) {
+              LOG.warn(
+                  "push: the hub does not follow the log yet; it polls every push.relay.interval meanwhile");
+            }
+          });
+      boot.onShutdown(ID, () -> hub.stop(Relay.RUN_TIMEOUT_MILLIS));
+      return pushes;
+    }
+
+    private static void range(List<Problem> problems, String key, long value, long min, long max) {
+      if (value < min || value > max) {
+        problems.add(Problem.of(ID, key, "must be " + min + " to " + max + ", was " + value));
+      }
+    }
+
+    private static void rangeOf(
+        List<Problem> problems, Setting<Duration> setting, Duration value, Duration min, Duration max) {
+      if (value.compareTo(min) < 0 || value.compareTo(max) > 0) {
+        problems.add(
+            Problem.of(ID, setting.key(), "must be " + min + " to " + max + ", was " + value));
+      }
+    }
+  }
 
   /** The most topic patterns one ticket carries. */
   public static final int MAX_TICKET_TOPICS = TicketKeys.MAX_TOPICS;

@@ -1,6 +1,8 @@
 package io.flowcatalyst.framework.usecase;
 
 import com.google.errorprone.annotations.CheckReturnValue;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
 
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
@@ -85,6 +87,27 @@ public final class UseCases {
    * @param sink where events and the audit row go
    * @param clock the wall-clock source
    */
+  /** Declares the {@code outbox_messages} migration needed by {@link UseCases}. */
+  public static void declare(FwApp app) {
+    OutboxWriter.declare(app);
+  }
+
+  /** Builds a {@link UseCases} runner backed by {@code database} and an {@link OutboxWriter}. */
+  public static UseCases build(Boot boot, Database database) {
+    return build(boot, database, OutboxWriter.create(boot));
+  }
+
+  /** Builds a {@link UseCases} runner backed by {@code database} and an explicit {@link Sink}. */
+  public static UseCases build(Boot boot, Database database, Sink sink) {
+    return new UseCases(
+        database,
+        sink,
+        boot.clock(),
+        d -> Thread.sleep(d),
+        boot.metrics(),
+        boot.monotonicClock());
+  }
+
   public UseCases(Database database, Sink sink, InstantSource clock) {
     this(database, sink, clock, d -> Thread.sleep(d));
   }

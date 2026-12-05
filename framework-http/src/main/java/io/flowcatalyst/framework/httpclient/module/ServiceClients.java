@@ -1,19 +1,31 @@
 package io.flowcatalyst.framework.httpclient.module;
 
+import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.config.ConfigException;
+import io.flowcatalyst.framework.config.InstanceConfig;
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Criticality;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Health;
+import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.httpclient.Circuit;
 import io.flowcatalyst.framework.httpclient.HttpClients;
 import io.flowcatalyst.framework.httpclient.ServiceClient;
 import io.flowcatalyst.framework.httpclient.ServiceOptions;
 import io.flowcatalyst.framework.metrics.Metrics;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -115,6 +127,129 @@ public final class ServiceClients {
    * @param metrics where client metrics go ({@code Metrics.memory(...)} in tests)
    * @return an empty registry
    */
+  /** Declares {@code http-client} engine settings on an application for linear assembly. */
+  public static void declare(FwApp app) {
+    Declarer d = app.module(HttpClientModule.ID);
+    d.claimComponent("http-client");
+    d.declare(HttpClientModule.EVENT_LOOPS);
+    d.declare(HttpClientModule.MAX_CONNECTIONS_PER_HOST);
+  }
+
+  /** Starts a linear builder for {@link ServiceClients}. */
+  public static Builder builder(Boot boot) {
+    return new Builder(boot);
+  }
+
+  /** Linear builder for {@link ServiceClients}. */
+  public static final class Builder {
+    private static final String SECTION = "http-clients";
+    private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
+
+    private final Boot boot;
+    private final Map<String, Function<Config, HttpClientOptions>> clients = new LinkedHashMap<>();
+
+    private Builder(Boot boot) {
+      this.boot = boot;
+    }
+
+    public Builder client(String name, HttpClientOptions options) {
+      return client(name, config -> options);
+    }
+
+    public Builder client(String name, Function<Config, HttpClientOptions> options) {
+      if (name.length() > 100 || !NAME.matcher(name).matches()) {
+        throw new IllegalArgumentException(
+            "client name must match [a-z][a-z0-9-]*, was '" + name + "'");
+      }
+      if (clients.putIfAbsent(name, options) != null) {
+        throw new IllegalArgumentException("client '" + name + "' is already given");
+      }
+      return this;
+    }
+
+    public ServiceClients build() {
+      Config config = boot.config();
+      HttpClientModule.Engine eng = HttpClientModule.engine(config);
+      HttpClients engine =
+          boot.onClose(
+              HttpClientModule.ID,
+              HttpClients.create(
+                  new HttpClients.Settings(
+                      eng.eventLoops(),
+                      eng.maxConnectionsPerHost(),
+                      boot.monotonicClock()::nanos,
+                      boot.clock())));
+      ClientMetrics metrics = new ClientMetrics(boot.metrics());
+      InstanceConfig top = config.section(SECTION);
+      InstanceConfig instances = top.section("instances");
+      List<Problem> problems = new ArrayList<>();
+      for (String stray : top.keys()) {
+        if (!stray.equals("instances")) {
+          problems.add(
+              new Problem(
+                  HttpClientModule.ID,
+                  SECTION + "." + stray,
+                  top.sourceOf(stray),
+                  "unknown key",
+                  null));
+        }
+      }
+      for (String configured : instances.keys()) {
+        if (!clients.containsKey(configured)) {
+          problems.add(
+              Problem.of(
+                  HttpClientModule.ID,
+                  SECTION + ".instances." + configured,
+                  "no client named '"
+                      + configured
+                      + "' in code: name it with ServiceClients.builder(boot).client(\""
+                      + configured
+                      + "\", ...) or delete the section; named: "
+                      + (clients.isEmpty() ? "(none)" : String.join(", ", clients.keySet()))));
+        }
+      }
+      Map<String, ServiceClient> built = new LinkedHashMap<>();
+      for (Map.Entry<String, Function<Config, HttpClientOptions>> e : clients.entrySet()) {
+        String name = e.getKey();
+        String path = SECTION + ".instances." + name;
+        InstanceConfig section = instances.section(name);
+        try {
+          ServiceOptions options =
+              HttpClientModule.serviceOptions(name, e.getValue().apply(config), section);
+          built.put(name, engine.service(HttpClientModule.observed(options, metrics)));
+        } catch (ConfigException ce) {
+          problems.add(
+              new Problem(
+                  HttpClientModule.ID,
+                  ce.problem().key(),
+                  ce.problem().source(),
+                  ce.problem().message(),
+                  null));
+        } catch (RuntimeException re) {
+          problems.add(
+              new Problem(
+                  HttpClientModule.ID, path, null, "client '" + name + "': " + re.getMessage(), re));
+        }
+        for (String unknown : section.unreadKeys()) {
+          problems.add(
+              new Problem(
+                  HttpClientModule.ID,
+                  path + "." + unknown,
+                  section.sourceOf(unknown),
+                  "unknown key for client '"
+                      + name
+                      + "' (its ClientAuth reads only its own credentials)",
+                  null));
+        }
+      }
+      if (!problems.isEmpty()) {
+        throw new StartupException(problems);
+      }
+      boot.unavailability().add(HttpClientModule::unavailable);
+      return new ServiceClients(engine, metrics, built, boot.health());
+    }
+  }
+
   public static ServiceClients create(HttpClients engine, Metrics metrics) {
     return new ServiceClients(engine, new ClientMetrics(metrics), Map.of(), null);
   }

@@ -107,6 +107,10 @@ public final class PlatformUsersAdminModule implements Module {
     return ID;
   }
 
+  void declare(io.flowcatalyst.framework.core.Declarer d) {
+    Admin.section(d, users);
+  }
+
   @Override
   public void register(AppBuilder app) {
     Admin.section(app, users);
@@ -114,16 +118,19 @@ public final class PlatformUsersAdminModule implements Module {
 
   @Override
   public void boot(App app) {
-    PlatformClient client = app.get(PlatformClient.class);
+    mount(app.get(Routes.class), app.get(PlatformClient.class));
+  }
+
+  void mount(Routes allRoutes, PlatformClient client) {
     if (client.isEnabled() && !client.application().equals(application)) {
       throw new IllegalStateException(
-          "PlatformUsersAdminModule is for application '"
+          "PlatformUsersAdmin is for application '"
               + application.value()
               + "' but flowcatalyst.application is '"
               + client.application().value()
               + "'");
     }
-    Routes routes = app.get(Routes.class).forModule(ID);
+    Routes routes = allRoutes.forModule(ID);
     String own = application.value();
 
     routes.bind(

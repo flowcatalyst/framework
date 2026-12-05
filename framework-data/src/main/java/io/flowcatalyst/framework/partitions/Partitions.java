@@ -1,18 +1,34 @@
 package io.flowcatalyst.framework.partitions;
 
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.HealthCheck;
+import io.flowcatalyst.framework.core.LoopOptions;
+import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.Databases;
+import io.flowcatalyst.framework.database.MigrationSet;
+import io.flowcatalyst.framework.locks.LockGate;
 import io.flowcatalyst.framework.locks.LockKey;
 import io.flowcatalyst.framework.locks.LockStore;
 import io.flowcatalyst.framework.locks.WithLockResult;
+import io.flowcatalyst.framework.metrics.Metrics;
+import io.flowcatalyst.framework.objectstore.ObjectStore;
+import io.flowcatalyst.framework.objectstore.ObjectStores;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import org.jspecify.annotations.Nullable;
 
@@ -31,6 +47,202 @@ public final class Partitions {
 
   /** The service lock that admits one replica to a pass, when {@link PartitionsModule.Builder#locks()} is given. */
   public static final String LOCK_NAME = "fw-partitions";
+
+  /** The module id. */
+  public static final String ID = PartitionsModule.ID;
+
+  /** Declares the {@code fw_partition_archives} / {@code fw_partition_passes} migration set. */
+  public static void declare(FwApp app) {
+    MigrationSet.contribute(app.module(ID), Partitions.class, "db/migration/partitions");
+  }
+
+  /** Starts a linear builder for {@link Partitions}. */
+  public static Builder builder(Boot boot, Databases databases) {
+    return new Builder(boot, databases);
+  }
+
+  /** Linear builder for {@link Partitions}. */
+  public static final class Builder {
+    private final Boot boot;
+    private final Databases databases;
+    private final List<Table> tables = new ArrayList<>();
+    private Duration every = PartitionsModule.DEFAULT_EVERY;
+    private int segmentBytes = PartitionsModule.DEFAULT_SEGMENT_BYTES;
+    private @Nullable ObjectStores objectStores;
+    private @Nullable LockStore lockStore;
+
+    private Builder(Boot boot, Databases databases) {
+      this.boot = boot;
+      this.databases = databases;
+    }
+
+    public Builder table(Table table) {
+      tables.add(table);
+      return this;
+    }
+
+    public Builder every(Duration wait) {
+      if (wait.compareTo(Duration.ofMillis(10)) < 0 || wait.compareTo(Duration.ofHours(24)) > 0) {
+        throw new IllegalArgumentException(
+            "partitions loop interval must be 10ms to 24h, was " + wait);
+      }
+      this.every = wait;
+      return this;
+    }
+
+    public Builder archiveSegmentBytes(int bytes) {
+      if (bytes < 1) {
+        throw new IllegalArgumentException("archiveSegmentBytes must be at least 1, was " + bytes);
+      }
+      this.segmentBytes = bytes;
+      return this;
+    }
+
+    public Builder objectStores(ObjectStores stores) {
+      this.objectStores = stores;
+      return this;
+    }
+
+    public Builder locks(LockStore lockStore) {
+      this.lockStore = lockStore;
+      return this;
+    }
+
+    public Partitions build() {
+      InstantSource clock = boot.clock();
+      Metrics metrics = boot.metrics();
+      List<Problem> problems = new ArrayList<>();
+      Target.Metrics families =
+          new Target.Metrics(
+              metrics.gauge(
+                  "fw_partitions_ahead",
+                  "Partitions that exist after the current interval, per table.",
+                  "table"),
+              metrics.counter(
+                  "fw_partition_failures_total",
+                  "Failed steps of partition passes: step is ensure, retention (drop or list), archive, or record (the last-pass record).",
+                  "table",
+                  "step"),
+              metrics.counter(
+                  "fw_partitions_dropped_total", "Partitions dropped by retention.", "table"),
+              metrics.counter(
+                  "fw_partitions_archived_total",
+                  "Partitions written to an object store and verified.",
+                  "table"),
+              metrics.counter(
+                  "fw_partition_rows_archived_total", "Rows written to archives.", "table"));
+      Core core = new Core(clock, families.failures(), segmentBytes);
+      Set<String> seenDecl = new HashSet<>();
+      List<Spec> specs = new ArrayList<>();
+      for (Table t : tables) {
+        if (!seenDecl.add(t.name())) {
+          problems.add(Problem.of(ID, "table " + t.name(), "declared twice"));
+          continue;
+        }
+        List<String> msgs = t.check();
+        if (!msgs.isEmpty()) {
+          msgs.forEach(m -> problems.add(Problem.of(ID, "table " + t.name(), m)));
+          continue;
+        }
+        Key key = t.by();
+        Interval interval = t.interval();
+        Retention retention = t.retention();
+        if (key == null || interval == null || retention == null) {
+          throw new IllegalStateException("a checked table has its key, interval and retention");
+        }
+        @Nullable ObjectStore store = null;
+        if (retention instanceof Retention.ArchiveThenDrop a) {
+          if (objectStores == null) {
+            problems.add(
+                Problem.of(
+                    ID,
+                    "table " + t.name(),
+                    "retention names object store \""
+                        + a.store()
+                        + "\", but no ObjectStores were passed to Partitions.builder(...).objectStores(...)"));
+            continue;
+          }
+          try {
+            store = objectStores.get(a.store());
+          } catch (IllegalArgumentException e) {
+            problems.add(Problem.of(ID, "table " + t.name(), "retention: " + Log.describe(e)));
+            continue;
+          }
+        }
+        Database db;
+        try {
+          db = t.database().isEmpty() ? databases.defaultInstance() : databases.get(t.database());
+        } catch (RuntimeException e) {
+          problems.add(Problem.of(ID, "table " + t.name(), Log.describe(e)));
+          continue;
+        }
+        specs.add(new Spec(t, key, interval, t.ahead(), retention, db, store));
+      }
+      Map<String, String> seenRel = new LinkedHashMap<>();
+      List<Target> targets = new ArrayList<>();
+      for (Spec spec : specs) {
+        Catalog.Validation v;
+        try (Connection c = spec.db().dataSource().getConnection()) {
+          v = Catalog.validate(c, spec);
+        } catch (SQLException e) {
+          problems.add(
+              Problem.of(
+                  ID, "table " + spec.declaredName(), "cannot read the catalog: " + Log.describe(e)));
+          continue;
+        }
+        v.problems().forEach(m -> problems.add(Problem.of(ID, "table " + spec.declaredName(), m)));
+        if (!v.problems().isEmpty() || v.names().isEmpty()) {
+          continue;
+        }
+        String schema = v.names().get()[0];
+        String rel = v.names().get()[1];
+        String id = spec.db().name() + "/" + schema + "." + rel;
+        String first = seenRel.putIfAbsent(id, spec.declaredName());
+        if (first != null) {
+          problems.add(
+              Problem.of(
+                  ID,
+                  "table " + spec.declaredName(),
+                  "is the same table as " + first + ": declared twice"));
+          continue;
+        }
+        targets.add(new Target(spec, schema, rel, families));
+      }
+      if (!problems.isEmpty()) {
+        throw new StartupException(problems);
+      }
+      for (Target tg : targets) {
+        try {
+          Ensure.current(core, tg, clock.instant());
+        } catch (SQLException | RuntimeException e) {
+          problems.add(
+              Problem.of(
+                  ID, "table " + tg.name(), "cannot create its partitions: " + Log.describe(e)));
+        }
+      }
+      if (!problems.isEmpty()) {
+        throw new StartupException(problems);
+      }
+      Passes.warnMissing(targets);
+      Partitions partitions = new Partitions(core, targets, lockStore);
+      for (Target tg : partitions.targets()) {
+        boot.health().add("partitions:" + tg.name(), partitions.healthCheck(tg));
+      }
+      if (!partitions.targets().isEmpty()) {
+        LoopOptions options =
+            LoopOptions.every(every)
+                .initialDelay(
+                    every.compareTo(PartitionsModule.FIRST_PASS_DELAY) < 0
+                        ? every
+                        : PartitionsModule.FIRST_PASS_DELAY);
+        if (lockStore != null) {
+          options = options.gatedBy(LockGate.of(lockStore, LockKey.service(LOCK_NAME), LOCK_LEASE));
+        }
+        boot.background().loop(LOOP_NAME, options, tick -> partitions.pass());
+      }
+      return partitions;
+    }
+  }
 
   /** The most partitions one {@link #ensure} call creates. */
   public static final int MAX_ENSURE_RANGE = 400;

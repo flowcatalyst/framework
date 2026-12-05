@@ -1,18 +1,40 @@
 package io.flowcatalyst.framework.admin;
 
+import io.flowcatalyst.framework.admin.AdminApi.AdminAbout;
+import io.flowcatalyst.framework.admin.AdminApi.AdminCheck;
+import io.flowcatalyst.framework.admin.AdminApi.AdminNavigation;
+import io.flowcatalyst.framework.admin.AdminApi.AdminSectionView;
+import io.flowcatalyst.framework.admin.AdminConfigApi.AdminConfig;
+import io.flowcatalyst.framework.admin.AdminConfigApi.AdminConfigSetting;
+import io.flowcatalyst.framework.admin.AdminConfigApi.AdminHealth;
+import io.flowcatalyst.framework.admin.AdminConfigApi.ConfigState;
+import io.flowcatalyst.framework.config.SettingStatus;
+import io.flowcatalyst.framework.context.ApplicationCode;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Declarations;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.HealthReport;
 import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.http.HttpException;
 import io.flowcatalyst.framework.http.Operation;
+import io.flowcatalyst.framework.http.Outcome;
+import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.http.openapi.OpenApi;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The registry of admin sections (admin contract section 2). A module registers its sections in
@@ -45,6 +67,16 @@ public final class Admin {
     }
   }
 
+  /** Registers sections and declares their operations through a linear {@link Declarer}. */
+  public static void section(Declarer declarer, AdminSection... sections) {
+    for (AdminSection section : sections) {
+      declarer.contribute(AdminSection.class, section);
+      if (!section.operations().isEmpty()) {
+        OpenApi.declare(declarer, section.operations().toArray(Operation<?, ?>[]::new));
+      }
+    }
+  }
+
   /**
    * The registered sections.
    *
@@ -53,6 +85,200 @@ public final class Admin {
    */
   public static List<AdminSection> sections(Lookup lookup) {
     return lookup.contributions(AdminSection.class);
+  }
+
+  /** The registered sections, from {@link Boot}. */
+  public static List<AdminSection> sections(Boot boot) {
+    return boot.contributions(AdminSection.class);
+  }
+
+  /** Declares the application's admin area ({@code about} + navigation) for linear assembly. */
+  public static Declared declare(
+      FwApp app, ApplicationCode application, AdminModule.Option... options) {
+    boolean operatorsOnly = Arrays.asList(options).contains(AdminModule.Option.OPERATORS_ONLY);
+    String view = AdminModule.consoleView(application);
+    AdminApi.Operations operations = new AdminApi.Operations(view, operatorsOnly);
+    AdminSection about =
+        AdminSection.of("about", "About", "/admin/about", view)
+            .icon("i-lucide-info")
+            .description("What this application is and whether it is healthy.");
+    if (operatorsOnly) {
+      about = about.operatorsOnly();
+    }
+    about = about.serving(operations.navigation, operations.about);
+    Declarer declarer = app.module(AdminModule.ID);
+    section(declarer, about);
+    return new Declared(app, declarer, application, operatorsOnly, operations);
+  }
+
+  /** Declared admin area returned by {@link #declare}. */
+  public static final class Declared {
+    private final FwApp app;
+    private final Declarer declarer;
+    private final ApplicationCode application;
+    private final boolean operatorsOnly;
+    private final AdminApi.Operations operations;
+    private AdminConfigApi.@Nullable Operations configOps;
+    private boolean configShowValues = true;
+
+    private Declared(
+        FwApp app,
+        Declarer declarer,
+        ApplicationCode application,
+        boolean operatorsOnly,
+        AdminApi.Operations operations) {
+      this.app = app;
+      this.declarer = declarer;
+      this.application = application;
+      this.operatorsOnly = operatorsOnly;
+      this.operations = operations;
+    }
+
+    public boolean operatorsOnly() {
+      return operatorsOnly;
+    }
+
+    public ApplicationCode application() {
+      return application;
+    }
+
+    /** Registers additional custom admin sections and declares their operations. */
+    public Declared section(AdminSection... sections) {
+      Admin.section(declarer, sections);
+      return this;
+    }
+
+    /** Enables the built-in {@code /admin/config} section showing non-secret values. */
+    public Declared config() {
+      return config(true);
+    }
+
+    /** Enables the built-in {@code /admin/config} section without showing setting values. */
+    public Declared configWithoutValues() {
+      return config(false);
+    }
+
+    private Declared config(boolean showValues) {
+      if (configOps != null) {
+        throw new IllegalStateException("admin config section is already declared");
+      }
+      String view = AdminConfigModule.viewPermission(application);
+      AdminConfigApi.Operations ops = new AdminConfigApi.Operations(view);
+      AdminSection sec =
+          AdminSection.of("config", "Configuration", "/admin/config", view)
+              .icon("i-lucide-sliders-horizontal")
+              .description(
+                  "The settings the application runs with, where they came from, and secret status.")
+              .serving(ops.list, ops.get);
+      Admin.section(app.module(AdminConfigModule.ID), sec);
+      this.configOps = ops;
+      this.configShowValues = showValues;
+      return this;
+    }
+
+    /**
+     * Validates the entire admin section registry and mounts {@code /api/admin/navigation}, {@code
+     * /api/admin/about}, and (if enabled) {@code /api/admin/config/*}.
+     */
+    public AdminRegistry mount(Boot boot, Routes routes) {
+      List<AdminSection> all = Admin.sections(boot);
+      List<Problem> problems = Admin.problems(all, application.value(), operatorsOnly);
+      if (!problems.isEmpty()) {
+        throw new StartupException(problems);
+      }
+      AdminRegistry registry = new AdminRegistry(all, operatorsOnly);
+      Instant startedAt = boot.clock().instant();
+      String environment = boot.config().environment();
+      Routes own = routes.forModule(AdminModule.ID);
+
+      own.bind(
+          operations.navigation,
+          r -> {
+            List<AdminSectionView> views = new ArrayList<>();
+            for (AdminSection s : Admin.visibleTo(registry.sections(), r.context())) {
+              views.add(
+                  new AdminSectionView(
+                      s.id(), s.title(), s.path(), s.permission(), s.icon(), s.description()));
+            }
+            return Outcome.ok(new AdminNavigation(views));
+          });
+
+      own.bind(
+          operations.about,
+          r -> {
+            HealthReport report = boot.health().check();
+            List<AdminCheck> checks = AdminApi.checks(report);
+            return Outcome.ok(
+                new AdminAbout(
+                    application.value(),
+                    Admin.class.getPackage().getImplementationVersion(),
+                    environment,
+                    startedAt,
+                    report.isReady(),
+                    checks));
+          });
+
+      AdminConfigApi.Operations cfgOps = this.configOps;
+      if (cfgOps != null) {
+        boolean values = this.configShowValues;
+        Routes cfgRoutes = routes.forModule(AdminConfigModule.ID);
+        cfgRoutes.bind(
+            cfgOps.list,
+            r -> {
+              List<SettingStatus> settings = boot.config().statuses();
+              ConfigState state = r.query(AdminConfigApi.Operations.STATE);
+              Boolean secret = r.query(AdminConfigApi.Operations.SECRET);
+              String q = r.query(AdminConfigApi.Operations.Q);
+              String needle = q == null ? null : q.toLowerCase(Locale.ROOT);
+              List<AdminConfigSetting> shown = new ArrayList<>();
+              int set = 0;
+              int defaulted = 0;
+              int unset = 0;
+              for (SettingStatus s : settings) {
+                switch (s.state()) {
+                  case SET -> set++;
+                  case DEFAULT -> defaulted++;
+                  case UNSET -> unset++;
+                }
+                if (state != null && !state.name().equals(s.state().name())) {
+                  continue;
+                }
+                if (secret != null && secret != s.secret()) {
+                  continue;
+                }
+                if (needle != null
+                    && !s.key().toLowerCase(Locale.ROOT).contains(needle)
+                    && !s.module().toLowerCase(Locale.ROOT).contains(needle)) {
+                  continue;
+                }
+                shown.add(AdminConfigApi.view(s, values));
+              }
+              HealthReport report = boot.health().check();
+              return Outcome.ok(
+                  new AdminConfig(
+                      boot.config().environment(),
+                      shown.size(),
+                      set,
+                      defaulted,
+                      unset,
+                      shown,
+                      new AdminHealth(report.isReady(), AdminApi.checks(report))));
+            });
+        cfgRoutes.bind(
+            cfgOps.get,
+            r -> {
+              String key = r.path(AdminConfigApi.Operations.KEY);
+              for (SettingStatus s : boot.config().statuses()) {
+                if (s.key().equals(key)) {
+                  return Outcome.ok(AdminConfigApi.view(s, values));
+                }
+              }
+              throw new HttpException(
+                  404, "SETTING_NOT_FOUND", "no setting '" + key + "' is declared");
+            });
+      }
+      return registry;
+    }
   }
 
   /**

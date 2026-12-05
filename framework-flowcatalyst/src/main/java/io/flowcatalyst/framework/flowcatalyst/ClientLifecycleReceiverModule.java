@@ -14,6 +14,9 @@ import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
@@ -87,22 +90,61 @@ public final class ClientLifecycleReceiverModule implements Module {
     return new StartupException(List.of(Problem.of(FlowCatalystModule.ID, key, message)));
   }
 
+  /** Declares the 14 client-lifecycle event types and announcement subscription for linear assembly. */
+  public static void declare(FwApp app) {
+    Declarer d = app.module(ID);
+    for (String what : ClientEvent.NAMES) {
+      d.contribute(
+          ApplicationEventType.class,
+          new ApplicationEventType(
+              ID,
+              ":lifecycle:client:" + what,
+              "Client " + what.replace('-', ' '),
+              "The client lifecycle of this application: "
+                  + what
+                  + ". The data names the client, its states, the offboarding and the runs by id; never a reason, a name or customer"
+                  + " data."));
+    }
+    d.contribute(
+        ApplicationSubscription.class,
+        new ApplicationSubscription(
+            ID,
+            SUBSCRIPTION,
+            "Client lifecycle",
+            "The platform's announcements that this application's answer about a client changed, delivered to the named dispatch"
+                + " endpoint 'client-lifecycle'.",
+            ClientRegistry.ENDPOINT_NAME,
+            List.of(ClientRegistry.ANNOUNCEMENT_TYPE)));
+  }
+
+  /** Connects {@code registry} to the platform and gates dispatch deliveries during linear boot. */
+  public static void mount(
+      Boot boot, PlatformClient client, Receivers receivers, ClientRegistry registry) {
+    mount(boot.config(), client, receivers, registry);
+  }
+
   @Override
   public void boot(App app) {
-    ClientRegistry registry = app.get(ClientRegistry.class);
-    PlatformClient client = app.get(PlatformClient.class);
+    mount(
+        app.config(),
+        app.get(PlatformClient.class),
+        app.get(Receivers.class),
+        app.get(ClientRegistry.class));
+  }
+
+  private static void mount(
+      Config config, PlatformClient client, Receivers receivers, ClientRegistry registry) {
     if (registry.isStatic()) {
       throw refused(
-          "ClientLifecycleReceiverModule",
+          "ClientLifecycleReceiver",
           "the client lifecycle names its clients in code (staticClients); it cannot also take them from the platform");
     }
     if (!client.isEnabled()) {
       throw refused(
           FlowCatalystModule.ENABLED.key(),
           "must be true for the client lifecycle to take its clients from the platform; without the platform, build it with"
-              + " ClientLifecycleModule.builder().staticClients(...)");
+              + " ClientLifecycle.builder(...).staticClients(...)");
     }
-    Config config = app.config();
     List<Problem> problems = new ArrayList<>();
     if (config.find(FlowCatalystModule.SUBSCRIPTION_TARGET_BASE_URL).isEmpty()) {
       problems.add(
@@ -123,7 +165,6 @@ public final class ClientLifecycleReceiverModule implements Module {
       throw new StartupException(problems);
     }
     String application = client.application().value();
-    Receivers receivers = app.get(Receivers.class);
     try {
       URI target = receivers.dispatchTarget(ClientRegistry.ENDPOINT_NAME);
       registry.connectPlatform(new Source(client), application, target);

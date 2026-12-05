@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.database;
 
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Declarer;
 import java.util.regex.Pattern;
 
 /**
@@ -37,5 +38,14 @@ public record MigrationSet(String module, ClassLoader loader, String location) {
       throw new IllegalArgumentException(owner + " has no class loader");
     }
     app.contribute(MigrationSet.class, new MigrationSet(app.moduleId(), loader, location));
+  }
+
+  /** Contributes a module's migrations through a linear {@link Declarer}. */
+  public static void contribute(Declarer declarer, Class<?> owner, String location) {
+    ClassLoader loader = owner.getClassLoader();
+    if (loader == null) {
+      throw new IllegalArgumentException(owner + " has no class loader");
+    }
+    declarer.contribute(MigrationSet.class, new MigrationSet(declarer.moduleId(), loader, location));
   }
 }

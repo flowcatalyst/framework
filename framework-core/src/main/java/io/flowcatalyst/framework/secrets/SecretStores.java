@@ -2,6 +2,7 @@ package io.flowcatalyst.framework.secrets;
 
 import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.config.EnvironmentVariables;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import java.io.IOException;
@@ -99,6 +100,11 @@ public final class SecretStores {
     public SecretStore create(String name, Lookup lookup) {
       return cached(new EnvSecretStore(name, prefix, lookup.get(EnvironmentVariables.class)), cache, lookup);
     }
+
+    /** Linear-boot factory method. */
+    public SecretStore create(String name, Boot boot) {
+      return cached(new EnvSecretStore(name, prefix, boot.environment()), cache, boot);
+    }
   }
 
   /**
@@ -142,6 +148,15 @@ public final class SecretStores {
 
     @Override
     public SecretStore create(String name, Lookup lookup) {
+      return createWith(name, lookup.get(MonotonicClock.class));
+    }
+
+    /** Linear-boot factory method. */
+    public SecretStore create(String name, Boot boot) {
+      return createWith(name, boot.monotonicClock());
+    }
+
+    private SecretStore createWith(String name, MonotonicClock clock) {
       if (!Files.isDirectory(directory)) {
         throw new IllegalArgumentException("directory " + directory + " is not a directory");
       }
@@ -151,7 +166,9 @@ public final class SecretStores {
       } catch (IOException e) {
         throw new IllegalArgumentException("directory cannot be resolved", e);
       }
-      return cached(new FileSecretStore(name, root, maxBytes), cache, lookup);
+      return cache.ttl().isZero()
+          ? new FileSecretStore(name, root, maxBytes)
+          : new CachingSecretStore(new FileSecretStore(name, root, maxBytes), cache, clock);
     }
   }
 
@@ -176,14 +193,22 @@ public final class SecretStores {
 
     @Override
     public SecretStore create(String name, Lookup lookup) {
-      String environment = lookup.get(Config.class).environment();
+      return createWith(lookup.get(Config.class).environment(), lookup.get(MonotonicClock.class));
+    }
+
+    /** Linear-boot factory method. */
+    public SecretStore create(String name, Boot boot) {
+      return createWith(boot.config().environment(), boot.monotonicClock());
+    }
+
+    private SecretStore createWith(String environment, MonotonicClock clock) {
       if (!environment.equals("local") && !environment.equals("test")) {
         throw new IllegalStateException(
             "the memory secret store is for tests and local development: APP_ENV is '"
                 + environment
                 + "', not local or test");
       }
-      return cached(store, cache, lookup);
+      return cache.ttl().isZero() ? store : new CachingSecretStore(store, cache, clock);
     }
   }
 
@@ -196,6 +221,11 @@ public final class SecretStores {
 
     @Override
     public SecretStore create(String name, Lookup lookup) {
+      throw new IllegalStateException(SecretsModule.BLOCKED);
+    }
+
+    /** Linear-boot factory method; fails naming PlatformSecrets. */
+    public SecretStore create(String name, Boot boot) {
       throw new IllegalStateException(SecretsModule.BLOCKED);
     }
   }
@@ -212,5 +242,12 @@ public final class SecretStores {
     return cache.ttl().isZero()
         ? store
         : new CachingSecretStore(store, cache, lookup.get(MonotonicClock.class));
+  }
+
+  /** Wraps a store in the framework's cache using the boot monotonic clock. */
+  public static SecretStore cached(SecretStore store, CachePolicy cache, Boot boot) {
+    return cache.ttl().isZero()
+        ? store
+        : new CachingSecretStore(store, cache, boot.monotonicClock());
   }
 }

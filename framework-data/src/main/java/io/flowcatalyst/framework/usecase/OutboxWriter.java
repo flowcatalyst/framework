@@ -2,7 +2,10 @@ package io.flowcatalyst.framework.usecase;
 
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.database.MigrationSet;
 import io.flowcatalyst.framework.trace.SpanContext;
 import io.flowcatalyst.framework.trace.Trace;
 import io.flowcatalyst.framework.trace.TraceHeaders;
@@ -82,6 +85,16 @@ public final class OutboxWriter implements Sink {
    * @param ids generates the audit rows' ids
    * @param clock the wall-clock source for {@code created_at}
    */
+  /** Declares the {@code outbox_messages} migration on an application for linear assembly. */
+  public static void declare(FwApp app) {
+    MigrationSet.contribute(app.module(OutboxModule.ID), OutboxWriter.class, "db/migration/outbox");
+  }
+
+  /** Creates an {@link OutboxWriter} using the boot ids and clock. */
+  public static OutboxWriter create(Boot boot) {
+    return new OutboxWriter(boot.ids(), boot.clock());
+  }
+
   public OutboxWriter(Ids ids, InstantSource clock) {
     this.ids = ids;
     this.clock = clock;

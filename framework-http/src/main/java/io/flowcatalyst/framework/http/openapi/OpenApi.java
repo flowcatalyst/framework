@@ -1,8 +1,10 @@
 package io.flowcatalyst.framework.http.openapi;
 
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.DeclarationCommand;
 import io.flowcatalyst.framework.core.Declarations;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.http.Operation;
 import java.util.ArrayList;
@@ -34,6 +36,11 @@ public final class OpenApi {
     app.contribute(Contribution.class, new Contribution.Operations(app.moduleId(), List.of(operations)));
   }
 
+  /** Declares operations through a linear {@link Declarer}. */
+  public static void declare(Declarer d, Operation<?, ?>... operations) {
+    d.contribute(Contribution.class, new Contribution.Operations(d.moduleId(), List.of(operations)));
+  }
+
   /**
    * The document's title and version; once per application (a missing or a second one is a dump
    * problem).
@@ -44,6 +51,11 @@ public final class OpenApi {
    */
   public static void info(AppBuilder app, String title, String version) {
     app.contribute(Contribution.class, new Contribution.Info(app.moduleId(), title, version));
+  }
+
+  /** Declares the document's title and version through a linear {@link Declarer}. */
+  public static void info(Declarer d, String title, String version) {
+    d.contribute(Contribution.class, new Contribution.Info(d.moduleId(), title, version));
   }
 
   /**
@@ -60,6 +72,11 @@ public final class OpenApi {
     app.contribute(Contribution.class, new Contribution.TypeSchema(app.moduleId(), type, schema));
   }
 
+  /** Registers a custom type schema through a linear {@link Declarer}. */
+  public static void schema(Declarer d, Class<?> type, Schema schema) {
+    d.contribute(Contribution.class, new Contribution.TypeSchema(d.moduleId(), type, schema));
+  }
+
   /**
    * Gives a record, enum or sealed interface another component name, to resolve two types that
    * produce one name.
@@ -70,6 +87,11 @@ public final class OpenApi {
    */
   public static void name(AppBuilder app, Class<?> type, String name) {
     app.contribute(Contribution.class, new Contribution.TypeName(app.moduleId(), type, name));
+  }
+
+  /** Registers a component name override through a linear {@link Declarer}. */
+  public static void name(Declarer d, Class<?> type, String name) {
+    d.contribute(Contribution.class, new Contribution.TypeName(d.moduleId(), type, name));
   }
 
   /**
@@ -85,6 +107,11 @@ public final class OpenApi {
     app.contribute(Contribution.class, new Contribution.PropertySchema(app.moduleId(), record, component, schema));
   }
 
+  /** Replaces a record property schema through a linear {@link Declarer}. */
+  public static void property(Declarer d, Class<? extends Record> record, String component, Schema schema) {
+    d.contribute(Contribution.class, new Contribution.PropertySchema(d.moduleId(), record, component, schema));
+  }
+
   /**
    * Contributes a security scheme: called by the module that resolves the {@code Context}
    * ({@code framework-auth} contributes {@code session} and {@code bearer}; an application with its
@@ -98,6 +125,11 @@ public final class OpenApi {
     app.contribute(Contribution.class, new Contribution.Security(app.moduleId(), name, scheme));
   }
 
+  /** Contributes a security scheme through a linear {@link Declarer}. */
+  public static void securityScheme(Declarer d, String name, SecurityScheme scheme) {
+    d.contribute(Contribution.class, new Contribution.Security(d.moduleId(), name, scheme));
+  }
+
   /**
    * The operations modules declared, for the HTTP module to pass to {@code Routes.declare}.
    *
@@ -106,6 +138,11 @@ public final class OpenApi {
    */
   public static List<Operation<?, ?>> operations(Lookup lookup) {
     return operations(lookup.contributions(Contribution.class));
+  }
+
+  /** The operations declared on the application, from {@link Boot}. */
+  public static List<Operation<?, ?>> operations(Boot boot) {
+    return operations(boot.contributions(Contribution.class));
   }
 
   /**
@@ -161,7 +198,15 @@ public final class OpenApi {
    * @return every problem, or empty when no operation is declared or the document builds
    */
   public static List<String> check(Lookup lookup) {
-    List<Contribution> all = lookup.contributions(Contribution.class);
+    return checkContributions(lookup.contributions(Contribution.class));
+  }
+
+  /** Start-up OpenAPI check from {@link Boot}. */
+  public static List<String> check(Boot boot) {
+    return checkContributions(boot.contributions(Contribution.class));
+  }
+
+  private static List<String> checkContributions(List<Contribution> all) {
     if (operations(all).isEmpty()) {
       return List.of();
     }
@@ -191,6 +236,11 @@ public final class OpenApi {
    */
   public static OpenApiDocument operationsDocument(Lookup lookup) {
     return Emitter.emit(lookup.contributions(Contribution.class), true);
+  }
+
+  /** {@link #operationsDocument(Declarations)} from {@link Boot}. */
+  public static OpenApiDocument operationsDocument(Boot boot) {
+    return Emitter.emit(boot.contributions(Contribution.class), true);
   }
 
   /**

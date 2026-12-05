@@ -114,7 +114,7 @@ public final class DatabaseModule implements Module {
     }
   }
 
-  private static void migrate(Instances<Database> instances, List<MigrationSet> sets) {
+  static void migrate(Instances<Database> instances, List<MigrationSet> sets) {
     if (sets.isEmpty() || instances.names().isEmpty()) {
       return;
     }
@@ -125,7 +125,7 @@ public final class DatabaseModule implements Module {
     Migrations.apply(target.name(), target.dataSource(), sets);
   }
 
-  private static Database createInstance(
+  static Database createInstance(
       String name, InstanceConfig config, boolean spans, Metrics metrics, MonotonicClock clock) {
     String url = config.string("url");
     String username = config.string("username", "");

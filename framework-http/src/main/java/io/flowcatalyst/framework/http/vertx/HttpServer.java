@@ -85,7 +85,7 @@ public final class HttpServer implements io.flowcatalyst.framework.http.HttpServ
     this(host, port, maxBodyBytes, 0, requestTimeout, shutdownGrace, clock);
   }
 
-  HttpServer(
+  public HttpServer(
       String host,
       int port,
       long maxBodyBytes,
@@ -151,7 +151,7 @@ public final class HttpServer implements io.flowcatalyst.framework.http.HttpServ
    * @param defaultGrace the shutdown grace when {@code http.shutdown-grace} is not set
    * @throws IllegalStateException when the address cannot be bound
    */
-  void start(Dispatcher dispatcher, Duration defaultGrace) {
+  public void start(Dispatcher dispatcher, Duration defaultGrace) {
     Duration configured = configuredGrace;
     this.shutdownGrace = configured != null ? configured : defaultGrace;
     Vertx v = Vertx.vertx(new VertxOptions().setEventLoopPoolSize(1));
@@ -202,7 +202,7 @@ public final class HttpServer implements io.flowcatalyst.framework.http.HttpServ
   }
 
   /** Stops accepting, lets in-flight requests finish up to the grace period, then stops. */
-  void stop() {
+  public void stop() {
     if (draining.compareAndSet(false, true)) {
       runBeforeDrain();
     }

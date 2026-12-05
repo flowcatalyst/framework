@@ -53,6 +53,15 @@ public final class Declarer {
     app.registerDeclarationCommand(moduleId, Objects.requireNonNull(command, "command"));
   }
 
+  /**
+   * Declares a build-phase CLI command (such as {@code sync}) so {@code list} displays it without
+   * loading configuration or starting infrastructure. Bind its handler via {@link Boot#command}.
+   */
+  public void command(String name, String description) {
+    app.registerDeclaredCommand(
+        moduleId, Objects.requireNonNull(name, "name"), Objects.requireNonNull(description, "description"));
+  }
+
   /** Records a start-up problem attributed to this module. */
   public void problem(@Nullable String key, String message) {
     app.recordProblem(Problem.of(moduleId, key, Objects.requireNonNull(message, "message")));

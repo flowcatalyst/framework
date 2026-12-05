@@ -1,15 +1,44 @@
 package io.flowcatalyst.framework.redis;
 
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Instances;
 import java.util.Set;
 
-/** The registry of named Redis connections. Provided by {@link RedisModule}. */
+/** The registry of named Redis connections. */
 public final class RedisConnections implements AutoCloseable {
+
+  /** The module id. */
+  public static final String ID = RedisModule.ID;
 
   private final Instances<RedisConnection> instances;
 
   RedisConnections(Instances<RedisConnection> instances) {
     this.instances = instances;
+  }
+
+  /** Declares the {@code redis} module on an application for linear assembly. */
+  public static void declare(FwApp app) {
+    app.module(ID);
+  }
+
+  /** Builds all configured {@code redis} instances, registers health checks, and closes pools on shutdown. */
+  public static RedisConnections build(Boot boot) {
+    Instances<RedisConnection> instances =
+        Instances.build(
+            RedisConnection.class,
+            ID,
+            "redis",
+            boot.config(),
+            (name, section, built) ->
+                RedisModule.createInstance(name, section, boot.monotonicClock(), boot.metrics()));
+    RedisConnections connections = new RedisConnections(instances);
+    boot.onClose(ID, connections);
+    for (String name : connections.names()) {
+      RedisConnection connection = connections.get(name);
+      boot.health().add("redis:" + name, connection::ping);
+    }
+    return connections;
   }
 
   /**

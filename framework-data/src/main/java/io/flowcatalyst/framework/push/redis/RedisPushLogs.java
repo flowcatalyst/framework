@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.push.redis;
 
 import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Provider;
 import io.flowcatalyst.framework.push.Log;
 import io.flowcatalyst.framework.push.PushModule;
@@ -29,6 +30,34 @@ public final class RedisPushLogs {
    *
    * @return the provider, for {@code PushModule.Builder.redis}
    */
+  /** Creates a Redis push log for linear boot using {@code push.redis-instance} (or default). */
+  public static Log create(RedisConnections connections, Boot boot) {
+    return create(connections, "", boot);
+  }
+
+  /** Creates a Redis push log for linear boot with a key prefix. */
+  public static Log create(RedisConnections connections, String prefix, Boot boot) {
+    if (prefix.length() > MAX_PREFIX_LENGTH) {
+      throw new IllegalArgumentException("prefix must be at most 100 characters");
+    }
+    String instance = boot.config().find(PushModule.REDIS_INSTANCE).orElse("");
+    RedisConnection chosen;
+    if (instance.isEmpty()) {
+      try {
+        chosen = connections.defaultInstance();
+      } catch (IllegalStateException e) {
+        throw new IllegalStateException("push.driver is redis, but no Redis instance is configured", e);
+      }
+    } else {
+      try {
+        chosen = connections.get(instance);
+      } catch (IllegalArgumentException e) {
+        throw new IllegalArgumentException("push.redis-instance: " + e.getMessage(), e);
+      }
+    }
+    return new RedisPushLog(chosen.client(), prefix);
+  }
+
   public static Provider<Log> redis() {
     return redis("");
   }

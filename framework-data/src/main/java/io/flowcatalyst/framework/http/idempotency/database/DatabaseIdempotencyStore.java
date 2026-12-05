@@ -1,17 +1,32 @@
 package io.flowcatalyst.framework.http.idempotency.database;
 
+import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.LoopOptions;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.MigrationSet;
+import io.flowcatalyst.framework.http.Request;
+import io.flowcatalyst.framework.http.Response;
+import io.flowcatalyst.framework.http.idempotency.Idempotency;
 import io.flowcatalyst.framework.http.idempotency.IdempotencyRecord;
 import io.flowcatalyst.framework.http.idempotency.IdempotencyScope;
 import io.flowcatalyst.framework.http.idempotency.IdempotencyStore;
 import io.flowcatalyst.framework.http.idempotency.StoredAnswer;
+import io.flowcatalyst.framework.pipeline.Middleware;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.util.Optional;
 import javax.sql.DataSource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Idempotency keys in PostgreSQL ({@code fw_idempotency_keys}, the migration set of module {@code
@@ -20,6 +35,54 @@ import javax.sql.DataSource;
  * of two concurrent reservations (or takeovers) exactly one wins.
  */
 public final class DatabaseIdempotencyStore implements IdempotencyStore {
+
+  private static final Logger LOG = LoggerFactory.getLogger(DatabaseIdempotencyStore.class);
+
+  /** Built idempotency store, validated options, and ready-to-mount middleware. */
+  public record Built(
+      DatabaseIdempotencyStore store,
+      Idempotency.Options options,
+      Middleware<Request, Response> middleware) {}
+
+  /** Declares {@code idempotency.*} settings and the {@code fw_idempotency_keys} migration. */
+  public static void declare(FwApp app) {
+    Declarer d = app.module(IdempotencyDatabaseModule.ID);
+    d.claimComponent("idempotency");
+    d.declare(IdempotencyDatabaseModule.RETENTION);
+    d.declare(IdempotencyDatabaseModule.WAIT);
+    d.declare(IdempotencyDatabaseModule.IN_FLIGHT_TIMEOUT);
+    MigrationSet.contribute(d, DatabaseIdempotencyStore.class, "db/migration/http-idempotency");
+  }
+
+  /** Builds the store, validated options, middleware, and registers the hourly prune loop. */
+  public static Built build(Boot boot, Database database) {
+    Config config = boot.config();
+    Idempotency.Options options =
+        new Idempotency.Options(
+            config.get(IdempotencyDatabaseModule.RETENTION),
+            config.get(IdempotencyDatabaseModule.WAIT),
+            config.get(IdempotencyDatabaseModule.IN_FLIGHT_TIMEOUT));
+    DatabaseIdempotencyStore store = new DatabaseIdempotencyStore(database.dataSource());
+    Duration retention = options.retention();
+    InstantSource clock = boot.clock();
+    boot.background()
+        .loop(
+            "http-idempotency-prune",
+            LoopOptions.every(Duration.ofHours(1)),
+            tick -> {
+              int total = 0;
+              int deleted;
+              do {
+                deleted = store.prune(clock.instant().minus(retention), IdempotencyDatabaseModule.PRUNE_BATCH);
+                total += deleted;
+              } while (deleted == IdempotencyDatabaseModule.PRUNE_BATCH && !tick.stopping());
+              if (total > 0) {
+                LOG.debug("forgot {} idempotency keys older than {}", total, retention);
+              }
+            });
+    Middleware<Request, Response> mw = Idempotency.middleware(store, clock, options);
+    return new Built(store, options, mw);
+  }
 
   static final String RESERVE =
       """

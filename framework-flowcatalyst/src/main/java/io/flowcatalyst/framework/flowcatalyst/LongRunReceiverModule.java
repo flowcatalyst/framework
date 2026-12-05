@@ -3,6 +3,8 @@ package io.flowcatalyst.framework.flowcatalyst;
 import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Module;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
@@ -66,15 +68,30 @@ public final class LongRunReceiverModule implements Module {
     app.contribute(ApplicationEventType.class, new ApplicationEventType(ID, ":long-run:run:ended", ENDED_NAME, ENDED_DESCRIPTION));
   }
 
+  /** Declares the {@code {app}:long-run:run:ended} platform event type for linear assembly. */
+  public static void declare(FwApp app) {
+    app.module(ID)
+        .contribute(
+            ApplicationEventType.class,
+            new ApplicationEventType(ID, ":long-run:run:ended", ENDED_NAME, ENDED_DESCRIPTION));
+  }
+
+  /** Connects {@code runs} to the platform's dispatch receiver during linear boot. */
+  public static void mount(Boot boot, PlatformClient client, Receivers receivers, LongRuns runs) {
+    mount(boot.config(), client, receivers, runs);
+  }
+
   @Override
   public void boot(App app) {
-    PlatformClient client = app.get(PlatformClient.class);
-    LongRuns runs = app.get(LongRuns.class);
+    mount(app.config(), app.get(PlatformClient.class), app.get(Receivers.class), app.get(LongRuns.class));
+  }
+
+  private static void mount(Config config, PlatformClient client, Receivers receivers, LongRuns runs) {
     if (!client.isEnabled()) {
       if (runs.deliversLocally()) {
         LOG.info(
             "flowcatalyst: the module is disabled; the dispatch jobs of long-running operations are delivered in this process"
-                + " (LongRunModule.builder().localDelivery())");
+                + " (LongRuns.builder(...).localDelivery())");
       } else {
         LOG.warn(
             "flowcatalyst: the module is disabled, so nothing delivers the dispatch jobs of long-running operations; a run cannot"
@@ -87,11 +104,10 @@ public final class LongRunReceiverModule implements Module {
           List.of(
               Problem.of(
                   FlowCatalystModule.ID,
-                  "LongRunReceiverModule",
+                  "LongRunReceiver",
                   "the long-run module was built with localDelivery(), which delivers the runs' dispatch jobs in this process; it cannot"
                       + " be used together with the platform's receiver: remove the option, or set flowcatalyst.enabled to false")));
     }
-    Config config = app.config();
     List<Problem> problems = new ArrayList<>();
     if (config.find(FlowCatalystModule.SUBSCRIPTION_TARGET_BASE_URL).isEmpty()) {
       problems.add(
@@ -111,14 +127,15 @@ public final class LongRunReceiverModule implements Module {
       throw new StartupException(problems);
     }
     String application = client.application().value();
-    Receivers receivers = app.get(Receivers.class);
     try {
       runs.deliverTo(application, receivers.dispatchTarget(LongRuns.ENDPOINT_NAME));
     } catch (IllegalStateException | IllegalArgumentException e) {
       throw new StartupException(
           List.of(
               Problem.of(
-                  FlowCatalystModule.ID, FlowCatalystModule.SUBSCRIPTION_TARGET_BASE_URL.key(), String.valueOf(e.getMessage()))));
+                  FlowCatalystModule.ID,
+                  FlowCatalystModule.SUBSCRIPTION_TARGET_BASE_URL.key(),
+                  String.valueOf(e.getMessage()))));
     }
     receivers.onDispatch(
         LongRuns.ENDPOINT_NAME,

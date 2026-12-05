@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.objectstore;
 
 import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Lookup;
 import java.io.IOException;
 import java.time.InstantSource;
@@ -116,6 +117,12 @@ public final class ObjectStoreFactories {
       long stream = maxStreamBytes == 0 ? maxBytes : maxStreamBytes;
       return new MemoryObjectStore(name, maxBytes, stream, lookup.get(InstantSource.class));
     }
+
+    /** Linear-boot factory method. */
+    public ObjectStore create(String name, Boot boot) {
+      long stream = maxStreamBytes == 0 ? maxBytes : maxStreamBytes;
+      return new MemoryObjectStore(name, maxBytes, stream, boot.clock());
+    }
   }
 
   /**
@@ -169,7 +176,15 @@ public final class ObjectStoreFactories {
 
     @Override
     public ObjectStore create(String name, Lookup lookup) {
-      String environment = lookup.get(Config.class).environment();
+      return createWith(name, lookup.get(Config.class).environment(), lookup.get(InstantSource.class));
+    }
+
+    /** Linear-boot factory method. */
+    public ObjectStore create(String name, Boot boot) {
+      return createWith(name, boot.config().environment(), boot.clock());
+    }
+
+    private ObjectStore createWith(String name, String environment, InstantSource clock) {
       if (!environment.equals("local") && !environment.equals("test")) {
         throw new IllegalStateException(
             "the folder object store is allowed only when APP_ENV is local or test (it is '"
@@ -178,7 +193,7 @@ public final class ObjectStoreFactories {
       }
       try {
         Files.createDirectories(directory);
-        return new FolderObjectStore(name, directory.toRealPath(), maxBytes, maxStreamBytes, lookup.get(InstantSource.class));
+        return new FolderObjectStore(name, directory.toRealPath(), maxBytes, maxStreamBytes, clock);
       } catch (IOException e) {
         throw new IllegalArgumentException("directory " + directory + " cannot be created or resolved", e);
       }

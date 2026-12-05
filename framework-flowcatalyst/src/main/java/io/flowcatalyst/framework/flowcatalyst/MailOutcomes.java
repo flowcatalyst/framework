@@ -3,6 +3,8 @@ package io.flowcatalyst.framework.flowcatalyst;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.core.App;
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.core.Module;
 import java.nio.charset.StandardCharsets;
@@ -87,6 +89,17 @@ public final class MailOutcomes implements Module {
    * @param handler the handler
    * @return the module
    */
+  /** Declares a mail-outcomes subscription endpoint during linear declaration. */
+  public static void declare(Declarer declarer, String endpoint) {
+    declarer.contribute(Endpoint.class, new Endpoint(endpoint));
+  }
+
+  /** Registers a mail-outcomes dispatch handler on {@code receivers} during linear boot. */
+  public static void mount(Receivers receivers, String endpoint, Handler handler) {
+    MailOutcomes mo = new MailOutcomes(endpoint, handler);
+    receivers.onDispatch(endpoint, MailOutcome.PATTERN, mo::deliver);
+  }
+
   public static MailOutcomes module(String endpoint, Handler handler) {
     return new MailOutcomes(endpoint, handler);
   }
@@ -146,8 +159,17 @@ public final class MailOutcomes implements Module {
 
   /** The subscriptions of the contributed endpoints, targeted at {@code {receiversPath}/dispatch/{endpoint}}. */
   static List<Definitions.Contribution> subscriptions(Lookup lookup, String receiversPath) {
+    return subscriptionsFrom(lookup.contributions(Endpoint.class), receiversPath);
+  }
+
+  static List<Definitions.Contribution> subscriptions(Boot boot, String receiversPath) {
+    return subscriptionsFrom(boot.contributions(Endpoint.class), receiversPath);
+  }
+
+  private static List<Definitions.Contribution> subscriptionsFrom(
+      List<Endpoint> endpoints, String receiversPath) {
     List<Definitions.Contribution> out = new ArrayList<>();
-    for (Endpoint e : lookup.contributions(Endpoint.class)) {
+    for (Endpoint e : endpoints) {
       out.add(
           new Definitions.Contribution(
               "mail-outcomes:" + e.name(),

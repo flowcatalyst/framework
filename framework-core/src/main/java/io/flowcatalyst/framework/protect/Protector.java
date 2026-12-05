@@ -1,10 +1,13 @@
 package io.flowcatalyst.framework.protect;
 
 import com.google.errorprone.annotations.CheckReturnValue;
-
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.locks.LockKey;
 import io.flowcatalyst.framework.locks.LockStore;
 import io.flowcatalyst.framework.locks.LockStoreUnavailableException;
@@ -25,6 +28,7 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -636,6 +640,108 @@ public final class Protector {
       case MALFORMED -> "malformed";
       case UNAVAILABLE, READ_ONLY -> "unavailable";
     };
+  }
+
+  /** The module id. */
+  public static final String ID = "protect";
+
+  /** The default secret name holding a client's key ring. */
+  public static final String DEFAULT_KEY_NAME = "data-key";
+
+  private static final int MAX_LOCK_NAME = 200;
+
+  /** Declares the {@code protect} component on an application. */
+  public static void declare(FwApp app) {
+    app.module(ID).claimComponent(ID);
+  }
+
+  /** Starts a linear builder for {@link Protector}. */
+  public static Builder builder(Boot boot, SecretResolver secrets) {
+    return new Builder(boot, secrets);
+  }
+
+  /** Linear builder for {@link Protector}. */
+  public static final class Builder {
+    private final Boot boot;
+    private final SecretResolver secrets;
+    private final List<ProtectedField> fields = new ArrayList<>();
+    private SecretRef keyRef = SecretRef.of(DEFAULT_KEY_NAME);
+    private @Nullable LockStore lockStore;
+
+    private Builder(Boot boot, SecretResolver secrets) {
+      this.boot = boot;
+      this.secrets = secrets;
+    }
+
+    public Builder field(ProtectedField field) {
+      fields.add(field);
+      return this;
+    }
+
+    public Builder fields(ProtectedField... values) {
+      fields.addAll(List.of(values));
+      return this;
+    }
+
+    public Builder keyRef(SecretRef value) {
+      this.keyRef = value;
+      return this;
+    }
+
+    public Builder locks(LockStore lockStore) {
+      this.lockStore = lockStore;
+      return this;
+    }
+
+    public Protector build() {
+      List<Problem> problems = new ArrayList<>();
+      Map<String, ProtectedField> declared = new LinkedHashMap<>();
+      for (ProtectedField f : fields) {
+        String problem = f.problem();
+        if (problem == null && declared.containsKey(f.label())) {
+          problem = "two protected fields have the label '" + f.label() + "'";
+        }
+        if (problem != null) {
+          problems.add(Problem.of(ID, "field " + f.label(), problem));
+          continue;
+        }
+        declared.put(f.label(), f);
+      }
+      String secretKey = "secret " + keyRef;
+      boolean writable = false;
+      if (Protector.lockName(keyRef).length() > MAX_LOCK_NAME) {
+        problems.add(
+            Problem.of(
+                ID,
+                secretKey,
+                "the store and the name of the key's secret are too long together to name the key's lock"));
+      } else {
+        try {
+          writable = secrets.writable(keyRef);
+        } catch (RuntimeException e) {
+          problems.add(Problem.of(ID, secretKey, "no secrets store for the clients' keys: " + e.getMessage()));
+        }
+      }
+      if (lockStore == null && writable) {
+        problems.add(
+            Problem.of(
+                ID,
+                secretKey,
+                "the secret store of the clients' keys can be written to, so a client's key is created on its first protected"
+                    + " write, and that needs a lock every replica shares: Protector.builder(...).locks(lockStore)"));
+      }
+      Counter ops =
+          boot.metrics()
+              .counter(
+                  "fw_protect_operations_total",
+                  "Seals, opens and index values of protected fields, by operation and outcome.",
+                  "op",
+                  "outcome");
+      if (!problems.isEmpty()) {
+        throw new StartupException(problems);
+      }
+      return new Protector(secrets, keyRef, lockStore, writable, boot.clock(), declared, ops);
+    }
   }
 
   @Override

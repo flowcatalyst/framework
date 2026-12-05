@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.mail.MailModule;
 import io.flowcatalyst.framework.mail.MailType;
@@ -34,6 +35,15 @@ public final class PlatformMail {
    *
    * @return the sync
    */
+  /** Contributes declared mail types for platform definition sync during linear declaration. */
+  public static void declare(Declarer declarer, List<MailType> types) {
+    for (MailType t : types) {
+      declarer.contribute(
+          MailTypeDefinition.class,
+          new MailTypeDefinition(t.code(), t.name(), t.description(), t.repeatWindow().toSeconds()));
+    }
+  }
+
   public static MailModule.Sync sync() {
     return (AppBuilder app, List<MailType> types) -> {
       for (MailType t : types) {

@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.metering.CheckRefusedException;
 import io.flowcatalyst.framework.metering.Meter;
@@ -61,6 +62,20 @@ public final class PlatformMetering {
    *
    * @return the factory
    */
+  /** Contributes declared meters for platform definition sync during linear declaration. */
+  public static void declare(Declarer declarer, List<Meter> meters) {
+    for (Meter m : meters) {
+      declarer.contribute(
+          MeterDefinition.class,
+          new MeterDefinition(m.code(), m.name(), m.description(), m.unit()));
+    }
+  }
+
+  /** Creates a {@link MeteringPlatform} backed by the given {@link PlatformClient} for linear boot. */
+  public static MeteringPlatform platform(PlatformClient client) {
+    return new Checks(client);
+  }
+
   public static MeteringModule.PlatformFactory platform() {
     return new MeteringModule.PlatformFactory() {
       @Override

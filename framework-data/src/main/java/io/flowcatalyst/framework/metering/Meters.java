@@ -1,9 +1,22 @@
 package io.flowcatalyst.framework.metering;
 
+import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.core.LoopOptions;
+import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.core.Unavailability;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.locks.LockGate;
+import io.flowcatalyst.framework.locks.LockKey;
+import io.flowcatalyst.framework.locks.LockStore;
 import io.flowcatalyst.framework.metrics.Counter;
+import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.usecase.ModuleStep;
 import io.flowcatalyst.framework.usecase.OutboxItem;
 import java.sql.Connection;
@@ -33,6 +46,189 @@ import tools.jackson.databind.json.JsonMapper;
  * {@link MeteringModule}; look it up with {@code app.get(Meters.class)}. Thread-safe.
  */
 public final class Meters {
+
+  /** The module id. */
+  public static final String ID = MeteringModule.ID;
+
+  /** Declared meters returned by {@link #declare(FwApp, Meter...)}. */
+  public record Declared(List<Meter> meters) {}
+
+  /** Declares {@code metering.*} settings and the application's meters. */
+  public static Declared declare(FwApp app, Meter... meters) {
+    return declare(app, List.of(meters));
+  }
+
+  /** Declares {@code metering.*} settings and the application's meters. */
+  public static Declared declare(FwApp app, List<Meter> meters) {
+    Declarer d = app.module(ID);
+    d.claimComponent("metering");
+    d.declare(MeteringModule.DRIVER);
+    d.declare(MeteringModule.CHECK_CACHE_TTL);
+    d.declare(MeteringModule.CHECK_TIMEOUT);
+    d.declare(MeteringModule.REFUSALS_INTERVAL);
+    return new Declared(List.copyOf(meters));
+  }
+
+  /** Starts a linear builder for {@link Meters}. */
+  public static Builder builder(Boot boot, Declared declared, Database database) {
+    return new Builder(boot, declared, database);
+  }
+
+  /** Linear builder for {@link Meters}. */
+  public static final class Builder {
+    private final Boot boot;
+    private final Declared declared;
+    private final Database database;
+    private @Nullable MeteringPlatform platform;
+    private @Nullable LockStore lockStore;
+
+    private Builder(Boot boot, Declared declared, Database database) {
+      this.boot = boot;
+      this.declared = declared;
+      this.database = database;
+    }
+
+    public Builder platform(@Nullable MeteringPlatform platform) {
+      this.platform = platform;
+      return this;
+    }
+
+    public Builder locks(@Nullable LockStore lockStore) {
+      this.lockStore = lockStore;
+      return this;
+    }
+
+    public Meters build() {
+      Config config = boot.config();
+      List<Problem> problems = new ArrayList<>();
+      MeteringModule.Driver driver = config.get(MeteringModule.DRIVER);
+      Duration ttl = config.get(MeteringModule.CHECK_CACHE_TTL);
+      if (ttl.isNegative() || ttl.compareTo(Duration.ofMinutes(5)) > 0) {
+        problems.add(
+            Problem.of(ID, MeteringModule.CHECK_CACHE_TTL.key(), "must be 0s to 5m, was " + ttl));
+      }
+      Duration timeout = config.get(MeteringModule.CHECK_TIMEOUT);
+      if (timeout.compareTo(Duration.ofMillis(50)) < 0
+          || timeout.compareTo(Duration.ofSeconds(5)) > 0) {
+        problems.add(
+            Problem.of(
+                ID, MeteringModule.CHECK_TIMEOUT.key(), "must be 50ms to 5s, was " + timeout));
+      }
+      Duration refusalsEvery = config.get(MeteringModule.REFUSALS_INTERVAL);
+      if (!refusalsEvery.isZero()
+          && (refusalsEvery.compareTo(Duration.ofSeconds(10)) < 0
+              || refusalsEvery.compareTo(Duration.ofHours(1)) > 0)) {
+        problems.add(
+            Problem.of(
+                ID,
+                MeteringModule.REFUSALS_INTERVAL.key(),
+                "must be 0s (off) or from 10s to 1h, was " + refusalsEvery));
+      }
+      String env = config.environment();
+      MeteringPlatform made = platform;
+      String application = null;
+      switch (driver) {
+        case LOG -> {
+          if (!env.equals("local") && !env.equals("test")) {
+            problems.add(
+                Problem.of(
+                    ID,
+                    MeteringModule.DRIVER.key(),
+                    "the log driver is allowed only when APP_ENV is local or test (it is '"
+                        + env
+                        + "'); elsewhere usage goes to the platform"));
+          }
+          application = boot.appName();
+        }
+        case PLATFORM -> {
+          if (made == null || !made.enabled()) {
+            problems.add(
+                Problem.of(
+                    ID,
+                    MeteringModule.DRIVER.key(),
+                    "the platform driver needs the FlowCatalyst module, enabled: pass"
+                        + " Meters.builder(...).platform(...), or set metering.driver to log"
+                        + " (APP_ENV local or test only)"));
+          } else {
+            application = made.application();
+          }
+        }
+      }
+      Map<String, Meter> map = new LinkedHashMap<>();
+      for (Meter meter : declared.meters()) {
+        for (String problem : meter.problems(application)) {
+          problems.add(Problem.of(ID, "meter " + meter.code(), problem));
+        }
+        if (map.containsKey(meter.code())) {
+          problems.add(
+              Problem.of(
+                  ID, "meter " + meter.code(), "two meters have the code '" + meter.code() + "'"));
+          continue;
+        }
+        map.put(meter.code(), meter);
+      }
+      if (!problems.isEmpty()) {
+        throw new StartupException(problems);
+      }
+      Metrics metrics = boot.metrics();
+      Counter recorded =
+          metrics.counter(
+              "fw_usage_recorded_total",
+              "USAGE rows written to the outbox, by meter, counted once the use case has committed.",
+              "meter");
+      Counter checks =
+          metrics.counter(
+              "fw_usage_checks_total",
+              "Quota checks by meter and outcome: allowed, exceeded, unavailable, allowed_cached, exceeded_cached.",
+              "meter",
+              "outcome");
+      Counter refused =
+          metrics.counter(
+              "fw_usage_refused_total",
+              "USAGE rows the platform refused (a bug in the application: the row is kept and not retried), by meter and the platform's code; each row once.",
+              "meter",
+              "code");
+      Meters result =
+          new Meters(
+              driver,
+              map,
+              driver == MeteringModule.Driver.PLATFORM ? made : null,
+              boot.ids(),
+              boot.clock(),
+              ttl,
+              timeout,
+              recorded,
+              checks,
+              refused);
+      boot.unavailability()
+          .add(
+              failure ->
+                  failure instanceof QuotaUnavailableException
+                      ? new Unavailability.Result(null)
+                      : null);
+      DataSource ds = database.dataSource();
+      if (driver == MeteringModule.Driver.LOG) {
+        LOG.atInfo()
+            .addKeyValue("environment", env)
+            .log(
+                "metering: the log driver logs each USAGE row in place of delivery and allows every check; in production usage goes to the platform");
+        boot.background()
+            .loop(LOG_LOOP_NAME, LoopOptions.every(LOG_POLL_INTERVAL), tick -> result.logPass(ds));
+      } else if (refusalsEvery.isPositive()) {
+        LoopOptions opts =
+            LoopOptions.every(refusalsEvery)
+                .initialDelay(refusalsEvery)
+                .jitter(refusalsEvery.dividedBy(10));
+        if (lockStore != null) {
+          opts =
+              opts.gatedBy(
+                  LockGate.of(lockStore, LockKey.service(REFUSALS_LOCK_NAME), REFUSALS_LEASE));
+        }
+        boot.background().loop(REFUSALS_LOOP_NAME, opts, tick -> result.refusalsPass(ds));
+      }
+      return result;
+    }
+  }
 
   /** The smallest quantity of a record or a check. */
   public static final long MIN_QUANTITY = 1;

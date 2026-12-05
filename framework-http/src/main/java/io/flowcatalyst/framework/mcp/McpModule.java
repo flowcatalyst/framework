@@ -201,7 +201,7 @@ public final class McpModule implements Module {
    * The endpoint's canonical URI (contract section 4.4), from {@code mcp.public-url} or its default;
    * refused with the problem when the URL is missing or not acceptable.
    */
-  private static ResourceUris.Canonical resource(Config config) {
+  static ResourceUris.Canonical resource(Config config) {
     String publicUrl = settingOr(config, PUBLIC_URL, "auth.public-base-url", config.get(PATH));
     boolean local = config.environment().equals("local") || config.environment().equals("test");
     if (publicUrl.isEmpty()) {
@@ -277,7 +277,7 @@ public final class McpModule implements Module {
   private record Endpoint(@Nullable McpEndpoint served) {}
 
   /** The tools checked against what the modules declared. */
-  private static ToolSpecs.Compiled compiled(
+  static ToolSpecs.Compiled compiled(
       List<McpTool> tools, List<Operation<?, ?>> declared, OpenApiDocument doc) {
     return switch (doc) {
       case OpenApiDocument.Written w -> ToolSpecs.compile(tools, declared, w.json(), List.of());
@@ -347,7 +347,7 @@ public final class McpModule implements Module {
    * "". The other module's setting is read by its key from what the configuration reports, so that
    * this module does not depend on the auth module.
    */
-  private static String settingOr(Config config, Setting<String> own, String fallbackKey, String suffix) {
+  static String settingOr(Config config, Setting<String> own, String fallbackKey, String suffix) {
     String v = config.find(own).orElse("");
     if (!v.isBlank()) {
       return v;
@@ -407,7 +407,7 @@ public final class McpModule implements Module {
   }
 
   /** {@code mcp-tools [--out <file>]}: the tools after {@code register} only (contract section 7). */
-  private static final class ToolsCommand implements DeclarationCommand {
+  static final class ToolsCommand implements DeclarationCommand {
 
     @Override
     public String name() {

@@ -2,6 +2,7 @@ package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.context.ApplicationCode;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.mcp.McpModule;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -42,6 +43,11 @@ public final class PlatformResources {
    *
    * @return the sync
    */
+  /** Contributes the MCP endpoint resource for platform definition sync during linear declaration. */
+  public static void declare(Declarer declarer, ApplicationCode application) {
+    declarer.contribute(ResourceSource.class, new ResourceSource(application));
+  }
+
   public static McpModule.Sync sync() {
     return (app, application) -> app.contribute(ResourceSource.class, new ResourceSource(application));
   }

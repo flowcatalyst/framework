@@ -1,8 +1,11 @@
 package io.flowcatalyst.framework.locks.database;
 
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.database.Databases;
+import io.flowcatalyst.framework.database.MigrationSet;
 import io.flowcatalyst.framework.locks.LockStore;
 import io.flowcatalyst.framework.locks.LockStoreFactory;
 
@@ -37,6 +40,17 @@ public final class DatabaseLockStores {
    */
   public static LockStoreFactory database(String instance) {
     return (name, lookup) -> build(name, lookup.get(Databases.class).get(instance), lookup.get(MonotonicClock.class));
+  }
+
+  /** Declares the {@code fw_lock} migration on an application for linear assembly. */
+  public static void declare(FwApp app) {
+    MigrationSet.contribute(
+        app.module(LocksDatabaseModule.ID), DatabaseLockStores.class, "db/migration/locks");
+  }
+
+  /** Creates a PostgreSQL-backed {@link LockStore} directly during linear boot. */
+  public static LockStore store(Database database, Boot boot) {
+    return build(database.name(), database, boot.monotonicClock());
   }
 
   private static LockStore build(String name, Database database, MonotonicClock clock) {

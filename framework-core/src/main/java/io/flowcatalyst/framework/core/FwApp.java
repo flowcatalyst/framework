@@ -65,6 +65,7 @@ public final class FwApp {
   private final List<ComponentClaim> claims = new ArrayList<>();
   private final Map<Class<?>, List<Object>> contributions = new LinkedHashMap<>();
   private final Map<String, DeclarationCommand> declarationCommands = new LinkedHashMap<>();
+  private final Map<String, Declarations.CommandInfo> declaredBootCommands = new LinkedHashMap<>();
   private final Map<String, String> commandModules = new LinkedHashMap<>();
 
   private FwApp(String name, AppOptions options) {
@@ -261,6 +262,20 @@ public final class FwApp {
     declarationCommands.put(cmdName, command);
   }
 
+  void registerDeclaredCommand(String moduleId, String cmdName, String description) {
+    requireNotSealed("command");
+    if (!SLUG.matcher(cmdName).matches()) {
+      problems.add(Problem.of(moduleId, cmdName, "command name must match [a-z][a-z0-9-]*"));
+      return;
+    }
+    String existing = commandModules.putIfAbsent(cmdName, moduleId);
+    if (existing != null) {
+      problems.add(Problem.of(moduleId, cmdName, "command already claimed by module '" + existing + "'"));
+      return;
+    }
+    declaredBootCommands.put(cmdName, new Declarations.CommandInfo(cmdName, moduleId, "boot", description));
+  }
+
   void recordProblem(Problem problem) {
     problems.add(problem);
   }
@@ -427,9 +442,14 @@ public final class FwApp {
           new Declarations.CommandInfo(
               entry.getKey(), mod, "declaration", entry.getValue().description()));
     }
+    for (Map.Entry<String, Declarations.CommandInfo> entry : declaredBootCommands.entrySet()) {
+      cmdInfos.add(entry.getValue());
+    }
     for (Map.Entry<String, Boot.BootCommand> entry : bootCommands.entrySet()) {
-      cmdInfos.add(
-          new Declarations.CommandInfo(entry.getKey(), "boot", "boot", entry.getValue().description()));
+      if (!declaredBootCommands.containsKey(entry.getKey())) {
+        cmdInfos.add(
+            new Declarations.CommandInfo(entry.getKey(), "boot", "boot", entry.getValue().description()));
+      }
     }
     return new Declarations(moduleIds, declarations, contributions, cmdInfos);
   }

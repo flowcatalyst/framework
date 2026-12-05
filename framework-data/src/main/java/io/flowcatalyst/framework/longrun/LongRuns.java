@@ -1,19 +1,38 @@
 package io.flowcatalyst.framework.longrun;
 
+import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.ContextPlacement;
 import io.flowcatalyst.framework.context.CorrelationId;
 import io.flowcatalyst.framework.context.PrincipalId;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.core.ErrorLog;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.core.LoopOptions;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.MigrationSet;
+import io.flowcatalyst.framework.http.NoBody;
+import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.Outcome;
+import io.flowcatalyst.framework.http.RouteOptions;
+import io.flowcatalyst.framework.http.Routes;
+import io.flowcatalyst.framework.http.openapi.OpenApi;
+import io.flowcatalyst.framework.locks.LockGate;
+import io.flowcatalyst.framework.locks.LockKey;
+import io.flowcatalyst.framework.locks.LockStore;
 import io.flowcatalyst.framework.metrics.Counter;
 import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.metrics.Timer;
 import io.flowcatalyst.framework.objectstore.ObjectStores;
+import io.flowcatalyst.framework.partitions.Partitions;
+import io.flowcatalyst.framework.partitions.Retention;
+import io.flowcatalyst.framework.partitions.Table;
 import io.flowcatalyst.framework.push.Pushes;
 import io.flowcatalyst.framework.trace.Attr;
 import io.flowcatalyst.framework.trace.Span;
@@ -68,6 +87,323 @@ import tools.jackson.databind.JsonNode;
  * #deliver}.
  */
 public final class LongRuns {
+
+  /** The module id. */
+  public static final String ID = LongRunModule.ID;
+
+  private static final Pattern LITERAL_PATH = Pattern.compile("(/[A-Za-z0-9._~-]+)+");
+  private static final Pattern POOL_ID = Pattern.compile("[0-9A-Za-z_-]{1,17}");
+
+  /** Partition table declaration for {@code fw_long_runs}. */
+  public static Table table(Retention retention) {
+    return LongRunModule.table(retention);
+  }
+
+  /** Declares {@code longrun.*} settings, {@code fw_long_runs} migration, and OpenAPI operations under {@code /api}. */
+  public static Declared declare(FwApp app) {
+    return declare(app, DEFAULT_BASE_PATH);
+  }
+
+  /** Declares {@code longrun.*} settings, {@code fw_long_runs} migration, and OpenAPI operations under {@code basePath}. */
+  public static Declared declare(FwApp app, String basePath) {
+    String base = LITERAL_PATH.matcher(basePath).matches() ? basePath : DEFAULT_BASE_PATH;
+    Operation<NoBody, RunView> getOp =
+        Operation.get(base + "/long-runs/{id}", RunView.class)
+            .id("getLongRun")
+            .summary("Read a long-running operation")
+            .tag("long-runs")
+            .path(LongRunModule.RUN_ID)
+            .requiresContext()
+            .error(404, "NOT_FOUND", "there is no such run, or it is not the caller's to read")
+            .build();
+    Operation<NoBody, RunPage> listOp =
+        Operation.get(base + "/long-runs", RunPage.class)
+            .id("listLongRuns")
+            .summary("List long-running operations, newest first")
+            .tag("long-runs")
+            .query(
+                LongRunModule.KIND_QUERY,
+                LongRunModule.STATE_QUERY,
+                LongRunModule.ALL_QUERY,
+                LongRunModule.LIMIT_QUERY,
+                LongRunModule.AFTER_QUERY)
+            .requiresContext()
+            .error(403, "FORBIDDEN", "all=true needs the permission to read the runs of others")
+            .build();
+    Operation<NoBody, RunView> cancelOp =
+        Operation.post(base + "/long-runs/{id}/cancel", RunView.class)
+            .id("cancelLongRun")
+            .summary("Ask for a long-running operation to be stopped")
+            .tag("long-runs")
+            .path(LongRunModule.RUN_ID)
+            .requiresContext()
+            .error(403, "FORBIDDEN", "the caller may read the run but not cancel it")
+            .error(404, "NOT_FOUND", "there is no such run, or it is not the caller's to read")
+            .build();
+    Declarer d = app.module(ID);
+    d.claimComponent("longrun");
+    d.declare(LongRunModule.DELIVERY_BUDGET);
+    d.declare(LongRunModule.RETRY_BACKOFF);
+    d.declare(LongRunModule.PROGRESS_INTERVAL);
+    d.declare(LongRunModule.MAX_CHECKPOINT_BYTES);
+    d.declare(LongRunModule.MAX_RESULT_BYTES);
+    d.declare(LongRunModule.DISPATCH_POOL_ID);
+    d.declare(LongRunModule.REPAIR_INTERVAL);
+    d.declare(LongRunModule.REPAIR_GRACE);
+    MigrationSet.contribute(d, LongRuns.class, "db/migration/longrun");
+    OpenApi.declare(d, getOp, listOp, cancelOp);
+    return new Declared(basePath, base, getOp, listOp, cancelOp);
+  }
+
+  /** Declared long-run operations returned by {@link #declare(FwApp)}. */
+  public static final class Declared {
+    private final String rawBasePath;
+    private final String base;
+    private final Operation<NoBody, RunView> getOp;
+    private final Operation<NoBody, RunPage> listOp;
+    private final Operation<NoBody, RunView> cancelOp;
+
+    private Declared(
+        String rawBasePath,
+        String base,
+        Operation<NoBody, RunView> getOp,
+        Operation<NoBody, RunPage> listOp,
+        Operation<NoBody, RunView> cancelOp) {
+      this.rawBasePath = rawBasePath;
+      this.base = base;
+      this.getOp = getOp;
+      this.listOp = listOp;
+      this.cancelOp = cancelOp;
+    }
+  }
+
+  /** Starts a linear builder for {@link LongRuns}. */
+  public static Builder builder(
+      Boot boot, Declared declared, Database database, Partitions partitions) {
+    return new Builder(boot, declared, database, partitions);
+  }
+
+  /** Linear builder for {@link LongRuns}. */
+  public static final class Builder {
+    private final Boot boot;
+    private final Declared declared;
+    private final Database database;
+    private final Partitions partitions;
+    private @Nullable String readAll;
+    private @Nullable String cancelAll;
+    private @Nullable Pushes pushes;
+    private @Nullable ObjectStores objectStores;
+    private @Nullable LockStore lockStore;
+    private boolean local;
+    private boolean signResults;
+
+    private Builder(Boot boot, Declared declared, Database database, Partitions partitions) {
+      this.boot = boot;
+      this.declared = declared;
+      this.database = database;
+      this.partitions = partitions;
+    }
+
+    public Builder readAll(@Nullable String permission) {
+      this.readAll = permission;
+      return this;
+    }
+
+    public Builder cancelAll(@Nullable String permission) {
+      this.cancelAll = permission;
+      return this;
+    }
+
+    public Builder pushes(@Nullable Pushes pushes) {
+      this.pushes = pushes;
+      return this;
+    }
+
+    public Builder objectStores(@Nullable ObjectStores stores) {
+      this.objectStores = stores;
+      return this;
+    }
+
+    public Builder locks(@Nullable LockStore lockStore) {
+      this.lockStore = lockStore;
+      return this;
+    }
+
+    public Builder localDelivery() {
+      this.local = true;
+      return this;
+    }
+
+    public Builder signedResults() {
+      this.signResults = true;
+      return this;
+    }
+
+    /** Validates settings, registers repair/local loops, mounts routes, and returns {@link LongRuns}. */
+    public LongRuns mount(Routes routes) {
+      Config config = boot.config();
+      List<Problem> problems = new ArrayList<>();
+      if (!LITERAL_PATH.matcher(declared.rawBasePath).matches()) {
+        problems.add(
+            Problem.of(
+                ID,
+                null,
+                "the base path \"" + declared.rawBasePath + "\" must be literal segments such as /api"));
+      }
+      Duration budget = config.get(LongRunModule.DELIVERY_BUDGET);
+      range(problems, LongRunModule.DELIVERY_BUDGET, budget, Duration.ZERO, Duration.ofMinutes(10));
+      Duration backoff = config.get(LongRunModule.RETRY_BACKOFF);
+      range(problems, LongRunModule.RETRY_BACKOFF, backoff, Duration.ZERO, Duration.ofMinutes(5));
+      Duration pushEvery = config.get(LongRunModule.PROGRESS_INTERVAL);
+      range(problems, LongRunModule.PROGRESS_INTERVAL, pushEvery, Duration.ZERO, Duration.ofMinutes(1));
+      int maxCheckpoint = config.get(LongRunModule.MAX_CHECKPOINT_BYTES);
+      if (maxCheckpoint < 1024 || maxCheckpoint > 1 << 20) {
+        problems.add(
+            Problem.of(
+                ID,
+                LongRunModule.MAX_CHECKPOINT_BYTES.key(),
+                "must be 1024 to 1048576, was " + maxCheckpoint));
+      }
+      int maxResult = config.get(LongRunModule.MAX_RESULT_BYTES);
+      if (maxResult < 1024 || maxResult > 1 << 20) {
+        problems.add(
+            Problem.of(
+                ID, LongRunModule.MAX_RESULT_BYTES.key(), "must be 1024 to 1048576, was " + maxResult));
+      }
+      String pool = config.find(LongRunModule.DISPATCH_POOL_ID).orElse(null);
+      if (pool != null && !POOL_ID.matcher(pool).matches()) {
+        problems.add(
+            Problem.of(ID, LongRunModule.DISPATCH_POOL_ID.key(), "must match [0-9A-Za-z_-]{1,17}"));
+      }
+      Duration repairEvery = config.get(LongRunModule.REPAIR_INTERVAL);
+      if (!repairEvery.isZero()
+          && (repairEvery.compareTo(Duration.ofMinutes(1)) < 0
+              || repairEvery.compareTo(Duration.ofHours(24)) > 0)) {
+        problems.add(
+            Problem.of(
+                ID,
+                LongRunModule.REPAIR_INTERVAL.key(),
+                "must be 0s (off) or from 1m to 24h, was " + repairEvery));
+      }
+      Duration repairGrace = config.get(LongRunModule.REPAIR_GRACE);
+      range(problems, LongRunModule.REPAIR_GRACE, repairGrace, Duration.ofMinutes(1), Duration.ofHours(24));
+      String env = config.environment();
+      if (signResults && objectStores == null) {
+        problems.add(
+            Problem.of(
+                ID,
+                null,
+                "signedResults() needs objectStores(): the result route reads the object from the stores"));
+      }
+      if (local && !env.equals("local") && !env.equals("test")) {
+        problems.add(
+            Problem.of(
+                ID,
+                null,
+                "localDelivery() delivers the runs' dispatch jobs in this process and is allowed only when APP_ENV is local or test (it is '"
+                    + env
+                    + "')"));
+      }
+      if (!partitions.tables().contains(TABLE_NAME)) {
+        problems.add(
+            Problem.of(
+                ID,
+                TABLE_NAME,
+                "the table "
+                    + TABLE_NAME
+                    + " is not registered with the partition manager: pass Partitions with LongRuns.table(retention)"));
+      }
+      if (!problems.isEmpty()) {
+        throw new StartupException(problems);
+      }
+      LongRuns runs =
+          new LongRuns(
+              database.dataSource(),
+              boot.clock(),
+              boot.ids(),
+              boot.metrics(),
+              pushes,
+              objectStores,
+              new Settings(
+                  budget,
+                  backoff,
+                  pushEvery,
+                  maxCheckpoint,
+                  maxResult,
+                  pool,
+                  repairGrace,
+                  declared.base,
+                  readAll,
+                  cancelAll,
+                  local,
+                  signResults));
+      if (repairEvery.compareTo(Duration.ZERO) > 0) {
+        Duration first =
+            repairEvery.compareTo(LongRunModule.repairFirstDelay) < 0
+                ? repairEvery
+                : LongRunModule.repairFirstDelay;
+        LoopOptions opts =
+            LoopOptions.every(repairEvery)
+                .initialDelay(first)
+                .jitter(repairEvery.dividedBy(10));
+        if (lockStore != null) {
+          opts =
+              opts.gatedBy(LockGate.of(lockStore, LockKey.service(REPAIR_LOCK_NAME), REPAIR_LEASE));
+        }
+        boot.background().loop(REPAIR_LOOP_NAME, opts, tick -> runs.repair());
+      }
+      Routes own = routes.forModule(ID);
+      own.bind(declared.getOp, request -> runs.view(request.context(), request.path(LongRunModule.RUN_ID)));
+      own.bind(
+          declared.listOp,
+          request -> {
+            int limit = request.query(LongRunModule.LIMIT_QUERY);
+            if (limit < 1 || limit > 100) {
+              return Outcome.failed(400, "VALIDATION", "limit must be 1 to 100");
+            }
+            return runs.list(
+                request.context(),
+                new ListOptions(
+                    request.query(LongRunModule.KIND_QUERY),
+                    request.query(LongRunModule.STATE_QUERY),
+                    request.query(LongRunModule.ALL_QUERY),
+                    limit,
+                    request.query(LongRunModule.AFTER_QUERY)));
+          });
+      own.bind(
+          declared.cancelOp,
+          request -> runs.cancel(request.context(), request.path(LongRunModule.RUN_ID)));
+      if (objectStores != null) {
+        own.get(
+            declared.base + "/long-runs/{id}/result",
+            new ResultRoute(runs),
+            RouteOptions.requiresContext());
+      }
+      if (local) {
+        String application = boot.appName();
+        LocalDriver driver = new LocalDriver(runs, application);
+        runs.deliverLocally(application);
+        boot.background()
+            .loop(
+                LOCAL_LOOP_NAME,
+                LoopOptions.every(LOCAL_POLL_INTERVAL),
+                tick -> driver.poll(tick::stopping));
+      }
+      return runs;
+    }
+
+    private static void range(
+        List<Problem> problems,
+        Setting<Duration> setting,
+        Duration value,
+        Duration min,
+        Duration max) {
+      if (value.compareTo(min) < 0 || value.compareTo(max) > 0) {
+        problems.add(
+            Problem.of(ID, setting.key(), "must be " + min + " to " + max + ", was " + value));
+      }
+    }
+  }
 
   /** The table of the runs. */
   public static final String TABLE_NAME = "fw_long_runs";

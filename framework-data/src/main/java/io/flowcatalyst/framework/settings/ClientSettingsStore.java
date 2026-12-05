@@ -1,7 +1,9 @@
 package io.flowcatalyst.framework.settings;
 
 import io.flowcatalyst.framework.context.ClientId;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.MigrationSet;
 import java.sql.Connection;
 import java.sql.SQLException;
 
@@ -17,6 +19,19 @@ public final class ClientSettingsStore {
    *
    * @param database the database holding {@code fw_client_settings}
    */
+  /** Declares the {@code fw_client_settings} migration on an application for linear assembly. */
+  public static void declare(FwApp app) {
+    MigrationSet.contribute(
+        app.module(ClientSettingsModule.ID),
+        ClientSettingsStore.class,
+        "db/migration/client-settings");
+  }
+
+  /** Creates a store over {@code database}. */
+  public static ClientSettingsStore create(Database database) {
+    return new ClientSettingsStore(database);
+  }
+
   public ClientSettingsStore(Database database) {
     this.database = database;
   }

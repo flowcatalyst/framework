@@ -1,11 +1,17 @@
 package io.flowcatalyst.framework.secrets;
 
 import com.google.errorprone.annotations.CheckReturnValue;
-
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.StartupException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -183,6 +189,108 @@ public final class SecretResolver {
           "no secret store is configured" + (stores.isEmpty() ? "" : " as the default"));
     }
     return name;
+  }
+
+  /** Declares the {@code secrets} component on an application. */
+  public static void declare(FwApp app) {
+    app.module(SecretsModule.ID).claimComponent("secrets");
+  }
+
+  /** Starts a linear builder for a {@link SecretResolver}. */
+  public static Builder builder(Boot boot) {
+    return new Builder(boot);
+  }
+
+  /** Factory building one named {@link SecretStore} during linear boot. */
+  @FunctionalInterface
+  public interface BootFactory {
+    SecretStore create(String name, Boot boot);
+  }
+
+  /** Linear builder for {@link SecretResolver}. */
+  public static final class Builder {
+    private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
+    private final Boot boot;
+    private final Map<String, BootFactory> stores = new LinkedHashMap<>();
+    private @Nullable String defaultStore;
+
+    private Builder(Boot boot) {
+      this.boot = boot;
+    }
+
+    public Builder store(String name, SecretStore store) {
+      return storeFactory(name, (n, b) -> store);
+    }
+
+    public Builder storeFactory(String name, BootFactory factory) {
+      if (!NAME.matcher(name).matches()) {
+        throw new IllegalArgumentException(
+            "secret store name must match [a-z][a-z0-9-]*, was '" + name + "'");
+      }
+      if (stores.putIfAbsent(name, factory) != null) {
+        throw new IllegalArgumentException("secret store '" + name + "' is already given");
+      }
+      return this;
+    }
+
+    public Builder store(String name, SecretStores.EnvStore env) {
+      return storeFactory(name, env::create);
+    }
+
+    public Builder store(String name, SecretStores.FileStore file) {
+      return storeFactory(name, file::create);
+    }
+
+    public Builder store(String name, SecretStores.MemoryStore mem) {
+      return storeFactory(name, mem::create);
+    }
+
+    public Builder store(String name, SecretStores.PlatformStore platform) {
+      return storeFactory(name, platform::create);
+    }
+
+    public Builder defaultStore(String name) {
+      this.defaultStore = name;
+      return this;
+    }
+
+    public SecretResolver build() {
+      String chosen = defaultStore;
+      String names = stores.isEmpty() ? "(none)" : String.join(", ", stores.keySet());
+      if (chosen != null && !stores.containsKey(chosen)) {
+        throw new IllegalArgumentException(
+            "defaultStore '" + chosen + "' is not a store; stores: " + names);
+      }
+      if (chosen == null && stores.size() == 1) {
+        chosen = stores.keySet().iterator().next();
+      }
+      if (chosen == null && stores.size() > 1) {
+        throw new IllegalArgumentException(
+            "several secret stores (" + names + "): name the default with defaultStore");
+      }
+      Map<String, SecretStore> built = new LinkedHashMap<>();
+      List<Problem> problems = new ArrayList<>();
+      for (Map.Entry<String, BootFactory> e : stores.entrySet()) {
+        try {
+          built.put(e.getKey(), e.getValue().create(e.getKey(), boot));
+        } catch (StartupException se) {
+          problems.addAll(se.problems());
+        } catch (Exception ex) {
+          String m = ex.getMessage();
+          problems.add(
+              new Problem(
+                  SecretsModule.ID,
+                  "secret store '" + e.getKey() + "'",
+                  null,
+                  "failed: " + ex.getClass().getSimpleName() + (m == null ? "" : ": " + m),
+                  ex));
+        }
+      }
+      if (!problems.isEmpty()) {
+        throw new StartupException(problems);
+      }
+      return SecretResolver.of(built, chosen);
+    }
   }
 
   private SecretStore store(String name) {

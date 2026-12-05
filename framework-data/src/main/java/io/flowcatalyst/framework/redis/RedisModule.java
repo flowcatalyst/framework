@@ -81,6 +81,11 @@ public final class RedisModule implements Module {
   }
 
   private static RedisConnection createInstance(String name, InstanceConfig config, Lookup lookup) {
+    return createInstance(name, config, lookup.get(MonotonicClock.class), lookup.get(Metrics.class));
+  }
+
+  static RedisConnection createInstance(
+      String name, InstanceConfig config, MonotonicClock clock, Metrics metrics) {
     String url = config.string("url");
     Duration timeout = config.duration("timeout", Duration.ofSeconds(2));
     InstanceConfig poolSection = config.section("pool");
@@ -171,8 +176,8 @@ public final class RedisModule implements Module {
             host,
             port,
             database,
-            lookup.get(MonotonicClock.class),
-            lookup.get(Metrics.class));
+            clock,
+            metrics);
 
     RedisClient client =
         RedisClient.builder()

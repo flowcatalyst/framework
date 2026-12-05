@@ -1,14 +1,33 @@
 package io.flowcatalyst.framework.doclinks;
 
+import io.flowcatalyst.framework.config.Config;
+import io.flowcatalyst.framework.config.SettingStatus;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.database.Database;
+import io.flowcatalyst.framework.database.MigrationSet;
 import io.flowcatalyst.framework.doclinks.InvalidDocumentLinkException.Reason;
+import io.flowcatalyst.framework.http.Method;
+import io.flowcatalyst.framework.http.Request;
+import io.flowcatalyst.framework.http.Response;
+import io.flowcatalyst.framework.http.Routes;
 import io.flowcatalyst.framework.metrics.Counter;
+import io.flowcatalyst.framework.metrics.Metrics;
 import io.flowcatalyst.framework.objectstore.ObjectKeys;
 import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilities;
+import io.flowcatalyst.framework.objectstore.ObjectStoreUnsupportedException;
 import io.flowcatalyst.framework.objectstore.ObjectStores;
+import io.flowcatalyst.framework.objectstore.ReadUrlOptions;
+import io.flowcatalyst.framework.partitions.Partitions;
+import io.flowcatalyst.framework.partitions.Table;
+import io.flowcatalyst.framework.pipeline.Middleware;
 import io.flowcatalyst.framework.usecase.ModuleStep;
 import io.flowcatalyst.framework.usecase.Tx;
 import java.security.SecureRandom;
@@ -20,12 +39,16 @@ import java.sql.Types;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import javax.sql.DataSource;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -37,6 +60,184 @@ import org.slf4j.LoggerFactory;
  * ({@link #write}) and revokes them ({@link #revoke}); the module serves the route.
  */
 public final class DocumentLinks {
+
+  /** The module id. */
+  public static final String ID = DocumentLinksModule.ID;
+
+  private static final Pattern LITERAL_PATH = Pattern.compile("(/[A-Za-z0-9][A-Za-z0-9._-]*)+");
+  private static final ClientId PREFIX_CHECK_CLIENT = new ClientId("client-prefix-check");
+
+  /** Partition table declaration for {@code fw_document_links}. */
+  public static Table table() {
+    return DocumentLinksModule.table();
+  }
+
+  /** Declares {@code document-links.*} settings and the {@code fw_document_links} migration. */
+  public static void declare(FwApp app) {
+    Declarer d = app.module(ID);
+    d.claimComponent(ID);
+    d.declare(DocumentLinksModule.PUBLIC_BASE_URL);
+    d.declare(DocumentLinksModule.PATH);
+    MigrationSet.contribute(d, DocumentLinks.class, "db/migration/document-links");
+  }
+
+  /** Starts a linear builder for {@link DocumentLinks}. */
+  public static Builder builder(
+      Boot boot, Database database, Partitions partitions, ObjectStores stores) {
+    return new Builder(boot, database, partitions, stores);
+  }
+
+  /** Linear builder for {@link DocumentLinks}. */
+  public static final class Builder {
+    private final Boot boot;
+    private final Database database;
+    private final Partitions partitions;
+    private final ObjectStores stores;
+    private @Nullable Middleware<Request, Response> limit;
+    private Function<ClientId, String> prefix = DocumentLinksModule::defaultClientPrefix;
+    private @Nullable ClientGate clientGate;
+    private @Nullable Function<Locale, byte @Nullable []> page;
+
+    private Builder(Boot boot, Database database, Partitions partitions, ObjectStores stores) {
+      this.boot = boot;
+      this.database = database;
+      this.partitions = partitions;
+      this.stores = stores;
+    }
+
+    public Builder limit(Middleware<Request, Response> value) {
+      this.limit = value;
+      return this;
+    }
+
+    public Builder clientPrefix(Function<ClientId, String> value) {
+      this.prefix = value;
+      return this;
+    }
+
+    public Builder clientGate(@Nullable ClientGate value) {
+      this.clientGate = value;
+      return this;
+    }
+
+    public Builder refusalPage(@Nullable Function<Locale, byte @Nullable []> value) {
+      this.page = value;
+      return this;
+    }
+
+    /** Builds {@link DocumentLinks} and mounts {@code GET {path}/{id}} onto {@code routes}. */
+    public DocumentLinks mount(Routes routes) {
+      Config config = boot.config();
+      List<Problem> problems = new ArrayList<>();
+      String env = config.environment();
+      boolean local = env.equals("local") || env.equals("test");
+      String base = publicBaseUrl(config);
+      if (base.isEmpty()) {
+        problems.add(
+            Problem.of(
+                ID,
+                DocumentLinksModule.PUBLIC_BASE_URL.key(),
+                "no public base URL: set document-links.public-base-url (or auth.public-base-url), where readers reach the application"));
+      } else {
+        String wrong = DocumentLinksModule.checkBaseUrl(base, local);
+        if (wrong != null) {
+          problems.add(Problem.of(ID, DocumentLinksModule.PUBLIC_BASE_URL.key(), wrong));
+        }
+      }
+      String path = config.get(DocumentLinksModule.PATH);
+      if (!LITERAL_PATH.matcher(path).matches()) {
+        problems.add(
+            Problem.of(
+                ID,
+                DocumentLinksModule.PATH.key(),
+                "must be literal segments, starting with / and not ending with one, such as /document-links"));
+      }
+      if (limit == null) {
+        problems.add(
+            Problem.of(
+                ID,
+                null,
+                "no rate limit: give DocumentLinks.builder(...).limit(...)"));
+      }
+      if (!partitions.tables().contains(TABLE_NAME)) {
+        problems.add(
+            Problem.of(
+                ID,
+                TABLE_NAME,
+                "the table "
+                    + TABLE_NAME
+                    + " is not registered with the partition manager: add Partitions.builder(...).table(DocumentLinks.table())"));
+      }
+      String answer = prefix.apply(PREFIX_CHECK_CLIENT);
+      if (!answer.endsWith("/") || answer.equals("/")) {
+        problems.add(
+            Problem.of(
+                ID,
+                null,
+                "the client prefix function must answer a prefix that ends with / (for a test client it answered \""
+                    + answer
+                    + "\")"));
+      }
+      if (!problems.isEmpty() || limit == null) {
+        throw new StartupException(problems);
+      }
+      Metrics metrics = boot.metrics();
+      DocumentLinks links =
+          new DocumentLinks(
+              database.dataSource(),
+              stores,
+              signingStores(stores),
+              boot.clock(),
+              boot.ids(),
+              new Settings(LinkText.base(base, path), path, prefix, clientGate, page),
+              metrics.counter("fw_document_links_created_total", "Document links written."),
+              metrics.counter("fw_document_links_revoked_total", "Document links revoked (rows)."),
+              metrics.counter(
+                  "fw_document_links_requests_total",
+                  "Requests of the document-link route, by outcome (redirected, refused, failed) and, for a refusal, its reason.",
+                  "outcome",
+                  "reason"));
+      LinkRoute route = new LinkRoute(links, limit);
+      Routes own = routes.forModule(ID);
+      String pattern = links.settings().path() + "/{id}";
+      for (Method m : Method.values()) {
+        own.add(m, pattern, m == Method.GET ? route::get : route::notAllowed);
+      }
+      return links;
+    }
+
+    private static Set<String> signingStores(ObjectStores stores) {
+      Set<String> out = new HashSet<>();
+      for (String name : stores.names()) {
+        try {
+          ObjectStoreCapabilities.readUrl(
+              stores.get(name),
+              "document-links/probe",
+              ReadUrlOptions.defaults().withExpiry(REDIRECT_EXPIRY));
+          out.add(name);
+        } catch (ObjectStoreUnsupportedException e) {
+          // cannot sign
+        } catch (RuntimeException e) {
+          out.add(name);
+        }
+      }
+      return out;
+    }
+
+    private static String publicBaseUrl(Config config) {
+      String own = config.find(DocumentLinksModule.PUBLIC_BASE_URL).orElse("").strip();
+      if (!own.isEmpty()) {
+        return own;
+      }
+      for (SettingStatus s : config.statuses()) {
+        String value = s.value();
+        if (s.key().equals("auth.public-base-url") && value != null) {
+          return value.strip();
+        }
+      }
+      return "";
+    }
+  }
 
   /** The table of the links. */
   public static final String TABLE_NAME = "fw_document_links";

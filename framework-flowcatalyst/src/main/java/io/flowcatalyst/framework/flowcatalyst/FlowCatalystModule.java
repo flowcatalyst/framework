@@ -538,7 +538,7 @@ public final class FlowCatalystModule implements Module {
             Criticality.INFORMATIONAL);
   }
 
-  private static PlatformClient buildClient(Config config) {
+  static PlatformClient buildClient(Config config) {
     if (!config.get(ENABLED)) {
       return PlatformClient.disabled();
     }

@@ -4,6 +4,7 @@ import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.config.Setting;
 import io.flowcatalyst.framework.core.App;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Problem;
 import io.flowcatalyst.framework.core.StartupException;
 import io.flowcatalyst.framework.database.Database;
@@ -41,7 +42,34 @@ final class ReceiverMount {
    *     mounted
    */
   static @Nullable ScheduledJobRunner mount(App app, PlatformClient client) {
-    Config config = app.config();
+    return mount(
+        app.config(),
+        app.get(InstantSource.class),
+        app.get(Tracer.class),
+        client,
+        app.get(Receivers.class),
+        app.find(Routes.class).orElse(null),
+        app.find(Locks.class).orElse(null));
+  }
+
+  static @Nullable ScheduledJobRunner mount(
+      Boot boot,
+      PlatformClient client,
+      Receivers receivers,
+      @Nullable Routes routes,
+      @Nullable Locks locks) {
+    return mount(
+        boot.config(), boot.clock(), boot.tracer(), client, receivers, routes, locks);
+  }
+
+  private static @Nullable ScheduledJobRunner mount(
+      Config config,
+      InstantSource clock,
+      Tracer tracer,
+      PlatformClient client,
+      Receivers receivers,
+      @Nullable Routes routes,
+      @Nullable Locks locks) {
     if (!config.get(FlowCatalystModule.RECEIVERS_ENABLED)) {
       LOG.info(
           "flowcatalyst: {} is false, so the receiver routes are not mounted",
@@ -106,8 +134,7 @@ final class ReceiverMount {
     if (!problems.isEmpty()) {
       throw new StartupException(problems);
     }
-    Optional<Routes> routes = app.find(Routes.class);
-    if (routes.isEmpty()) {
+    if (routes == null) {
       LOG.debug("flowcatalyst: no HTTP module, so no receivers are mounted");
       return null;
     }
@@ -119,7 +146,6 @@ final class ReceiverMount {
           FlowCatalystModule.RECEIVERS_REQUIRE_SIGNATURE.key(),
           prefix);
     }
-    InstantSource clock = app.get(InstantSource.class);
     ReceiverGate dispatchGate =
         new ReceiverGate(
             effective(
@@ -144,8 +170,7 @@ final class ReceiverMount {
                 FlowCatalystModule.RECEIVERS_BEARER_TOKEN),
             requireSignature,
             clock);
-    Receivers receivers = app.get(Receivers.class);
-    Routes own = routes.get().forModule(FlowCatalystModule.ID);
+    Routes own = routes.forModule(FlowCatalystModule.ID);
     String dispatch = prefix + "/dispatch";
     own.post(
         dispatch,
@@ -165,11 +190,11 @@ final class ReceiverMount {
         new ScheduledJobRunner(
             client,
             client.application(),
-            app.find(Locks.class).orElse(null),
+            locks,
             jobTimeout,
             lease,
             retryDelay,
-            app.get(Tracer.class));
+            tracer);
     String jobs = prefix + "/scheduled-jobs";
     own.post(
         jobs, new ScheduledJobReceiver(receivers, jobsGate, runner, client, client::servicePrincipal, jobs));
@@ -185,10 +210,24 @@ final class ReceiverMount {
    */
   static @Nullable OncePurge startOncePurge(App app) {
     Optional<Databases> databases = app.find(Databases.class);
-    if (databases.isEmpty() || databases.get().names().isEmpty()) {
+    Database db =
+        databases.isEmpty() || databases.get().names().isEmpty()
+            ? null
+            : databases.get().defaultInstance();
+    return startOncePurge(
+        app.config(), app.get(InstantSource.class), db, app.find(Locks.class).orElse(null));
+  }
+
+  static @Nullable OncePurge startOncePurge(
+      Boot boot, @Nullable Database db, @Nullable Locks locks) {
+    return startOncePurge(boot.config(), boot.clock(), db, locks);
+  }
+
+  private static @Nullable OncePurge startOncePurge(
+      Config config, InstantSource clock, @Nullable Database db, @Nullable Locks locks) {
+    if (db == null) {
       return null;
     }
-    Database db = databases.get().defaultInstance();
     try {
       if (!db.tableExists(OncePurge.TABLE)) {
         LOG.info("flowcatalyst: no {} table in '{}', so no purge task", OncePurge.TABLE, db.name());
@@ -198,14 +237,13 @@ final class ReceiverMount {
       LOG.warn("flowcatalyst: could not look for table {}: {}; no purge task", OncePurge.TABLE, e.getMessage());
       return null;
     }
-    Config config = app.config();
     OncePurge purge =
         new OncePurge(
             db,
-            app.find(Locks.class).orElse(null),
+            locks,
             config.get(FlowCatalystModule.RECEIVERS_ONCE_RETENTION),
             config.get(FlowCatalystModule.RECEIVERS_ONCE_PURGE_INTERVAL),
-            app.get(InstantSource.class));
+            clock);
     purge.start();
     return purge;
   }
@@ -216,7 +254,15 @@ final class ReceiverMount {
    * @throws StartupException when handlers are registered but cannot be served safely
    */
   static void open(App app, PlatformClient client) {
-    Receivers receivers = app.get(Receivers.class);
+    open(app.config(), client, app.get(Receivers.class), app.find(Locks.class).orElse(null));
+  }
+
+  static void open(Boot boot, PlatformClient client, Receivers receivers, @Nullable Locks locks) {
+    open(boot.config(), client, receivers, locks);
+  }
+
+  private static void open(
+      Config config, PlatformClient client, Receivers receivers, @Nullable Locks locks) {
     receivers.seal();
     boolean jobs = receivers.hasJobHandlers();
     boolean any = receivers.hasDispatchHandlers() || jobs;
@@ -227,7 +273,6 @@ final class ReceiverMount {
       return;
     }
     List<Problem> problems = new ArrayList<>();
-    Config config = app.config();
     if (!config.get(FlowCatalystModule.RECEIVERS_ENABLED)) {
       if (any) {
         LOG.warn(
@@ -264,7 +309,7 @@ final class ReceiverMount {
         problems.add(missingSecret(FlowCatalystModule.RECEIVERS_JOBS_SIGNING_SECRET, "scheduled-job"));
       }
     }
-    if (!receivers.exclusiveJobCodes().isEmpty() && !hasDefaultLockInstance(app)) {
+    if (!receivers.exclusiveJobCodes().isEmpty() && !hasDefaultLockInstance(locks)) {
       problems.add(
           Problem.of(
               FlowCatalystModule.ID,
@@ -333,13 +378,12 @@ final class ReceiverMount {
     return mine != null ? mine : nonBlank(config.find(shared));
   }
 
-  private static boolean hasDefaultLockInstance(App app) {
-    Optional<Locks> locks = app.find(Locks.class);
-    if (locks.isEmpty()) {
+  private static boolean hasDefaultLockInstance(@Nullable Locks locks) {
+    if (locks == null) {
       return false;
     }
     try {
-      locks.get().defaultInstance();
+      locks.defaultInstance();
       return true;
     } catch (IllegalStateException e) {
       return false;

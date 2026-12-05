@@ -1,13 +1,22 @@
 package io.flowcatalyst.framework.locks;
 
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.FwApp;
+import io.flowcatalyst.framework.core.MonotonicClock;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
-/** The registry of named lock stores. Provided by {@link LocksModule}. */
+/** The registry of named lock stores. */
 public final class Locks {
+
+  /** The module id. */
+  public static final String ID = "locks";
+
+  private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9-]*");
 
   private final Map<String, LockStore> stores;
   private final @Nullable String defaultName;
@@ -15,6 +24,68 @@ public final class Locks {
   Locks(Map<String, LockStore> stores, @Nullable String defaultName) {
     this.stores = Collections.unmodifiableMap(new LinkedHashMap<>(stores));
     this.defaultName = defaultName;
+  }
+
+  /** Declares the {@code locks} component on an application. */
+  public static void declare(FwApp app) {
+    app.module(ID).claimComponent("locks");
+  }
+
+  /** Creates an in-process memory {@link LockStore} using the boot monotonic clock. */
+  public static LockStore memory(Boot boot) {
+    MonotonicClock clock = boot.monotonicClock();
+    return new LockStore(new MemoryLockDriver(clock::nanos), clock);
+  }
+
+  /** Creates a {@link Locks} registry with a single default store named {@code default}. */
+  public static Locks of(LockStore store) {
+    return builder().store("default", store).build();
+  }
+
+  /** Starts a linear builder for {@link Locks}. */
+  public static Builder builder() {
+    return new Builder();
+  }
+
+  /** Linear builder for {@link Locks}. */
+  public static final class Builder {
+    private final Map<String, LockStore> stores = new LinkedHashMap<>();
+    private @Nullable String defaultStore;
+
+    private Builder() {}
+
+    public Builder store(String name, LockStore store) {
+      if (!NAME.matcher(name).matches()) {
+        throw new IllegalArgumentException(
+            "lock store name must match [a-z][a-z0-9-]*, was '" + name + "'");
+      }
+      if (stores.putIfAbsent(name, store) != null) {
+        throw new IllegalArgumentException("lock store '" + name + "' is already given");
+      }
+      return this;
+    }
+
+    public Builder defaultStore(String name) {
+      this.defaultStore = name;
+      return this;
+    }
+
+    public Locks build() {
+      String chosen = defaultStore;
+      String names = stores.isEmpty() ? "(none)" : String.join(", ", stores.keySet());
+      if (chosen != null && !stores.containsKey(chosen)) {
+        throw new IllegalArgumentException(
+            "defaultStore '" + chosen + "' is not a store; stores: " + names);
+      }
+      if (chosen == null && stores.size() == 1) {
+        chosen = stores.keySet().iterator().next();
+      }
+      if (chosen == null && stores.size() > 1) {
+        throw new IllegalArgumentException(
+            "several lock stores (" + names + "): name the default with defaultStore");
+      }
+      return new Locks(stores, chosen);
+    }
   }
 
   /**

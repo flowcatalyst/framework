@@ -1,5 +1,6 @@
 package io.flowcatalyst.framework.objectstore.s3;
 
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Lookup;
 import io.flowcatalyst.framework.objectstore.ObjectKeys;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
@@ -178,6 +179,11 @@ public final class S3ObjectStores {
     @Override
     public ObjectStore create(String name, Lookup lookup) {
       return S3ObjectStore.open(name, this, lookup.get(InstantSource.class));
+    }
+
+    /** Linear-boot factory method. */
+    public ObjectStore create(String name, Boot boot) {
+      return S3ObjectStore.open(name, this, boot.clock());
     }
   }
 }

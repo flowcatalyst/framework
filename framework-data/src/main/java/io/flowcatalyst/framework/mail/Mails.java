@@ -1,7 +1,14 @@
 package io.flowcatalyst.framework.mail;
 
+import io.flowcatalyst.framework.config.Config;
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.core.Boot;
+import io.flowcatalyst.framework.core.Declarer;
+import io.flowcatalyst.framework.core.FwApp;
 import io.flowcatalyst.framework.core.Ids;
+import io.flowcatalyst.framework.core.Problem;
+import io.flowcatalyst.framework.core.StartupException;
+import io.flowcatalyst.framework.database.Database;
 import io.flowcatalyst.framework.metrics.Counter;
 import io.flowcatalyst.framework.usecase.ModuleStep;
 import io.flowcatalyst.framework.usecase.OutboxItem;
@@ -10,7 +17,12 @@ import io.flowcatalyst.framework.usecase.Tx;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.jspecify.annotations.Nullable;
@@ -24,7 +36,104 @@ import org.slf4j.spi.LoggingEventBuilder;
  */
 public final class Mails {
 
+  /** The module id. */
+  public static final String ID = MailModule.ID;
+
   private static final Logger LOG = LoggerFactory.getLogger(Mails.class);
+  private static final Pattern CODE = Pattern.compile("[a-z][a-z0-9-]*(:[a-z][a-z0-9-]*){3}");
+
+  /** Declared mail message types returned by {@link #declare(FwApp, MailType...)}. */
+  public record Declared(List<MailType> types) {}
+
+  /** Declares {@code mail.driver} and the application's message types. */
+  public static Declared declare(FwApp app, MailType... types) {
+    return declare(app, List.of(types));
+  }
+
+  /** Declares {@code mail.driver} and the application's message types. */
+  public static Declared declare(FwApp app, List<MailType> types) {
+    Declarer d = app.module(ID);
+    d.claimComponent(ID);
+    d.declare(MailModule.DRIVER);
+    for (MailType t : types) {
+      t.markDeclared();
+    }
+    return new Declared(List.copyOf(types));
+  }
+
+  /** Builds {@link Mails} using the configured driver (log or platform outbox). */
+  public static Mails build(
+      Boot boot,
+      Declared declared,
+      @Nullable Database database,
+      @Nullable OutboxWriter outbox) {
+    Config config = boot.config();
+    List<Problem> problems = new ArrayList<>();
+    String env = config.environment();
+    boolean local = env.equals("local") || env.equals("test");
+    MailModule.Driver driver =
+        config.find(MailModule.DRIVER).orElse(local ? MailModule.Driver.LOG : MailModule.Driver.PLATFORM);
+    if (driver == MailModule.Driver.LOG && !local) {
+      problems.add(
+          Problem.of(
+              ID,
+              MailModule.DRIVER.key(),
+              "log is allowed only when APP_ENV is local or test (it is '"
+                  + env
+                  + "'): a deployed service must not print mail to its log and send nothing"));
+    }
+    DataSource dataSource = database == null ? null : database.dataSource();
+    if (driver == MailModule.Driver.PLATFORM && (outbox == null || dataSource == null)) {
+      problems.add(
+          Problem.of(
+              ID,
+              MailModule.DRIVER.key(),
+              "platform writes MAIL rows to the outbox: pass both Database and OutboxWriter to Mails.build"));
+    }
+    String appName = boot.appName();
+    Set<String> seen = new HashSet<>();
+    for (MailType t : declared.types()) {
+      String prob = checkMailType(t, appName);
+      if (prob != null) {
+        problems.add(Problem.of(ID, "type " + t.code(), prob));
+        continue;
+      }
+      if (!seen.add(t.code())) {
+        problems.add(
+            Problem.of(ID, "type " + t.code(), "two message types have the code '" + t.code() + "'"));
+      }
+    }
+    if (!problems.isEmpty()) {
+      throw new StartupException(problems);
+    }
+    Counter counter =
+        boot.metrics()
+            .counter(
+                "fw_mail_messages_total",
+                "Mails written, by message type (the log driver counts too).",
+                "type");
+    if (driver == MailModule.Driver.LOG) {
+      LOG.info("mail: mail.driver is log: no mail is sent, each message is logged");
+    }
+    return new Mails(driver, boot.ids(), counter, outbox, dataSource, declared.types());
+  }
+
+  private static @Nullable String checkMailType(MailType t, String application) {
+    if (!CODE.matcher(t.code()).matches()) {
+      return "the code must be {application}:{subdomain}:{aggregate}:{message}, four segments matching [a-z][a-z0-9-]*";
+    }
+    if (!t.code().substring(0, t.code().indexOf(':')).equals(application)) {
+      return "the code must start with the application's code '" + application + "'";
+    }
+    if (t.name().isBlank()) {
+      return "the name is blank";
+    }
+    Duration w = t.repeatWindow();
+    if (w.isNegative() || w.compareTo(MailType.MAX_REPEAT_WINDOW) > 0) {
+      return "the repeat window must be 0 (off) to 24h";
+    }
+    return null;
+  }
 
   private final MailModule.Driver driver;
   private final Ids ids;

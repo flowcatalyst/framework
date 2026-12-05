@@ -15,6 +15,7 @@ import io.flowcatalyst.framework.flags.FlagModel.Op;
 import io.flowcatalyst.framework.flags.FlagModel.Rollout;
 import io.flowcatalyst.framework.flags.FlagModel.Rule;
 import io.flowcatalyst.framework.flags.FlagModel.UpdateFlagInput;
+import io.flowcatalyst.framework.flags.Flags;
 import io.flowcatalyst.framework.flags.FlagsModule;
 import io.flowcatalyst.framework.flags.SnapshotSource;
 import java.io.BufferedReader;
@@ -64,6 +65,17 @@ public final class PlatformFlags {
    *
    * @return the platform driver factory
    */
+  /** Linear boot driver factory backed by the given {@link PlatformClient}. */
+  public static Flags.BootDriverFactory driver(PlatformClient client) {
+    return (boot, definitions) -> {
+      if (!client.isEnabled()) {
+        throw new IllegalStateException("the flowcatalyst module is disabled (flowcatalyst.enabled)");
+      }
+      PlatformFlagsDriver drv = new PlatformFlagsDriver(client, definitions, boot.clock());
+      return new Flags.Driver(drv, drv, "platform");
+    };
+  }
+
   public static FlagsModule.DriverFactory driver() {
     return (Lookup lookup, List<FlagDefinition> definitions) -> {
       PlatformClient client = lookup.get(PlatformClient.class);

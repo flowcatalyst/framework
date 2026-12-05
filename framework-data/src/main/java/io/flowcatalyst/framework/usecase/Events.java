@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.usecase;
 
 import io.flowcatalyst.framework.context.Context;
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.Ids;
 import java.time.InstantSource;
 
@@ -21,6 +22,11 @@ public final class Events {
    * @param clock the wall-clock source
    * @param ids the id generator
    */
+  /** Creates an {@link Events} factory using the boot clock and ids. */
+  public static Events create(Boot boot) {
+    return new Events(boot.clock(), boot.ids());
+  }
+
   public Events(InstantSource clock, Ids ids) {
     this.clock = clock;
     this.ids = ids;

@@ -1,7 +1,9 @@
 package io.flowcatalyst.framework.flowcatalyst;
 
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.usecase.EventType;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Where a module declares what its application contributes to the platform, during
@@ -27,12 +29,20 @@ public final class Definitions {
   /** One definition and the module that contributed it. */
   record Contribution(String module, Definition definition) {}
 
-  private final AppBuilder app;
+  private final @Nullable AppBuilder app;
+  private final @Nullable Declarer declarer;
   private final String module;
 
   private Definitions(AppBuilder app) {
     this.app = app;
+    this.declarer = null;
     this.module = app.moduleId();
+  }
+
+  private Definitions(Declarer declarer) {
+    this.app = null;
+    this.declarer = declarer;
+    this.module = declarer.moduleId();
   }
 
   /**
@@ -44,6 +54,11 @@ public final class Definitions {
    */
   public static Definitions in(AppBuilder app) {
     return new Definitions(app);
+  }
+
+  /** Starts contributing platform definitions through a linear {@link Declarer}. */
+  public static Definitions in(Declarer declarer) {
+    return new Definitions(declarer);
   }
 
   /**
@@ -167,7 +182,12 @@ public final class Definitions {
   }
 
   private Definitions add(Definition definition) {
-    app.contribute(Contribution.class, new Contribution(module, definition));
+    Contribution c = new Contribution(module, definition);
+    if (declarer != null) {
+      declarer.contribute(Contribution.class, c);
+    } else if (app != null) {
+      app.contribute(Contribution.class, c);
+    }
     return this;
   }
 }

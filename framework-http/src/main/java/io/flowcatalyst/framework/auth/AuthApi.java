@@ -1,6 +1,7 @@
 package io.flowcatalyst.framework.auth;
 
 import io.flowcatalyst.framework.core.AppBuilder;
+import io.flowcatalyst.framework.core.Declarer;
 import io.flowcatalyst.framework.http.NoBody;
 import io.flowcatalyst.framework.http.Operation;
 import io.flowcatalyst.framework.http.openapi.OpenApi;
@@ -52,6 +53,25 @@ final class AuthApi {
     }
     if (field) {
       OpenApi.securityScheme(app, "dpop", SecurityScheme.dpop());
+    }
+  }
+
+  /** Declares the operations, their fixed components and security schemes via a linear {@link Declarer}. */
+  static void declare(Declarer d, boolean bearer, boolean field) {
+    OpenApi.declare(d, SESSION, LOGOUT);
+    OpenApi.schema(d, AuthSession.class, Schema.oneOf(AuthSession.Authenticated.class, AuthSession.Anonymous.class));
+    OpenApi.property(d, AuthSession.Authenticated.class, "authenticated", Schema.bool().constant(true));
+    OpenApi.property(d, AuthSession.Anonymous.class, "authenticated", Schema.bool().constant(false));
+    OpenApi.property(d, AuthCsrf.class, "mode", Schema.string().constant("fetch-metadata"));
+    OpenApi.property(d, AuthCsrf.class, "jsonBodies", Schema.bool().constant(true));
+    OpenApi.property(d, AuthLogout.class, "loggedOut", Schema.bool().constant(true));
+    OpenApi.property(d, AuthPrincipal.class, "kind", Schema.string().enumOf("USER", "SERVICE"));
+    OpenApi.securityScheme(d, "session", SecurityScheme.cookie(SESSION_COOKIE));
+    if (bearer) {
+      OpenApi.securityScheme(d, "bearer", SecurityScheme.bearer("JWT"));
+    }
+    if (field) {
+      OpenApi.securityScheme(d, "dpop", SecurityScheme.dpop());
     }
   }
 }

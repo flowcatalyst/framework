@@ -1,5 +1,6 @@
 package io.flowcatalyst.framework.locks.redis;
 
+import io.flowcatalyst.framework.core.Boot;
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.locks.LockStore;
 import io.flowcatalyst.framework.locks.LockStoreFactory;
@@ -54,6 +55,19 @@ public final class RedisLockStores {
    */
   public static LockStoreFactory redis(String connection, String prefix) {
     return factory(connection, prefix);
+  }
+
+  /** Creates a Redis-backed {@link LockStore} directly during linear boot with the default prefix. */
+  public static LockStore store(RedisConnection connection, Boot boot) {
+    return store(connection, DEFAULT_PREFIX, boot);
+  }
+
+  /** Creates a Redis-backed {@link LockStore} directly during linear boot with a custom prefix. */
+  public static LockStore store(RedisConnection connection, String prefix, Boot boot) {
+    if (prefix.isBlank() || prefix.length() > MAX_PREFIX_LENGTH) {
+      throw new IllegalArgumentException("prefix must not be blank and at most 100 characters");
+    }
+    return new LockStore(new RedisLockDriver(connection.client(), prefix), boot.monotonicClock());
   }
 
   private static LockStoreFactory factory(@Nullable String connection, String prefix) {

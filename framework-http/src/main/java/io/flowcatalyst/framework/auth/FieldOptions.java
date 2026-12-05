@@ -25,11 +25,13 @@ public final class FieldOptions {
 
   private final FieldPermissionResolver permissions;
   private final @Nullable Provider<? extends FieldReplayCache> replayCache;
+  private final @Nullable FieldReplayCache replayCacheInstance;
   private final Duration proofWindow;
 
   private FieldOptions(Builder b) {
     this.permissions = b.permissions;
     this.replayCache = b.replayCache;
+    this.replayCacheInstance = b.replayCacheInstance;
     this.proofWindow = b.proofWindow;
   }
 
@@ -59,6 +61,10 @@ public final class FieldOptions {
     return replayCache;
   }
 
+  @Nullable FieldReplayCache replayCacheInstance() {
+    return replayCacheInstance;
+  }
+
   Duration proofWindow() {
     return proofWindow;
   }
@@ -68,6 +74,7 @@ public final class FieldOptions {
 
     private FieldPermissionResolver permissions = FieldPermissionResolver.of(FieldPermissions.none());
     private @Nullable Provider<? extends FieldReplayCache> replayCache;
+    private @Nullable FieldReplayCache replayCacheInstance;
     private Duration proofWindow = Duration.ofHours(24);
 
     private Builder() {}
@@ -107,6 +114,14 @@ public final class FieldOptions {
      */
     public Builder replayCache(Provider<? extends FieldReplayCache> provider) {
       this.replayCache = provider;
+      this.replayCacheInstance = null;
+      return this;
+    }
+
+    /** Direct replay cache instance for linear boot. */
+    public Builder replayCache(FieldReplayCache cache) {
+      this.replayCacheInstance = cache;
+      this.replayCache = null;
       return this;
     }
 

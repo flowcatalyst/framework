@@ -118,6 +118,10 @@ public final class PlatformConfigAdminModule implements Module {
     return ID;
   }
 
+  void declare(io.flowcatalyst.framework.core.Declarer d) {
+    Admin.section(d, section);
+  }
+
   @Override
   public void register(AppBuilder app) {
     Admin.section(app, section);
@@ -125,18 +129,21 @@ public final class PlatformConfigAdminModule implements Module {
 
   @Override
   public void boot(App app) {
-    PlatformClient client = app.get(PlatformClient.class);
+    mount(app.get(Routes.class), app.get(PlatformClient.class), app.find(SecretResolver.class).orElse(null));
+  }
+
+  void mount(Routes allRoutes, PlatformClient client, @Nullable SecretResolver secretResolver) {
     if (client.isEnabled() && !client.application().equals(application)) {
       throw new IllegalStateException(
-          "PlatformConfigAdminModule is for application '"
+          "PlatformConfigAdmin is for application '"
               + application.value()
               + "' but flowcatalyst.application is '"
               + client.application().value()
               + "'");
     }
-    Routes routes = app.get(Routes.class).forModule(ID);
+    Routes routes = allRoutes.forModule(ID);
     // Optional: when the application has no secrets module there is no cache to keep in step.
-    java.util.Optional<SecretResolver> secrets = app.find(SecretResolver.class);
+    java.util.Optional<SecretResolver> secrets = java.util.Optional.ofNullable(secretResolver);
 
     routes.bind(
         operations.list,
