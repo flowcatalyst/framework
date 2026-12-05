@@ -21,7 +21,6 @@ import java.util.List;
  * name, preventing copy-paste drift between JSON field names and getters.
  */
 @BugPattern(
-    name = "ValidatorFieldName",
     summary = "Validator.field/nested name literal must match the referenced getter method name",
     severity = ERROR)
 public final class ValidatorFieldName extends BugChecker implements MethodInvocationTreeMatcher {

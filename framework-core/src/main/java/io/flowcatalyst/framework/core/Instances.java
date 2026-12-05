@@ -52,10 +52,19 @@ public final class Instances<T> implements AutoCloseable {
    * @return the instances; empty when nothing is configured
    * @throws StartupException listing every problem found
    */
+  /** Factory for one named instance when building linearly from a {@link Boot}. */
+  @FunctionalInterface
+  public interface BootInstanceFactory<T> {
+    T create(String name, InstanceConfig config, Map<String, T> builtSoFar) throws Exception;
+  }
+
+  /** Builds every instance configured under {@code <section>.instances} from a {@link Boot}. */
   public static <T> Instances<T> build(
-      Class<T> capability, String section, Lookup lookup, InstanceFactory<T> factory) {
-    Config config = lookup.get(Config.class);
-    String module = lookup.moduleId();
+      Class<T> capability,
+      String module,
+      String section,
+      Config config,
+      BootInstanceFactory<T> factory) {
     List<Problem> problems = new ArrayList<>();
 
     InstanceConfig top = config.section(section);
@@ -85,7 +94,7 @@ public final class Instances<T> implements AutoCloseable {
       InstanceConfig ic = instances.section(name);
       T instance;
       try {
-        instance = factory.create(name, ic, lookup, Collections.unmodifiableMap(new LinkedHashMap<>(built)));
+        instance = factory.create(name, ic, Collections.unmodifiableMap(new LinkedHashMap<>(built)));
       } catch (ConfigException e) {
         problems.add(Problem.fromConfig(e.problem(), module));
         continue;
@@ -114,6 +123,16 @@ public final class Instances<T> implements AutoCloseable {
       throw new StartupException(problems);
     }
     return new Instances<>(capability.getSimpleName(), built, resolvedDefault);
+  }
+
+  public static <T> Instances<T> build(
+      Class<T> capability, String section, Lookup lookup, InstanceFactory<T> factory) {
+    return build(
+        capability,
+        lookup.moduleId(),
+        section,
+        lookup.get(Config.class),
+        (name, ic, built) -> factory.create(name, ic, lookup, built));
   }
 
   private static @Nullable String resolveDefault(

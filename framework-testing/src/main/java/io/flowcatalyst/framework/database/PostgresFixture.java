@@ -205,6 +205,29 @@ public final class PostgresFixture implements AutoCloseable {
     return pass;
   }
 
+  /**
+   * Standard environment variables configuring the default {@code main} database instance
+   * ({@code DATABASE_INSTANCES_MAIN_URL}, {@code _USERNAME}, {@code _PASSWORD}).
+   */
+  public java.util.Map<String, String> env() {
+    return env("main");
+  }
+
+  /**
+   * Environment variables configuring a named database instance ({@code
+   * DATABASE_INSTANCES_<NAME>_URL}, {@code _USERNAME}, {@code _PASSWORD}).
+   */
+  public java.util.Map<String, String> env(String instanceName) {
+    String prefix =
+        "DATABASE_INSTANCES_"
+            + instanceName.toUpperCase(java.util.Locale.ROOT).replace('-', '_')
+            + "_";
+    return java.util.Map.of(
+        prefix + "URL", jdbcUrl(),
+        prefix + "USERNAME", username(),
+        prefix + "PASSWORD", password());
+  }
+
   /** Runs SQL as the superuser on the fixture's database. */
   public void execute(String sql) {
     execute(jdbcUrl(), sql);

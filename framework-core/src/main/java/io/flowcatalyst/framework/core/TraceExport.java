@@ -75,7 +75,28 @@ final class TraceExport implements AutoCloseable {
    */
   static TraceExport build(
       Lookup lookup, @Nullable String name, @Nullable String version, @Nullable Exporter given) {
-    Config config = lookup.get(Config.class);
+    return build(
+        lookup.get(Config.class),
+        lookup.get(Metrics.class),
+        lookup.get(InstantSource.class),
+        lookup.get(MonotonicClock.class),
+        lookup.get(Health.class),
+        lookup.get(Ids.class),
+        name,
+        version,
+        given);
+  }
+
+  static TraceExport build(
+      Config config,
+      Metrics metrics,
+      InstantSource clock,
+      MonotonicClock monotonicClock,
+      Health health,
+      Ids ids,
+      @Nullable String name,
+      @Nullable String version,
+      @Nullable Exporter given) {
     List<Problem> problems = new ArrayList<>();
     double ratio = ratio(config.get(TracingSettings.SAMPLE_RATIO), problems);
     Duration slow = config.get(TracingSettings.SLOW_THRESHOLD);
@@ -94,12 +115,12 @@ final class TraceExport implements AutoCloseable {
     if (maxPartAge.compareTo(Duration.ofSeconds(1)) < 0 || maxPartAge.compareTo(DAY) > 0) {
       problems.add(problem(TracingSettings.MAX_PART_AGE.key(), "must be 1s to 1d"));
     }
-    Exporter exporter = given != null ? given : exporter(lookup, config, name, version, problems);
+    Exporter exporter = given != null ? given : exporter(config, ids, name, version, problems);
     if (!problems.isEmpty()) {
       throw new StartupException(problems);
     }
     Tracer.Builder tracer =
-        Tracer.builder(lookup.get(InstantSource.class))
+        Tracer.builder(clock)
             .ratio(ratio)
             .slowThreshold(slow)
             .maxSpans(maxSpans)
@@ -107,7 +128,6 @@ final class TraceExport implements AutoCloseable {
     if (exporter == null) {
       return new TraceExport(tracer.build(), null, Duration.ZERO);
     }
-    Metrics metrics = lookup.get(Metrics.class);
     Counter spans =
         metrics.counter("fw_tracing_spans_total", "Spans by what became of them.", "result");
     Counter parts =
@@ -119,7 +139,7 @@ final class TraceExport implements AutoCloseable {
         metrics.timer("fw_tracing_export_duration_seconds", "Time one export of spans took.");
     ExportQueue queue =
         ExportQueue.builder(exporter)
-            .clock(lookup.get(MonotonicClock.class))
+            .clock(monotonicClock)
             .size(queueSize)
             .counted((result, n) -> spans.labels(result).inc(n))
             .timed(took::record)
@@ -136,23 +156,21 @@ final class TraceExport implements AutoCloseable {
                 spans.labels("dropped_part_limit").inc(d.dropped());
               }
             });
-    lookup
-        .get(Health.class)
-        .add(
-            "tracing",
-            () -> {
-              if (queue.failing()) {
-                throw new IllegalStateException("the last three exports of spans failed");
-              }
-            },
-            Criticality.INFORMATIONAL);
+    health.add(
+        "tracing",
+        () -> {
+          if (queue.failing()) {
+            throw new IllegalStateException("the last three exports of spans failed");
+          }
+        },
+        Criticality.INFORMATIONAL);
     return new TraceExport(tracer.build(), queue, config.get(CoreModule.SHUTDOWN_DRAIN));
   }
 
   /** The exporter the setting names, or null for none; what is wrong goes to {@code problems}. */
   private static @Nullable Exporter exporter(
-      Lookup lookup,
       Config config,
+      Ids ids,
       @Nullable String name,
       @Nullable String version,
       List<Problem> problems) {
@@ -226,7 +244,7 @@ final class TraceExport implements AutoCloseable {
         List<Attr> resource = new ArrayList<>();
         resource.add(Attr.string("service.name", name));
         resource.add(Attr.string("deployment.environment.name", env));
-        resource.add(Attr.string("service.instance.id", lookup.get(Ids.class).generate()));
+        resource.add(Attr.string("service.instance.id", ids.generate()));
         if (version != null) {
           resource.add(Attr.string("service.version", version));
         }

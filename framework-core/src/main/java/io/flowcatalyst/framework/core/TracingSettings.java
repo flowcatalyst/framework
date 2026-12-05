@@ -97,4 +97,17 @@ public final class TracingSettings {
     app.declare(MAX_PART_AGE);
     app.declare(DATABASE);
   }
+
+  static void declare(Declarer app) {
+    app.claimComponent("tracing");
+    app.declare(EXPORTER);
+    app.declare(OTLP_ENDPOINT);
+    app.declare(OTLP_HEADERS);
+    app.declare(SAMPLE_RATIO);
+    app.declare(SLOW_THRESHOLD);
+    app.declare(QUEUE_SIZE);
+    app.declare(MAX_SPANS);
+    app.declare(MAX_PART_AGE);
+    app.declare(DATABASE);
+  }
 }

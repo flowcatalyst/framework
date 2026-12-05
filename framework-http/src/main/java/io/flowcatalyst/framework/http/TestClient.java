@@ -28,10 +28,22 @@ public final class TestClient {
 
   private final Dispatcher dispatcher;
   private final long maxBodyBytes;
+  private final Map<String, List<String>> defaultHeaders;
+  private final boolean defaultSameOrigin;
 
   private TestClient(Dispatcher dispatcher, long maxBodyBytes) {
+    this(dispatcher, maxBodyBytes, Map.of(), false);
+  }
+
+  private TestClient(
+      Dispatcher dispatcher,
+      long maxBodyBytes,
+      Map<String, List<String>> defaultHeaders,
+      boolean defaultSameOrigin) {
     this.dispatcher = dispatcher;
     this.maxBodyBytes = maxBodyBytes;
+    this.defaultHeaders = defaultHeaders;
+    this.defaultSameOrigin = defaultSameOrigin;
   }
 
   /**
@@ -103,7 +115,55 @@ public final class TestClient {
    * @return a client sharing the same routes
    */
   public TestClient withMaxBodyBytes(long bytes) {
-    return new TestClient(dispatcher, bytes);
+    return new TestClient(dispatcher, bytes, defaultHeaders, defaultSameOrigin);
+  }
+
+  /**
+   * Returns a scoped client that sends the given session {@code Cookie}, {@code Accept:
+   * application/json}, {@code Sec-Fetch-Mode: cors} on safe methods, and {@code Sec-Fetch-Site:
+   * same-origin} on mutating methods automatically.
+   *
+   * @param cookie the {@code Cookie} header value (for example from {@code AuthTesting.cookie(...)})
+   * @return a scoped client sharing the same routes
+   */
+  public TestClient withCookie(String cookie) {
+    Map<String, List<String>> next = copyHeaders(defaultHeaders);
+    next.put("Cookie", List.of(cookie));
+    next.put("Accept", List.of("application/json"));
+    return new TestClient(dispatcher, maxBodyBytes, next, true);
+  }
+
+  /**
+   * Returns a scoped client that sends {@code Authorization: Bearer <token>} and {@code Accept:
+   * application/json} on every request.
+   *
+   * @param token the bearer token
+   * @return a scoped client sharing the same routes
+   */
+  public TestClient withBearer(String token) {
+    Map<String, List<String>> next = copyHeaders(defaultHeaders);
+    next.put("Authorization", List.of("Bearer " + token));
+    next.put("Accept", List.of("application/json"));
+    return new TestClient(dispatcher, maxBodyBytes, next, defaultSameOrigin);
+  }
+
+  /**
+   * Returns a scoped client with an additional default header sent on every request.
+   *
+   * @param name header name
+   * @param value header value
+   * @return a scoped client sharing the same routes
+   */
+  public TestClient withHeader(String name, String value) {
+    Map<String, List<String>> next = copyHeaders(defaultHeaders);
+    next.computeIfAbsent(name, k -> new ArrayList<>()).add(value);
+    return new TestClient(dispatcher, maxBodyBytes, next, defaultSameOrigin);
+  }
+
+  private static Map<String, List<String>> copyHeaders(Map<String, List<String>> src) {
+    Map<String, List<String>> copy = new LinkedHashMap<>();
+    src.forEach((k, v) -> copy.put(k, new ArrayList<>(v)));
+    return copy;
   }
 
   /**
@@ -180,6 +240,19 @@ public final class TestClient {
     private Call(Method method, String target) {
       this.method = method;
       this.target = target;
+      defaultHeaders.forEach((k, v) -> this.headers.put(k, new ArrayList<>(v)));
+      if (defaultSameOrigin) {
+        if (method == Method.GET || method == Method.HEAD || method == Method.OPTIONS) {
+          header("Sec-Fetch-Mode", "cors");
+        } else {
+          header("Sec-Fetch-Site", "same-origin");
+        }
+      }
+    }
+
+    /** Marks the request as same-origin ({@code Sec-Fetch-Site: same-origin}) for CSRF checks. */
+    public Call sameOrigin() {
+      return header("Sec-Fetch-Site", "same-origin");
     }
 
     /**

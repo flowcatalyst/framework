@@ -167,6 +167,20 @@ public final class RedisFixture implements AutoCloseable {
     return "redis://" + host() + ":" + port() + "/0";
   }
 
+  /** Standard environment variables configuring the default {@code default} Redis instance. */
+  public java.util.Map<String, String> env() {
+    return env("default");
+  }
+
+  /** Environment variables configuring a named Redis instance ({@code REDIS_INSTANCES_<NAME>_URL}). */
+  public java.util.Map<String, String> env(String instanceName) {
+    String key =
+        "REDIS_INSTANCES_"
+            + instanceName.toUpperCase(java.util.Locale.ROOT).replace('-', '_')
+            + "_URL";
+    return java.util.Map.of(key, url());
+  }
+
   @Override
   public void close() {
     if (onClose != null) {
