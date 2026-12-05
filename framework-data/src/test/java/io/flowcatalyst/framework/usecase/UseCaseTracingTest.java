@@ -203,7 +203,9 @@ class UseCaseTracingTest {
   void anExpectedOutcomeIsAnAttributeAndNotAnError() {
     UseCase<Cmd, ThingEvent> refused =
         define(ConflictPolicy.fail(), (c, cmd) -> Decision.reject(UseCaseError.notFound("THING_NOT_FOUND", "There is no such thing.")));
-    TraceRig rig = tracedRun(() -> useCases.run(refused, cx, new Cmd("t1", "v1")));
+    TraceRig rig = tracedRun(() -> {
+      var _ = useCases.run(refused, cx, new Cmd("t1", "v1"));
+    });
     SpanData s = rig.named("usecase test-thing");
     assertThat(s.status()).isEqualTo(Status.UNSET);
     assertThat(TraceRig.str(s, "fw.usecase.outcome")).isEqualTo("not_found");

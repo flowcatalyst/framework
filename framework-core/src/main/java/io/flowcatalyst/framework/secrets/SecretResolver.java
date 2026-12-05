@@ -1,5 +1,7 @@
 package io.flowcatalyst.framework.secrets;
 
+import com.google.errorprone.annotations.CheckReturnValue;
+
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
 import java.util.LinkedHashMap;
@@ -52,6 +54,7 @@ public final class SecretResolver {
    * @throws IllegalStateException when the reference names no store and there is no default
    * @throws SecretStoreException when the store cannot be read
    */
+  @CheckReturnValue
   public SecretResult resolve(ClientId client, SecretRef ref) {
     String name = storeName(ref);
     SecretResult result = store(name).find(client, ref.name());

@@ -1,5 +1,7 @@
 package io.flowcatalyst.framework.protect;
 
+import com.google.errorprone.annotations.CheckReturnValue;
+
 import io.flowcatalyst.framework.config.Secret;
 import io.flowcatalyst.framework.context.ClientId;
 import io.flowcatalyst.framework.context.Context;
@@ -207,6 +209,7 @@ public final class Protector {
    *     (not a sealed text of this field and client, or altered; nothing of it is returned)
    * @throws IllegalArgumentException for a field that was not declared
    */
+  @CheckReturnValue
   public Opening open(Context cx, ProtectedField field, String sealed) {
     ProtectedField f = declared(field);
     ClientId client = cx.client();

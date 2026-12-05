@@ -171,7 +171,7 @@ class PushStepTest {
 
   @Test
   void aPushForThePlatformClientIsNull() {
-    useCases.run(
+    var _ = useCases.run(
         create((plan, cmd) -> plan.andPush(Push.of("test:announcements", "news", Map.of("n", 1)))),
         ctx(ClientId.PLATFORM),
         new Create("t1", "bolt"));

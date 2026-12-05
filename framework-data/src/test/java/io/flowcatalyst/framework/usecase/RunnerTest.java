@@ -318,7 +318,7 @@ class RunnerTest {
                   return Plan.save(t, repo, eventFor(cx, THING_CREATED, t));
                 });
 
-    useCases.run(useCase, c, new Audited("t1", "hunter2"));
+    var _ = useCases.run(useCase, c, new Audited("t1", "hunter2"));
 
     AuditEntry audit = sink.audits.getFirst();
     assertThat(audit.entityType()).isEqualTo("Thing");
@@ -335,7 +335,7 @@ class RunnerTest {
 
   @Test
   void commandsThatAreNotAuditDataRecordNoData() {
-    useCases.run(create(ConflictPolicy.fail()), ctx(acme), new CreateThing("t1", "n", "c"));
+    var _ = useCases.run(create(ConflictPolicy.fail()), ctx(acme), new CreateThing("t1", "n", "c"));
     assertThat(sink.audits.getFirst().data()).isNull();
   }
 

@@ -268,7 +268,7 @@ class OutboxTest {
 
   @Test
   void theAuditPayloadIsTheSdkShape() throws Exception {
-    useCases.run(create(), ctx(), new Create("t1", "B-1"));
+    var _ = useCases.run(create(), ctx(), new Create("t1", "B-1"));
     JsonNode payload =
         json.readTree(rows("SELECT payload FROM outbox_messages WHERE type = 'AUDIT_LOG'").get(0).get("payload"));
 
@@ -287,7 +287,7 @@ class OutboxTest {
   @Test
   void aRunInThePlatformsContextKeepsTheClientIdColumnButNamesNoClientCode() throws Exception {
     // write-path contract section 7, amended 2026-11-18: _platform names no platform client
-    useCases.run(create(), Context.of(ClientId.PLATFORM).withPrincipal(new PrincipalId("svc-1")), new Create("t1", "B-1"));
+    var _ = useCases.run(create(), Context.of(ClientId.PLATFORM).withPrincipal(new PrincipalId("svc-1")), new Create("t1", "B-1"));
     List<Map<String, String>> rows = rows("SELECT type, client_id, payload FROM outbox_messages ORDER BY type");
 
     assertThat(rows).extracting(r -> r.get("type")).containsExactly("AUDIT_LOG", "EVENT");
@@ -309,7 +309,7 @@ class OutboxTest {
                   return Plan.save(a, repo, event(c, a)).andSave(b, repo, event(c, b));
                 });
 
-    useCases.run(two, ctx(), new Create("t", "-"));
+    var _ = useCases.run(two, ctx(), new Create("t", "-"));
 
     assertThat(rows("SELECT message_group FROM outbox_messages WHERE type = 'EVENT' ORDER BY id"))
         .extracting(r -> r.get("message_group"))
@@ -325,7 +325,7 @@ class OutboxTest {
 
   @Test
   void aUniqueViolationLeavesNoAggregateOutboxOrAuditRow() {
-    useCases.run(create(), ctx(), new Create("t1", "B-1"));
+    var _ = useCases.run(create(), ctx(), new Create("t1", "B-1"));
     int outboxBefore = count("outbox_messages");
 
     UseCaseResult<ThingEvent> result = useCases.run(create(), ctx(), new Create("t2", "B-1"));
@@ -396,7 +396,7 @@ class OutboxTest {
 
   @Test
   void aStaleUpdateLeavesNoOutboxRowsEither() {
-    useCases.run(create(), ctx(), new Create("t1", "B-1"));
+    var _ = useCases.run(create(), ctx(), new Create("t1", "B-1"));
     int outboxBefore = count("outbox_messages");
     UseCase<Create, ThingEvent> stale =
         UseCase.named("edit-stale", Create.class, ThingEvent.class)
@@ -441,8 +441,8 @@ class OutboxTest {
 
   @Test
   void runsAreCountedByUseCaseAndOutcome() {
-    useCases.run(create(), ctx(), new Create("t-m1", "C-1"));
-    useCases.run(create(), ctx(), new Create("t-m1", "C-1")); // unique violation: CONFLICT
+    var _ = useCases.run(create(), ctx(), new Create("t-m1", "C-1"));
+    var _ = useCases.run(create(), ctx(), new Create("t-m1", "C-1")); // unique violation: CONFLICT
     io.flowcatalyst.framework.metrics.MetricsSnapshot snapshot =
         app.get(io.flowcatalyst.framework.metrics.Metrics.class).snapshot();
     Map<String, Double> runs = new LinkedHashMap<>();

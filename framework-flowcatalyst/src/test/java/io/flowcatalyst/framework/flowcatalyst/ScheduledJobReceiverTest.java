@@ -673,7 +673,7 @@ class ScheduledJobReceiverTest {
               runs.incrementAndGet();
               return JobResult.success();
             });
-    lockStore().tryAcquire(KEY, Duration.ofMinutes(1));
+    var _ = lockStore().tryAcquire(KEY, Duration.ofMinutes(1));
     fire(client, envelope("i1", false, Map.of()));
     Thread.sleep(200);
     assertThat(runs).hasValue(0);
@@ -752,7 +752,7 @@ class ScheduledJobReceiverTest {
               seen.set(f);
               return JobResult.success();
             });
-    lockStore().tryAcquire(KEY, Duration.ofMinutes(1));
+    var _ = lockStore().tryAcquire(KEY, Duration.ofMinutes(1));
     fire(client, envelope("i1", true, Map.of("concurrent", true)));
     assertThat(completion(0).get("status").asString()).isEqualTo("SUCCESS");
     assertThat(seen.get().fencingToken()).isEmpty();
@@ -885,7 +885,7 @@ class ScheduledJobReceiverTest {
                       return JobResult.success();
                     },
                     JobOptions.alwaysConcurrent()));
-    lockStore().tryAcquire(KEY, Duration.ofMinutes(1));
+    var _ = lockStore().tryAcquire(KEY, Duration.ofMinutes(1));
     fire(client, envelope("i1", true, Map.of("concurrent", true)));
     assertThat(completion(0).get("status").asString()).isEqualTo("SUCCESS");
     assertThat(seen.get().fencingToken()).isEmpty();

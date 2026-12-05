@@ -1,5 +1,7 @@
 package io.flowcatalyst.framework.locks;
 
+import com.google.errorprone.annotations.CheckReturnValue;
+
 import io.flowcatalyst.framework.core.MonotonicClock;
 import io.flowcatalyst.framework.trace.Attr;
 import io.flowcatalyst.framework.trace.Kind;
@@ -77,6 +79,7 @@ public final class LockStore {
    * @throws IllegalArgumentException when the lease length is out of range
    * @throws LockStoreUnavailableException on infrastructure failure
    */
+  @CheckReturnValue
   public AcquireResult tryAcquire(LockKey key, Duration lease) {
     long leaseMillis = leaseMillis(lease);
     String owner = newOwnerToken();
@@ -101,6 +104,7 @@ public final class LockStore {
    * @throws IllegalArgumentException when the lease length or the wait is out of range
    * @throws LockStoreUnavailableException on infrastructure failure
    */
+  @CheckReturnValue
   public AcquireResult acquire(LockKey key, Duration lease, Duration maxWait)
       throws InterruptedException {
     leaseMillis(lease);
@@ -202,6 +206,7 @@ public final class LockStore {
    *     longest slot name does not fit the 200-character limit
    * @throws LockStoreUnavailableException on infrastructure failure
    */
+  @CheckReturnValue
   public AcquireResult tryAcquireFunnel(LockKey key, int slots, Duration lease) {
     leaseMillis(lease);
     checkFunnel(key, slots);
@@ -228,6 +233,7 @@ public final class LockStore {
    * @throws IllegalArgumentException when an argument is out of range
    * @throws LockStoreUnavailableException on infrastructure failure
    */
+  @CheckReturnValue
   public AcquireResult acquireFunnel(LockKey key, int slots, Duration lease, Duration maxWait)
       throws InterruptedException {
     leaseMillis(lease);
@@ -253,6 +259,7 @@ public final class LockStore {
    * @throws IllegalArgumentException when an argument is out of range
    * @throws LockStoreUnavailableException on infrastructure failure while acquiring
    */
+  @CheckReturnValue
   public <T extends @Nullable Object> WithLockResult<T> withFunnel(
       LockKey key, int slots, Duration lease, Duration maxWait, LockedAction<T> action)
       throws InterruptedException {
@@ -275,6 +282,7 @@ public final class LockStore {
    *     of range
    * @throws LockStoreUnavailableException on infrastructure failure
    */
+  @CheckReturnValue
   public RefreshResult refresh(Lease lease, Duration newLease) {
     LeaseValue held = own(lease);
     long leaseMillis = leaseMillis(newLease);
@@ -332,6 +340,7 @@ public final class LockStore {
    * @throws IllegalArgumentException when the lease length or the wait is out of range
    * @throws LockStoreUnavailableException on infrastructure failure while acquiring
    */
+  @CheckReturnValue
   public <T extends @Nullable Object> WithLockResult<T> withLock(
       LockKey key, Duration lease, Duration maxWait, LockedAction<T> action)
       throws InterruptedException {

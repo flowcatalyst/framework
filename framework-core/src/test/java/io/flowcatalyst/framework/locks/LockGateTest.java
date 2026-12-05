@@ -46,7 +46,7 @@ class LockGateTest {
 
   @Test
   void aHeldLockSkipsTheRunWithoutWaiting() throws Exception {
-    store.tryAcquire(key, Duration.ofSeconds(30));
+    var _ = store.tryAcquire(key, Duration.ofSeconds(30));
     AtomicBoolean ran = new AtomicBoolean();
     long before = System.nanoTime();
     LoopGate.Result r =
@@ -66,7 +66,7 @@ class LockGateTest {
                 "sweeper",
                 token -> {
                   driver.expireNow(key.stored());
-                  store.tryAcquire(key, Duration.ofSeconds(30)); // another replica takes it
+                  var _ = store.tryAcquire(key, Duration.ofSeconds(30)); // another replica takes it
                   try {
                     Thread.sleep(Duration.ofSeconds(5));
                   } catch (InterruptedException e) {

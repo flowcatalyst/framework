@@ -48,6 +48,7 @@
 
     <!-- libraries the framework artifacts depend on -->
     <jspecify.version>1.0.1</jspecify.version>
+    <errorprone-annotations.version>2.52.0</errorprone-annotations.version>
     <slf4j.version>2.0.20</slf4j.version>
     <logback.version>1.5.18</logback.version>
     <snakeyaml-engine.version>3.2</snakeyaml-engine.version>
@@ -151,6 +152,11 @@
         <groupId>org.jspecify</groupId>
         <artifactId>jspecify</artifactId>
         <version>${jspecify.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.google.errorprone</groupId>
+        <artifactId>error_prone_annotations</artifactId>
+        <version>${errorprone-annotations.version}</version>
       </dependency>
       <dependency>
         <groupId>org.slf4j</groupId>

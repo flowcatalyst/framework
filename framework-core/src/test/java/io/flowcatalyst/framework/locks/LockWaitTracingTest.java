@@ -106,7 +106,13 @@ class LockWaitTracingTest {
     LockStore store = new LockStore(failing, System::nanoTime);
     Span root = tracer.root(Kind.INTERNAL, "loop invoices", Origin.none());
     assertThatThrownBy(
-            () -> root.run(() -> store.acquire(LockKey.service("nightly"), Duration.ofMinutes(1), Duration.ofSeconds(5))))
+            () ->
+                root.call(
+                    () ->
+                        store.acquire(
+                            LockKey.service("nightly"),
+                            Duration.ofMinutes(1),
+                            Duration.ofSeconds(5))))
         .isInstanceOf(LockStoreUnavailableException.class);
     root.end();
     SpanData wait = named("lock service").get(0);

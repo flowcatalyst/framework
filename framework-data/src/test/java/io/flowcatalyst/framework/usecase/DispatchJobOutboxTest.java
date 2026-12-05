@@ -272,7 +272,7 @@ class DispatchJobOutboxTest {
   @Test
   void aMinimalJobWritesOnlyTheAlwaysFieldsAndGetsAGeneratedId() throws Exception {
     DispatchJob minimal = DispatchJob.builder("orders:billing:export", TARGET).build();
-    useCases.run(create(), ctx(), new Create("t-2", List.of(minimal)));
+    var _ = useCases.run(create(), ctx(), new Create("t-2", List.of(minimal)));
 
     Map<String, @Nullable String> row =
         rows("SELECT id, message_group, payload FROM outbox_messages WHERE type = 'DISPATCH_JOB'")
@@ -297,7 +297,7 @@ class DispatchJobOutboxTest {
 
   @Test
   void everyKeyWrittenExistsInTheGoBatchItemWithACompatibleType() throws Exception {
-    useCases.run(create(), ctx(), new Create("t-3", List.of(fullJob())));
+    var _ = useCases.run(create(), ctx(), new Create("t-3", List.of(fullJob())));
     String payload =
         rows("SELECT payload FROM outbox_messages WHERE type = 'DISPATCH_JOB'").get(0).get("payload");
     GoBatchItem item = strict.readValue(payload, GoBatchItem.class);
@@ -330,7 +330,7 @@ class DispatchJobOutboxTest {
         DispatchJob.builder("orders:billing:notify", URI.create("https://n.example.com/x"))
             .messageGroup("invoice:inv_1")
             .build();
-    useCases.run(create(), ctx(), new Create("t-4", List.of(fullJob(), second)));
+    var _ = useCases.run(create(), ctx(), new Create("t-4", List.of(fullJob(), second)));
 
     // internal/outbox/postgres/postgres.go, the claim, verbatim apart from the batch size.
     List<Map<String, @Nullable String>> claimed =
@@ -376,7 +376,7 @@ class DispatchJobOutboxTest {
 
   @Test
   void aJobMadeInAClientsContextNamesThatClientByCode() throws Exception {
-    useCases.run(create(), ctx(), new Create("t-c1", List.of(DispatchJob.builder("orders:billing:export", TARGET).build())));
+    var _ = useCases.run(create(), ctx(), new Create("t-c1", List.of(DispatchJob.builder("orders:billing:export", TARGET).build())));
     JsonNode item = onlyJobPayload();
     assertThat(item.get("clientCode").asString()).isEqualTo("acme");
     assertThat(item.has("clientId")).isFalse();
@@ -385,7 +385,7 @@ class DispatchJobOutboxTest {
   @Test
   void aJobMadeInThePlatformsContextNamesNoClient() throws Exception {
     Context platform = Context.of(ClientId.PLATFORM).withCorrelationId(new CorrelationId("corr-42"));
-    useCases.run(create(), platform, new Create("t-c2", List.of(DispatchJob.builder("orders:billing:export", TARGET).build())));
+    var _ = useCases.run(create(), platform, new Create("t-c2", List.of(DispatchJob.builder("orders:billing:export", TARGET).build())));
     JsonNode item = onlyJobPayload();
     assertThat(item.has("clientCode")).isFalse();
     assertThat(item.has("clientId")).isFalse();
@@ -395,7 +395,7 @@ class DispatchJobOutboxTest {
   void anExplicitPlatformClientIdWinsAndNoClientCodeIsWritten() throws Exception {
     DispatchJob job =
         DispatchJob.builder("orders:billing:export", TARGET).platformClientId("0HZXEQ5Y8JY51").build();
-    useCases.run(create(), ctx(), new Create("t-c3", List.of(job)));
+    var _ = useCases.run(create(), ctx(), new Create("t-c3", List.of(job)));
     JsonNode item = onlyJobPayload();
     assertThat(item.get("clientId").asString()).isEqualTo("0HZXEQ5Y8JY51");
     assertThat(item.has("clientCode")).isFalse();
@@ -404,7 +404,7 @@ class DispatchJobOutboxTest {
   @Test
   void theIdempotencyKeyIsExplicitOnlyNeverTheExternalId() throws Exception {
     DispatchJob job = DispatchJob.builder("orders:billing:export", TARGET).externalId("inv_1").build();
-    useCases.run(create(), ctx(), new Create("t-c4", List.of(job)));
+    var _ = useCases.run(create(), ctx(), new Create("t-c4", List.of(job)));
     JsonNode item = onlyJobPayload();
     assertThat(item.get("externalId").asString()).isEqualTo("inv_1");
     assertThat(item.has("idempotencyKey")).isFalse();
@@ -418,7 +418,7 @@ class DispatchJobOutboxTest {
             .idempotencyKey("export:inv_2")
             .connectionId("con_0HZXEQ5Y8J")
             .build();
-    useCases.run(create(), ctx(), new Create("t-c5", List.of(job)));
+    var _ = useCases.run(create(), ctx(), new Create("t-c5", List.of(job)));
     JsonNode item = onlyJobPayload();
     assertThat(item.get("idempotencyKey").asString()).isEqualTo("export:inv_2");
     assertThat(item.get("connectionId").asString()).isEqualTo("con_0HZXEQ5Y8J");
@@ -466,7 +466,7 @@ class DispatchJobOutboxTest {
 
   @Test
   void aTimerWhoseUseCaseFailsIsNeverSet() {
-    useCases.run(place(clock, REMINDERS), ctx(), new Place("t-timer-2"));
+    var _ = useCases.run(place(clock, REMINDERS), ctx(), new Place("t-timer-2"));
     // the same id again: a unique violation rolls the attempt back, and its timer with it
     UseCaseResult<ThingEvent> r = useCases.run(place(clock, REMINDERS), ctx(), new Place("t-timer-2"));
     assertThat(r).isInstanceOf(UseCaseResult.Failed.class);
@@ -475,7 +475,7 @@ class DispatchJobOutboxTest {
 
   @Test
   void aFailedAttemptWritesNoJob() {
-    useCases.run(create(), ctx(), new Create("t-5", List.of()));
+    var _ = useCases.run(create(), ctx(), new Create("t-5", List.of()));
     // Same thing id again: a unique violation, so the whole attempt rolls back.
     UseCaseResult<ThingEvent> r =
         useCases.run(create(), ctx(), new Create("t-5", List.of(fullJob())));

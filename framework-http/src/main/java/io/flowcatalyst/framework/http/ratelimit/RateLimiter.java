@@ -1,5 +1,7 @@
 package io.flowcatalyst.framework.http.ratelimit;
 
+import com.google.errorprone.annotations.CheckReturnValue;
+
 /**
  * One named limiter: a default policy and a store (rate-limiting contract, sections 1 and 2). Built
  * in code: {@link MemoryRateLimiter#create(String, RateLimitPolicy)}, or the {@code redis} driver's
@@ -29,6 +31,7 @@ public interface RateLimiter {
    * @return the decision
    * @throws RateLimitStoreException when the store cannot answer
    */
+  @CheckReturnValue
   Decision acquire(String key, int cost);
 
   /**
@@ -47,6 +50,7 @@ public interface RateLimiter {
    * @throws UnsupportedOperationException when the limiter does not support per-request policies
    *     and {@code policy} is not its own
    */
+  @CheckReturnValue
   default Decision acquire(String key, int cost, RateLimitPolicy policy) {
     if (policy.equals(policy())) {
       return acquire(key, cost);

@@ -1,5 +1,7 @@
 package io.flowcatalyst.framework.usecase;
 
+import com.google.errorprone.annotations.CheckReturnValue;
+
 import io.flowcatalyst.framework.context.Context;
 import io.flowcatalyst.framework.context.PrincipalId;
 import io.flowcatalyst.framework.core.ErrorLog;
@@ -160,6 +162,7 @@ public final class UseCases {
    * @param command the command
    * @return {@link UseCaseResult.Committed} with the result event, or {@link UseCaseResult.Failed}
    */
+  @CheckReturnValue
   public <C, E extends DomainEvent> UseCaseResult<E> run(
       UseCase<C, E> useCase, Context context, C command) {
     return runCounted(useCase, context, command, null);
@@ -186,6 +189,7 @@ public final class UseCases {
    * @return {@link UseCaseResult.Committed} with the result event, or {@link UseCaseResult.Failed}
    * @throws IllegalArgumentException when the connection is in auto-commit mode
    */
+  @CheckReturnValue
   public <C, E extends DomainEvent> UseCaseResult<E> run(
       UseCase<C, E> useCase, Context context, C command, Tx joined) {
     try {

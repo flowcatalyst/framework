@@ -328,7 +328,7 @@ public abstract class LockStoreContract {
             .start(
                 () -> {
                   try {
-                    store.acquire(key, LONG, Duration.ofSeconds(30));
+                    var _ = store.acquire(key, LONG, Duration.ofSeconds(30));
                   } catch (Throwable t) {
                     seen.set(t);
                   }
@@ -528,7 +528,7 @@ public abstract class LockStoreContract {
                   try {
                     inAction.await();
                     expireNow(key);
-                    store.tryAcquire(key, LONG);
+                    var _ = store.tryAcquire(key, LONG);
                   } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                   }
@@ -619,15 +619,16 @@ public abstract class LockStoreContract {
             .start(
                 () -> {
                   try {
-                    store.withLock(
-                        key,
-                        LONG,
-                        Duration.ZERO,
-                        lease -> {
-                          inAction.countDown();
-                          sleep(30_000);
-                          return "never";
-                        });
+                    var _ =
+                        store.withLock(
+                            key,
+                            LONG,
+                            Duration.ZERO,
+                            lease -> {
+                              inAction.countDown();
+                              sleep(30_000);
+                              return "never";
+                            });
                   } catch (Throwable t) {
                     thrown.set(t);
                     flag.set(Thread.currentThread().isInterrupted());
@@ -649,19 +650,20 @@ public abstract class LockStoreContract {
       LockKey key = key();
       int n = i;
       try {
-        store.withLock(
-            key,
-            LONG,
-            Duration.ZERO,
-            lease -> {
-              if (n % 3 == 1) {
-                throw new IllegalStateException("x");
-              }
-              if (n % 3 == 2) {
-                throw new IOException("y");
-              }
-              return n;
-            });
+        var _ =
+            store.withLock(
+                key,
+                LONG,
+                Duration.ZERO,
+                lease -> {
+                  if (n % 3 == 1) {
+                    throw new IllegalStateException("x");
+                  }
+                  if (n % 3 == 2) {
+                    throw new IOException("y");
+                  }
+                  return n;
+                });
       } catch (IllegalStateException | LockedActionException expected) {
         // part of the scenario
       }
