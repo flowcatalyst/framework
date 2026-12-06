@@ -243,6 +243,89 @@
   flex-direction: column;
 }
 
+/* How to use the kit: what a reader adds to an application, in each language. */
+.g-use {
+  margin-top: 28px;
+  padding: 22px 24px 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  scroll-margin-top: calc(var(--g-bar) + 16px);
+}
+.g-use h3 {
+  margin: 0 0 8px;
+  color: var(--fc-title);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.g-use p {
+  max-width: 860px;
+  margin: 0;
+  color: var(--fc-text);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.g-use b {
+  color: var(--fc-text-strong);
+  font-weight: 600;
+}
+.g-use code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+.g-use p code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--subtle);
+  color: var(--fc-text-strong);
+}
+.g-use-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin: 18px 0 16px;
+}
+.g-use-cols h4 {
+  margin: 0 0 6px;
+  color: var(--fc-title);
+  font-size: 13px;
+  font-weight: 650;
+}
+.g-use-cols h4 span {
+  margin-left: 6px;
+  color: var(--muted-foreground);
+  font-weight: 450;
+}
+.g-use-cols p {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.g-use pre {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--subtle);
+  color: var(--fc-text-strong);
+  line-height: 1.55;
+  tab-size: 2;
+}
+.g-use .g-facts {
+  margin-top: 14px;
+}
+.g-facts a.g-go {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.g-facts a.g-go:hover {
+  background: var(--primary-hover);
+  color: var(--primary-foreground);
+}
+
 /* The sections and the example cards keep the kit's own markup; these rules only space and
    title them. */
 .g-sections > section {
@@ -332,6 +415,13 @@
   }
   .g-main {
     padding: 0 16px 64px;
+  }
+  .g-use {
+    padding: 18px 16px 20px;
+  }
+  .g-use-cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
   }
   .g-switches {
     gap: 12px;

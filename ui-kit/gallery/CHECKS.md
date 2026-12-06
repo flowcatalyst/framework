@@ -160,6 +160,13 @@ by hand in Chrome at 1728px, with Datastar 1.0.5, not with the Playwright suite 
 | PASS | at 420px the page does not scroll sideways: the switches wrap to a second row, the sections become a strip above the page, a wide table scrolls inside its card |
 | PASS | browser console: no errors |
 
+### How to use the kit (2026-12-06)
+
+The intro has a block that says what a reader adds to an application: the Go module and the Java dependency, one
+component call in each (the Go call is `go/ui/fwui/adminui/admin.templ`'s, the Java one `DocumentedCallsTest`'s), and
+links to the docs site's set-up guide. The sidebar's first entry goes to it. Looked at in Chrome, light and dark, at
+1512px; the two columns become one under 960px (the rule is in `gallery.css`, not looked at).
+
 ## The kit's own look (2026-12-05)
 
 The default token values changed (contract section 18 rule 4a), with the tag, the badge and the list header. This is a

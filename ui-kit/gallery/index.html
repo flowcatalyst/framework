@@ -28,6 +28,7 @@
 <aside data-g class="g-side">
   <div data-g class="g-find"><input data-g type="search" placeholder="Find an example" aria-label="Find an example" data-bind:q></div>
   <nav data-g class="g-nav" aria-label="Sections">
+    <a data-g class="g-sec" href="#use" data-k="how to use the kit install add go java get started" data-show="!$q || el.dataset.k.includes($q.trim().toLowerCase())">How to use the kit</a>
     <p data-g class="g-group" data-show="!$q">Foundations</p>
     <a data-g class="g-sec" href="#foundations" data-k="tokens colour tokens type and radius" data-class:g-on="$here === 'foundations'" data-show="!$q || el.dataset.k.includes($q.trim().toLowerCase())">Tokens</a>
     <div data-g class="g-kids" data-show="$q || $here === 'foundations'" style="display: none">
@@ -191,6 +192,38 @@
     <a data-g href="CHECKS.md">Interaction checks</a>
     <a data-g href="../PORTING-NOTES.md">Porting notes</a>
   </div>
+  <section data-g class="g-use" id="use" aria-labelledby="g-use-title">
+    <h3 data-g id="g-use-title">How to use the kit in your application</h3>
+    <p data-g>You do not copy markup from this page. The kit is a module of the FlowCatalyst framework, in Go and in Java. Add the module, and call a component from your own template with its props: it renders the markup shown here, and the module serves the stylesheet, the icons and Datastar. An example's title names its component: <b data-g>Button</b> is <code data-g>kit.Button</code> in Go and <code data-g>Kit.button</code> in Java.</p>
+    <div data-g class="g-use-cols">
+      <div data-g>
+        <h4 data-g>Go <span data-g>templ</span></h4>
+        <p data-g>1. Add the module (it needs no other framework module):</p>
+        <pre data-g><code data-g>go get github.com/flowcatalyst/framework/go/ui@latest</code></pre>
+        <p data-g>2. Call a component in a <code data-g>.templ</code> file:</p>
+        <pre data-g><code data-g>@kit.Button(kit.ButtonProps{Type: "submit", Variant: kit.ButtonPrimary, Size: kit.ButtonSm}) {
+	Save
+}</code></pre>
+      </div>
+      <div data-g>
+        <h4 data-g>Java <span data-g>JTE</span></h4>
+        <p data-g>1. Add the dependency (the framework's BOM sets the version):</p>
+        <pre data-g><code data-g>&lt;dependency&gt;
+  &lt;groupId&gt;io.flowcatalyst.framework&lt;/groupId&gt;
+  &lt;artifactId&gt;framework-ui&lt;/artifactId&gt;
+&lt;/dependency&gt;</code></pre>
+        <p data-g>2. Call a component from Java or from a template:</p>
+        <pre data-g><code data-g>Kit.button(new Props.Button("outline", null, null, null, false, "search", null, Markup.openModal("cmd")), Markup.text("Search"))</code></pre>
+      </div>
+    </div>
+    <p data-g>3. Serve the module's files and render a page: the guide has the few lines of set-up for each language, and the rules for forms, patches and the page policy.</p>
+    <div data-g class="g-facts">
+      <a data-g class="g-go" href="https://docs.flowcatalyst.tech/framework/ui/server-rendered/" target="_top">Set-up guide: server-rendered pages</a>
+      <a data-g href="https://docs.flowcatalyst.tech/framework/ui/components/" target="_top">Component catalogue</a>
+      <a data-g href="https://docs.flowcatalyst.tech/framework/ui/server-rendered/#your-own-look-design-tokens" target="_top">Your own colours and shapes</a>
+      <a data-g href="https://docs.flowcatalyst.tech/framework/new-service/" target="_top">Start a new service</a>
+    </div>
+  </section>
 </div>
 <div data-g class="g-sections">
 <section id="foundations" class="scroll-mt-20">
