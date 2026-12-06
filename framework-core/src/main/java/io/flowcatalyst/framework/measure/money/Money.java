@@ -32,6 +32,19 @@ public record Money(BigDecimal amount, Currency currency) implements Comparable<
   }
 
   /**
+   * Creates money from plain decimal text and a typed {@link Currency} (for example {@link
+   * Currency#ZAR}).
+   *
+   * @param amount plain decimal text
+   * @param currency the currency
+   * @return the money
+   * @throws MeasureException {@code DECIMAL_INVALID}
+   */
+  public static Money parse(String amount, Currency currency) {
+    return new Money(Decimals.parse(amount), currency);
+  }
+
+  /**
    * Zero in a currency, at the currency's minor-unit scale.
    *
    * @param currency the currency

@@ -101,9 +101,20 @@ class MoneyTest {
 
   @Test
   void exchangeRateConvertsAndRoundsToTheTargetCurrency() {
-    ExchangeRate rate = new ExchangeRate(Currency.of("USD"), Currency.of("ZAR"), d("18.3456"), Instant.parse("2026-11-03T00:00:00Z"));
-    assertThat(rate.convert(Money.parse("100.00", "USD"), RoundingMode.HALF_EVEN)).isEqualTo(Money.parse("1834.56", "ZAR"));
-    assertThat(code(() -> rate.convert(Money.parse("1", "ZAR"), RoundingMode.UP))).isEqualTo("CURRENCY_MISMATCH");
-    assertThat(code(() -> new ExchangeRate(Currency.of("USD"), Currency.of("ZAR"), d("0"), Instant.EPOCH))).isEqualTo("RATE_INVALID");
+    ExchangeRate rate = new ExchangeRate(Currency.USD, Currency.ZAR, d("18.3456"), Instant.parse("2026-11-03T00:00:00Z"));
+    assertThat(rate.convert(Money.parse("100.00", Currency.USD), RoundingMode.HALF_EVEN)).isEqualTo(Money.parse("1834.56", Currency.ZAR));
+    assertThat(code(() -> rate.convert(Money.parse("1", Currency.ZAR), RoundingMode.UP))).isEqualTo("CURRENCY_MISMATCH");
+    assertThat(code(() -> new ExchangeRate(Currency.USD, Currency.ZAR, d("0"), Instant.EPOCH))).isEqualTo("RATE_INVALID");
+  }
+
+  @Test
+  void currencyConstantsAndTypedParseMatchIsoTable() {
+    assertThat(Currency.ZAR).isEqualTo(Currency.of("ZAR"));
+    assertThat(Currency.JPY.minorUnits()).isZero();
+    assertThat(Currency.BHD.minorUnits()).isEqualTo(3);
+    Money rate = Money.parse("0.40", Currency.ZAR);
+    assertThat(rate).isEqualTo(Money.parse("0.40", "ZAR"));
+    assertThat(rate.amount()).hasToString("0.40");
+    assertThat(code(() -> Money.parse("bad", Currency.ZAR))).isEqualTo("DECIMAL_INVALID");
   }
 }

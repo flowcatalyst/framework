@@ -314,3 +314,17 @@ func TestUnitInTheDatabase(t *testing.T) {
 		t.Error("the zero unit was stored")
 	}
 }
+
+func TestQuantityOf(t *testing.T) {
+	t.Parallel()
+	got := units.MustOf("7.8312", units.TNE)
+	if !got.Equal(units.MustParseQuantity("7.8312", "TNE")) || got.String() != "7.8312 TNE" {
+		t.Fatalf("MustOf = %v", got)
+	}
+	if _, err := units.Of("bad", units.KGM); code(err) != "DECIMAL_INVALID" {
+		t.Errorf("Of bad decimal: %v", err)
+	}
+	if _, err := units.Of("1", units.Unit{}); code(err) != "UNIT_UNKNOWN" {
+		t.Errorf("Of zero unit: %v", err)
+	}
+}

@@ -7,7 +7,7 @@
 // currencies is an error, never a conversion. Money marshals as {"amount": "3132.48", "currency":
 // "ZAR"}: the amount is always a string, so no JSON number ever passes through a float.
 //
-//	rate := money.MustParse("0.40", "ZAR")
+//	rate := money.MustOf("0.40", money.ZAR)
 //	charge := rate.Times(decimal.MustParse("7831.2")).Round(decimal.HalfEven) // 3132.48 ZAR
 //
 // Failures are [decimal.Error] values with the contract's codes (CURRENCY_UNKNOWN,

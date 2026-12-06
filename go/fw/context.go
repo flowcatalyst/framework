@@ -105,9 +105,14 @@ func (cx Context) Actor() (Actor, bool) { return cx.actor, cx.actor.ID != "" }
 // nothing. [Context.Actor] stays the operator acting as the principal.
 func (cx Context) SubjectName() (string, bool) { return cx.subjectName, cx.subjectName != "" }
 
-// TierAnchor is the tier of a platform operator: the principal's token said ANCHOR. The platform's
-// other tiers are PARTNER and CLIENT; a Context without a tier is not an operator either.
-const TierAnchor = "ANCHOR"
+const (
+	// TierAnchor is the tier of a platform operator: the principal's token said ANCHOR.
+	TierAnchor = "ANCHOR"
+	// TierPartner is the tier of a partner principal with access to a granted set of clients.
+	TierPartner = "PARTNER"
+	// TierClient is the tier of a client principal scoped to one tenant.
+	TierClient = "CLIENT"
+)
 
 // Tier returns the principal's tier (ANCHOR, PARTNER or CLIENT) as its token said, when the auth
 // layer knew it. It is for gates that are about who the principal is, not what it may do (the admin

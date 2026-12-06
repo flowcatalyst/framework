@@ -44,6 +44,28 @@ func MustParse(amount, currency string) Money {
 	return m
 }
 
+// Of returns money from plain decimal text and a typed [Currency] (for example [ZAR]).
+// Returns CURRENCY_UNKNOWN when currency is the zero [Currency].
+func Of(amount string, currency Currency) (Money, error) {
+	a, err := decimal.Parse(amount)
+	if err != nil {
+		return Money{}, err
+	}
+	if currency.IsZero() {
+		return Money{}, decimal.NewError(codeUnknown, "unknown currency code")
+	}
+	return New(a, currency), nil
+}
+
+// MustOf is [Of] for constants; it panics on bad input.
+func MustOf(amount string, currency Currency) Money {
+	m, err := Of(amount, currency)
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
 // Zero returns zero in the currency, at the currency's minor-unit scale.
 func Zero(c Currency) Money { return New(decimal.New(0, c.MinorUnits()), c) }
 

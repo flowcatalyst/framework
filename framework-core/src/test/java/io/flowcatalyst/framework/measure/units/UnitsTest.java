@@ -141,4 +141,12 @@ class UnitsTest {
     assertThat(code(() -> ChargeableWeight.of(q("1", Unit.KGM), q("1", Unit.MTK), DensityFactor.divisor(6000), 0, RoundingMode.UP))).isEqualTo("DIMENSION_MISMATCH");
     assertThat(List.of(Unit.KGM)).hasSize(1);
   }
+
+  @Test
+  void typedQuantityParseMatchesStringParse() {
+    Quantity tonnes = Quantity.parse("7.8312", Unit.TNE);
+    assertThat(tonnes).isEqualTo(Quantity.parse("7.8312", "TNE"));
+    assertThat(tonnes.value()).hasToString("7.8312");
+    assertThat(code(() -> Quantity.parse("bad", Unit.KGM))).isEqualTo("DECIMAL_INVALID");
+  }
 }

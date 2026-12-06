@@ -205,3 +205,23 @@ func TestMoneyAndCurrencyInTheDatabase(t *testing.T) {
 		t.Error("the zero currency was stored")
 	}
 }
+
+func TestCurrencyConstantsAndOf(t *testing.T) {
+	t.Parallel()
+	if money.ZAR != money.MustCurrency("ZAR") || money.ZAR.MinorUnits() != 2 {
+		t.Fatalf("ZAR constant mismatch: %v (%d)", money.ZAR, money.ZAR.MinorUnits())
+	}
+	if money.JPY.MinorUnits() != 0 || money.BHD.MinorUnits() != 3 || money.USD.Code() != "USD" {
+		t.Fatalf("currency constants unexpected: JPY=%d BHD=%d USD=%s", money.JPY.MinorUnits(), money.BHD.MinorUnits(), money.USD.Code())
+	}
+	got := money.MustOf("0.40", money.ZAR)
+	if !got.Equal(money.MustParse("0.40", "ZAR")) || got.String() != "0.40 ZAR" {
+		t.Fatalf("MustOf = %v", got)
+	}
+	if _, err := money.Of("bad", money.ZAR); code(err) != "DECIMAL_INVALID" {
+		t.Errorf("Of bad decimal: %v", err)
+	}
+	if _, err := money.Of("1.00", money.Currency{}); code(err) != "CURRENCY_UNKNOWN" {
+		t.Errorf("Of zero currency: %v", err)
+	}
+}

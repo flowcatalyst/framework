@@ -29,6 +29,19 @@ public record Quantity(BigDecimal value, Unit unit) implements Comparable<Quanti
   }
 
   /**
+   * Creates a quantity from plain decimal text and a typed {@link Unit} (for example {@link
+   * Unit#KGM}).
+   *
+   * @param value plain decimal text
+   * @param unit the unit
+   * @return the quantity
+   * @throws MeasureException {@code DECIMAL_INVALID}
+   */
+  public static Quantity parse(String value, Unit unit) {
+    return new Quantity(Decimals.parse(value), unit);
+  }
+
+  /**
    * Converts within the dimension: computed exactly, divided to {@code scale} with {@code mode}
    * once.
    *

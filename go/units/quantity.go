@@ -59,6 +59,28 @@ func MustParseQuantity(value, unit string) Quantity {
 	return q
 }
 
+// Of returns a quantity from plain decimal text and a typed [Unit] (for example [KGM]).
+// Returns UNIT_UNKNOWN when unit is the zero [Unit].
+func Of(value string, unit Unit) (Quantity, error) {
+	v, err := decimal.Parse(value)
+	if err != nil {
+		return Quantity{}, err
+	}
+	if unit.IsZero() {
+		return Quantity{}, decimal.NewError(codeUnknown, "unknown unit")
+	}
+	return NewQuantity(v, unit), nil
+}
+
+// MustOf is [Of] for constants; it panics on bad input.
+func MustOf(value string, unit Unit) Quantity {
+	q, err := Of(value, unit)
+	if err != nil {
+		panic(err)
+	}
+	return q
+}
+
 // Value returns the value.
 func (q Quantity) Value() decimal.Decimal { return q.value }
 

@@ -47,6 +47,12 @@ public record Context(
   /** The tier of a platform operator: the token said exactly {@code ANCHOR}. */
   public static final String TIER_ANCHOR = "ANCHOR";
 
+  /** The tier of a partner principal with access to a granted set of clients. */
+  public static final String TIER_PARTNER = "PARTNER";
+
+  /** The tier of a client principal scoped to one tenant. */
+  public static final String TIER_CLIENT = "CLIENT";
+
   /**
    * Copies the permissions.
    *

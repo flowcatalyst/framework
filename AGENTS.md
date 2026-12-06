@@ -27,6 +27,10 @@ services next to the FlowCatalyst platform. Read `docs/STATUS.md` for what exist
 - In the docs repository run `pnpm check` (content checks, then the build, which fails on a broken
   link or anchor). A new page is one entry in its `src/site-map.mjs`. No customer names: the check
   refuses them.
+- Internal working notes — cross-repo handoffs, client-specific rollout notes, scratch plans,
+  security scans, and point-in-time spikes — go in the private sibling repository
+  `../flowcatalyst-notes` (`handoffs/`, `client-specific/`, `plans-archive/`, `spikes/`), never in
+  public `docs/`.
 
 ## Contracts first
 
