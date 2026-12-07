@@ -47,3 +47,6 @@ axum = { workspace = true }
 bytes = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "rt", "net"] }
 reqwest = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

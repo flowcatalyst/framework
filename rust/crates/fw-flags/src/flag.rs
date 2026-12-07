@@ -10,6 +10,8 @@ use thiserror::Error;
 
 /// Module id of the feature-flags module.
 pub const MODULE_ID: ModuleId = ModuleId::of("flags");
+/// Key of the framework's built-in per-client trace capture switch (`docs/contracts/tracing.md` §7).
+pub const TRACING_CAPTURE_KEY: &str = "tracing-capture";
 /// Maximum description length.
 pub const MAX_DESCRIPTION_LENGTH: usize = 500;
 
@@ -246,5 +248,43 @@ impl FlagDefinition {
             }
             _ => None,
         }
+    }
+}
+
+/// Returns the framework's built-in `tracing-capture` flag definition (`docs/contracts/tracing.md` §7):
+/// `BOOL`, default `false`, `Lifecycle::Permanent`, `Governance::OperatorsOnly`, not exposed to clients.
+#[must_use]
+pub fn tracing_capture() -> FlagDefinition {
+    FlagDefinition {
+        key: TRACING_CAPTURE_KEY.to_owned(),
+        value_type: ValueType::Bool,
+        allowed_values: Vec::new(),
+        default_value: FlagValue::Bool(false),
+        description: "Keep every trace of the client it is on for. Switch it off again when done."
+            .to_owned(),
+        lifecycle: Lifecycle::Permanent,
+        governance: Governance::OperatorsOnly,
+        expose_to_client: false,
+        review_after: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracing_capture_spec_matches_contract() {
+        let spec = tracing_capture();
+        assert_eq!(spec.key, TRACING_CAPTURE_KEY);
+        assert_eq!(spec.key, "tracing-capture");
+        assert!(is_valid_key(&spec.key));
+        assert_eq!(spec.value_type, ValueType::Bool);
+        assert_eq!(spec.default_value, FlagValue::Bool(false));
+        assert_eq!(spec.governance, Governance::OperatorsOnly);
+        assert_eq!(spec.lifecycle, Lifecycle::Permanent);
+        assert!(!spec.expose_to_client);
+        assert!(spec.allowed_values.is_empty());
+        assert!(spec.review_after.is_none());
     }
 }

@@ -1,0 +1,12 @@
+[package]
+name = "fw-trace"
+description = "Distributed tracing, W3C Trace Context propagation, and OTLP export (docs/contracts/tracing.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

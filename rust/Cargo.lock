@@ -1480,6 +1480,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fw-client-lifecycle"
+version = "0.0.0"
+
+[[package]]
 name = "fw-client-settings"
 version = "0.0.0"
 dependencies = [
@@ -1501,22 +1505,30 @@ dependencies = [
  "bytes",
  "fw-admin",
  "fw-auth",
+ "fw-client-lifecycle",
  "fw-client-settings",
  "fw-core",
  "fw-db",
+ "fw-doclinks",
  "fw-flags",
  "fw-flowcatalyst",
  "fw-http",
  "fw-httpclient",
  "fw-i18n",
  "fw-locks",
+ "fw-longrun",
+ "fw-mail",
+ "fw-mcp",
  "fw-measure",
+ "fw-metering",
  "fw-objectstore",
  "fw-partitions",
+ "fw-protect",
  "fw-push",
  "fw-ratelimit",
  "fw-secrets",
  "fw-test",
+ "fw-trace",
  "fw-ui",
  "fw-usecase",
  "hex",
@@ -1569,6 +1581,10 @@ dependencies = [
  "tokio",
  "tracing",
 ]
+
+[[package]]
+name = "fw-doclinks"
+version = "0.0.0"
 
 [[package]]
 name = "fw-flags"
@@ -1712,6 +1728,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fw-longrun"
+version = "0.0.0"
+
+[[package]]
+name = "fw-mail"
+version = "0.0.0"
+
+[[package]]
+name = "fw-mcp"
+version = "0.0.0"
+
+[[package]]
 name = "fw-measure"
 version = "0.0.0"
 dependencies = [
@@ -1723,6 +1751,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "fw-metering"
+version = "0.0.0"
 
 [[package]]
 name = "fw-objectstore"
@@ -1778,6 +1810,10 @@ dependencies = [
  "thiserror",
  "tracing",
 ]
+
+[[package]]
+name = "fw-protect"
+version = "0.0.0"
 
 [[package]]
 name = "fw-push"
@@ -1863,6 +1899,10 @@ dependencies = [
  "testcontainers-modules",
  "tokio",
 ]
+
+[[package]]
+name = "fw-trace"
+version = "0.0.0"
 
 [[package]]
 name = "fw-ui"

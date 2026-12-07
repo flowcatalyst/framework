@@ -7,7 +7,7 @@ use fw_core::{Boot, ClientId, Declarations, Module, ModuleId, Problem, StartupEr
 
 use crate::cache::CachePolicy;
 use crate::ref_name::{SecretRef, check_store_name};
-use crate::store::{SecretResult, SecretStore, SecretStoreError, SecretStoreFactory};
+use crate::store::{SecretResult, SecretStore, SecretStoreError, SecretStoreFactory, SecretValue};
 
 const MODULE_ID: ModuleId = ModuleId::of("secrets");
 
@@ -198,12 +198,10 @@ impl SecretsResolver {
         SecretsResolverBuilder::default()
     }
 
-    /// Resolves `reference` for `client`.
-    pub async fn resolve(
-        &self,
-        client: &ClientId,
-        reference: &SecretRef,
-    ) -> Result<SecretResult, SecretStoreError> {
+    fn target_store<'a>(
+        &'a self,
+        reference: &'a SecretRef,
+    ) -> Result<(&'a str, &'a Arc<dyn SecretStore>), SecretStoreError> {
         if self.stores.is_empty() {
             return Err(SecretStoreError::NoStore);
         }
@@ -218,7 +216,47 @@ impl SecretsResolver {
             .stores
             .get(store_name)
             .ok_or_else(|| SecretStoreError::UnknownStore(store_name.to_owned()))?;
+        Ok((store_name, store))
+    }
+
+    /// Resolves `reference` for `client`.
+    pub async fn resolve(
+        &self,
+        client: &ClientId,
+        reference: &SecretRef,
+    ) -> Result<SecretResult, SecretStoreError> {
+        let (_, store) = self.target_store(reference)?;
         store.find(client, reference.name()).await
+    }
+
+    /// Reports whether the target store for `reference` supports writing via [`SecretsResolver::put`].
+    pub fn is_writable(&self, reference: &SecretRef) -> Result<bool, SecretStoreError> {
+        let (_, store) = self.target_store(reference)?;
+        Ok(store.is_writable())
+    }
+
+    /// Stores `value` for `(client, reference)` and invalidates the local cache entry.
+    ///
+    /// Exists for framework modules such as `fw-protect` (`docs/contracts/data-protection.md` §7–8).
+    /// Returns [`SecretStoreError::ReadOnly`] if the target store cannot be written to, or
+    /// [`SecretStoreError::EmptyValue`] if `value` is empty.
+    pub async fn put(
+        &self,
+        client: &ClientId,
+        reference: &SecretRef,
+        value: &SecretValue,
+    ) -> Result<(), SecretStoreError> {
+        if value.expose().is_empty() {
+            return Err(SecretStoreError::EmptyValue);
+        }
+        let (store_name, store) = self.target_store(reference)?;
+        if !store.is_writable() {
+            return Err(SecretStoreError::ReadOnly(format!("store '{store_name}'")));
+        }
+        let res = store.put(client, reference.name(), value).await;
+        // Whatever happened, invalidate any cached value for this secret.
+        store.evict(client, reference.name());
+        res
     }
 
     /// Evicts a single cached secret across its target store.

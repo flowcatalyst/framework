@@ -545,10 +545,12 @@ pub(crate) fn check_id_token(
     None
 }
 
-/// Applies sessions contract section 5.6 to a platform `api` access token.
-pub(crate) fn check_access_token(
+/// Applies sessions contract section 5.6 (and MCP contract §4.4 for resource audiences) to a
+/// platform `api` access token.
+pub(crate) fn check_access_token_audiences(
     claims: &Map<String, Value>,
     issuer: &str,
+    accepted_audiences: &[&str],
     now: Timestamp,
 ) -> Option<&'static str> {
     if claim_str(claims, "iss") != issuer {
@@ -560,7 +562,11 @@ pub(crate) fn check_access_token(
     let is_str = aud.is_string();
     let is_arr = aud.is_array();
     let audiences = claim_strings(Some(aud));
-    if (!is_str && !is_arr) || !audiences.iter().any(|a| a == issuer) {
+    if (!is_str && !is_arr)
+        || !audiences
+            .iter()
+            .any(|a| accepted_audiences.contains(&a.as_str()))
+    {
         return Some("aud");
     }
     if let Some(r) = check_times_strict(claims, now) {

@@ -1,15 +1,19 @@
 //! OIDC login/callback/session/logout routes and request authentication resolution.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use axum::body::Body;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use fw_core::{ClientId, Clock, Context, Permission, PrincipalId, PrincipalKind};
+use fw_core::{BoxFuture, ClientId, Clock, Context, Permission, PrincipalId, PrincipalKind};
 use fw_http::csrf::CsrfGuard;
-use fw_http::{HttpError, Request, RouteOptions, Router};
+use fw_http::{
+    ClientGate, ContextResolver, HttpError, Request, ResourceAudience, ResourceResolver,
+    RouteOptions, Router,
+};
 use fw_ratelimit::{Decision, RateLimitPolicy, RateLimiter};
 use http::{HeaderMap, HeaderValue, Method, Response, StatusCode, header};
 use jiff::{SignedDuration, Timestamp};
@@ -159,6 +163,8 @@ pub struct AuthService {
     clock: Arc<dyn Clock>,
     csrf: CsrfGuard,
     field: Option<(Arc<FieldTokens>, Arc<dyn FieldPermissionResolver>)>,
+    client_gate: RwLock<Option<Arc<dyn ClientGate>>>,
+    issuer_audience_warned: AtomicBool,
 }
 
 impl AuthService {
@@ -184,7 +190,45 @@ impl AuthService {
             clock,
             csrf,
             field: None,
+            client_gate: RwLock::new(None),
+            issuer_audience_warned: AtomicBool::new(false),
         }
+    }
+
+    /// Installs or clears the client-lifecycle gate (`docs/contracts/tenant-lifecycle.md` §8).
+    ///
+    /// Called during application startup (for example by `fw-client-lifecycle`) before serving
+    /// requests; a second call replaces the first and `None` removes the gate. The gate is never
+    /// invoked for `_platform`.
+    pub fn gate_clients(&self, gate: Option<Arc<dyn ClientGate>>) {
+        *self.client_gate.write().unwrap_or_else(|e| e.into_inner()) = gate;
+    }
+
+    /// Returns a [`ContextResolver`] backed by this [`AuthService`].
+    #[must_use]
+    pub fn context_resolver(self: &Arc<Self>) -> ContextResolver {
+        let svc = Arc::clone(self);
+        Arc::new(move |req: &mut Request| {
+            let svc = Arc::clone(&svc);
+            let mut snapshot = snapshot_request_for_auth(req);
+            let open = req.open_to_held_clients;
+            snapshot.open_to_held_clients = open;
+            Box::pin(async move { svc.resolve_context_from_request(&snapshot).await })
+        })
+    }
+
+    /// Returns a [`ResourceResolver`] backed by this [`AuthService`] for RFC 8707 protected
+    /// resource routes (`RouteOptions::for_resource`).
+    #[must_use]
+    pub fn resource_resolver(self: &Arc<Self>) -> Arc<dyn ResourceResolver> {
+        Arc::clone(self) as Arc<dyn ResourceResolver>
+    }
+
+    /// Installs both the standard [`ContextResolver`] and the RFC 8707 [`ResourceResolver`] on
+    /// `router`.
+    pub fn install_resolvers(self: &Arc<Self>, router: &mut Router) {
+        router.context_resolver(self.context_resolver());
+        router.resource_resolver(self.resource_resolver());
     }
 
     /// Enables field-worker DPoP authentication with `tokens` and `permissions`.
@@ -769,7 +813,35 @@ impl AuthService {
         {
             return Some(cid);
         }
-        self.cfg.default_client.clone()
+        if principal.clients.len() == 1
+            && let Some((_, after)) = principal.clients[0].split_once(':')
+            && !after.is_empty()
+            && let Ok(cid) = ClientId::try_from(after)
+        {
+            return Some(cid);
+        }
+        if let Some(def) = &self.cfg.default_client {
+            return Some(def.clone());
+        }
+        if principal.is_operator() {
+            return Some(ClientId::platform());
+        }
+        None
+    }
+
+    async fn check_client_gate(&self, cx: &Context, open_to_held: bool) -> Result<(), HttpError> {
+        if cx.client().is_platform() {
+            return Ok(());
+        }
+        let gate = self
+            .client_gate
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(g) = gate {
+            g.check(cx, open_to_held).await?;
+        }
+        Ok(())
     }
 
     /// Handles `GET /auth/session` (`getAuthSession`).
@@ -865,83 +937,183 @@ impl AuthService {
         resp
     }
 
-    /// Resolves authentication for an API/page request (DPoP -> Bearer -> Session).
+    /// Resolves authentication for an API/page request (DPoP -> Bearer -> Session), enforcing
+    /// any installed [`ClientGate`] for non-platform clients.
     ///
     /// # Errors
     ///
-    /// Returns an HTTP response (401, 403 `PIN_CHANGE_REQUIRED`, 503, or 302 login redirect for
-    /// browser navigations) when credentials are missing, invalid, or require a fresh DPoP nonce.
+    /// Returns an HTTP response (401, 403 `PIN_CHANGE_REQUIRED` / `CLIENT_SUSPENDED` /
+    /// `CLIENT_CLOSED`, 503, or 302 login redirect for browser navigations) when credentials are
+    /// missing, invalid, gated, or require a fresh DPoP nonce.
     pub async fn authenticate(&self, req: &Request) -> Result<ResolvedAuth, Box<Response<Body>>> {
-        if let Some(auth_hdr) = req
+        let resolved = if let Some(auth_hdr) = req
             .headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
         {
             if let Some(token) = strip_scheme(auth_hdr, "DPoP") {
-                return self.authenticate_field(req, token).await;
+                self.authenticate_field(req, token).await?
+            } else if let Some(token) = strip_scheme(auth_hdr, "Bearer") {
+                self.authenticate_bearer(&req.headers, token).await?
+            } else {
+                return Err(Box::new(
+                    HttpError::unauthenticated("unsupported authorization scheme").into_response(),
+                ));
             }
-            if let Some(token) = strip_scheme(auth_hdr, "Bearer") {
-                return self.authenticate_bearer(&req.headers, token).await;
-            }
-            return Err(Box::new(
-                HttpError::unauthenticated("unsupported authorization scheme").into_response(),
-            ));
-        }
-
-        if let Some(sess) = self.current_session(&req.headers).await {
-            let mut ctx = Context::new(sess.client);
-            if let Ok(pid) = PrincipalId::try_from(sess.principal.id.as_str()) {
-                ctx = ctx.with_principal(pid);
-            }
-            ctx = ctx.with_permissions(parse_permissions(&sess.permissions));
-            return Ok(ResolvedAuth {
+        } else if let Some(sess) = self.current_session(&req.headers).await {
+            let ctx = build_principal_context(sess.client, &sess.principal, &sess.permissions);
+            ResolvedAuth {
                 context: ctx,
                 source: AuthSource::Session,
                 field: None,
                 principal: Some(sess.principal),
-            });
-        }
-
-        if is_navigation(&req.method, &req.headers) {
-            let target = match &req.query {
-                Some(q) if !q.is_empty() => format!("{}?{q}", req.raw_path),
-                _ => req.raw_path.clone(),
-            };
-            let encoded = utf8_percent_encode(&target, NON_ALPHANUMERIC).to_string();
-            let loc = format!("/auth/login?returnTo={encoded}");
-            let mut resp = Response::new(Body::empty());
-            *resp.status_mut() = StatusCode::FOUND;
-            if let Ok(val) = HeaderValue::from_str(&loc) {
-                resp.headers_mut().insert(header::LOCATION, val);
             }
-            resp.headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            return Err(Box::new(resp));
-        }
+        } else {
+            if is_navigation(&req.method, &req.headers) {
+                let target = match &req.query {
+                    Some(q) if !q.is_empty() => format!("{}?{q}", req.raw_path),
+                    _ => req.raw_path.clone(),
+                };
+                let encoded = utf8_percent_encode(&target, NON_ALPHANUMERIC).to_string();
+                let loc = format!("/auth/login?returnTo={encoded}");
+                let mut resp = Response::new(Body::empty());
+                *resp.status_mut() = StatusCode::FOUND;
+                if let Ok(val) = HeaderValue::from_str(&loc) {
+                    resp.headers_mut().insert(header::LOCATION, val);
+                }
+                resp.headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                return Err(Box::new(resp));
+            }
 
-        Err(Box::new(
-            HttpError::unauthenticated("authentication required").into_response(),
-        ))
+            return Err(Box::new(
+                HttpError::unauthenticated("authentication required").into_response(),
+            ));
+        };
+
+        if let Err(err) = self
+            .check_client_gate(&resolved.context, req.open_to_held_clients)
+            .await
+        {
+            return Err(Box::new(err.into_response()));
+        }
+        Ok(resolved)
     }
 
-    async fn authenticate_bearer(
+    /// Resolves a framework [`Context`] for standard routes (used by [`AuthService::context_resolver`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HttpError`] (`401`, `403`, or `503`) on missing/invalid credentials or a
+    /// [`ClientGate`] refusal.
+    pub async fn resolve_context_from_request(&self, req: &Request) -> Result<Context, HttpError> {
+        let resolved = if let Some(auth_hdr) = req
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+        {
+            if let Some(token) = strip_scheme(auth_hdr, "DPoP") {
+                self.resolve_field_http_err(req, token).await?
+            } else if let Some(token) = strip_scheme(auth_hdr, "Bearer") {
+                self.resolve_bearer_http_err(&req.headers, token).await?
+            } else {
+                return Err(HttpError::unauthenticated(
+                    "unsupported authorization scheme",
+                ));
+            }
+        } else if let Some(sess) = self.current_session(&req.headers).await {
+            let ctx = build_principal_context(sess.client, &sess.principal, &sess.permissions);
+            ResolvedAuth {
+                context: ctx,
+                source: AuthSource::Session,
+                field: None,
+                principal: Some(sess.principal),
+            }
+        } else {
+            return Err(HttpError::unauthenticated("authentication required"));
+        };
+
+        self.check_client_gate(&resolved.context, req.open_to_held_clients)
+            .await?;
+        Ok(resolved.context)
+    }
+
+    /// Resolves a framework [`Context`] for a protected-resource route (`RouteOptions::for_resource`,
+    /// RFC 8707, `docs/contracts/mcp.md` §4.4).
+    ///
+    /// Accepts ONLY a platform bearer token issued for `audience.resource` (or the platform issuer
+    /// when `audience.accept_issuer_audience` is `true`, logged at WARN once per process). Session
+    /// cookies, DPoP tokens, and other schemes are rejected with `401 UNAUTHENTICATED`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HttpError`] (`401`, `403`, or `503`).
+    pub async fn resolve_resource_auth(
+        &self,
+        req: &mut Request,
+        audience: &ResourceAudience,
+    ) -> Result<Context, HttpError> {
+        let Some(token) = req
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|h| strip_scheme(h, "Bearer"))
+        else {
+            return Err(HttpError::unauthenticated("authentication required"));
+        };
+
+        match self
+            .tokens
+            .verify_resource(token, &audience.resource, audience.accept_issuer_audience)
+            .await
+        {
+            TokenResult::Valid(at) => {
+                if at.resource.is_none()
+                    && self
+                        .issuer_audience_warned
+                        .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+                        .is_ok()
+                {
+                    tracing::warn!(
+                        resource = %audience.resource,
+                        "a token issued for the platform, not for this resource, was accepted because accept_issuer_audience is true; agents should request a token with RFC 8707 resource indicator (MCP contract section 4.4)"
+                    );
+                }
+                let Some(client) = self.resolve_client(&at.principal, &req.headers) else {
+                    return Err(HttpError::forbidden("FORBIDDEN", "no accessible client"));
+                };
+                let perms = (self.cfg.permission_mapper)(&at.principal);
+                let ctx = build_principal_context(client, &at.principal, &perms);
+                self.check_client_gate(&ctx, req.open_to_held_clients)
+                    .await?;
+                req.insert_ext(ResolvedAuth {
+                    context: ctx.clone(),
+                    source: AuthSource::Bearer,
+                    field: None,
+                    principal: Some(at.principal),
+                });
+                Ok(ctx)
+            }
+            TokenResult::Invalid(_) => Err(HttpError::unauthenticated("invalid bearer token")),
+            TokenResult::Unavailable(_) => Err(HttpError::unavailable(
+                "authentication service unavailable",
+                5,
+            )),
+        }
+    }
+
+    async fn resolve_bearer_http_err(
         &self,
         headers: &HeaderMap,
         token: &str,
-    ) -> Result<ResolvedAuth, Box<Response<Body>>> {
+    ) -> Result<ResolvedAuth, HttpError> {
         match self.tokens.verify(token).await {
             TokenResult::Valid(at) => {
                 let Some(client) = self.resolve_client(&at.principal, headers) else {
-                    return Err(Box::new(
-                        HttpError::forbidden("FORBIDDEN", "no accessible client").into_response(),
-                    ));
+                    return Err(HttpError::forbidden("FORBIDDEN", "no accessible client"));
                 };
-                let mut ctx = Context::new(client);
-                if let Ok(pid) = PrincipalId::try_from(at.principal.id.as_str()) {
-                    ctx = ctx.with_principal(pid);
-                }
                 let perms = (self.cfg.permission_mapper)(&at.principal);
-                ctx = ctx.with_permissions(parse_permissions(&perms));
+                let ctx = build_principal_context(client, &at.principal, &perms);
                 Ok(ResolvedAuth {
                     context: ctx,
                     source: AuthSource::Bearer,
@@ -949,13 +1121,84 @@ impl AuthService {
                     principal: Some(at.principal),
                 })
             }
-            TokenResult::Invalid(_) => Err(Box::new(
-                HttpError::unauthenticated("invalid bearer token").into_response(),
-            )),
-            TokenResult::Unavailable(_) => Err(Box::new(
-                HttpError::unavailable("authentication service unavailable", 5).into_response(),
+            TokenResult::Invalid(_) => Err(HttpError::unauthenticated("invalid bearer token")),
+            TokenResult::Unavailable(_) => Err(HttpError::unavailable(
+                "authentication service unavailable",
+                5,
             )),
         }
+    }
+
+    async fn resolve_field_http_err(
+        &self,
+        req: &Request,
+        token: &str,
+    ) -> Result<ResolvedAuth, HttpError> {
+        let Some((field_tokens, perm_resolver)) = &self.field else {
+            return Err(HttpError::unauthenticated(
+                "DPoP authentication is not enabled",
+            ));
+        };
+        let proof = req
+            .headers
+            .get("dpop")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        let fresh_nonce = field_tokens.nonce();
+        match field_tokens
+            .verify(token, proof, req.method.as_str(), &req.raw_path)
+            .await
+        {
+            FieldResult::Valid(fp) => {
+                let perms = perm_resolver
+                    .resolve(&fp)
+                    .await
+                    .map_err(|_| HttpError::unavailable("permissions unavailable", 5))?;
+                let Ok(client) = ClientId::try_from(fp.client_identifier.as_str()) else {
+                    return Err(HttpError::unauthenticated("invalid client identifier"));
+                };
+                let mut ctx = Context::new(client);
+                if let Ok(pid) = PrincipalId::try_from(fp.worker_id.as_str()) {
+                    ctx = ctx.with_principal_of_kind(pid, PrincipalKind::FieldWorker);
+                }
+                ctx = ctx.with_permissions(parse_permissions(&perms));
+                Ok(ResolvedAuth {
+                    context: ctx,
+                    source: AuthSource::Field,
+                    field: Some(*fp),
+                    principal: None,
+                })
+            }
+            FieldResult::Invalid("pcr") => Err(HttpError::forbidden(
+                "PIN_CHANGE_REQUIRED",
+                "worker must change PIN",
+            )
+            .with_header("dpop-nonce", fresh_nonce)),
+            FieldResult::Invalid(_) => Err(HttpError::unauthenticated("invalid DPoP credential")
+                .with_header("dpop-nonce", fresh_nonce)),
+            FieldResult::NonceRequired => {
+                Err(
+                    HttpError::new(401, "USE_DPOP_NONCE", "fresh DPoP nonce required")
+                        .with_header("WWW-Authenticate", r#"DPoP error="use_dpop_nonce""#)
+                        .with_header("dpop-nonce", fresh_nonce),
+                )
+            }
+            FieldResult::Unavailable(_) => Err(HttpError::unavailable(
+                "authentication service unavailable",
+                5,
+            )
+            .with_header("dpop-nonce", fresh_nonce)),
+        }
+    }
+
+    async fn authenticate_bearer(
+        &self,
+        headers: &HeaderMap,
+        token: &str,
+    ) -> Result<ResolvedAuth, Box<Response<Body>>> {
+        self.resolve_bearer_http_err(headers, token)
+            .await
+            .map_err(|e| Box::new(e.into_response()))
     }
 
     async fn authenticate_field(
@@ -1033,6 +1276,39 @@ impl AuthService {
     }
 }
 
+impl ResourceResolver for AuthService {
+    fn resolve_resource<'a>(
+        &'a self,
+        req: &'a mut Request,
+        audience: &'a ResourceAudience,
+    ) -> BoxFuture<'a, Result<Context, HttpError>> {
+        Box::pin(async move { self.resolve_resource_auth(req, audience).await })
+    }
+}
+
+fn build_principal_context(client: ClientId, principal: &Principal, perms: &[String]) -> Context {
+    let mut ctx = Context::new(client);
+    if let Ok(pid) = PrincipalId::try_from(principal.id.as_str()) {
+        ctx = ctx.with_principal_of_kind(pid, principal.kind);
+    }
+    if !principal.tier.trim().is_empty() {
+        ctx = ctx.with_tier(principal.tier.clone());
+    }
+    if !principal.name.trim().is_empty() {
+        ctx = ctx.with_subject_name(principal.name.clone());
+    }
+    ctx.with_permissions(parse_permissions(perms))
+}
+
+fn snapshot_request_for_auth(req: &Request) -> Request {
+    let mut copy = Request::new(req.method.clone(), &req.raw_path);
+    copy.query = req.query.clone();
+    copy.headers = req.headers.clone();
+    copy.remote_addr = req.remote_addr.clone();
+    copy.open_to_held_clients = req.open_to_held_clients;
+    copy
+}
+
 fn parse_permissions(raw: &[String]) -> Vec<Permission> {
     raw.iter()
         .filter_map(|p| Permission::try_from(p.as_str()).ok())
@@ -1072,4 +1348,393 @@ fn query_param(query: Option<&str>, name: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+    use std::sync::Mutex;
+
+    use fw_core::FixedClock;
+    use fw_http::{DispatcherConfig, TestClient, client_gate_fn, json_response};
+    use ring::rand::SystemRandom;
+    use ring::rsa::KeyPair as RsaKeyPair;
+    use ring::signature::RSA_PKCS1_SHA256;
+    use serde_json::{Map, Value, json};
+
+    use super::*;
+    use crate::store::MemorySessionStore;
+
+    const ISSUER: &str = "https://platform.example.test";
+    const RESOURCE: &str = "https://app.example.test/mcp";
+
+    fn read_der_tlv(buf: &[u8], expected_tag: u8) -> (&[u8], &[u8]) {
+        assert_eq!(buf[0], expected_tag, "unexpected DER tag");
+        let (len, hdr) = if buf[1] & 0x80 == 0 {
+            (usize::from(buf[1]), 2)
+        } else {
+            let nbytes = usize::from(buf[1] & 0x7f);
+            let mut len = 0usize;
+            for &b in &buf[2..2 + nbytes] {
+                len = (len << 8) | usize::from(b);
+            }
+            (len, 2 + nbytes)
+        };
+        (&buf[hdr..hdr + len], &buf[hdr + len..])
+    }
+
+    fn parse_pkcs1_rsa_pub_der(der: &[u8]) -> (&[u8], &[u8]) {
+        let (seq, _) = read_der_tlv(der, 0x30);
+        let (n_raw, rest) = read_der_tlv(seq, 0x02);
+        let (e_raw, _) = read_der_tlv(rest, 0x02);
+        let n = n_raw.strip_prefix(&[0]).unwrap_or(n_raw);
+        let e = e_raw.strip_prefix(&[0]).unwrap_or(e_raw);
+        (n, e)
+    }
+
+    struct TestProvider {
+        key: RsaKeyPair,
+        rng: SystemRandom,
+        now: Timestamp,
+    }
+
+    impl TestProvider {
+        fn new(now: Timestamp) -> Self {
+            let output = Command::new("openssl")
+                .args([
+                    "genpkey",
+                    "-algorithm",
+                    "RSA",
+                    "-pkeyopt",
+                    "rsa_keygen_bits:2048",
+                    "-outform",
+                    "DER",
+                ])
+                .output()
+                .expect("openssl genpkey");
+            assert!(output.status.success(), "openssl genpkey failed");
+            let key = RsaKeyPair::from_pkcs8(&output.stdout).expect("valid pkcs8 rsa key");
+            Self {
+                key,
+                rng: SystemRandom::new(),
+                now,
+            }
+        }
+
+        fn jwks(&self) -> Value {
+            let (n_bytes, e_bytes) = parse_pkcs1_rsa_pub_der(self.key.public().as_ref());
+            let n = URL_SAFE_NO_PAD.encode(n_bytes);
+            let e = URL_SAFE_NO_PAD.encode(e_bytes);
+            json!({
+                "keys": [{
+                    "kty": "RSA",
+                    "use": "sig",
+                    "alg": "RS256",
+                    "kid": "k1",
+                    "n": n,
+                    "e": e,
+                }]
+            })
+        }
+
+        fn sign_token(&self, overrides: Map<String, Value>) -> String {
+            let header = json!({ "alg": "RS256", "kid": "k1", "typ": "JWT" });
+            let mut claims = json!({
+                "iss": ISSUER,
+                "aud": ISSUER,
+                "sub": "prn_AGENT",
+                "type": "SERVICE",
+                "token_use": "api",
+                "tier": "CLIENT",
+                "clients": ["clt_1:acme"],
+                "iat": self.now.as_second(),
+                "exp": self.now.as_second() + 3600,
+            })
+            .as_object()
+            .unwrap()
+            .clone();
+            for (k, v) in overrides {
+                if v.is_null() {
+                    claims.remove(&k);
+                } else {
+                    claims.insert(k, v);
+                }
+            }
+            let h = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header).unwrap());
+            let c = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap());
+            let input = format!("{h}.{c}");
+            let mut sig = vec![0u8; self.key.public().modulus_len()];
+            self.key
+                .sign(&RSA_PKCS1_SHA256, &self.rng, input.as_bytes(), &mut sig)
+                .expect("rs256 sign");
+            format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig))
+        }
+    }
+
+    async fn setup_service(
+        now: Timestamp,
+        accept_issuer_audience: bool,
+    ) -> (TestProvider, Arc<AuthService>, TestClient) {
+        let provider = TestProvider::new(now);
+        let clock = Arc::new(FixedClock::at(now));
+        let platform = Arc::new(
+            PlatformJwks::new(ISSUER, Duration::from_secs(2), clock.clone(), false).unwrap(),
+        );
+        platform.load_static_jwks(&provider.jwks()).await;
+        let store = Arc::new(MemorySessionStore::new(clock.clone()));
+        let svc = Arc::new(AuthService::new(
+            AuthConfig::new("app-client", "https://app.example.test"),
+            platform,
+            store,
+            clock,
+        ));
+
+        let mut router = Router::new();
+        svc.mount(&mut router);
+        svc.install_resolvers(&mut router);
+
+        router.route(
+            Method::GET,
+            "/api/me",
+            Arc::new(|req| {
+                Box::pin(async move {
+                    let cx = req.context().unwrap();
+                    json_response(
+                        StatusCode::OK,
+                        &json!({
+                            "client": cx.client().as_str(),
+                            "principal": cx.principal().map(|p| p.as_str()),
+                        }),
+                    )
+                })
+            }),
+            RouteOptions::new().require_context(),
+        );
+        router.route(
+            Method::GET,
+            "/api/held",
+            Arc::new(|req| {
+                Box::pin(async move {
+                    let cx = req.context().unwrap();
+                    json_response(StatusCode::OK, &json!({ "client": cx.client().as_str() }))
+                })
+            }),
+            RouteOptions::new().require_context().open_to_held_clients(),
+        );
+        router.route(
+            Method::POST,
+            "/mcp",
+            Arc::new(|req| {
+                Box::pin(async move {
+                    let cx = req.context().unwrap();
+                    json_response(
+                        StatusCode::OK,
+                        &json!({
+                            "client": cx.client().as_str(),
+                            "principal": cx.principal().map(|p| p.as_str()),
+                        }),
+                    )
+                })
+            }),
+            RouteOptions::new()
+                .for_resource(RESOURCE)
+                .accept_issuer_audience(accept_issuer_audience),
+        );
+
+        let disp = router.build(DispatcherConfig::default()).unwrap();
+        (provider, svc, TestClient::new(disp))
+    }
+
+    fn bearer_req(method: Method, path: &str, token: &str) -> Request {
+        let mut req = Request::new(method, path);
+        req.headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+        req
+    }
+
+    #[tokio::test]
+    async fn client_gate_enforces_held_clients_and_skips_platform_client() {
+        let now: Timestamp = "2026-10-18T12:00:00Z".parse().unwrap();
+        let (provider, svc, client) = setup_service(now, false).await;
+
+        let calls: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
+        let calls_cb = Arc::clone(&calls);
+        svc.gate_clients(Some(client_gate_fn(move |cx, open_to_held| {
+            let calls_cb = Arc::clone(&calls_cb);
+            let cid = cx.client().as_str().to_owned();
+            Box::pin(async move {
+                calls_cb.lock().unwrap().push((cid.clone(), open_to_held));
+                if open_to_held {
+                    Ok(())
+                } else if cid == "deact" {
+                    Err(HttpError::forbidden(
+                        "CLIENT_DEACTIVATED",
+                        "This client is deactivated.",
+                    ))
+                } else {
+                    Err(HttpError::forbidden(
+                        "CLIENT_SUSPENDED",
+                        "This client is not available.",
+                    ))
+                }
+            })
+        })));
+
+        let acme_tok = provider.sign_token(Map::new());
+        let r_blocked = client
+            .send(bearer_req(Method::GET, "/api/me", &acme_tok))
+            .await;
+        assert_eq!(r_blocked.status, 403);
+        assert_eq!(
+            r_blocked.json::<Value>().unwrap()["error"],
+            "CLIENT_SUSPENDED"
+        );
+
+        let mut deact_overrides = Map::new();
+        deact_overrides.insert("clients".to_owned(), json!(["clt_2:deact"]));
+        let deact_tok = provider.sign_token(deact_overrides);
+        let r_deact = client
+            .send(bearer_req(Method::GET, "/api/me", &deact_tok))
+            .await;
+        assert_eq!(r_deact.status, 403);
+        assert_eq!(
+            r_deact.json::<Value>().unwrap()["error"],
+            "CLIENT_DEACTIVATED"
+        );
+
+        let r_open = client
+            .send(bearer_req(Method::GET, "/api/held", &acme_tok))
+            .await;
+        assert_eq!(r_open.status, 200);
+        assert_eq!(r_open.json::<Value>().unwrap()["client"], "acme");
+
+        // Operator acting on _platform bypasses ClientGate.
+        let mut op_overrides = Map::new();
+        op_overrides.insert("tier".to_owned(), json!("ANCHOR"));
+        op_overrides.insert("clients".to_owned(), json!(["*"]));
+        let op_tok = provider.sign_token(op_overrides);
+        let r_op = client
+            .send(bearer_req(Method::GET, "/api/me", &op_tok))
+            .await;
+        assert_eq!(r_op.status, 200);
+        assert_eq!(r_op.json::<Value>().unwrap()["client"], "_platform");
+
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![
+                ("acme".to_owned(), false),
+                ("deact".to_owned(), false),
+                ("acme".to_owned(), true),
+            ]
+        );
+
+        // Removing the gate lets acme through again.
+        svc.gate_clients(None);
+        let r_after = client
+            .send(bearer_req(Method::GET, "/api/me", &acme_tok))
+            .await;
+        assert_eq!(r_after.status, 200);
+    }
+
+    #[tokio::test]
+    async fn resource_audience_strict_and_issuer_transition() {
+        let now: Timestamp = "2026-10-18T12:00:00Z".parse().unwrap();
+        let (provider, _svc, client) = setup_service(now, false).await;
+
+        let mut res_overrides = Map::new();
+        res_overrides.insert("aud".to_owned(), json!(RESOURCE));
+        let for_resource = provider.sign_token(res_overrides);
+        let for_platform = provider.sign_token(Map::new());
+
+        // Resource token opens POST /mcp, NOT GET /api/me.
+        let r_mcp = client
+            .send(bearer_req(Method::POST, "/mcp", &for_resource))
+            .await;
+        assert_eq!(r_mcp.status, 200);
+        assert_eq!(r_mcp.json::<Value>().unwrap()["principal"], "prn_AGENT");
+
+        let r_me_with_res = client
+            .send(bearer_req(Method::GET, "/api/me", &for_resource))
+            .await;
+        assert_eq!(r_me_with_res.status, 401);
+
+        // Platform token opens GET /api/me, NOT POST /mcp (strict mode).
+        let r_me = client
+            .send(bearer_req(Method::GET, "/api/me", &for_platform))
+            .await;
+        assert_eq!(r_me.status, 200);
+
+        let r_mcp_with_plat = client
+            .send(bearer_req(Method::POST, "/mcp", &for_platform))
+            .await;
+        assert_eq!(r_mcp_with_plat.status, 401);
+
+        // Array aud containing resource is accepted.
+        let mut arr_overrides = Map::new();
+        arr_overrides.insert(
+            "aud".to_owned(),
+            json!(["https://other.example/mcp", RESOURCE]),
+        );
+        let arr_tok = provider.sign_token(arr_overrides);
+        let r_arr = client
+            .send(bearer_req(Method::POST, "/mcp", &arr_tok))
+            .await;
+        assert_eq!(r_arr.status, 200);
+
+        // Non-matching audiences are rejected.
+        for bad_aud in [
+            json!("https://other.example/mcp"),
+            json!(["https://other.example/mcp"]),
+            json!("https://APP.example.test:443/mcp"),
+            json!(format!("{RESOURCE}/")),
+            Value::Null,
+        ] {
+            let mut ov = Map::new();
+            ov.insert("aud".to_owned(), bad_aud);
+            let tok = provider.sign_token(ov);
+            let r = client.send(bearer_req(Method::POST, "/mcp", &tok)).await;
+            assert_eq!(r.status, 401);
+        }
+
+        // Session cookie never opens a for_resource route.
+        let mut cookie_req = Request::new(Method::POST, "/mcp");
+        cookie_req
+            .headers
+            .insert(header::COOKIE, HeaderValue::from_static("fw_session=x"));
+        assert_eq!(client.send(cookie_req).await.status, 401);
+
+        // Transition flag accept_issuer_audience = true accepts both issuer and resource tokens,
+        // while still rejecting another resource.
+        let (provider_t, _svc_t, client_t) = setup_service(now, true).await;
+        let plat_t = provider_t.sign_token(Map::new());
+        assert_eq!(
+            client_t
+                .send(bearer_req(Method::POST, "/mcp", &plat_t))
+                .await
+                .status,
+            200
+        );
+        let mut res_t_ov = Map::new();
+        res_t_ov.insert("aud".to_owned(), json!(RESOURCE));
+        let res_t = provider_t.sign_token(res_t_ov);
+        assert_eq!(
+            client_t
+                .send(bearer_req(Method::POST, "/mcp", &res_t))
+                .await
+                .status,
+            200
+        );
+        let mut other_t_ov = Map::new();
+        other_t_ov.insert("aud".to_owned(), json!("https://other.example/mcp"));
+        let other_t = provider_t.sign_token(other_t_ov);
+        assert_eq!(
+            client_t
+                .send(bearer_req(Method::POST, "/mcp", &other_t))
+                .await
+                .status,
+            401
+        );
+    }
 }

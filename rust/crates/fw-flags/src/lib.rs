@@ -10,7 +10,7 @@ pub use eval::{
 };
 pub use flag::{
     FlagDefinition, FlagError, FlagValue, Governance, Lifecycle, MAX_DESCRIPTION_LENGTH, MODULE_ID,
-    ValueType, is_valid_enum_value, is_valid_key,
+    TRACING_CAPTURE_KEY, ValueType, is_valid_enum_value, is_valid_key, tracing_capture,
 };
 #[cfg(feature = "postgres")]
 pub use store::PostgresFlagStore;

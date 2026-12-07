@@ -8,8 +8,8 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::jwt::{
-    CheckedJwt, PlatformError, PlatformJwks, check_access_token, claim_str, principal_of,
-    seconds_to_datetime, verify_jwt,
+    CheckedJwt, PlatformError, PlatformJwks, check_access_token_audiences, claim_str,
+    claim_strings, principal_of, seconds_to_datetime, verify_jwt,
 };
 use crate::principal::Principal;
 
@@ -22,6 +22,9 @@ pub struct AccessToken {
     pub authorized_party: String,
     /// Expiration timestamp.
     pub expires_at: Timestamp,
+    /// Protected resource URI (`aud`, RFC 8707) when verified via
+    /// [`PlatformTokens::verify_resource`] and matched; `None` for platform-audience tokens.
+    pub resource: Option<String>,
 }
 
 impl AccessToken {
@@ -90,8 +93,37 @@ impl PlatformTokens {
         &self.platform
     }
 
-    /// Verifies a compact bearer access token (without the `"Bearer "` prefix).
+    /// Verifies a compact bearer access token (without the `"Bearer "` prefix) issued for the
+    /// platform (`aud` equals or contains the issuer).
     pub async fn verify(&self, token: &str) -> TokenResult {
+        self.verify_internal(token, None, false).await
+    }
+
+    /// Verifies a compact bearer access token issued for a specific protected `resource` URI
+    /// (RFC 8707, `docs/contracts/mcp.md` §4.4).
+    ///
+    /// A token whose audience is only the platform issuer is rejected with `Invalid("aud")` unless
+    /// `accept_issuer_audience` is `true` (one-release transition), in which case
+    /// [`AccessToken::resource`] is `None`.
+    pub async fn verify_resource(
+        &self,
+        token: &str,
+        resource: &str,
+        accept_issuer_audience: bool,
+    ) -> TokenResult {
+        if resource.is_empty() {
+            return TokenResult::Invalid("aud");
+        }
+        self.verify_internal(token, Some(resource), accept_issuer_audience)
+            .await
+    }
+
+    async fn verify_internal(
+        &self,
+        token: &str,
+        resource: Option<&str>,
+        accept_issuer_audience: bool,
+    ) -> TokenResult {
         let checked = match verify_jwt(token, &self.platform).await {
             Ok(c) => c,
             Err(e) => return TokenResult::Unavailable(e.to_string()),
@@ -100,10 +132,23 @@ impl PlatformTokens {
             CheckedJwt::Valid { claims, .. } => claims,
             CheckedJwt::Invalid(reason) => return TokenResult::Invalid(reason),
         };
-        if let Some(reason) = check_access_token(&claims, self.platform.issuer(), self.clock.now())
+        let issuer = self.platform.issuer();
+        let accepted: Vec<&str> = match resource {
+            Some(res) if accept_issuer_audience => vec![res, issuer],
+            Some(res) => vec![res],
+            None => vec![issuer],
+        };
+        if let Some(reason) =
+            check_access_token_audiences(&claims, issuer, &accepted, self.clock.now())
         {
             return TokenResult::Invalid(reason);
         }
+        let matched_resource = resource.and_then(|res| {
+            claim_strings(claims.get("aud"))
+                .iter()
+                .any(|a| a == res)
+                .then(|| res.to_owned())
+        });
         let Some(principal) = principal_of(&claims, true) else {
             return TokenResult::Invalid("sub");
         };
@@ -112,6 +157,7 @@ impl PlatformTokens {
             principal,
             authorized_party: claim_str(&claims, "azp").to_owned(),
             expires_at: seconds_to_datetime(exp),
+            resource: matched_resource,
         }))
     }
 }

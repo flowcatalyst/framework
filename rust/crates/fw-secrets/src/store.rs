@@ -66,9 +66,15 @@ pub enum SecretStoreError {
     /// Backing store failed to answer (I/O, network, HTTP 5xx, invalid UTF-8, oversized file).
     #[error("secret store error: {0}")]
     Store(String),
+    /// Backing store is read-only and does not support writing secrets.
+    #[error("secret store is read-only: {0}")]
+    ReadOnly(String),
+    /// Secret value was empty (stores treat empty values as absent).
+    #[error("secret value cannot be empty")]
+    EmptyValue,
 }
 
-/// Backing store capable of looking up per-client secrets.
+/// Backing store capable of looking up (and optionally storing) per-client secrets.
 pub trait SecretStore: Send + Sync + 'static {
     /// Looks up `name` for `client`.
     fn find<'a>(
@@ -76,6 +82,27 @@ pub trait SecretStore: Send + Sync + 'static {
         client: &'a ClientId,
         name: &'a str,
     ) -> BoxFuture<'a, Result<SecretResult, SecretStoreError>>;
+
+    /// Reports whether this store supports writing secrets via [`SecretStore::put`].
+    fn is_writable(&self) -> bool {
+        false
+    }
+
+    /// Stores `value` as `name` for `client`, replacing any existing value.
+    ///
+    /// Read-only stores return [`SecretStoreError::ReadOnly`].
+    fn put<'a>(
+        &'a self,
+        _client: &'a ClientId,
+        _name: &'a str,
+        _value: &'a SecretValue,
+    ) -> BoxFuture<'a, Result<(), SecretStoreError>> {
+        Box::pin(async {
+            Err(SecretStoreError::ReadOnly(
+                "the secret store cannot be written to".to_owned(),
+            ))
+        })
+    }
 
     /// Returns the canonical client identifier for cache aliasing (defaults to `client` unchanged).
     fn canonical(&self, client: &ClientId) -> ClientId {

@@ -23,6 +23,7 @@ pub use field::{
     FieldPermissions, FieldPrincipal, FieldReplayCache, FieldResult, FieldTokens,
     MemoryFieldReplayCache, p256_jwk_thumbprint,
 };
+pub use fw_http::{ClientGate, ResourceAudience, ResourceResolver, client_gate_fn};
 pub use jwt::{DiscoveryDoc, PlatformError, PlatformJwks, RsaJwk};
 pub use openapi::{
     AuthCsrf, AuthLogout, AuthPrincipal, AuthPrincipalKind, AuthSession, AuthSessionAnonymous,

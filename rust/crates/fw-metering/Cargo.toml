@@ -1,0 +1,16 @@
+[package]
+name = "fw-metering"
+description = "Per-client usage metering and advisory quota checks (docs/contracts/metering.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+postgres = []
+
+[lints]
+workspace = true

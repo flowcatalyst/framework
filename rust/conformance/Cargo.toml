@@ -28,6 +28,14 @@ fw-flowcatalyst = { workspace = true, features = ["postgres"] }
 fw-push = { workspace = true, features = ["postgres", "redis"] }
 fw-i18n = { workspace = true }
 fw-ui = { workspace = true, features = ["push"] }
+fw-trace = { workspace = true }
+fw-protect = { workspace = true }
+fw-mail = { workspace = true, features = ["postgres"] }
+fw-doclinks = { workspace = true, features = ["postgres"] }
+fw-metering = { workspace = true, features = ["postgres"] }
+fw-mcp = { workspace = true }
+fw-longrun = { workspace = true, features = ["postgres"] }
+fw-client-lifecycle = { workspace = true, features = ["postgres"] }
 axum = { workspace = true }
 tokio-util = { workspace = true }
 fw-objectstore = { workspace = true }

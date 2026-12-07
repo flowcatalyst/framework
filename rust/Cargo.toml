@@ -135,3 +135,11 @@ fw-push = { path = "crates/fw-push" }
 fw-i18n = { path = "crates/fw-i18n" }
 fw-ui = { path = "crates/fw-ui" }
 fw-test = { path = "crates/fw-test" }
+fw-trace = { path = "crates/fw-trace" }
+fw-protect = { path = "crates/fw-protect" }
+fw-mail = { path = "crates/fw-mail" }
+fw-doclinks = { path = "crates/fw-doclinks" }
+fw-metering = { path = "crates/fw-metering" }
+fw-mcp = { path = "crates/fw-mcp" }
+fw-longrun = { path = "crates/fw-longrun" }
+fw-client-lifecycle = { path = "crates/fw-client-lifecycle" }

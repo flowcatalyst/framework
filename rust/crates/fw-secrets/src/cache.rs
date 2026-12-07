@@ -238,6 +238,24 @@ impl SecretStore for CachedSecretStore {
         })
     }
 
+    fn is_writable(&self) -> bool {
+        self.inner.is_writable()
+    }
+
+    fn put<'a>(
+        &'a self,
+        client: &'a ClientId,
+        name: &'a str,
+        value: &'a SecretValue,
+    ) -> BoxFuture<'a, Result<(), SecretStoreError>> {
+        Box::pin(async move {
+            let res = self.inner.put(client, name, value).await;
+            // Whatever happened, the cached value may no longer match the backing store.
+            self.evict(client, name);
+            res
+        })
+    }
+
     fn canonical(&self, client: &ClientId) -> ClientId {
         self.inner.canonical(client)
     }

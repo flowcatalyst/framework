@@ -7,7 +7,7 @@ use fw_core::{BoxFuture, Context};
 use serde_json::Value;
 
 use crate::eval::{EvalContext, EvalResult, FlagState, IndexedSnapshot, Snapshot};
-use crate::flag::{FlagDefinition, FlagError, FlagValue};
+use crate::flag::{FlagDefinition, FlagError, FlagValue, TRACING_CAPTURE_KEY};
 
 /// Snapshot storage backend for [`Flags`].
 pub trait FlagStore: Send + Sync + 'static {
@@ -261,6 +261,28 @@ impl Flags {
         snap.evaluate_client_exposed(&self.defs, ctx)
     }
 
+    /// Returns `(clients_enabled, all_enabled)` for the built-in `tracing-capture` flag,
+    /// backing the `fw_tracing_capture_clients` and `fw_tracing_capture_all` gauges.
+    ///
+    /// Returns `(0, false)` when the flag is absent or killed.
+    #[must_use]
+    pub fn tracing_capture_stats(&self) -> (usize, bool) {
+        let snap = Arc::clone(&self.snapshot.read().unwrap_or_else(|e| e.into_inner()));
+        let Some(state) = snap.flag_state(TRACING_CAPTURE_KEY) else {
+            return (0, false);
+        };
+        if state.killed {
+            return (0, false);
+        }
+        let clients = state
+            .client_overrides
+            .values()
+            .filter(|ov| ov.value.as_ref().and_then(Value::as_bool) == Some(true))
+            .count();
+        let all = state.default_value.as_ref().and_then(Value::as_bool) == Some(true);
+        (clients, all)
+    }
+
     /// Convenience helper for updating a single flag state inside an in-memory test snapshot.
     pub fn set_state(&self, state: FlagState) {
         let mut snap = Snapshot {
@@ -272,5 +294,72 @@ impl Flags {
         let _ = current;
         snap.revision = "updated".to_owned();
         self.apply_snapshot(snap);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::eval::ClientOverride;
+    use crate::flag::{ValueType, tracing_capture};
+
+    #[test]
+    fn tracing_capture_stats_counts_enabled_clients_and_global_default() {
+        let flags = Flags::new(vec![tracing_capture()]).expect("valid flag");
+        assert_eq!(flags.tracing_capture_stats(), (0, false));
+
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            "clt_1".to_owned(),
+            ClientOverride {
+                client_identifier: "acme".to_owned(),
+                value: Some(Value::Bool(true)),
+                locked: false,
+                sub_rules: Vec::new(),
+            },
+        );
+        overrides.insert(
+            "clt_2".to_owned(),
+            ClientOverride {
+                client_identifier: "globex".to_owned(),
+                value: Some(Value::Bool(false)),
+                locked: false,
+                sub_rules: Vec::new(),
+            },
+        );
+        flags.set_state(FlagState {
+            key: TRACING_CAPTURE_KEY.to_owned(),
+            value_type: ValueType::Bool,
+            default_value: Some(Value::Bool(false)),
+            killed: false,
+            salt: String::new(),
+            rules: Vec::new(),
+            client_overrides: overrides.clone(),
+        });
+        assert_eq!(flags.tracing_capture_stats(), (1, false));
+
+        // Killed overrides everything back to (0, false).
+        flags.set_state(FlagState {
+            key: TRACING_CAPTURE_KEY.to_owned(),
+            value_type: ValueType::Bool,
+            default_value: Some(Value::Bool(true)),
+            killed: true,
+            salt: String::new(),
+            rules: Vec::new(),
+            client_overrides: overrides.clone(),
+        });
+        assert_eq!(flags.tracing_capture_stats(), (0, false));
+
+        // Global default true -> all = true.
+        flags.set_state(FlagState {
+            key: TRACING_CAPTURE_KEY.to_owned(),
+            value_type: ValueType::Bool,
+            default_value: Some(Value::Bool(true)),
+            killed: false,
+            salt: String::new(),
+            rules: Vec::new(),
+            client_overrides: overrides,
+        });
+        assert_eq!(flags.tracing_capture_stats(), (1, true));
     }
 }

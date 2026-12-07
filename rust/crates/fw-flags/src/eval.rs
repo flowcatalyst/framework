@@ -274,6 +274,12 @@ impl IndexedSnapshot {
         &self.revision
     }
 
+    /// Returns the raw [`FlagState`] for `key` if present in this snapshot.
+    #[must_use]
+    pub fn flag_state(&self, key: &str) -> Option<&FlagState> {
+        self.by_key.get(key).map(|f| &f.state)
+    }
+
     /// Evaluates `def` against this indexed snapshot and `ctx`.
     pub fn evaluate(&self, def: &FlagDefinition, ctx: &EvalContext) -> EvalResult {
         let Some(indexed) = self.by_key.get(&def.key) else {

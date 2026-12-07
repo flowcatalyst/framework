@@ -1,0 +1,16 @@
+[package]
+name = "fw-client-lifecycle"
+description = "Client onboarding, suspension, export, and offboarding lifecycle registry (docs/contracts/tenant-lifecycle.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+postgres = []
+
+[lints]
+workspace = true

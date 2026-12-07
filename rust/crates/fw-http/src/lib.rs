@@ -36,9 +36,11 @@ pub use idempotency::{
 pub use json::{bytes_response, decode_json, json_response, no_content_response};
 pub use ops::{CursorPage, NoBody, OperationBuilder};
 pub use router::{
-    CORRELATION_HEADER, ContextResolver, DEFAULT_HOST, DEFAULT_MAX_BODY_BYTES, DEFAULT_PORT,
-    DEFAULT_REQUEST_TIMEOUT, Dispatcher, DispatcherConfig, HandlerFn, HandlerResult, Middleware,
-    Next, Request, RouteOptions, Router, TestClient, TestResponse, map_service_error,
+    CORRELATION_HEADER, CallOperationError, ClientGate, ContextResolver, DEFAULT_HOST,
+    DEFAULT_MAX_BODY_BYTES, DEFAULT_PORT, DEFAULT_REQUEST_TIMEOUT, Dispatcher, DispatcherConfig,
+    HandlerFn, HandlerResult, Middleware, Next, OperationCall, OperationResult, Request,
+    ResourceAudience, ResourceResolver, RouteOptions, Router, TestClient, TestResponse,
+    client_gate_fn, map_service_error,
 };
 pub use spa::{
     Csp, DEFAULT_MAX_BYTES, DEFAULT_MAX_FILES, MountedSpa, RouteSummary, Spa, SpaOptions,
