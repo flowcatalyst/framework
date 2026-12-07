@@ -2,12 +2,14 @@
 //! and platform-backed admin sections.
 
 pub mod admin;
+pub mod catalog;
 pub mod client;
 pub mod definitions;
 pub mod gate;
 pub mod once;
 pub mod receivers;
 pub mod secrets;
+pub mod sync;
 
 pub use admin::{
     AdminAttempt, AdminContextEntry, AdminDispatchJob, AdminDispatchJobDetail, AdminEvent,
@@ -16,14 +18,16 @@ pub use admin::{
     InviteResult, ResendBody, ResendResult, register_activity_section, register_catalog_sections,
     register_users_section,
 };
+pub use catalog::{Catalog, CatalogConfig, CatalogJob, Definitions, ModuleDefinitions};
 pub use client::{
     AttemptInfo, DispatchJobInfo, EventInfo, EventTypeInfo, InvitationInfo, InvitationPageInfo,
     PlatformClient, PlatformConfig, PlatformError, PlatformErrorKind, RoleInfo, SpecVersionInfo,
     UserInfo, UserPageInfo,
 };
 pub use definitions::{
-    JobTargetConfig, RoleDef, ScheduledJobDef, check_client_managed_role_conflicts,
-    resolve_job_targets,
+    ConnectionDef, DeliveryMode, DispatchPoolDef, DocDef, EventTypeDef, JobTargetConfig,
+    PermissionDef, ProcessDef, RoleDef, ScheduledJobDef, SubscriptionDef,
+    check_client_managed_role_conflicts, resolve_job_targets,
 };
 pub use gate::{
     SIGNATURE_HEADER, SignatureFailure, SignatureGate, TIMESTAMP_HEADER, check_bearer, hmac_hex,
@@ -37,3 +41,6 @@ pub use receivers::{
     TestDelivery, deliver, deliver_to, deliver_to_path, resolve_dispatch_target,
 };
 pub use secrets::{DEFAULT_SECRETS_SECTION, PlatformSecretStore};
+pub use sync::{
+    Category, CategoryResult, Outcome, SyncCommand, SyncError, SyncMode, SyncReport, sync,
+};
