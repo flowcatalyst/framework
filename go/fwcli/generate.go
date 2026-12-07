@@ -26,6 +26,9 @@ var templateFS embed.FS
 //go:embed all:_template/java-service
 var javaTemplateFS embed.FS
 
+//go:embed all:_template/rust-service
+var rustTemplateFS embed.FS
+
 //go:embed lint-tools/go.mod.tmpl lint-tools/go.sum.tmpl
 var lintFS embed.FS
 
@@ -35,6 +38,7 @@ var skillsFS embed.FS
 const (
 	templateRoot     = "_template/go-service"
 	javaTemplateRoot = "_template/java-service"
+	rustTemplateRoot = "_template/rust-service"
 	// aggregateDir is the Go template's aggregate package, which fw renames.
 	aggregateDir = "sampleitem"
 	// recordPath is the record of a generation, read by fw skills update.
@@ -61,6 +65,9 @@ type file struct {
 func render(a Answers) ([]file, error) {
 	if a.isJava() {
 		return renderJava(a)
+	}
+	if a.isRust() {
+		return renderRust(a)
 	}
 	rep := replacer(a)
 	var out []file
@@ -166,6 +173,51 @@ func renderJava(a Answers) ([]file, error) {
 	out = append(out, skills...)
 	record, err := json.MarshalIndent(Record{
 		Template: "java-service", FW: Version(), Modules: javaModuleSet(), Answers: a, Skills: Version(),
+	}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, file{recordPath, append(record, '\n'), 0o644})
+	slices.SortFunc(out, func(x, y file) int { return strings.Compare(x.path, y.path) })
+	return out, nil
+}
+
+// renderRust returns every file fw new --lang rust writes for the answers, in path order.
+func renderRust(a Answers) ([]file, error) {
+	rep := replacer(a)
+	var out []file
+	err := fs.WalkDir(rustTemplateFS, rustTemplateRoot, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := rustTemplateFS.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel := strings.TrimPrefix(p, rustTemplateRoot+"/")
+		if rel == "Cargo.toml.tmpl" {
+			rel = "Cargo.toml"
+		}
+		text := rep.Replace(string(data))
+		if rel == "AGENTS.md" {
+			out = append(out, file{"CLAUDE.md", []byte(text), 0o644})
+		}
+		if rel == openAPIPath {
+			text = sortOpenAPI(text)
+		}
+		out = append(out, file{rep.Replace(rel), []byte(text), 0o644})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	skills, err := skillFiles()
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, skills...)
+	record, err := json.MarshalIndent(Record{
+		Template: "rust-service", FW: Version(), Modules: rustModuleSet(), Answers: a, Skills: Version(),
 	}, "", "  ")
 	if err != nil {
 		return nil, err
@@ -292,13 +344,22 @@ func javaTemplateNames() []string {
 	return []string{"Application", "Page"}
 }
 
+// rustTemplateNames are the fixed top-level type names declared by the Rust template that are not
+// derived from the aggregate tokens.
+func rustTemplateNames() []string {
+	return []string{"App", "AppServices", "Declared", "ServiceConfigModule"}
+}
+
 // Generate writes the service into dir, which must not exist or be empty. It writes nothing when
 // the answers are refused.
 func Generate(dir string, a Answers) error {
 	var names []string
-	if a.isJava() {
+	switch {
+	case a.isJava():
 		names = javaTemplateNames()
-	} else {
+	case a.isRust():
+		names = rustTemplateNames()
+	default:
 		var err error
 		names, err = templateNames()
 		if err != nil {
@@ -383,4 +444,27 @@ func javaModuleSet() map[string]string {
 		panic("fw: the embedded Java template's pom.xml has no parent coordinates")
 	}
 	return map[string]string{pom.Parent.GroupID + ":" + pom.Parent.ArtifactID: pom.Parent.Version}
+}
+
+// rustFrameworkCrate is the core crate of the Rust framework.
+const rustFrameworkCrate = "fw-core"
+
+// rustModuleSet is the Rust framework source read from the embedded Cargo.toml.tmpl.
+func rustModuleSet() map[string]string {
+	raw, err := rustTemplateFS.ReadFile(path.Join(rustTemplateRoot, "Cargo.toml.tmpl"))
+	if err != nil {
+		panic("fw: the embedded Rust template has no Cargo.toml.tmpl: " + err.Error())
+	}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, rustFrameworkCrate+" ") && !strings.HasPrefix(trimmed, rustFrameworkCrate+"=") {
+			continue
+		}
+		if _, after, ok := strings.Cut(trimmed, `git = "`); ok {
+			if url, _, ok := strings.Cut(after, `"`); ok && url != "" {
+				return map[string]string{rustFrameworkCrate: "git:" + url}
+			}
+		}
+	}
+	panic("fw: the embedded Rust template's Cargo.toml.tmpl has no fw-core git source")
 }

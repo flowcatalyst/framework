@@ -22,11 +22,13 @@ func Version() string {
 
 const usage = `fw is the FlowCatalyst framework's tool.
 
-  fw new <directory> [--lang go|java] --module <go module path>|--group <maven groupId>
+  fw new <directory> [--lang go|java|rust] [--module <go module path>|--group <maven groupId>]
          --app <application code> --title "<display name>"
          --aggregate <singular> --plural <plural> [--subdomain <segment>] [--port <n>]
-      Write a new Go (default) or Java service into a new or empty directory.
+      Write a new Go (default), Java or Rust service into a new or empty directory.
+      For --lang go, --module is required.
       For --lang java, --group is optional (defaults to com.example.<app>).
+      For --lang rust, --app names the Cargo package (and its snake_case crate).
 
   fw skills update [--dir <repository>]
       Replace the framework's skills (.agents/skills and .claude/skills, flowcatalyst-*) with
@@ -83,6 +85,10 @@ func printVersion(w io.Writer) {
 	for _, m := range slices.Sorted(maps.Keys(javaSet)) {
 		fmt.Fprintf(w, "  %s %s\n", m, javaSet[m])
 	}
+	rustSet := rustModuleSet()
+	for _, m := range slices.Sorted(maps.Keys(rustSet)) {
+		fmt.Fprintf(w, "  %s %s\n", m, rustSet[m])
+	}
 }
 
 func runNew(args []string, stdout, stderr io.Writer) error {
@@ -90,7 +96,7 @@ func runNew(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	var a Answers
 	var phoneApp string
-	fs.StringVar(&a.Lang, "lang", "", "the service language: go (default) or java")
+	fs.StringVar(&a.Lang, "lang", "", "the service language: go (default), java or rust")
 	fs.StringVar(&a.Module, "module", "", "the Go module path of the service (with --lang go)")
 	fs.StringVar(&a.Group, "group", "", "the Maven groupId and Java package prefix (with --lang java; default: com.example.<app>)")
 	fs.StringVar(&a.App, "app", "", "the application's code on the platform")
@@ -102,7 +108,7 @@ func runNew(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&phoneApp, "phone-app", "", "not built yet")
 	// the directory comes first; flags follow it
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return usageError{errors.New("fw new <directory> [--lang go|java] ... : the directory comes first")}
+		return usageError{errors.New("fw new <directory> [--lang go|java|rust] ... : the directory comes first")}
 	}
 	dir := args[0]
 	if err := fs.Parse(args[1:]); err != nil {
@@ -175,6 +181,30 @@ On a platform environment, an anchor administrator creates:
   - the outbox relay pointed at the service's database
 and every deploy runs '%[3]s sync'. README.md links the docs pages.
 `, dir, a.Group, a.App, a.Title, a.Port, db, "the application "+a.App)
+		return
+	}
+	if a.isRust() {
+		fmt.Fprintf(w, `Wrote %[1]s (%[2]s, Rust 2024, application %[2]s).
+
+Next, in %[1]s:
+  git init && git add . && git commit -m "fw new"   (fw runs no git command)
+  make check                     what CI runs: rustfmt, clippy (-D warnings), tests, OpenAPI
+  fcdev start                    a local platform on :8080, its PostgreSQL on :15432
+  fcdev init --framework --code %[2]s --name "%[3]s" --app-url http://localhost:%[4]d
+                                 the application, its service account, its login client and its
+                                 database %[5]s; writes config/secrets.local.yaml (git-ignored)
+  make run                       the service on http://localhost:%[4]d
+  make sync                      the event types and roles, once the platform is up
+
+On a platform environment, an anchor administrator creates:
+  - %-44[6]s -> flowcatalyst.application
+  - its service account                          -> flowcatalyst.client-id, flowcatalyst.client-secret,
+                                                    flowcatalyst.receivers.signing-secret, .bearer-token
+  - its login client, a public client with {public base URL}/auth/callback
+                                                 -> auth.client-id (auth.issuer, auth.public-base-url)
+  - the outbox relay pointed at the service's database
+and every deploy runs '%[2]s sync'. README.md links the docs pages.
+`, dir, a.App, a.Title, a.Port, db, "the application "+a.App)
 		return
 	}
 	fmt.Fprintf(w, `Wrote %[1]s (%[2]s, application %[3]s).

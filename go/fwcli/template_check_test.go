@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -123,4 +124,60 @@ func goDirective(t *testing.T, path string) string {
 	}
 	t.Fatalf("%s has no go line", path)
 	return ""
+}
+
+var rustGitDep = regexp.MustCompile(`(fw-[a-z-]+)\s*=\s*\{\s*git\s*=\s*"https://github\.com/flowcatalyst/framework"(.*?)\s*\}`)
+
+// TestRustTemplateCheck generates Rust services with each answer set, points fw-* dependencies at
+// this checkout's rust/crates/ in worktree mode, and verifies formatting, clippy (-D warnings),
+// tests (including OpenAPI drift), and CLAUDE.md parity.
+func TestRustTemplateCheck(t *testing.T) {
+	mode := os.Getenv("FW_TEMPLATE_CHECK")
+	if mode != "worktree" && mode != "release" {
+		t.Skip("set FW_TEMPLATE_CHECK=worktree or release to generate and verify the Rust service")
+	}
+	cratesDir, err := filepath.Abs(filepath.Join("..", "..", "rust", "crates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetDir := filepath.Join(t.TempDir(), "cargo-target")
+	for _, a := range []Answers{plainRust, twoWordsRust, idCardsRust} {
+		t.Run(a.Aggregate, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "svc")
+			if err := Generate(dir, a); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "worktree" {
+				cargoPath := filepath.Join(dir, "Cargo.toml")
+				raw, err := os.ReadFile(cargoPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				updated := rustGitDep.ReplaceAllStringFunc(string(raw), func(match string) string {
+					parts := rustGitDep.FindStringSubmatch(match)
+					crateName, rest := parts[1], parts[2]
+					localPath := filepath.ToSlash(filepath.Join(cratesDir, crateName))
+					return crateName + ` = { path = "` + localPath + `"` + rest + ` }`
+				})
+				if err := os.WriteFile(cargoPath, []byte(updated), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env := append(os.Environ(), "CARGO_TARGET_DIR="+targetDir)
+			for _, args := range [][]string{
+				{"cmp", "AGENTS.md", "CLAUDE.md"},
+				{"cargo", "fmt", "--all", "--check"},
+				{"cargo", "clippy", "--all-targets", "--", "-D", "warnings"},
+				{"cargo", "test"},
+			} {
+				cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
+				cmd.Dir, cmd.Env = dir, env
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("%s failed for %s: %v\n%s", strings.Join(args, " "), a.Aggregate, err, out)
+				}
+			}
+			t.Logf("rust template check passed for %s (%s)", a.Aggregate, mode)
+		})
+	}
 }

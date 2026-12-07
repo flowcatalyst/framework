@@ -15,11 +15,12 @@ import (
 const (
 	LangGo   = "go"
 	LangJava = "java"
+	LangRust = "rust"
 )
 
 // Answers are what fw new is asked (contract section 4.1). Every one is a flag.
 type Answers struct {
-	// Lang is the service language: "go" (or empty, the default) or "java".
+	// Lang is the service language: "go" (or empty, the default), "java" or "rust".
 	Lang string `json:"lang,omitempty"`
 	// Module is the Go module path of the new service (Go only).
 	Module string `json:"module,omitempty"`
@@ -39,6 +40,7 @@ type Answers struct {
 }
 
 func (a Answers) isJava() bool { return a.Lang == LangJava }
+func (a Answers) isRust() bool { return a.Lang == LangRust }
 
 func defaultJavaGroup(app string) string {
 	return "com.example." + strings.ReplaceAll(app, "-", "")
@@ -69,6 +71,16 @@ var sampleJava = Answers{
 	Port:      18091,
 }
 
+var sampleRust = Answers{
+	Lang:      LangRust,
+	App:       "sample-app",
+	Title:     "Sample Title",
+	Aggregate: "sample-item",
+	Plural:    "sample-items",
+	Subdomain: "sample-domain",
+	Port:      18091,
+}
+
 var (
 	// appCode is fw.ParseApplicationCode's rule, at most 63 bytes (the database name).
 	appCode = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
@@ -88,6 +100,21 @@ var javaKeywords = []string{
 	"native", "new", "null", "package", "private", "protected", "public", "return", "short",
 	"static", "strictfp", "super", "switch", "synchronized", "this", "throw", "throws", "transient",
 	"true", "try", "void", "volatile", "while", "_",
+}
+
+// rustKeywords are Rust 2024 strict and reserved keywords that may not be used as bare crate or
+// module identifiers.
+var rustKeywords = []string{
+	"as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
+	"false", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut",
+	"pub", "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type",
+	"unsafe", "use", "where", "while", "abstract", "become", "box", "do", "final", "macro",
+	"override", "priv", "try", "typeof", "unsized", "virtual", "yield", "_",
+}
+
+// rustReservedModules are module names already used by the Rust service template.
+var rustReservedModules = []string{
+	"app", "lib", "main", "tests", "service",
 }
 
 // maxName bounds an aggregate's name: its plural with "-review" must stay a dispatch endpoint
@@ -165,8 +192,11 @@ type literal struct {
 // one pass replaces "sample-items" before it could see "sample-item".
 func tokens(a Answers) []literal {
 	base := sample
-	if a.isJava() {
+	switch {
+	case a.isJava():
 		base = sampleJava
+	case a.isRust():
+		base = sampleRust
 	}
 	s, t := formsOf(base), formsOf(a)
 	out := []literal{
@@ -191,13 +221,16 @@ func tokens(a Answers) []literal {
 		{"plural words", s.plWords, t.plWords},
 		{"Plural words", s.plSentence, t.plSentence},
 	}
-	if a.isJava() {
+	switch {
+	case a.isJava():
 		out = append(out,
 			literal{"group", s.answers.Group, t.answers.Group},
 			literal{"group_path", strings.ReplaceAll(s.answers.Group, ".", "/"), strings.ReplaceAll(t.answers.Group, ".", "/")},
 			literal{"PLURAL_UPPER", s.plUpper, t.plUpper},
 		)
-	} else {
+	case a.isRust():
+		out = append(out, literal{"PLURAL_UPPER", s.plUpper, t.plUpper})
+	default:
 		out = append(out, literal{"module", s.answers.Module, t.answers.Module})
 	}
 	slices.SortStableFunc(out, func(x, y literal) int { return cmp.Compare(len(y.from), len(x.from)) })
@@ -234,8 +267,15 @@ func (a Answers) Check(templateNames []string) error {
 		if err := checkGroup(a.Group); err != nil {
 			bad("--group: %v", err)
 		}
+	case LangRust:
+		if a.Module != "" {
+			bad("--module is only used with --lang go")
+		}
+		if a.Group != "" {
+			bad("--group is only used with --lang java")
+		}
 	default:
-		bad("--lang %q: must be go or java", a.Lang)
+		bad("--lang %q: must be go, java or rust", a.Lang)
 	}
 	switch {
 	case !appCode.MatchString(a.App):
@@ -274,12 +314,25 @@ func (a Answers) checkNames(templateNames []string) []string {
 	if f.aggKebab == f.plKebab || f.aggJoined == f.plJoined {
 		problems = append(problems, fmt.Sprintf("--plural %q must differ from --aggregate %q", a.Plural, a.Aggregate))
 	}
-	if a.isJava() {
+	switch {
+	case a.isJava():
 		if slices.Contains(javaKeywords, f.aggJoined) {
 			problems = append(problems, fmt.Sprintf("--aggregate %q: %s is a Java keyword", a.Aggregate, f.aggJoined))
 		}
-	} else if slices.Contains(reservedPackages, f.aggJoined) {
-		problems = append(problems, fmt.Sprintf("--aggregate %q: its package would be named %s, which the service already uses", a.Aggregate, f.aggJoined))
+	case a.isRust():
+		if slices.Contains(rustKeywords, f.appSnake) {
+			problems = append(problems, fmt.Sprintf("--app %q: %s is a Rust keyword", a.App, f.appSnake))
+		}
+		if slices.Contains(rustKeywords, f.aggSnake) {
+			problems = append(problems, fmt.Sprintf("--aggregate %q: %s is a Rust keyword", a.Aggregate, f.aggSnake))
+		}
+		if slices.Contains(rustKeywords, f.plSnake) || slices.Contains(rustReservedModules, f.plSnake) {
+			problems = append(problems, fmt.Sprintf("--plural %q: %s is a Rust keyword or reserved module name", a.Plural, f.plSnake))
+		}
+	default:
+		if slices.Contains(reservedPackages, f.aggJoined) {
+			problems = append(problems, fmt.Sprintf("--aggregate %q: its package would be named %s, which the service already uses", a.Aggregate, f.aggJoined))
+		}
 	}
 	for _, name := range []string{f.aggPascal, f.plPascal} {
 		if slices.Contains(templateNames, name) {

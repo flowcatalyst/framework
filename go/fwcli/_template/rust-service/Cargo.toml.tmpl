@@ -1,0 +1,48 @@
+[package]
+name = "sample-app"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+# The FlowCatalyst framework crates are referenced via git while `publish = false` on the
+# framework workspace. To develop against a local checkout of flowcatalyst-framework, add a
+# `[patch."https://github.com/flowcatalyst/framework"]` section here or in `.cargo/config.toml`
+# mapping each `fw-*` crate to `{ path = "../flowcatalyst-framework/rust/crates/fw-..." }`.
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+fw-admin = { git = "https://github.com/flowcatalyst/framework" }
+fw-auth = { git = "https://github.com/flowcatalyst/framework", features = ["postgres"] }
+fw-core = { git = "https://github.com/flowcatalyst/framework", features = ["sqlx"] }
+fw-db = { git = "https://github.com/flowcatalyst/framework" }
+fw-flowcatalyst = { git = "https://github.com/flowcatalyst/framework", features = ["postgres"] }
+fw-http = { git = "https://github.com/flowcatalyst/framework" }
+fw-ui = { git = "https://github.com/flowcatalyst/framework" }
+fw-usecase = { git = "https://github.com/flowcatalyst/framework" }
+http = "1"
+jiff = { version = "1.0.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+tokio = { version = "1.47", default-features = false, features = ["rt-multi-thread", "macros", "net", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+
+[dev-dependencies]
+fw-test = { git = "https://github.com/flowcatalyst/framework" }
+
+[lints.rust]
+unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+wildcard_enum_match_arm = "warn"
+let_underscore_must_use = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+await_holding_lock = "warn"
+await_holding_refcell_ref = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"

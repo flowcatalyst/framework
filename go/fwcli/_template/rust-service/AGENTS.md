@@ -1,0 +1,66 @@
+# Sample Title
+
+Sample Title (`sample-app`) is a Rust (edition 2024, toolchain 1.98.1) service on the FlowCatalyst
+framework, made by `fw new --lang rust`. Where code lives:
+
+- `src/main.rs` calls `fw_core::launch` (`serve`, `openapi`, `sync`); `src/app.rs` declares modules,
+  settings, roles, auth, admin sections, UI views and HTTP routes in one linear `build` function.
+- `src/sample_items.rs` holds the `SampleItem` aggregate, events, repository, use cases, typed HTTP
+  operations, admin overview and server-rendered UI page (`fw-ui`). A second aggregate is a second
+  module beside it, declared and built in `src/app.rs` (skill `flowcatalyst-application-layout`).
+- `migrations/` holds SQL migrations; `config/` holds settings; `web/openapi.json` is generated and
+  committed; `tests/service.rs` holds integration and contract tests.
+
+## Commands
+
+- `make check` before every commit: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test` (including OpenAPI drift), and `cmp AGENTS.md CLAUDE.md`.
+- `make openapi` after changing an HTTP operation; commit `web/openapi.json`.
+- `make run` starts the service with `APP_ENV=local` on port `18091` (never use 8080 or 15432:
+  they belong to `fcdev`).
+
+## Rules for every change
+
+- Business data is written only by a `UseCase` (`fw-usecase`), so validation, authorization, the
+  event, the audit row and the outbox commit together or not at all.
+- Time comes from the injected `fw_core::Clock` (`boot.clock()`) and ids from `boot.ids()`; never
+  call `jiff::Timestamp::now` or `std::time::SystemTime::now` (`clippy.toml` forbids both).
+- The client comes from `fw_core::Context`, never from a request body, path or query; every query
+  on an aggregate table filters on `client_id`.
+- A permission is declared on the `OperationBuilder` and checked again in `UseCase::authorize`;
+  roles are mapped in `src/app.rs` and checked against operators-only admin sections.
+- No secret in the repository: values come from environment variables or `config/secrets.local.yaml`
+  (read only when `APP_ENV` is `local` or `test`).
+- Never edit `web/openapi.json` by hand; regenerate it with `make openapi`.
+- Database tests run against real PostgreSQL via `fw-test`; do not mock the database or repository.
+- A no-op returns `Plan::no_change`, never a business-rule error.
+- Keep `unsafe` forbidden (`unsafe_code = "deny"`) and avoid `unwrap`/`expect`/`panic` in non-test
+  code.
+
+## Skills
+
+The skills in `.agents/skills/` and `.claude/skills/` describe this framework version. Load the
+one the task needs:
+
+- `flowcatalyst-application-layout`: where a change goes; adding a second aggregate.
+- `flowcatalyst-use-case`: anything that writes business data.
+- `flowcatalyst-http-operation`: a JSON operation, its permission, validation and OpenAPI.
+- `flowcatalyst-events-and-dispatch`: events, receivers, named dispatch endpoints, durable timers.
+- `flowcatalyst-schema`: migrations, checked SQL, partitioned tables.
+- `flowcatalyst-testing`: the test kits and what a test must assert.
+- `flowcatalyst-admin-pages`: the admin area and a section of the application's own.
+- `flowcatalyst-ui-theme`: the UI kit's look and the application's theme.
+- `flowcatalyst-flags-and-settings`: feature flags, client settings, configuration, secrets.
+- `flowcatalyst-long-run`: work a caller waits minutes for.
+- `flowcatalyst-object-store`: files, signed URLs, uploads.
+- `flowcatalyst-protected-field`: personal data encrypted with a key per client.
+- `flowcatalyst-mcp-tool`: an operation offered to AI agents as a tool.
+- `flowcatalyst-metering`: counting what a client uses.
+- `flowcatalyst-mail`: mail through the platform, and its outcomes.
+- `flowcatalyst-document-link`: a link in a mail that gives a document without a sign-in.
+- `flowcatalyst-client-lifecycle`: clients that arrive, are held and leave.
+
+The `flowcatalyst-*` folders are replaced by `fw skills update`; never edit them. Keep `CLAUDE.md`
+identical to `AGENTS.md`. A rule of this application goes below.
+
+## This application's rules

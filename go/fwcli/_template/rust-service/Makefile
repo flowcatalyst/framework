@@ -1,0 +1,37 @@
+# Sample Title. `make check` runs what CI runs; run it before every commit.
+#
+#   make check     format check, clippy (-D warnings), tests (including OpenAPI drift), CLAUDE.md check
+#   make fmt       format all Rust sources with rustfmt
+#   make lint      run clippy on all targets with warnings denied
+#   make test      run all unit and integration tests
+#   make openapi   regenerate web/openapi.json from the declared HTTP operations
+#   make run       start the service with APP_ENV=local (fcdev start, then fcdev init --framework)
+#   make sync      sync event types and roles with the FlowCatalyst platform
+
+.PHONY: check fmt fmt-check lint test run openapi sync rules-check
+
+check: rules-check fmt-check lint test
+
+fmt:
+	cargo fmt --all
+
+fmt-check:
+	cargo fmt --all --check
+
+lint:
+	cargo clippy --all-targets -- -D warnings
+
+test:
+	cargo test
+
+openapi:
+	cargo run -- openapi > web/openapi.json
+
+run:
+	APP_ENV=local cargo run -- serve
+
+sync:
+	APP_ENV=local cargo run -- sync
+
+rules-check:
+	@cmp AGENTS.md CLAUDE.md || { echo "CLAUDE.md must be a byte-identical copy of AGENTS.md"; exit 1; }

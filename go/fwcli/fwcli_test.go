@@ -494,7 +494,7 @@ func TestJavaAnswersAreChecked(t *testing.T) {
 		}
 	}
 	refused := map[string]func(a *Answers){
-		"unknown lang":             func(a *Answers) { a.Lang = "rust" },
+		"unknown lang":             func(a *Answers) { a.Lang = "python" },
 		"module with java":         func(a *Answers) { a.Module = "example.com/acme/orders" },
 		"group with go":            func(a *Answers) { a.Lang = LangGo; a.Module = "example.com/acme/orders"; a.Group = "com.acme.orders" },
 		"empty group":              func(a *Answers) { a.Group = "" },
@@ -608,7 +608,7 @@ func TestNewJavaService(t *testing.T) {
 			"new", filepath.Join(t.TempDir(), "bad"), "--lang", "python",
 			"--app", "orders", "--title", "Orders", "--aggregate", "order", "--plural", "orders",
 		}
-		if code := Main(badArgs, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "must be go or java") {
+		if code := Main(badArgs, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "must be go, java or rust") {
 			t.Errorf("unknown --lang: code=%d stderr=%s", code, stderr.String())
 		}
 	})
@@ -626,5 +626,226 @@ func TestSortModels(t *testing.T) {
 	want := "package dbq\n\nimport (\n\t\"time\"\n)\n\ntype Orders struct {\n\tB int\n}\n\ntype Outbox struct {\n\tA time.Time\n}\n"
 	if got := sortModels(in); got != want {
 		t.Errorf("got\n%s", got)
+	}
+}
+
+var (
+	plainRust = Answers{
+		Lang: LangRust, App: "orders", Title: "Orders",
+		Aggregate: "order", Plural: "orders", Subdomain: "orders", Port: DefaultPort,
+	}
+	twoWordsRust = Answers{
+		Lang: LangRust, App: "field-people", Title: "Field People",
+		Aggregate: "repair-person", Plural: "repair-people", Subdomain: "staff", Port: 8092,
+	}
+	idCardsRust = Answers{
+		Lang: LangRust, App: "id-cards", Title: "ID Cards",
+		Aggregate: "id-card", Plural: "id-cards", Subdomain: "cards", Port: 9000,
+	}
+)
+
+func TestRustTemplatesOwnTokensWriteTheTemplate(t *testing.T) {
+	out := rendered(t, sampleRust)
+	n := 0
+	err := walkEmbed(rustTemplateFS, rustTemplateRoot, func(rel string, data []byte) {
+		n++
+		name := strings.TrimSuffix(rel, ".tmpl")
+		if !bytes.Equal(out[name], data) {
+			t.Errorf("%s: generating with the Rust template's tokens changed it", rel)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 15 {
+		t.Fatalf("only %d Rust template files", n)
+	}
+	if !bytes.Equal(out["CLAUDE.md"], out["AGENTS.md"]) {
+		t.Error("CLAUDE.md is not a copy of AGENTS.md")
+	}
+}
+
+func TestNoRustTemplateWordSurvives(t *testing.T) {
+	for _, a := range []Answers{plainRust, twoWordsRust, idCardsRust} {
+		for p, data := range rendered(t, a) {
+			if strings.HasPrefix(p, ".agents/") || strings.HasPrefix(p, ".claude/") {
+				continue
+			}
+			for _, word := range []string{"sample", "Sample", "SAMPLE", "18091"} {
+				if i := bytes.Index(data, []byte(word)); i >= 0 {
+					t.Errorf("%s (%s): %q is left at %q", p, a.Aggregate, word, excerpt(data, i))
+				}
+			}
+			if strings.Contains(strings.ToLower(p), "sample") {
+				t.Errorf("the path %s keeps the template's name", p)
+			}
+		}
+	}
+}
+
+func TestTheGeneratedRustFilesMatchTheListing(t *testing.T) {
+	rep := replacer(twoWordsRust)
+	var b strings.Builder
+	b.WriteString("# fw new --lang rust files for twoWordsRust (fwcli_test.go), and the tokens each template file holds.\n")
+	err := walkEmbed(rustTemplateFS, rustTemplateRoot, func(rel string, data []byte) {
+		held := tokensInFor(sampleRust, string(data))
+		b.WriteString(rep.Replace(strings.TrimSuffix(rel, ".tmpl")) + "\t" + strings.Join(held, ",") + "\n")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.WriteString("# and from elsewhere\n")
+	for _, p := range slices.Sorted(maps.Keys(rendered(t, twoWordsRust))) {
+		if p == "CLAUDE.md" || p == recordPath {
+			b.WriteString(p + "\n")
+		}
+	}
+	names, err := skillNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.WriteString(".agents/skills/ and .claude/skills/: " + strings.Join(names, " ") + "\n")
+	got := b.String()
+	golden := filepath.Join("testdata", "listing-rust.txt")
+	if *update {
+		if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("the generated Rust files differ from %s; if the change is meant, run go test -run Listing -update and review the diff\n%s", golden, got)
+	}
+}
+
+func tokensInFor(base Answers, text string) []string {
+	seen := map[string]bool{}
+	for i := 0; i < len(text); {
+		matched := false
+		for _, tk := range tokens(base) {
+			if strings.HasPrefix(text[i:], tk.from) {
+				seen[tk.name], matched = true, true
+				i += len(tk.from)
+				break
+			}
+		}
+		if !matched {
+			i++
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+func TestRustAnswersAreChecked(t *testing.T) {
+	names := rustTemplateNames()
+	for _, a := range []Answers{plainRust, twoWordsRust, idCardsRust} {
+		if err := a.Check(names); err != nil {
+			t.Errorf("%+v refused: %v", a, err)
+		}
+	}
+	refused := map[string]func(a *Answers){
+		"module with rust":     func(a *Answers) { a.Module = "example.com/acme/orders" },
+		"group with rust":      func(a *Answers) { a.Group = "com.acme.orders" },
+		"rust keyword app":     func(a *Answers) { a.App = "match" },
+		"rust keyword agg":     func(a *Answers) { a.Aggregate, a.Plural = "type", "types" },
+		"rust keyword plural":  func(a *Answers) { a.Aggregate, a.Plural = "item", "match" },
+		"reserved module name": func(a *Answers) { a.Aggregate, a.Plural = "entry", "app" },
+		"template type clash":  func(a *Answers) { a.Aggregate, a.Plural = "declared", "declareds" },
+		"same plural":          func(a *Answers) { a.Plural = a.Aggregate },
+		"framework table":      func(a *Answers) { a.Aggregate, a.Plural = "fw-lock", "fw-locks" },
+		"fcdev port":           func(a *Answers) { a.Port = 8080 },
+	}
+	for name, change := range refused {
+		a := plainRust
+		change(&a)
+		if err := a.Check(names); err == nil {
+			t.Errorf("%s: accepted %+v", name, a)
+		}
+	}
+}
+
+func TestNewRustService(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "svc")
+	var stdout, stderr bytes.Buffer
+	args := []string{
+		"new", target, "--lang", "rust",
+		"--app", "field-people", "--title", "Field People",
+		"--aggregate", "repair-person", "--plural", "repair-people",
+		"--subdomain", "staff",
+	}
+	if code := Main(args, &stdout, &stderr); code != 0 {
+		t.Fatalf("fw new --lang rust: %d %s", code, stderr.String())
+	}
+	wantFiles := []string{
+		"Cargo.toml",
+		"rust-toolchain.toml",
+		"clippy.toml",
+		"Makefile",
+		".gitignore",
+		".github/workflows/ci.yml",
+		"AGENTS.md",
+		"CLAUDE.md",
+		"README.md",
+		"config/application.yaml",
+		"config/application-local.yaml",
+		"config/secrets.local.example.yaml",
+		"migrations/V0001__create_repair_people.sql",
+		"web/openapi.json",
+		"src/main.rs",
+		"src/lib.rs",
+		"src/app.rs",
+		"src/repair_people.rs",
+		"tests/service.rs",
+		".agents/skills/flowcatalyst-use-case/SKILL.md",
+		".claude/skills/flowcatalyst-application-layout/SKILL.md",
+	}
+	for _, p := range wantFiles {
+		if _, err := os.Stat(filepath.Join(target, p)); err != nil {
+			t.Errorf("%s was not written: %v", p, err)
+		}
+	}
+	cargo, err := os.ReadFile(filepath.Join(target, "Cargo.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cargo), `name = "field-people"`) ||
+		!strings.Contains(string(cargo), `edition = "2024"`) ||
+		!strings.Contains(string(cargo), `rust-version = "1.98"`) {
+		t.Errorf("Cargo.toml:\n%s", cargo)
+	}
+	mainRS, err := os.ReadFile(filepath.Join(target, "src/main.rs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mainRS), "use field_people::app::{build, new_app};") {
+		t.Errorf("src/main.rs did not substitute snake_case crate name:\n%s", mainRS)
+	}
+	if !strings.Contains(stdout.String(), "make check") || !strings.Contains(stdout.String(), "fcdev init --framework --code field-people") {
+		t.Errorf("next steps:\n%s", stdout.String())
+	}
+	var r Record
+	raw, err := os.ReadFile(filepath.Join(target, recordPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Template != "rust-service" || r.Answers.App != "field-people" || r.Modules[rustFrameworkCrate] == "" {
+		t.Errorf("record %+v", r)
+	}
+	// fw skills update works on a Rust repository without go.mod.
+	if _, err := UpdateSkills(target, false); err != nil {
+		t.Errorf("UpdateSkills on Rust service failed: %v", err)
+	}
+}
+
+func TestRustTemplatePinsFrameworkGitSource(t *testing.T) {
+	set := rustModuleSet()
+	if set[rustFrameworkCrate] != "git:https://github.com/flowcatalyst/framework" {
+		t.Errorf("rust framework source = %q, want git:https://github.com/flowcatalyst/framework", set[rustFrameworkCrate])
 	}
 }
