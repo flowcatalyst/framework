@@ -1760,6 +1760,33 @@ dependencies = [
 [[package]]
 name = "fw-longrun"
 version = "0.0.0"
+dependencies = [
+ "axum",
+ "futures",
+ "fw-core",
+ "fw-db",
+ "fw-flowcatalyst",
+ "fw-http",
+ "fw-locks",
+ "fw-objectstore",
+ "fw-openapi-derive",
+ "fw-partitions",
+ "fw-push",
+ "fw-test",
+ "fw-trace",
+ "fw-usecase",
+ "http",
+ "jiff 1.0.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
 
 [[package]]
 name = "fw-mail"
