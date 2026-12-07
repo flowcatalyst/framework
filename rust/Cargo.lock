@@ -1585,6 +1585,36 @@ dependencies = [
 [[package]]
 name = "fw-doclinks"
 version = "0.0.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "fw-core",
+ "fw-db",
+ "fw-http",
+ "fw-objectstore",
+ "fw-partitions",
+ "fw-ratelimit",
+ "fw-test",
+ "fw-usecase",
+ "hex",
+ "http",
+ "jiff 1.0.1",
+ "regex",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "subtle",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+ "zeroize",
+]
 
 [[package]]
 name = "fw-flags"
@@ -1734,10 +1764,46 @@ version = "0.0.0"
 [[package]]
 name = "fw-mail"
 version = "0.0.0"
+dependencies = [
+ "fw-core",
+ "fw-db",
+ "fw-flowcatalyst",
+ "fw-http",
+ "fw-test",
+ "fw-usecase",
+ "http",
+ "jiff 1.0.1",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "fw-mcp"
 version = "0.0.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "fw-auth",
+ "fw-core",
+ "fw-http",
+ "fw-ratelimit",
+ "http",
+ "jiff 1.0.1",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
 
 [[package]]
 name = "fw-measure"
@@ -1755,6 +1821,27 @@ dependencies = [
 [[package]]
 name = "fw-metering"
 version = "0.0.0"
+dependencies = [
+ "axum",
+ "fw-core",
+ "fw-db",
+ "fw-http",
+ "fw-locks",
+ "fw-metering",
+ "fw-test",
+ "fw-usecase",
+ "http",
+ "jiff 1.0.1",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "fw-objectstore"
@@ -1814,6 +1901,24 @@ dependencies = [
 [[package]]
 name = "fw-protect"
 version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "fw-core",
+ "fw-locks",
+ "fw-secrets",
+ "hex",
+ "jiff 1.0.1",
+ "regex",
+ "ring",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
 
 [[package]]
 name = "fw-push"
@@ -1903,6 +2008,22 @@ dependencies = [
 [[package]]
 name = "fw-trace"
 version = "0.0.0"
+dependencies = [
+ "axum",
+ "fw-core",
+ "fw-flags",
+ "http",
+ "jiff 1.0.1",
+ "rand 0.9.5",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+]
 
 [[package]]
 name = "fw-ui"
