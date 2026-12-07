@@ -1482,6 +1482,42 @@ dependencies = [
 [[package]]
 name = "fw-client-lifecycle"
 version = "0.0.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "futures",
+ "fw-admin",
+ "fw-auth",
+ "fw-core",
+ "fw-db",
+ "fw-flowcatalyst",
+ "fw-http",
+ "fw-locks",
+ "fw-longrun",
+ "fw-objectstore",
+ "fw-openapi-derive",
+ "fw-partitions",
+ "fw-protect",
+ "fw-secrets",
+ "fw-test",
+ "fw-trace",
+ "fw-usecase",
+ "hex",
+ "http",
+ "jiff 1.0.1",
+ "percent-encoding",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
 
 [[package]]
 name = "fw-client-settings"
