@@ -10,7 +10,26 @@ publish.workspace = true
 
 [features]
 default = []
-postgres = []
+postgres = ["dep:fw-db", "dep:fw-usecase", "dep:sqlx"]
+
+[dependencies]
+fw-core = { workspace = true }
+fw-flowcatalyst = { workspace = true }
+fw-db = { workspace = true, optional = true }
+fw-usecase = { workspace = true, optional = true }
+sqlx = { workspace = true, optional = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+fw-http = { workspace = true }
+fw-test = { workspace = true }
+http = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true
