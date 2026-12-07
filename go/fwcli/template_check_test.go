@@ -128,17 +128,50 @@ func goDirective(t *testing.T, path string) string {
 
 var rustGitDep = regexp.MustCompile(`(fw-[a-z-]+)\s*=\s*\{\s*git\s*=\s*"https://github\.com/flowcatalyst/framework"(.*?)\s*\}`)
 
-// TestRustTemplateCheck generates Rust services with each answer set, points fw-* dependencies at
-// this checkout's rust/crates/ in worktree mode, and verifies formatting, clippy (-D warnings),
-// tests (including OpenAPI drift), and CLAUDE.md parity.
+// rustGitPin is a git dependency's pin (tag, rev or branch), which a rewritten dependency drops: a
+// path dependency has none, and the git check names its own commit.
+var rustGitPin = regexp.MustCompile(`,\s*(?:tag|rev|branch)\s*=\s*"[^"]*"`)
+
+// TestRustTemplateCheck generates the Rust service with each answer set and runs its own checks:
+// CLAUDE.md is AGENTS.md, format, clippy with warnings refused, and the tests, the ones that need
+// PostgreSQL included (Docker, or FW_TEST_DATABASE_URL). FW_TEMPLATE_CHECK says where the fw-*
+// crates come from (Rust build contract section 7.4):
+//
+//   - worktree (make -C go rust-template-check): path dependencies on this checkout's rust/crates,
+//     so a framework change that breaks a new service fails here;
+//   - git (make -C go rust-template-git-check REV=<commit>): git dependencies on this repository at
+//     FW_RUST_GIT_REV, from FW_RUST_GIT_URL or, without it, this checkout as a file:// URL. It is
+//     the release check: the crates are consumed as a service consumes them, before the tag exists;
+//   - release (make -C go rust-template-release-check): the template as it is written, against the
+//     tag its Cargo.toml names; what fw new --lang rust writes is what this tested.
+//
+// The dependencies are resolved fresh in every mode: the generated service has no lock file.
 func TestRustTemplateCheck(t *testing.T) {
 	mode := os.Getenv("FW_TEMPLATE_CHECK")
-	if mode != "worktree" && mode != "release" {
-		t.Skip("set FW_TEMPLATE_CHECK=worktree or release to generate and verify the Rust service")
+	if mode != "worktree" && mode != "git" && mode != "release" {
+		t.Skip("set FW_TEMPLATE_CHECK=worktree, git or release (make -C go rust-template-check) to generate and check the Rust service")
 	}
-	cratesDir, err := filepath.Abs(filepath.Join("..", "..", "rust", "crates"))
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
+	}
+	cratesDir := filepath.Join(repoRoot, "rust", "crates")
+	gitURL, gitRev := os.Getenv("FW_RUST_GIT_URL"), os.Getenv("FW_RUST_GIT_REV")
+	if mode == "git" {
+		if gitRev == "" {
+			t.Fatal("FW_TEMPLATE_CHECK=git needs FW_RUST_GIT_REV, the commit to build against")
+		}
+		if gitURL == "" {
+			gitURL = "file://" + filepath.ToSlash(repoRoot)
+		}
+	}
+	// rewrite replaces where each fw-* dependency comes from and keeps the rest of its line (the
+	// features), without the pin the template carries.
+	rewrite := func(raw string, source func(crate string) string) string {
+		return rustGitDep.ReplaceAllStringFunc(raw, func(match string) string {
+			parts := rustGitDep.FindStringSubmatch(match)
+			return parts[1] + ` = { ` + source(parts[1]) + rustGitPin.ReplaceAllString(parts[2], "") + ` }`
+		})
 	}
 	targetDir := filepath.Join(t.TempDir(), "cargo-target")
 	for _, a := range []Answers{plainRust, twoWordsRust, idCardsRust} {
@@ -147,18 +180,21 @@ func TestRustTemplateCheck(t *testing.T) {
 			if err := Generate(dir, a); err != nil {
 				t.Fatal(err)
 			}
-			if mode == "worktree" {
+			if mode != "release" {
 				cargoPath := filepath.Join(dir, "Cargo.toml")
 				raw, err := os.ReadFile(cargoPath)
 				if err != nil {
 					t.Fatal(err)
 				}
-				updated := rustGitDep.ReplaceAllStringFunc(string(raw), func(match string) string {
-					parts := rustGitDep.FindStringSubmatch(match)
-					crateName, rest := parts[1], parts[2]
-					localPath := filepath.ToSlash(filepath.Join(cratesDir, crateName))
-					return crateName + ` = { path = "` + localPath + `"` + rest + ` }`
+				updated := rewrite(string(raw), func(crate string) string {
+					if mode == "git" {
+						return `git = "` + gitURL + `", rev = "` + gitRev + `"`
+					}
+					return `path = "` + filepath.ToSlash(filepath.Join(cratesDir, crate)) + `"`
 				})
+				if updated == string(raw) {
+					t.Fatalf("no fw-* git dependency was found in %s to rewrite", cargoPath)
+				}
 				if err := os.WriteFile(cargoPath, []byte(updated), 0o644); err != nil {
 					t.Fatal(err)
 				}
@@ -168,7 +204,7 @@ func TestRustTemplateCheck(t *testing.T) {
 				{"cmp", "AGENTS.md", "CLAUDE.md"},
 				{"cargo", "fmt", "--all", "--check"},
 				{"cargo", "clippy", "--all-targets", "--", "-D", "warnings"},
-				{"cargo", "test"},
+				{"cargo", "test", "--", "--include-ignored"},
 			} {
 				cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
 				cmd.Dir, cmd.Env = dir, env

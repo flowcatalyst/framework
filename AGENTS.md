@@ -49,6 +49,20 @@ Plan and rulings: `docs/implementation-plan.md`, `docs/framework-plumbing.md`.
 - House rules: values are records; expected outcomes are sealed result types; no reflection or
   scanning for wiring; time from an injected `InstantSource`; SLF4J API only in libraries.
 - Docs-only changes need no build here; run `pnpm check` in `../flowcatalyst-docs`.
+- **Rust (`rust/`, un-parked 2026-12-07; `docs/contracts/rust-build.md`).** What CI runs, from `rust/`:
+  `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
+  `cargo test --workspace --all-features` (Docker, or `FW_TEST_DATABASE_URL` and `FW_TEST_REDIS_URL`),
+  `cargo run -p cargo-fw -- sql check` and `cargo deny check`; and `make -C go rust-template-check`, which
+  generates the service `fw new --lang rust` writes and runs its checks against this checkout. A change to
+  a crate's API that breaks that service fixes the template (`go/fwcli/_template/rust-service`) in the
+  same commit. Time is `jiff`, never `chrono`.
+- **Rust releases are git tags, `rust-vX.Y.Z`, cut by `scripts/release-rust.sh`** (contract section 7;
+  owner rulings 2026-12-07). Never run `cargo publish`, never set `publish = true`, never reserve a name
+  on crates.io, and do not rename the `fw-*` crates. One version covers the workspace
+  (`[workspace.package]` in `rust/Cargo.toml`); do not give a crate a version of its own. Never tag by
+  hand: the script refuses a commit the `rust` workflow has not passed and runs the release check. A
+  service names one tag on every `fw-*` line; do not write a dependency on a branch into the template,
+  a skill or a docs page once a tag exists.
 
 ## Git
 

@@ -1,14 +1,15 @@
 # The Rust framework (rust/): format, lints, tests, supply chain. The Java build is separate
 # (publish.yml runs it on tags); this workflow runs only when the Rust tree, the shared conformance
-# vectors or this file change. Toolchain: rust/rust-toolchain.toml (keep the version below equal).
+# vectors, the Rust application template (go/fwcli) or this file change. scripts/release-rust.sh
+# tags a release only on a commit this workflow passed (keep its ci_paths equal to the paths here). Toolchain: rust/rust-toolchain.toml (keep the version below equal).
 name: rust
 
 on:
   push:
     branches: [main]
-    paths: ["rust/**", "conformance/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "conformance/**", "go/fwcli/**", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "conformance/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "conformance/**", "go/fwcli/**", ".github/workflows/rust.yml"]
 
 permissions:
   contents: read
@@ -93,6 +94,39 @@ jobs:
           workspaces: rust
       - run: cargo install sqlx-cli --version 0.8.6 --locked --no-default-features --features rustls,postgres
       - run: cargo run -p cargo-fw -- sql check
+
+  # The application template (`fw new --lang rust`): the service generated with three answer sets,
+  # each pointed at this checkout's crates by path, passes its own checks (format, clippy, tests with
+  # PostgreSQL). It is what the release check builds against a commit as a git dependency
+  # (docs/contracts/rust-build.md section 7.4).
+  template:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s
+          --health-retries 20
+    env:
+      FW_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.4"
+          # go/fwcli has no dependencies, so there is no go.sum to key a cache on.
+          cache: false
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: make -C go rust-template-check
+        working-directory: .
 
   deny:
     runs-on: ubuntu-latest

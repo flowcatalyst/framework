@@ -46,7 +46,9 @@ repository; nothing here has been u in production. The plan, with owner rulings,
 A second implementation of the contracts, in `rust/` ([overview](rust/guide/index.md), design in
 [`docs/rust/`](rust/design.md)). It shares the contracts, `ui-kit/` and the conformance vectors
 in `conformance/`, which the Java tests write (`-Dconformance.update=true`) and the Rust tests
-compare. **Un-parked (owner, 2026-12-07; reverses the 2026-10-13 parking).** Nothing is published.
+compare. **Un-parked (owner, 2026-12-07; reverses the 2026-10-13 parking).**
+
+**Release (owner rulings 2026-12-07, [Rust build contract](contracts/rust-build.md) section 7):** the crates keep the names `fw-*` and are released by git tag, `rust-vX.Y.Z`, never to crates.io; a service depends on them with `{ git = "https://github.com/flowcatalyst/framework", tag = "rust-vX.Y.Z" }`. One version covers the workspace (`0.1.0` in `rust/Cargo.toml`). `scripts/release-rust.sh` (`make -C go release-rust BUMP=...`) cuts a release: it refuses a commit the `rust` workflow has not passed and runs the release check, which generates the service `fw new --lang rust` writes and builds and tests it against the commit as a git dependency (`make -C go rust-template-git-check REV=...`; `rust-template-check` is the same by path and runs in the `rust` workflow's `template` job). **No tag exists yet**: where a row below says "nothing published" it means no `rust-v*` tag.
 
 | # | Scope | State | Guide page |
 |---|---|---|---|

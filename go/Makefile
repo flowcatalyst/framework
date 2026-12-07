@@ -38,6 +38,17 @@
 #                    the generated service's own `make check` (needs sqlc on PATH; minutes)
 #   template-release-check  the same with GOWORK=off: the released modules the template's go.mod names, from the
 #                    module proxy, with the go.sum it carries (what `go run .../fw@vX.Y.Z new` writes)
+#   rust-template-check  generate the Rust application template (`fw new --lang rust`) with three answer sets,
+#                    point each at this checkout's rust/crates by path, and run the service's checks: format,
+#                    clippy, and its tests with the ones that need PostgreSQL (Docker or FW_TEST_DATABASE_URL;
+#                    needs cargo; minutes)
+#   rust-template-git-check  the same with git dependencies on this repository at REV=<commit>: the Rust
+#                    release check (docs/contracts/rust-build.md section 7.4; scripts/release-rust.sh runs it)
+#   rust-template-release-check  the same with the template as written: the tag its Cargo.toml names
+#   release-rust     tag and push a release of the Rust framework (rust/): BUMP=patch|minor|major|X.Y.Z (tag
+#                    rust-vX.Y.Z; the first release needs BUMP=0.1.0; writes the version when the manifest does
+#                    not say it yet and stops; then checks a clean pushed main, the rust workflow's success and
+#                    rust-template-git-check, and asks before tagging and pushing; RELEASE_DRY_RUN=1 checks only)
 #   template-edit    write the template as a service with its own tokens into DIR=<directory>, to change it there
 #                    (make generate, make check); template-save DIR=<directory> copies it back
 #   release-go       tag and push a release of the core module (github.com/flowcatalyst/framework/go): BUMP=patch|
@@ -94,7 +105,7 @@ TEMPLATE_ANSWERS = --module example.com/sample/service --app sample-app --title 
 LINT := $(CURDIR)/bin/golangci-lint
 NILAWAY := $(CURDIR)/bin/nilaway
 
-.PHONY: release-go release-go-ui release-go-flowcatalyst release-go-fwui release-go-fwcli template-check template-release-check template-edit template-save e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
+.PHONY: release-go release-go-ui release-go-flowcatalyst release-go-fwui release-go-fwcli release-rust rust-template-check rust-template-git-check rust-template-release-check template-check template-release-check template-edit template-save e2e-orders e2e-orders-templ e2e-tickets go-check fmt fmt-check lint vet nilaway test sql-check go-sync-shared fc-modfile fc-tidy tools ui-generate ui-verify ui-copy-check
 
 go-check: fc-modfile fmt-check lint vet nilaway test sql-check ui-verify ui-copy-check template-check
 
@@ -161,6 +172,16 @@ template-check:
 
 template-release-check:
 	$(FWCLI) FW_TEMPLATE_CHECK=release $(GO) test -count=1 -timeout 40m -run TestTheGeneratedServicePassesItsOwnCheck .
+
+rust-template-check:
+	$(FWCLI) FW_TEMPLATE_CHECK=worktree $(GO) test -count=1 -timeout 60m -run TestRustTemplateCheck .
+
+rust-template-git-check:
+	@[ -n "$(REV)" ] || { echo "usage: make -C go rust-template-git-check REV=<commit>"; exit 2; }
+	$(FWCLI) FW_TEMPLATE_CHECK=git FW_RUST_GIT_REV=$(REV) $(GO) test -count=1 -timeout 60m -run TestRustTemplateCheck .
+
+rust-template-release-check:
+	$(FWCLI) FW_TEMPLATE_CHECK=release $(GO) test -count=1 -timeout 60m -run TestRustTemplateCheck .
 
 template-edit:
 	@[ -n "$(DIR)" ] || { echo "usage: make -C go template-edit DIR=<new directory>"; exit 2; }
@@ -230,3 +251,7 @@ release-go-fwui:
 release-go-fwcli:
 	@[ -n "$(BUMP)" ] || { echo "usage: make -C go release-go-fwcli BUMP=patch|minor|major|X.Y.Z (the first release: BUMP=0.1.0)"; exit 2; }
 	@../scripts/release-go-fwcli.sh "$(BUMP)"
+
+release-rust:
+	@[ -n "$(BUMP)" ] || { echo "usage: make -C go release-rust BUMP=patch|minor|major|X.Y.Z (the first release: BUMP=0.1.0)"; exit 2; }
+	@../scripts/release-rust.sh "$(BUMP)"

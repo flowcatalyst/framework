@@ -1,6 +1,6 @@
 # Rust framework: design (draft 1, 2026-10-11)
 
-**UN-PARKED (owner, 2026-12-07; reverses the 2026-10-13 parking).** R0 to R5 are built and on `main` (rows R0 to R5 of [`../STATUS.md`](../STATUS.md), which also lists what Rust does not have yet); the Rust CI runs on every push that touches `rust/` or `conformance/`. Nothing is published: how the crates are released is not settled (the [Rust build contract](../contracts/rust-build.md) section 7).
+**UN-PARKED (owner, 2026-12-07; reverses the 2026-10-13 parking).** R0 to R5 are built and on `main` (rows R0 to R5 of [`../STATUS.md`](../STATUS.md), which also lists what Rust does not have yet); the Rust CI runs on every push that touches `rust/` or `conformance/`. The crates are released by git tag (`rust-vX.Y.Z`), not to crates.io, and keep the names `fw-*` (owner, 2026-12-07; the [Rust build contract](../contracts/rust-build.md) section 7, which replaces what this page says about crates.io); no tag exists yet.
 
 Status (original draft): a design. Nothing is built. Names are placeholders (implementation plan, open question 6);
 crate names below use the prefix `fw-` for readability only.
@@ -234,7 +234,7 @@ no global metrics recorder, no global HTTP client, no `lazy_static` configuratio
 | `ui-kit/` fixtures | read in place (`../ui-kit/fixtures`) by the conformance tests | vendored with a sync script (as the Go platform does) |
 | shared conformance vectors (`conformance/`, [`milestones.md`](milestones.md) section 3) | read by both builds in one CI run | needs a third place |
 | CI | Maven and Cargo jobs, filtered by path | simpler per repository |
-| release | tags `v*` (Java) and `rust-v*` (Rust); Cargo cannot publish to GitHub Packages, so Rust publishes to crates.io or is consumed by git tag | independent |
+| release | tags `v*` (Java) and `rust-v*` (Rust); Cargo cannot publish to GitHub Packages, so Rust is consumed by git tag (owner, 2026-12-07; crates.io is not used) | independent |
 | documentation | one site; the guide gains Rust pages | two sites |
 
 Recommendation: **`rust/` in this repository**, because the contracts and the fixtures are the
@@ -401,7 +401,7 @@ nothing in R0 to R3 needs it.
 | 16 | **Request validation.** | A hand-written `Validate` trait with rule helpers that collect every error, mirroring Java's `Validator` (no attribute mini-language: plumbing section 2 drops it), plus "parse, don't validate" into domain commands. Not `validator` or `garde`. | R3 |
 | 17 | **Macros.** | No framework proc-macro crate in R0 to R3; revisit `#[derive(Settings)]` after the first example if the `const Setting` declarations are too verbose. | R1 |
 | 18 | **Conformance goldens come from the Java tests.** | A small Java-side change: the Java tests write and compare the shared `conformance/` vectors, so Java stays the reference until the owner says otherwise. | R1 |
-| 19 | **Crate names and publication.** | Settle the name (open question 6) before R1 ends, then reserve the crate names on crates.io; publish to crates.io (GitHub Packages has no Cargo registry). | first release |
+| 19 | **Crate names and publication.** | **Decided (owner, 2026-12-07):** the names are `fw-*`; releases are git tags `rust-vX.Y.Z` consumed as git dependencies; nothing goes to crates.io and nothing is reserved there ([Rust build contract](../contracts/rust-build.md) sections 3 and 7). Originally: settle the name before R1 ends, reserve the names and publish to crates.io. | first release |
 | 20 | **Contract wording**: signature timestamp formats (section 5). | Amend the sentence. | none |
 
 The Java owner rulings still pending (rate-limit store failure default `ALLOW`, IPv6 /64, the memory
