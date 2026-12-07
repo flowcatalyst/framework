@@ -7,12 +7,19 @@ pub mod tickets;
 pub mod topic;
 pub mod wire;
 
-pub use hub::{PushHub, SubscribeRequest, SubscribeResponse};
+pub use hub::{PushHub, SubscribeRequest, SubscribeResponse, WatchOptions, on_open};
 #[cfg(feature = "redis")]
 pub use log::RedisPushLog;
-pub use log::{MemoryPushLog, PushEntry, PushLog, PushLogError, ReplayOutcome, replay_for};
 #[cfg(feature = "postgres")]
-pub use log::{PUSH_MODULE_ID, PostgresPushLog, migration_set};
+pub use log::{
+    APPEND_SQL, CHANNEL_END, CHANNEL_LOG, CHANNEL_OUTBOX, LATEST_SQL, LOG_TABLE, NEWEST_SQL,
+    PRUNE_SQL, PUSH_MODULE_ID, PostgresPushLog, READ_AFTER_SQL, TAKE_IDS_SQL, TAKE_OUTBOX_SQL,
+    TRIMMED_SQL, log_partitions, log_table, migration_set,
+};
+pub use log::{
+    LogNotification, MemoryPushLog, OutboxRow, PushEntry, PushLog, PushLogError, ReplayOutcome,
+    StreamHolder, replay_for,
+};
 pub use tickets::{
     CheckedTicket, Credentials, GrantDecision, Granter, MAX_TICKET_TOPICS, MAX_TICKET_TTL,
     MalformedTicket, TICKET_AUDIENCE, TICKET_TTL, TicketCheck, TicketClaims, TicketCnf, TicketKey,

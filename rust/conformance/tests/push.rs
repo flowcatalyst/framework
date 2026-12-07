@@ -8,19 +8,27 @@
 #[allow(dead_code)]
 mod common;
 
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use fw_conformance::json;
-use fw_core::{ClientId, Context, Permission, PrincipalId, ServiceError};
-use fw_db::{Db, migrations};
-use fw_push::{
-    Credentials, Granter, HEARTBEAT_BYTES, MemoryPushLog, PostgresPushLog, PushEntry, PushLog,
-    ReplayOutcome, STREAM_START_BYTES, TicketKeys, TopicRule, encode_push_data,
-    format_auth_expired_event, format_push_event, format_reset_event, format_subscribed_event,
-    migration_set, replay_for, validate_topic, validate_type,
+use fw_core::{
+    ClientId, Clock, Context, FixedClock, ManualClock, MigrationSet, Permission, PrincipalId,
+    ServiceError,
 };
-use jiff::Timestamp;
+use fw_db::{Db, PgTimestamptz, migrations};
+use fw_partitions::{PartitionManager, PassTrigger, migration_set as partitions_migration_set};
+use fw_push::{
+    Credentials, Granter, HEARTBEAT_BYTES, MemoryPushLog, PUSH_MODULE_ID, PostgresPushLog,
+    PushEntry, PushLog, ReplayOutcome, STREAM_START_BYTES, TicketKeys, TopicRule, encode_push_data,
+    format_auth_expired_event, format_push_event, format_reset_event, format_subscribed_event,
+    log_table, migration_set, replay_for, validate_topic, validate_type,
+};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json as json_val};
+use sqlx::{query, query_scalar};
 
 fn as_str_list(v: &Value) -> Vec<String> {
     v.as_array()
@@ -345,13 +353,25 @@ async fn replay_vector_memory_and_postgres() {
         assert_eq!(outcome_to_json(out), c["expect"], "memory: {name}");
     }
 
-    // 2. PostgresPushLog (A1) with real migrations
+    // 2. PostgresPushLog (A1) with real migrations and partition manager
     let pool = common::fresh().await;
-    migrations::apply("main", &pool, &[migration_set()])
-        .await
-        .unwrap();
+    migrations::apply(
+        "main",
+        &pool,
+        &[partitions_migration_set(), migration_set()],
+    )
+    .await
+    .unwrap();
+    let db = Db::from_pool("main", pool.clone(), false);
+    let parts = PartitionManager::new(
+        db.clone(),
+        vec![log_table()],
+        Arc::new(FixedClock::at(logged_at)),
+    )
+    .unwrap();
+    parts.run_pass(PassTrigger::Manual, None).await.unwrap();
     for e in &entries {
-        sqlx::query(
+        query(
             "INSERT INTO fw_push_log (id, topic, type, client, data, logged_at) \
              VALUES ($1, $2, $3, $4, $5, $6)",
         )
@@ -360,13 +380,17 @@ async fn replay_vector_memory_and_postgres() {
         .bind(&e.event_type)
         .bind(&e.client)
         .bind(&e.data)
-        .bind(fw_db::PgTimestamptz(e.logged_at))
+        .bind(PgTimestamptz(e.logged_at))
         .execute(&pool)
         .await
         .unwrap();
     }
-    let db = Db::from_pool("main", pool, false);
-    let pg = PostgresPushLog::new(db);
+    query("UPDATE fw_push_log_head SET last_id = $1")
+        .bind(i64::try_from(latest).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let pg = PostgresPushLog::with_partitions(db, Some(&parts)).unwrap();
     assert_eq!(PushLog::bounds(&pg).await.unwrap(), (trimmed, latest));
 
     for c in v["cases"].as_array().unwrap() {
@@ -379,4 +403,153 @@ async fn replay_vector_memory_and_postgres() {
             .unwrap();
         assert_eq!(outcome_to_json(out), c["expect"], "postgres: {name}");
     }
+}
+
+#[test]
+fn push_migrations_match_go_byte_for_byte() {
+    let go_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../go/push/migrations");
+    let set = migration_set();
+    let files = set.files();
+    assert_eq!(
+        files.len(),
+        2,
+        "expected V0001 and V0002 in push migration set"
+    );
+    assert_eq!(files[0].name(), "V0001__create_push_tables.sql");
+    assert_eq!(files[1].name(), "V0002__partition_push_log.sql");
+    for f in files {
+        let go_path = go_dir.join(f.name());
+        let go_bytes = fs::read(&go_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", go_path.display()));
+        assert_eq!(
+            f.bytes(),
+            go_bytes.as_slice(),
+            "Rust copy of {} differs from Go copy at {}",
+            f.name(),
+            go_path.display()
+        );
+    }
+}
+
+#[tokio::test]
+async fn partitioned_push_log_upgrade_retention_and_partition_drop() {
+    let pool = common::fresh().await;
+    let set = migration_set();
+    let v1_set = MigrationSet::new(PUSH_MODULE_ID, [set.files()[0].clone()]);
+    migrations::apply("main", &pool, &[partitions_migration_set(), v1_set])
+        .await
+        .unwrap();
+
+    let day1: Timestamp = "2026-11-08T12:00:00Z".parse().unwrap();
+    let old_append = "INSERT INTO fw_push_log (id, topic, type, client, data, logged_at) \
+        SELECT coalesce(max(id), 0) + 1, 'fulfil:order:1', 'order.updated', 'acme', '{\"old\":true}', $1 \
+        FROM fw_push_log";
+    for _ in 0..5 {
+        query(old_append)
+            .bind(PgTimestamptz(day1))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    // Upgrade to V0002.
+    migrations::apply("main", &pool, &[set]).await.unwrap();
+
+    let db = Db::from_pool("main", pool.clone(), true);
+    let clock = Arc::new(ManualClock::starting_at(day1));
+    let parts = PartitionManager::new(db.clone(), vec![log_table()], clock.clone()).unwrap();
+    parts.run_pass(PassTrigger::Manual, None).await.unwrap();
+    let pg = PostgresPushLog::with_partitions(db.clone(), Some(&parts)).unwrap();
+
+    // last_id carries forward to 5; emptied table reports trimmed = 5.
+    assert_eq!(pg.latest().await.unwrap(), 5);
+    assert_eq!(pg.trimmed().await.unwrap(), 5);
+
+    // CHECK (id > 5) rejects an old-relay insert computing id = 1.
+    let err = query(old_append)
+        .bind(PgTimestamptz(day1))
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    let db_err = err.as_database_error().unwrap();
+    assert_eq!(db_err.code().as_deref(), Some("23514"));
+    assert_eq!(db_err.constraint(), Some("fw_push_log_id_after_migration"));
+
+    // Cursor resume after upgrade: behind cursor gets reset(retention, 5); up-to-date gets empty.
+    let topics = vec!["fulfil:order:1".to_owned()];
+    assert_eq!(
+        replay_for(&pg, &topics, "acme", Some("3")).await.unwrap(),
+        ReplayOutcome::Reset {
+            reason: "retention",
+            latest: 5,
+        }
+    );
+    assert_eq!(
+        replay_for(&pg, &topics, "acme", Some("5")).await.unwrap(),
+        ReplayOutcome::Events(Vec::new())
+    );
+
+    // Partitioned daily tables accept rows on day 1 and day 2.
+    let e6 = PushLog::append(
+        &pg,
+        "fulfil:order:1".to_owned(),
+        "order.updated".to_owned(),
+        Some("acme".to_owned()),
+        r#"{"v":6}"#.to_owned(),
+        day1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(e6.id, 6);
+
+    let day1_later = day1 + SignedDuration::from_hours(1);
+    let e7 = PushLog::append(
+        &pg,
+        "fulfil:order:1".to_owned(),
+        "order.updated".to_owned(),
+        Some("acme".to_owned()),
+        r#"{"v":7}"#.to_owned(),
+        day1_later,
+    )
+    .await
+    .unwrap();
+    assert_eq!(e7.id, 7);
+
+    // Logical retention moves trimmed_id and hides id 6 without deleting any row.
+    let pruned = PushLog::trim_before(&pg, day1 + SignedDuration::from_mins(30))
+        .await
+        .unwrap();
+    assert_eq!(pruned, 6); // moved from 0 to 6
+    assert_eq!(pg.trimmed().await.unwrap(), 6);
+    let physical_rows: i64 = query_scalar("SELECT count(*) FROM fw_push_log")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(physical_rows, 2);
+    let visible = PushLog::read_after(&pg, 0, &topics, "acme").await.unwrap();
+    assert_eq!(visible.iter().map(|e| e.id).collect::<Vec<_>>(), vec![7]);
+
+    // Advance 3 days and run partition retention pass -> day 1 partition dropped, last_id preserved.
+    clock.advance(SignedDuration::from_hours(72));
+    parts.run_pass(PassTrigger::Loop, None).await.unwrap();
+    let remaining_rows: i64 = query_scalar("SELECT count(*) FROM fw_push_log")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(remaining_rows, 0);
+    assert_eq!(pg.latest().await.unwrap(), 7);
+    assert_eq!(pg.trimmed().await.unwrap(), 7);
+
+    // New row after all partitions dropped continues at id 8.
+    let e8 = PushLog::append(
+        &pg,
+        "fulfil:order:1".to_owned(),
+        "order.updated".to_owned(),
+        Some("acme".to_owned()),
+        r#"{"v":8}"#.to_owned(),
+        clock.now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(e8.id, 8);
 }

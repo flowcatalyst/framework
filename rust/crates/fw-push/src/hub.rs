@@ -1,6 +1,7 @@
 //! In-process SSE push hub and HTTP endpoints (`GET /push/keys`, `POST /push/subscriptions`, `GET /push/stream`).
 
 use std::collections::HashMap;
+use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use std::io::Error as IoError;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,16 +10,19 @@ use axum::body::Body;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bytes::Bytes;
-use fw_core::Clock;
+use futures::Stream;
+use fw_core::{Clock, Context};
 use fw_http::{HttpError, Request, RouteOptions, Router};
 use http::{HeaderValue, Method, Response, StatusCode, header};
 use jiff::{SignedDuration, Timestamp};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::interval;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::{BroadcastStream, ReceiverStream};
+use tokio_util::sync::CancellationToken;
 
 use crate::log::{PushEntry, PushLog, ReplayOutcome, replay_for};
 use crate::tickets::{Credentials, Granter, TopicDenial};
@@ -31,6 +35,50 @@ use crate::wire::{
 };
 
 const SUBSCRIPTION_TOKEN_TTL_SECS: i64 = 60;
+const DEFAULT_MAX_TOPICS: usize = 100;
+
+/// Options for [`PushHub::watch`] (push contract amendment 19).
+#[derive(Default)]
+pub struct WatchOptions {
+    on_open: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Debug for WatchOptions {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("WatchOptions")
+            .field("has_on_open", &self.on_open.is_some())
+            .finish()
+    }
+}
+
+impl WatchOptions {
+    /// Creates default watch options with no `on_open` callback.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a callback invoked once as soon as the watch subscription is in the hub, before
+    /// the first entry is delivered (push contract amendment 19). Never called when the watch
+    /// fails before opening (invalid topics, drain, etc.).
+    #[must_use]
+    pub fn on_open<F>(mut self, f: F) -> Self
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        self.on_open = Some(Box::new(f));
+        self
+    }
+}
+
+/// Convenience constructor for [`WatchOptions::on_open`] (matching Go's `push.OnOpen`).
+#[must_use]
+pub fn on_open<F>(f: F) -> WatchOptions
+where
+    F: FnOnce() + Send + 'static,
+{
+    WatchOptions::new().on_open(f)
+}
 
 /// Request body of `POST /push/subscriptions`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,9 +125,11 @@ pub struct PushHub {
     log: Arc<dyn PushLog>,
     clock: Arc<dyn Clock>,
     max_data_bytes: usize,
+    max_topics: usize,
     heartbeat: Duration,
     tx: broadcast::Sender<PushEntry>,
     pending: Mutex<HashMap<String, PendingSubscription>>,
+    drain: CancellationToken,
 }
 
 impl PushHub {
@@ -92,9 +142,11 @@ impl PushHub {
             log,
             clock,
             max_data_bytes: DEFAULT_MAX_DATA_BYTES,
+            max_topics: DEFAULT_MAX_TOPICS,
             heartbeat: Duration::from_secs(15),
             tx,
             pending: Mutex::new(HashMap::new()),
+            drain: CancellationToken::new(),
         }
     }
 
@@ -105,11 +157,30 @@ impl PushHub {
         self
     }
 
+    /// Configures maximum topics allowed in one subscribe or watch (`push.max-topics`).
+    #[must_use]
+    pub const fn with_max_topics(mut self, max_topics: usize) -> Self {
+        self.max_topics = max_topics;
+        self
+    }
+
     /// Configures SSE heartbeat interval.
     #[must_use]
     pub const fn with_heartbeat(mut self, heartbeat: Duration) -> Self {
         self.heartbeat = heartbeat;
         self
+    }
+
+    /// Begins draining the hub (push contract section 8): ends all open streams and watches and
+    /// refuses new subscriptions, streams, and watches. Safe to call more than once.
+    pub fn drain(&self) {
+        self.drain.cancel();
+    }
+
+    /// Reports whether [`Self::drain`] has been initiated.
+    #[must_use]
+    pub fn is_draining(&self) -> bool {
+        self.drain.is_cancelled()
     }
 
     /// Validates, appends to the durable log, and broadcasts a live push.
@@ -147,6 +218,75 @@ impl PushHub {
     #[must_use]
     pub fn subscribe_live(&self) -> broadcast::Receiver<PushEntry> {
         self.tx.subscribe()
+    }
+
+    /// Subscribes in-process to concrete `topics` for `cx`'s client, invoking `on_entry` in
+    /// delivery order for each matching push until `cancel` is triggered, the hub drains, or
+    /// `on_entry` returns an error (push contract amendment 19, matching Go's `Pushes.Watch`).
+    ///
+    /// If `opts` provides an [`WatchOptions::on_open`] callback, it is invoked once as soon as the
+    /// subscription is registered in the hub and before the first entry is delivered. It is never
+    /// invoked when the watch fails before opening (empty/too many/malformed topics, or draining).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `topics` is empty, exceeds `max_topics`, contains a malformed topic,
+    /// the hub is draining, or `on_entry` returns an error.
+    pub async fn watch<F, E>(
+        &self,
+        cancel: CancellationToken,
+        cx: &Context,
+        topics: &[String],
+        opts: WatchOptions,
+        mut on_entry: F,
+    ) -> Result<(), String>
+    where
+        F: FnMut(PushEntry) -> Result<(), E>,
+        E: Display,
+    {
+        if topics.is_empty() {
+            return Err("push: watch requires at least one topic".to_owned());
+        }
+        if topics.len() > self.max_topics {
+            return Err(format!(
+                "push: watch accepts at most {} topics",
+                self.max_topics
+            ));
+        }
+        let mut cleaned = Vec::with_capacity(topics.len());
+        for t in topics {
+            validate_topic(t).map_err(|e: PushValidationError| e.to_string())?;
+            if !cleaned.iter().any(|existing| existing == t) {
+                cleaned.push(t.clone());
+            }
+        }
+        if self.is_draining() {
+            return Err("push: hub is draining".to_owned());
+        }
+
+        let mut rx = self.tx.subscribe();
+        if let Some(cb) = opts.on_open {
+            cb();
+        }
+
+        let client = cx.client().as_str();
+        loop {
+            tokio::select! {
+                () = cancel.cancelled() => return Ok(()),
+                () = self.drain.cancelled() => return Ok(()),
+                res = rx.recv() => {
+                    match res {
+                        Ok(entry) => {
+                            if cleaned.iter().any(|t| t == &entry.topic) && entry.visible_to(client) {
+                                on_entry(entry).map_err(|e| e.to_string())?;
+                            }
+                        }
+                        Err(RecvError::Lagged(_)) => return Ok(()),
+                        Err(RecvError::Closed) => return Ok(()),
+                    }
+                }
+            }
+        }
     }
 
     /// Mounts `GET /push/keys`, `POST /push/subscriptions`, and `GET /push/stream` on `router`.
@@ -212,10 +352,16 @@ impl PushHub {
     ///
     /// Returns [`HttpError`] for validation, authentication, or authorization failure.
     pub fn handle_subscribe(&self, req: &Request) -> Result<Response<Body>, HttpError> {
+        if self.is_draining() {
+            return Err(HttpError::unavailable("push hub is draining", 3));
+        }
         let body: SubscribeRequest = serde_json::from_slice(&req.body)
             .map_err(|e| HttpError::validation(format!("invalid subscribe body: {e}")))?;
-        if body.topics.is_empty() {
-            return Err(HttpError::validation("topics must not be empty"));
+        if body.topics.is_empty() || body.topics.len() > self.max_topics {
+            return Err(HttpError::validation(format!(
+                "topics must have 1..={} entries",
+                self.max_topics
+            )));
         }
         let mut deduped = Vec::with_capacity(body.topics.len());
         for t in &body.topics {
@@ -278,11 +424,14 @@ impl PushHub {
     ///
     /// Returns `401 UNAUTHENTICATED` when the stream token is missing, unknown, or expired.
     pub async fn handle_stream(&self, req: &Request) -> Result<Response<Body>, HttpError> {
-        let token = req
-            .query_pairs()
-            .into_iter()
+        if self.is_draining() {
+            return Err(HttpError::unavailable("push hub is draining", 3));
+        }
+        let query_pairs = req.query_pairs();
+        let token = query_pairs
+            .iter()
             .find(|(k, _)| k == "token")
-            .map(|(_, v)| v)
+            .map(|(_, v)| v.clone())
             .ok_or_else(|| HttpError::unauthenticated("missing stream token"))?;
 
         let now = self.clock.now();
@@ -298,7 +447,13 @@ impl PushHub {
             .headers
             .get("last-event-id")
             .and_then(|v| v.to_str().ok())
-            .map(ToOwned::to_owned);
+            .map(ToOwned::to_owned)
+            .or_else(|| {
+                query_pairs
+                    .iter()
+                    .find(|(k, _)| k == "lastEventId")
+                    .map(|(_, v)| v.clone())
+            });
 
         let rx = self.tx.subscribe();
         let (_, latest) = self
@@ -342,6 +497,7 @@ impl PushHub {
         let expires_at = sub.expires_at;
         let clock = Arc::clone(&self.clock);
         let hb_dur = self.heartbeat;
+        let drain = self.drain.clone();
 
         let stream = async_stream_body(
             initial_chunks,
@@ -352,6 +508,7 @@ impl PushHub {
             expires_at,
             clock,
             hb_dur,
+            drain,
         );
 
         let mut resp = Response::new(Body::from_stream(stream));
@@ -379,7 +536,8 @@ fn async_stream_body(
     expires_at: Timestamp,
     clock: Arc<dyn Clock>,
     hb_dur: Duration,
-) -> impl futures::Stream<Item = Result<Bytes, IoError>> + Send + 'static {
+    drain: CancellationToken,
+) -> impl Stream<Item = Result<Bytes, IoError>> + Send + 'static {
     let (tx, rx_out) = mpsc::channel::<Result<Bytes, IoError>>(64);
     tokio::spawn(async move {
         for chunk in initial {
@@ -396,6 +554,7 @@ fn async_stream_body(
                 return;
             }
             tokio::select! {
+                () = drain.cancelled() => return,
                 maybe = live.next() => {
                     match maybe {
                         Some(Ok(ev)) => {
