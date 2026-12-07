@@ -9,6 +9,7 @@ use std::sync::Arc;
 use fw_core::BoxFuture;
 use tokio::fs;
 
+use crate::capabilities::DEFAULT_MAX_STREAM_BYTES;
 use crate::folder::FolderObjectStore;
 use crate::memory::MemoryObjectStore;
 #[cfg(feature = "s3")]
@@ -38,25 +39,45 @@ fn check_limit(max_bytes: usize) -> Result<usize, String> {
     Ok(max_bytes)
 }
 
+fn check_stream_limit(max_stream_bytes: u64) -> Result<u64, String> {
+    if max_stream_bytes < 1 {
+        return Err(format!(
+            "max_stream_bytes must be at least 1, was {max_stream_bytes}"
+        ));
+    }
+    Ok(max_stream_bytes)
+}
+
 /// The `memory` driver: values live in this process only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MemoryStore {
     max_bytes: usize,
+    max_stream_bytes: Option<u64>,
 }
 
 impl MemoryStore {
-    /// A memory store with a 64 MiB limit.
+    /// A memory store with a 64 MiB limit (`max_stream_bytes` defaults to `max_bytes`).
     #[must_use]
     pub fn new() -> Self {
         Self {
             max_bytes: DEFAULT_MAX_BYTES,
+            max_stream_bytes: None,
         }
     }
 
-    /// A copy with another size limit (at least 1).
+    /// A copy with another whole-value size limit (at least 1).
     #[must_use]
     pub fn with_max_bytes(self, max_bytes: usize) -> Self {
-        Self { max_bytes }
+        Self { max_bytes, ..self }
+    }
+
+    /// A copy with another stream / write-URL / multipart size limit (at least 1).
+    #[must_use]
+    pub fn with_max_stream_bytes(self, max_stream_bytes: u64) -> Self {
+        Self {
+            max_stream_bytes: Some(max_stream_bytes),
+            ..self
+        }
     }
 }
 
@@ -74,7 +95,12 @@ impl ObjectStoreFactory for MemoryStore {
     ) -> BoxFuture<'a, Result<Arc<dyn ObjectStore>, String>> {
         Box::pin(async move {
             let max_bytes = check_limit(self.max_bytes)?;
-            Ok(Arc::new(MemoryObjectStore::new(name, max_bytes)) as Arc<dyn ObjectStore>)
+            let max_stream = match self.max_stream_bytes {
+                Some(n) => check_stream_limit(n)?,
+                None => u64::try_from(max_bytes).unwrap_or(u64::MAX),
+            };
+            let store = MemoryObjectStore::new(name, max_bytes).with_max_stream_bytes(max_stream);
+            Ok(Arc::new(store) as Arc<dyn ObjectStore>)
         })
     }
 }
@@ -86,22 +112,34 @@ impl ObjectStoreFactory for MemoryStore {
 pub struct FolderStore {
     directory: PathBuf,
     max_bytes: usize,
+    max_stream_bytes: u64,
 }
 
 impl FolderStore {
-    /// A folder store with a 64 MiB limit. `directory` must be absolute; it is created if missing.
+    /// A folder store with a 64 MiB whole-value limit and 5 GiB stream limit. `directory` must be
+    /// absolute; it is created if missing.
     #[must_use]
     pub fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
             max_bytes: DEFAULT_MAX_BYTES,
+            max_stream_bytes: DEFAULT_MAX_STREAM_BYTES,
         }
     }
 
-    /// A copy with another size limit (at least 1).
+    /// A copy with another whole-value size limit (at least 1).
     #[must_use]
     pub fn with_max_bytes(self, max_bytes: usize) -> Self {
         Self { max_bytes, ..self }
+    }
+
+    /// A copy with another stream / write-URL / multipart size limit (at least 1).
+    #[must_use]
+    pub fn with_max_stream_bytes(self, max_stream_bytes: u64) -> Self {
+        Self {
+            max_stream_bytes,
+            ..self
+        }
     }
 }
 
@@ -124,6 +162,7 @@ impl ObjectStoreFactory for FolderStore {
                 ));
             }
             let max_bytes = check_limit(self.max_bytes)?;
+            let max_stream = check_stream_limit(self.max_stream_bytes)?;
             let unusable = |e: io::Error| {
                 format!(
                     "directory {} cannot be created or resolved: {e}",
@@ -134,7 +173,9 @@ impl ObjectStoreFactory for FolderStore {
                 .await
                 .map_err(unusable)?;
             let root = fs::canonicalize(&self.directory).await.map_err(unusable)?;
-            Ok(Arc::new(FolderObjectStore::new(name, root, max_bytes)) as Arc<dyn ObjectStore>)
+            let store =
+                FolderObjectStore::new(name, root, max_bytes).with_max_stream_bytes(max_stream);
+            Ok(Arc::new(store) as Arc<dyn ObjectStore>)
         })
     }
 }
@@ -153,13 +194,16 @@ pub struct S3Store {
     pub(crate) region: Option<String>,
     pub(crate) endpoint: Option<String>,
     pub(crate) max_bytes: usize,
+    pub(crate) max_stream_bytes: u64,
     pub(crate) verify_at_startup: bool,
+    pub(crate) upload_cleanup: bool,
 }
 
 #[cfg(feature = "s3")]
 impl S3Store {
     /// The driver for one bucket, which must already exist: no key prefix, the region from the
-    /// SDK's chain, a 64 MiB limit, and a check at start-up that the bucket can be reached.
+    /// SDK's chain, a 64 MiB whole-value limit, a 5 GiB stream limit, upload cleanup enabled, and
+    /// a check at start-up that the bucket can be reached.
     #[must_use]
     pub fn new(bucket: impl Into<String>) -> Self {
         Self {
@@ -168,7 +212,9 @@ impl S3Store {
             region: None,
             endpoint: None,
             max_bytes: DEFAULT_MAX_BYTES,
+            max_stream_bytes: DEFAULT_MAX_STREAM_BYTES,
             verify_at_startup: true,
+            upload_cleanup: true,
         }
     }
 
@@ -201,10 +247,19 @@ impl S3Store {
         }
     }
 
-    /// A copy with another size limit (at least 1).
+    /// A copy with another whole-value size limit (at least 1).
     #[must_use]
     pub fn with_max_bytes(self, max_bytes: usize) -> Self {
         Self { max_bytes, ..self }
+    }
+
+    /// A copy with another stream / write-URL / multipart size limit (at least 1).
+    #[must_use]
+    pub fn with_max_stream_bytes(self, max_stream_bytes: u64) -> Self {
+        Self {
+            max_stream_bytes,
+            ..self
+        }
     }
 
     /// A copy that does or does not check the bucket at start-up with a `HeadBucket` call (which
@@ -213,6 +268,17 @@ impl S3Store {
     pub fn with_verify_at_startup(self, verify: bool) -> Self {
         Self {
             verify_at_startup: verify,
+            ..self
+        }
+    }
+
+    /// A copy that turns the background abandoned-upload clean-up loop on or off for this store
+    /// (default `true`; turn off when an S3 lifecycle rule handles it or the role cannot list
+    /// multipart uploads).
+    #[must_use]
+    pub fn with_upload_cleanup(self, cleanup: bool) -> Self {
+        Self {
+            upload_cleanup: cleanup,
             ..self
         }
     }
@@ -234,7 +300,9 @@ impl S3Store {
         {
             return Err("endpoint must not be blank".to_owned());
         }
-        check_limit(self.max_bytes).map(|_| ())
+        check_limit(self.max_bytes)?;
+        check_stream_limit(self.max_stream_bytes)?;
+        Ok(())
     }
 }
 

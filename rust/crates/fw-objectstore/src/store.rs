@@ -1,18 +1,28 @@
 //! The driver contract.
 
+use std::any::Any;
 use std::error::Error;
+use std::sync::Arc;
 
 use fw_core::BoxFuture;
 
+use crate::capabilities::{Lister, Multiparter, Presigner, Streamer};
 use crate::key::check_key;
 
 /// What went wrong with an operation.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ObjectStoreError {
-    /// A key that is not allowed, or content over the store's size limit. Nothing was stored.
+    /// A key that is not allowed, an invalid option, or content over the store's size limit.
+    /// Nothing was stored.
     #[error("{0}")]
     Argument(String),
+    /// The store's driver does not support this capability, or signed routes are not configured.
+    #[error("{0}")]
+    Unsupported(String),
+    /// A multipart upload does not exist (never started, already completed, or aborted).
+    #[error("{0}")]
+    UploadNotFound(String),
     /// The store could not be read or written, or holds a value over its size limit. The message
     /// names the store and key. The framework does not retry.
     #[error("{message}")]
@@ -276,6 +286,83 @@ pub trait ObjectStore: Send + Sync {
     /// [`crate::ObjectStores::close`] at shutdown; the default does nothing.
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {})
+    }
+
+    /// Returns this store as a [`Presigner`] when the driver supports signed URLs.
+    fn as_presigner(&self) -> Option<&dyn Presigner> {
+        None
+    }
+
+    /// Returns this store as a [`Streamer`] when the driver supports streaming reads and writes.
+    fn as_streamer(&self) -> Option<&dyn Streamer> {
+        None
+    }
+
+    /// Returns this store as a [`Lister`] when the driver supports prefix listing.
+    fn as_lister(&self) -> Option<&dyn Lister> {
+        None
+    }
+
+    /// Returns this store as a [`Multiparter`] when the driver supports multipart uploads.
+    fn as_multiparter(&self) -> Option<&dyn Multiparter> {
+        None
+    }
+
+    /// Internal type-erasure hook used by [`crate::ObjectStoresBuilder`] to bind the application
+    /// clock and signed-URL signer to framework drivers.
+    #[doc(hidden)]
+    fn as_any(&self) -> Option<&dyn Any> {
+        None
+    }
+}
+
+impl<T: ObjectStore + ?Sized> ObjectStore for Arc<T> {
+    fn name(&self) -> &str {
+        (**self).name()
+    }
+
+    fn put_object<'a>(
+        &'a self,
+        key: &'a str,
+        content: &'a [u8],
+        content_type: &'a str,
+    ) -> BoxFuture<'a, Result<(), ObjectStoreError>> {
+        (**self).put_object(key, content, content_type)
+    }
+
+    fn get_object<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<StoredObject>, ObjectStoreError>> {
+        (**self).get_object(key)
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), ObjectStoreError>> {
+        (**self).delete(key)
+    }
+
+    fn close(&self) -> BoxFuture<'_, ()> {
+        (**self).close()
+    }
+
+    fn as_presigner(&self) -> Option<&dyn Presigner> {
+        (**self).as_presigner()
+    }
+
+    fn as_streamer(&self) -> Option<&dyn Streamer> {
+        (**self).as_streamer()
+    }
+
+    fn as_lister(&self) -> Option<&dyn Lister> {
+        (**self).as_lister()
+    }
+
+    fn as_multiparter(&self) -> Option<&dyn Multiparter> {
+        (**self).as_multiparter()
+    }
+
+    fn as_any(&self) -> Option<&dyn Any> {
+        (**self).as_any()
     }
 }
 

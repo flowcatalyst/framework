@@ -1,5 +1,5 @@
 //! The s3 driver against an in-process S3: the real AWS SDK over real HTTP, path-style GET, PUT,
-//! DELETE and HEAD bucket, plain S3 semantics.
+//! DELETE, HEAD bucket, ListObjectsV2, presigned URLs, and multipart uploads.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // helpers of a test crate, as tests (clippy.toml)
 
 use std::collections::BTreeMap;
@@ -7,14 +7,23 @@ use std::env;
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
+use std::time::Duration;
 
 use fw_core::config::Environment;
-use fw_core::{AppBuilder, AppName, Boot, StartupError};
+use fw_core::{AppBuilder, AppName, Boot, Clock, FixedClock, StartupError};
 use fw_objectstore::testing::ObjectStoreHarness;
-use fw_objectstore::{ObjectStore, ObjectStoreError, ObjectStores, S3Store};
+use fw_objectstore::{
+    ListOptions, MIN_PART_BYTES, ObjectStore, ObjectStoreError, ObjectStores, Part, PartUrlOptions,
+    ReadUrlOptions, S3Store, UploadOptions, WriteStreamOptions, WriteUrlOptions,
+    abort_expired_uploads, abort_upload, complete_upload, list, open_stream, part_url, read_url,
+    start_upload, write_part, write_stream, write_url,
+};
+use jiff::Timestamp;
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
+use url::Url;
 
 const BUCKET: &str = "test-bucket";
 
@@ -34,9 +43,23 @@ fn test_credentials() {
     });
 }
 
+struct FakeUpload {
+    key: String,
+    content_type: Option<String>,
+    initiated: String,
+    parts: BTreeMap<u32, Vec<u8>>,
+}
+
 #[derive(Default)]
 struct State {
     objects: BTreeMap<String, (Vec<u8>, Option<String>)>,
+    uploads: BTreeMap<String, FakeUpload>,
+    next_upload_id: u64,
+}
+
+fn etag_of(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    format!("\"{}\"", hex::encode(&digest[..16]))
 }
 
 struct FakeS3 {
@@ -96,6 +119,16 @@ impl FakeS3 {
             .unwrap()
             .objects
             .insert(key.to_owned(), (content, None));
+    }
+
+    fn set_upload_initiated(&self, upload_id: &str, iso_utc: &str) {
+        if let Some(u) = self.state.lock().unwrap().uploads.get_mut(upload_id) {
+            u.initiated = iso_utc.to_owned();
+        }
+    }
+
+    fn open_upload_count(&self) -> usize {
+        self.state.lock().unwrap().uploads.len()
     }
 }
 
@@ -199,6 +232,10 @@ fn percent_decode(text: &str) -> String {
                 out.push(u8::from_str_radix(&String::from_utf8_lossy(hex), 16).unwrap());
                 i += 3;
             }
+            (b'+', _) => {
+                out.push(b' ');
+                i += 1;
+            }
             (c, _) => {
                 out.push(c);
                 i += 1;
@@ -208,8 +245,55 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn parse_query(raw: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    if raw.is_empty() {
+        return map;
+    }
+    for pair in raw.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = match pair.split_once('=') {
+            Some((k, v)) => (percent_decode(k), percent_decode(v)),
+            None => (percent_decode(pair), String::new()),
+        };
+        map.insert(k, v);
+    }
+    map
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 fn xml_error(code: &str) -> Vec<u8> {
     format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>{code}</Code><Message>{code}</Message><RequestId>1</RequestId></Error>").into_bytes()
+}
+
+/// Extracts `(PartNumber, ETag)` pairs from an S3 CompleteMultipartUpload XML body.
+fn parse_complete_parts(body: &[u8]) -> Vec<(u32, String)> {
+    let text = String::from_utf8_lossy(body);
+    let mut parts = Vec::new();
+    for chunk in text.split("<Part>").skip(1) {
+        let num = chunk
+            .split("<PartNumber>")
+            .nth(1)
+            .and_then(|s| s.split("</PartNumber>").next())
+            .and_then(|s| s.trim().parse::<u32>().ok());
+        let etag = chunk
+            .split("<ETag>")
+            .nth(1)
+            .and_then(|s| s.split("</ETag>").next())
+            .map(|s| s.trim().replace("&quot;", "\""));
+        if let (Some(n), Some(t)) = (num, etag) {
+            parts.push((n, t));
+        }
+    }
+    parts
 }
 
 async fn serve(
@@ -218,32 +302,212 @@ async fn serve(
     fail_next: &AtomicUsize,
 ) -> io::Result<()> {
     let request = read_request(&mut socket).await?;
-    let path = request.path.split('?').next().unwrap_or_default();
-    let path = percent_decode(path.trim_start_matches('/'));
+    let (raw_path, raw_query) = request.path.split_once('?').unwrap_or((&request.path, ""));
+    let query = parse_query(raw_query);
+    let path = percent_decode(raw_path.trim_start_matches('/'));
     let (bucket, key) = path.split_once('/').unwrap_or((path.as_str(), ""));
     let failing = fail_next
         .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
         .is_ok();
+
     let (status, headers, body): (&str, String, Vec<u8>) = if failing {
         ("403 Forbidden", String::new(), xml_error("AccessDenied"))
     } else if bucket != BUCKET {
         ("404 Not Found", String::new(), xml_error("NoSuchBucket"))
     } else if key.is_empty() {
-        ("200 OK", String::new(), Vec::new()) // HEAD bucket
+        // Bucket-level operations: HEAD bucket, ListObjectsV2, ListMultipartUploads
+        if request.method == "HEAD" {
+            ("200 OK", String::new(), Vec::new())
+        } else if request.method == "GET" && query.contains_key("uploads") {
+            let prefix = query.get("prefix").map(String::as_str).unwrap_or("");
+            let state = state.lock().unwrap();
+            let mut xml = String::from(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListMultipartUploadsResult><IsTruncated>false</IsTruncated>",
+            );
+            for (uid, u) in &state.uploads {
+                if u.key.starts_with(prefix) {
+                    xml.push_str(&format!(
+                        "<Upload><Key>{}</Key><UploadId>{}</UploadId><Initiated>{}</Initiated></Upload>",
+                        xml_escape(&u.key),
+                        xml_escape(uid),
+                        xml_escape(&u.initiated)
+                    ));
+                }
+            }
+            xml.push_str("</ListMultipartUploadsResult>");
+            (
+                "200 OK",
+                "Content-Type: application/xml\r\n".to_owned(),
+                xml.into_bytes(),
+            )
+        } else if request.method == "GET" {
+            let prefix = query.get("prefix").map(String::as_str).unwrap_or("");
+            let start_after = query.get("start-after").map(String::as_str).unwrap_or("");
+            let max_keys: usize = query
+                .get("max-keys")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(1000);
+            let state = state.lock().unwrap();
+            let mut matching: Vec<(&String, usize)> = state
+                .objects
+                .iter()
+                .filter(|(k, _)| k.starts_with(prefix) && k.as_str() > start_after)
+                .map(|(k, (v, _))| (k, v.len()))
+                .collect();
+            let is_truncated = matching.len() > max_keys;
+            if is_truncated {
+                matching.truncate(max_keys);
+            }
+            let mut xml = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><IsTruncated>{is_truncated}</IsTruncated>"
+            );
+            for (k, size) in matching {
+                xml.push_str(&format!(
+                    "<Contents><Key>{}</Key><Size>{size}</Size></Contents>",
+                    xml_escape(k)
+                ));
+            }
+            xml.push_str("</ListBucketResult>");
+            (
+                "200 OK",
+                "Content-Type: application/xml\r\n".to_owned(),
+                xml.into_bytes(),
+            )
+        } else {
+            ("405 Method Not Allowed", String::new(), Vec::new())
+        }
+    } else if query.contains_key("uploads") && request.method == "POST" {
+        // CreateMultipartUpload
+        let mut state = state.lock().unwrap();
+        state.next_upload_id += 1;
+        let id = format!("upload-{}-fake", state.next_upload_id);
+        state.uploads.insert(
+            id.clone(),
+            FakeUpload {
+                key: key.to_owned(),
+                content_type: request.content_type,
+                initiated: "2026-12-03T10:00:00.000Z".to_owned(),
+                parts: BTreeMap::new(),
+            },
+        );
+        let xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><InitiateMultipartUploadResult><Bucket>{BUCKET}</Bucket><Key>{}</Key><UploadId>{id}</UploadId></InitiateMultipartUploadResult>",
+            xml_escape(key)
+        );
+        (
+            "200 OK",
+            "Content-Type: application/xml\r\n".to_owned(),
+            xml.into_bytes(),
+        )
+    } else if let Some(upload_id) = query.get("uploadId") {
+        // UploadPart, ListParts, CompleteMultipartUpload, AbortMultipartUpload
+        let mut state = state.lock().unwrap();
+        let valid = state.uploads.get(upload_id).is_some_and(|u| u.key == key);
+        if !valid {
+            ("404 Not Found", String::new(), xml_error("NoSuchUpload"))
+        } else {
+            match request.method.as_str() {
+                "PUT" => {
+                    let part_num: u32 = query
+                        .get("partNumber")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0);
+                    let etag = etag_of(&request.body);
+                    state
+                        .uploads
+                        .get_mut(upload_id)
+                        .unwrap()
+                        .parts
+                        .insert(part_num, request.body);
+                    ("200 OK", format!("ETag: {etag}\r\n"), Vec::new())
+                }
+                "GET" => {
+                    let u = state.uploads.get(upload_id).unwrap();
+                    let mut xml = String::from(
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListPartsResult><IsTruncated>false</IsTruncated>",
+                    );
+                    for (num, data) in &u.parts {
+                        xml.push_str(&format!(
+                            "<Part><PartNumber>{num}</PartNumber><ETag>{}</ETag><Size>{}</Size></Part>",
+                            xml_escape(&etag_of(data)),
+                            data.len()
+                        ));
+                    }
+                    xml.push_str("</ListPartsResult>");
+                    (
+                        "200 OK",
+                        "Content-Type: application/xml\r\n".to_owned(),
+                        xml.into_bytes(),
+                    )
+                }
+                "DELETE" => {
+                    state.uploads.remove(upload_id);
+                    ("204 No Content", String::new(), Vec::new())
+                }
+                "POST" => {
+                    let asked = parse_complete_parts(&request.body);
+                    let mut assembled = Vec::new();
+                    let mut err_code: Option<&str> = None;
+                    {
+                        let u = state.uploads.get(upload_id).unwrap();
+                        for (i, (num, tag)) in asked.iter().enumerate() {
+                            let Some(data) = u.parts.get(num) else {
+                                err_code = Some("InvalidPart");
+                                break;
+                            };
+                            if etag_of(data).trim_matches('"') != tag.trim_matches('"') {
+                                err_code = Some("InvalidPart");
+                                break;
+                            }
+                            if i + 1 < asked.len() && (data.len() as u64) < MIN_PART_BYTES {
+                                err_code = Some("EntityTooSmall");
+                                break;
+                            }
+                            assembled.extend_from_slice(data);
+                        }
+                    }
+                    if let Some(code) = err_code {
+                        ("400 Bad Request", String::new(), xml_error(code))
+                    } else {
+                        let u = state.uploads.remove(upload_id).unwrap();
+                        let etag = etag_of(&assembled);
+                        state
+                            .objects
+                            .insert(key.to_owned(), (assembled, u.content_type));
+                        let xml = format!(
+                            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><CompleteMultipartUploadResult><Bucket>{BUCKET}</Bucket><Key>{}</Key><ETag>{}</ETag></CompleteMultipartUploadResult>",
+                            xml_escape(key),
+                            xml_escape(&etag)
+                        );
+                        (
+                            "200 OK",
+                            "Content-Type: application/xml\r\n".to_owned(),
+                            xml.into_bytes(),
+                        )
+                    }
+                }
+                _ => ("405 Method Not Allowed", String::new(), Vec::new()),
+            }
+        }
     } else {
+        // Object-level GET / PUT / DELETE
         let mut state = state.lock().unwrap();
         match request.method.as_str() {
             "PUT" => {
+                let etag = etag_of(&request.body);
                 state
                     .objects
                     .insert(key.to_owned(), (request.body, request.content_type));
-                ("200 OK", "ETag: \"x\"\r\n".to_owned(), Vec::new())
+                ("200 OK", format!("ETag: {etag}\r\n"), Vec::new())
             }
             "GET" => match state.objects.get(key) {
                 Some((v, ct)) => {
-                    let h = ct
+                    let mut h = ct
                         .as_deref()
                         .map_or_else(String::new, |c| format!("Content-Type: {c}\r\n"));
+                    if let Some(disp) = query.get("response-content-disposition") {
+                        h.push_str(&format!("Content-Disposition: {disp}\r\n"));
+                    }
                     ("200 OK", h, v.clone())
                 }
                 None => ("404 Not Found", String::new(), xml_error("NoSuchKey")),
@@ -255,6 +519,7 @@ async fn serve(
             _ => ("405 Method Not Allowed", String::new(), Vec::new()),
         }
     };
+
     let head = format!(
         "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
@@ -272,15 +537,21 @@ fn store_config(fake: &FakeS3, bucket: &str) -> S3Store {
         .with_region("us-east-1")
 }
 
-async fn build(builder: fw_objectstore::ObjectStoresBuilder) -> Result<ObjectStores, StartupError> {
+async fn build_with_clock(
+    builder: fw_objectstore::ObjectStoresBuilder,
+    clock: Option<Arc<dyn Clock>>,
+) -> Result<ObjectStores, StartupError> {
     test_credentials();
     let dir = tempfile::tempdir().unwrap();
     let out = Arc::new(Mutex::new(None));
     let slot = Arc::clone(&out);
-    AppBuilder::new(AppName::of("s3-test"))
+    let mut app = AppBuilder::new(AppName::of("s3-test"))
         .config_dir(dir.path().join("none"))
-        .environment(Environment::from_pairs::<&str, &str>([]))
-        .configure()
+        .environment(Environment::from_pairs::<&str, &str>([]));
+    if let Some(c) = clock {
+        app = app.clock(c);
+    }
+    app.configure()
         .await?
         .build(async move |boot: &mut Boot| {
             *slot.lock().unwrap() = Some(builder.build(boot).await?);
@@ -289,6 +560,10 @@ async fn build(builder: fw_objectstore::ObjectStoresBuilder) -> Result<ObjectSto
         .await?;
     let stores = out.lock().unwrap().take().unwrap();
     Ok(stores)
+}
+
+async fn build(builder: fw_objectstore::ObjectStoresBuilder) -> Result<ObjectStores, StartupError> {
+    build_with_clock(builder, None).await
 }
 
 struct S3 {
@@ -401,4 +676,320 @@ async fn bad_bucket_names_prefixes_and_limits_fail_start_up() {
             .await
             .is_err()
     );
+    let bad_stream = store_config(&fake, BUCKET).with_max_stream_bytes(0);
+    assert!(
+        build(ObjectStores::builder().store("s", bad_stream))
+            .await
+            .is_err()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// S3 Capabilities (Contract sections 12-16)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn s3_presigned_read_and_write_urls_work_over_http() {
+    let fake = FakeS3::start().await;
+    let clock = Arc::new(FixedClock::at(
+        "2026-12-03T10:00:00Z".parse::<Timestamp>().unwrap(),
+    ));
+    let config = store_config(&fake, BUCKET)
+        .with_prefix("p/q")
+        .with_max_bytes(4096)
+        .with_max_stream_bytes(10 * 1024 * 1024);
+    let stores = build_with_clock(ObjectStores::builder().store("s3", config), Some(clock))
+        .await
+        .unwrap();
+    let store = stores.default_store().unwrap();
+
+    let client = reqwest::Client::new();
+
+    // Presign write URL and verify content-length & content-type are signed in X-Amz-SignedHeaders.
+    let w = write_url(
+        store,
+        "uploads/doc.txt",
+        WriteUrlOptions::new(11)
+            .with_content_type("text/plain")
+            .with_expires(Duration::from_secs(300)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(w.method(), "PUT");
+    assert_eq!(
+        w.headers().get("Content-Type").map(String::as_str),
+        Some("text/plain")
+    );
+    assert_eq!(format!("{w}"), "[signed url]");
+    assert_eq!(format!("{w:?}"), "[signed url]");
+
+    let parsed = Url::parse(w.url()).unwrap();
+    let qp: BTreeMap<String, String> = parsed.query_pairs().into_owned().collect();
+    assert_eq!(
+        qp.get("X-Amz-Algorithm").map(String::as_str),
+        Some("AWS4-HMAC-SHA256")
+    );
+    assert_eq!(qp.get("X-Amz-Expires").map(String::as_str), Some("300"));
+    let signed_headers = qp.get("X-Amz-SignedHeaders").unwrap();
+    assert!(
+        signed_headers.contains("content-length"),
+        "{signed_headers}"
+    );
+    assert!(signed_headers.contains("content-type"), "{signed_headers}");
+
+    let put_resp = client
+        .put(w.url())
+        .header("Content-Type", "text/plain")
+        .body("hello world")
+        .send()
+        .await
+        .unwrap();
+    assert!(put_resp.status().is_success(), "{}", put_resp.status());
+
+    // Presign read URL with download_as and fetch over HTTP.
+    let r = read_url(
+        store,
+        "uploads/doc.txt",
+        ReadUrlOptions::new()
+            .with_expires(Duration::from_secs(600))
+            .with_download_as("greeting.txt"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.method(), "GET");
+    assert!(r.headers().is_empty());
+    let get_resp = client.get(r.url()).send().await.unwrap();
+    assert_eq!(get_resp.status(), 200);
+    assert_eq!(
+        get_resp.headers().get("content-type").unwrap(),
+        "text/plain"
+    );
+    assert_eq!(
+        get_resp.headers().get("content-disposition").unwrap(),
+        "attachment; filename=\"greeting.txt\""
+    );
+    assert_eq!(get_resp.bytes().await.unwrap().as_ref(), b"hello world");
+}
+
+#[tokio::test]
+async fn s3_streaming_handles_small_and_multipart_large_streams() {
+    let fake = FakeS3::start().await;
+    let config = store_config(&fake, BUCKET)
+        .with_prefix("stream")
+        .with_max_bytes(4096)
+        .with_max_stream_bytes(12 * 1024 * 1024);
+    let stores = build(ObjectStores::builder().store("s3", config))
+        .await
+        .unwrap();
+    let store = stores.default_store().unwrap();
+
+    // Small stream (single PutObject path).
+    write_stream(
+        store,
+        "small.txt",
+        &b"small stream"[..],
+        WriteStreamOptions::new()
+            .with_content_type("text/plain")
+            .with_size(12),
+    )
+    .await
+    .unwrap();
+    let mut s = open_stream(store, "small.txt").await.unwrap().unwrap();
+    assert_eq!(s.size, Some(12));
+    assert_eq!(s.content_type, "text/plain");
+    let mut out = Vec::new();
+    s.body.read_to_end(&mut out).await.unwrap();
+    assert_eq!(out, b"small stream");
+
+    // Exact size mismatch refused.
+    assert!(matches!(
+        write_stream(
+            store,
+            "bad.txt",
+            &b"short"[..],
+            WriteStreamOptions::new().with_size(10)
+        )
+        .await,
+        Err(ObjectStoreError::Argument(_))
+    ));
+    assert!(open_stream(store, "bad.txt").await.unwrap().is_none());
+
+    // Large stream (> 8 MiB -> exercises S3 internal multipart streaming upload!).
+    let large_len = 8 * 1024 * 1024 + 512;
+    let large: Vec<u8> = (0..large_len).map(|i| (i % 251) as u8).collect();
+    write_stream(
+        store,
+        "large.bin",
+        large.as_slice(),
+        WriteStreamOptions::new().with_content_type("application/octet-stream"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fake.open_upload_count(), 0);
+
+    let mut s = open_stream(store, "large.bin").await.unwrap().unwrap();
+    assert_eq!(s.size, Some(large_len as u64));
+    let mut read_back = Vec::new();
+    s.body.read_to_end(&mut read_back).await.unwrap();
+    assert_eq!(read_back, large);
+}
+
+#[tokio::test]
+async fn s3_listing_supports_prefixes_pagination_and_skips_invalid_keys() {
+    let h = harness().await;
+    let store = h.store();
+    for k in [
+        "clients/c1/a.json",
+        "clients/c1/b.json",
+        "clients/c10/c.json",
+        "clients/c2/d.json",
+    ] {
+        store.put(k, k.as_bytes()).await.unwrap();
+    }
+    // Foreign object under the bucket prefix that is not a valid contract key: must be skipped.
+    h.fake
+        .put_raw("p/q/clients/c1/.foreign", b"skip me".to_vec());
+
+    let p1 = list(
+        store.as_ref(),
+        ListOptions::new().with_prefix("clients/c1/").with_limit(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(p1.entries.len(), 1);
+    assert_eq!(p1.entries[0].key, "clients/c1/a.json");
+    assert_eq!(p1.next.as_deref(), Some("clients/c1/a.json"));
+
+    let p2 = list(
+        store.as_ref(),
+        ListOptions::new()
+            .with_prefix("clients/c1/")
+            .with_after(p1.next.unwrap())
+            .with_limit(10),
+    )
+    .await
+    .unwrap();
+    assert_eq!(p2.entries.len(), 1);
+    assert_eq!(p2.entries[0].key, "clients/c1/b.json");
+    assert!(p2.next.is_none());
+}
+
+#[tokio::test]
+async fn s3_multipart_lifecycle_part_url_and_expired_cleanup() {
+    let fake = FakeS3::start().await;
+    let config = store_config(&fake, BUCKET)
+        .with_prefix("mp")
+        .with_max_stream_bytes(MIN_PART_BYTES + 1024)
+        .with_upload_cleanup(false);
+    let stores = build(ObjectStores::builder().store("s3", config))
+        .await
+        .unwrap();
+    let store = stores.default_store().unwrap();
+    assert!(!store.as_multiparter().unwrap().cleans_uploads());
+
+    let client = reqwest::Client::new();
+
+    // Start upload, upload part 1 (5 MiB) via presigned part URL, part 2 (100B) via write_part.
+    let up = start_upload(
+        store,
+        "video.bin",
+        UploadOptions::new().with_content_type("video/mp4"),
+    )
+    .await
+    .unwrap();
+
+    let p1_bytes = vec![0xABu8; usize::try_from(MIN_PART_BYTES).unwrap()];
+    let p1_url = part_url(store, &up, 1, PartUrlOptions::new(MIN_PART_BYTES))
+        .await
+        .unwrap();
+    let parsed = Url::parse(p1_url.url()).unwrap();
+    let signed_headers = parsed
+        .query_pairs()
+        .find(|(k, _)| k == "X-Amz-SignedHeaders")
+        .unwrap()
+        .1;
+    assert!(
+        signed_headers.contains("content-length"),
+        "{signed_headers}"
+    );
+
+    let put1 = client
+        .put(p1_url.url())
+        .body(p1_bytes.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put1.status(), 200);
+    let etag1 = put1
+        .headers()
+        .get("etag")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    let p2_bytes = vec![0xCDu8; 100];
+    let p2 = write_part(store, &up, 2, p2_bytes.as_slice(), 100)
+        .await
+        .unwrap();
+
+    let total = complete_upload(store, &up, &[Part::new(1, etag1), p2])
+        .await
+        .unwrap();
+    assert_eq!(total, MIN_PART_BYTES + 100);
+
+    let mut s = open_stream(store, "video.bin").await.unwrap().unwrap();
+    assert_eq!(s.content_type, "video/mp4");
+    assert_eq!(s.size, Some(MIN_PART_BYTES + 100));
+    let mut got = Vec::new();
+    s.body.read_to_end(&mut got).await.unwrap();
+    assert_eq!(&got[..p1_bytes.len()], p1_bytes.as_slice());
+    assert_eq!(&got[p1_bytes.len()..], p2_bytes.as_slice());
+
+    // Over max_stream_bytes at completion -> refused and aborted on S3.
+    let up_over = start_upload(store, "over.bin", UploadOptions::new())
+        .await
+        .unwrap();
+    let pa = write_part(
+        store,
+        &up_over,
+        1,
+        vec![1u8; usize::try_from(MIN_PART_BYTES).unwrap()].as_slice(),
+        MIN_PART_BYTES,
+    )
+    .await
+    .unwrap();
+    let pb = write_part(store, &up_over, 2, vec![2u8; 1025].as_slice(), 1025)
+        .await
+        .unwrap();
+    assert!(matches!(
+        complete_upload(store, &up_over, &[pa, pb]).await,
+        Err(ObjectStoreError::Argument(_))
+    ));
+    assert_eq!(fake.open_upload_count(), 0);
+
+    // Abort expired uploads.
+    let old_up = start_upload(store, "old.bin", UploadOptions::new())
+        .await
+        .unwrap();
+    fake.set_upload_initiated(&old_up.id, "2026-12-01T00:00:00.000Z");
+    let new_up = start_upload(store, "new.bin", UploadOptions::new())
+        .await
+        .unwrap();
+    fake.set_upload_initiated(&new_up.id, "2026-12-03T12:00:00.000Z");
+
+    let aborted = abort_expired_uploads(store, "2026-12-02T00:00:00Z".parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(aborted, 1);
+    assert_eq!(fake.open_upload_count(), 1);
+
+    // Unknown upload returns UploadNotFound; abort is idempotent.
+    assert!(matches!(
+        write_part(store, &old_up, 1, &b"x"[..], 1).await,
+        Err(ObjectStoreError::UploadNotFound(_))
+    ));
+    abort_upload(store, &old_up).await.unwrap();
+    abort_upload(store, &new_up).await.unwrap();
+    assert_eq!(fake.open_upload_count(), 0);
 }
