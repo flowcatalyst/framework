@@ -6,7 +6,7 @@ require (
 	github.com/a-h/templ v0.3.1118
 	github.com/andybalholm/brotli v1.3.0
 	github.com/flowcatalyst/framework/go v0.8.0
-	github.com/flowcatalyst/framework/go/ui v0.9.0
+	github.com/flowcatalyst/framework/go/ui v0.10.0
 	golang.org/x/net v0.62.0
 )
 
