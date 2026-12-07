@@ -34,8 +34,9 @@ make run                          # APP_ENV=local, on http://localhost:18091
 `http://localhost:18091/auth/callback`) and a database `sample_app` in fcdev's PostgreSQL, and
 writes every value the service needs to `config/secrets.local.yaml` (git-ignored).
 `config/application-local.yaml` switches the platform on for `make run`. Run `make sync` once the
-platform is up to register event types and roles (`sample-app:viewer`, `sample-app:editor`,
-`sample-app:admin`).
+platform is up: it sends the event types the use cases write and the roles (`sample-app:viewer`,
+`sample-app:editor`, `sample-app:admin`), which `make run` does not do. `cargo run -- sync --dry-run`
+prints what it would send.
 
 To use a PostgreSQL of your own instead, pass `--no-app-db` and set `database.instances.main.*` in
 `config/secrets.local.yaml` (the keys are in `config/secrets.local.example.yaml`).
@@ -45,8 +46,10 @@ To use a PostgreSQL of your own instead, pass `--no-app-db` and set `database.in
 `fw new` registered nothing with the platform. Before the first deploy an anchor administrator
 creates the application `sample-app`, its service account and its login client (a public client
 with `{public base URL}/auth/callback`), and the deployment sets the values they give as
-environment variables with `FLOWCATALYST_ENABLED=true`, `FLOWCATALYST_BASE_URL` and
-`FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL`. Every deploy runs `sync`. What to ask for:
+environment variables with `FLOWCATALYST_ENABLED=true`, `FLOWCATALYST_BASE_URL`,
+`FLOWCATALYST_RECEIVERS_SIGNING_SECRET` and `FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL` (the
+service's own address as the platform reaches it: the review timer is delivered to
+`{it}/fc/dispatch/sample-items-review`). Every deploy runs `sync`. What to ask for:
 [what the platform needs before the first sync](https://docs.flowcatalyst.tech/framework/flowcatalyst/module/#what-the-platform-needs-before-the-first-sync).
 
 More on the docs site: [configuration](https://docs.flowcatalyst.tech/framework/core/config/),

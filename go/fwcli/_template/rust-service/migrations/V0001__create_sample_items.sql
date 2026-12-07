@@ -7,6 +7,7 @@ CREATE TABLE sample_items (
     version    BIGINT      NOT NULL,
     title      TEXT        NOT NULL CHECK (char_length(title) BETWEEN 1 AND 200),
     status     TEXT        NOT NULL CHECK (status IN ('OPEN', 'CLOSED')),
+    flagged    BOOLEAN     NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );

@@ -1,8 +1,10 @@
-//! The `SampleItem` aggregate, domain events, repository, use cases, typed HTTP operations,
-//! admin overview section, and server-rendered UI page.
+//! The `SampleItem` aggregate, domain events, repository, use cases, the review timer and its
+//! receiver, the platform definitions, typed HTTP operations, admin overview section, and
+//! server-rendered UI page.
 
 use std::fmt::Display;
 use std::sync::Arc;
+use std::time::Duration;
 
 use fw_admin::{AdminOperation, AdminSection};
 use fw_core::{
@@ -10,6 +12,7 @@ use fw_core::{
     Module, ModuleId, Permission,
 };
 use fw_db::{Db, DbError, PgTimestamptz, Tx};
+use fw_flowcatalyst::{Delivery, DispatchHandler, DispatchResult, Receivers, claim_once};
 use fw_http::openapi::{ApiSchema, OperationSpec};
 use fw_http::{
     HttpError, OperationBuilder, Request, RouteOptions, Router, json_response, map_service_error,
@@ -24,12 +27,12 @@ use fw_ui::kit::table::{
 };
 use fw_ui::{Html, HtmlBuf, RenderCtx, Views};
 use fw_usecase::{
-    Aggregate, AuditData, Authorized, ConflictPolicy, DomainEvent, ErrorCode, EventMetadata,
-    EventType, Events, Fresh, Grant, Loaded, Plan, Repository, UseCase, UseCaseError, UseCaseName,
-    UseCases, Valid, Version, VersionCheck,
+    Aggregate, AuditData, Authorized, ConflictPolicy, DispatchJob, DomainEvent, ErrorCode,
+    ErrorKind, EventMetadata, EventType, Events, Fresh, Grant, Loaded, Plan, Repository, UseCase,
+    UseCaseError, UseCaseName, UseCases, Valid, Version, VersionCheck,
 };
 use http::{HeaderValue, Method, StatusCode, header};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
@@ -49,6 +52,21 @@ const TITLE_REQUIRED: ErrorCode = ErrorCode::of("TITLE_REQUIRED");
 const TITLE_TOO_LONG: ErrorCode = ErrorCode::of("TITLE_TOO_LONG");
 const SAMPLE_ITEM_NOT_FOUND: ErrorCode = ErrorCode::of("SAMPLE_ITEM_NOT_FOUND");
 
+/// The code of the review timer's dispatch job. It starts with the application's code: the
+/// platform signs a job that has no subscription with that application's service account.
+pub const REVIEW_JOB: &str = "sample-app:sample-domain:sample-item:review";
+
+/// The named dispatch endpoint the review timer is delivered to
+/// (`POST {flowcatalyst.receivers.path}/dispatch/sample-items-review`). It is this aggregate's
+/// own, so a failure or a slow delivery here never holds up another consumer.
+pub const REVIEW_ENDPOINT: &str = "sample-items-review";
+
+/// How long after it was opened a sample item is looked at again.
+pub const REVIEW_AFTER: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+/// The name the review handler claims a delivery under in `fw_dispatch_once`.
+const REVIEW_HANDLER: &str = "flag-sample-item";
+
 // ---- migrations module -------------------------------------------------------------------------
 
 /// Contributes the `sample-items` migration set.
@@ -64,6 +82,8 @@ impl Module for SampleItemsModule {
 
     fn declare(self, d: &mut Declarations<'_>) {
         d.migrations(migration_set());
+        // `fw_dispatch_once`: the review receiver does a delivery's work once.
+        d.migrations(fw_flowcatalyst::migration_set());
     }
 }
 
@@ -186,6 +206,8 @@ pub struct SampleItem {
     pub title: SampleItemTitle,
     /// Lifecycle status.
     pub status: SampleItemStatus,
+    /// Whether the record was still open when its review was due.
+    pub flagged: bool,
     /// When the record was opened.
     pub created_at: Timestamp,
     /// When the record last changed.
@@ -200,6 +222,7 @@ impl SampleItem {
             id,
             title,
             status: SampleItemStatus::Open,
+            flagged: false,
             created_at: now,
             updated_at: now,
         }
@@ -215,6 +238,14 @@ impl SampleItem {
     #[must_use]
     pub fn close(mut self, now: Timestamp) -> Self {
         self.status = SampleItemStatus::Closed;
+        self.updated_at = now;
+        self
+    }
+
+    /// Returns a flagged copy stamped at `now`.
+    #[must_use]
+    pub fn flag(mut self, now: Timestamp) -> Self {
+        self.flagged = true;
         self.updated_at = now;
         self
     }
@@ -240,6 +271,9 @@ pub struct SampleItemOpened {
     pub sample_item_id: SampleItemId,
     /// Display title.
     pub title: SampleItemTitle,
+    /// When the record is looked at again (the review timer's instant).
+    #[serde(with = "fw_core::instant_serde")]
+    pub review_at: Timestamp,
 }
 
 impl DomainEvent for SampleItemOpened {
@@ -268,6 +302,24 @@ impl DomainEvent for SampleItemClosed {
     }
 }
 
+/// Event emitted when a `SampleItem` was still open when its review was due.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SampleItemFlagged {
+    #[serde(skip)]
+    pub(crate) meta: EventMetadata,
+    /// Identifier of the flagged record.
+    pub sample_item_id: SampleItemId,
+}
+
+impl DomainEvent for SampleItemFlagged {
+    const TYPE: EventType = EventType::of("sample-app:sample-domain:sample-item:flagged");
+
+    fn metadata(&self) -> &EventMetadata {
+        &self.meta
+    }
+}
+
 // ---- repository --------------------------------------------------------------------------------
 
 /// PostgreSQL repository for `SampleItem`.
@@ -289,7 +341,7 @@ impl SampleItemRepository {
     /// Returns [`DbError`] on query or decoding failure.
     pub async fn list(&self, db: &Db, client: &ClientId) -> Result<LoadedList, DbError> {
         let rows = sqlx::query(
-            "SELECT id, client_id, version, title, status, created_at, updated_at
+            "SELECT id, client_id, version, title, status, flagged, created_at, updated_at
                FROM sample_items
               WHERE client_id = $1
               ORDER BY id",
@@ -312,6 +364,7 @@ fn decode_loaded_row(row: &sqlx::postgres::PgRow) -> Result<Loaded<SampleItem>, 
     let version: i64 = row.try_get("version")?;
     let title: SampleItemTitle = row.try_get("title")?;
     let status: SampleItemStatus = row.try_get("status")?;
+    let flagged: bool = row.try_get("flagged")?;
     let created_at: PgTimestamptz = row.try_get("created_at")?;
     let updated_at: PgTimestamptz = row.try_get("updated_at")?;
     Ok(Loaded::new(
@@ -321,6 +374,7 @@ fn decode_loaded_row(row: &sqlx::postgres::PgRow) -> Result<Loaded<SampleItem>, 
             id,
             title,
             status,
+            flagged,
             created_at: created_at.into(),
             updated_at: updated_at.into(),
         },
@@ -335,7 +389,7 @@ impl Repository<SampleItem> for SampleItemRepository {
         id: &SampleItemId,
     ) -> Result<Option<Loaded<SampleItem>>, DbError> {
         let maybe_row = sqlx::query(
-            "SELECT id, client_id, version, title, status, created_at, updated_at
+            "SELECT id, client_id, version, title, status, flagged, created_at, updated_at
                FROM sample_items
               WHERE id = $1 AND client_id = $2",
         )
@@ -349,13 +403,15 @@ impl Repository<SampleItem> for SampleItemRepository {
 
     async fn insert(&self, tx: &mut Tx, c: &ClientId, item: &SampleItem) -> Result<(), DbError> {
         sqlx::query(
-            "INSERT INTO sample_items (id, client_id, version, title, status, created_at, updated_at)
-             VALUES ($1, $2, 1, $3, $4, $5, $6)",
+            "INSERT INTO sample_items
+                    (id, client_id, version, title, status, flagged, created_at, updated_at)
+             VALUES ($1, $2, 1, $3, $4, $5, $6, $7)",
         )
         .bind(&item.id)
         .bind(c)
         .bind(&item.title)
         .bind(item.status)
+        .bind(item.flagged)
         .bind(PgTimestamptz(item.created_at))
         .bind(PgTimestamptz(item.updated_at))
         .execute(tx.conn())
@@ -372,12 +428,13 @@ impl Repository<SampleItem> for SampleItemRepository {
     ) -> Result<u64, DbError> {
         let rows = sqlx::query(
             "UPDATE sample_items
-                SET version = $1, title = $2, status = $3, updated_at = $4
-              WHERE id = $5 AND client_id = $6 AND version = $7",
+                SET version = $1, title = $2, status = $3, flagged = $4, updated_at = $5
+              WHERE id = $6 AND client_id = $7 AND version = $8",
         )
         .bind(v.next.get())
         .bind(&item.title)
         .bind(item.status)
+        .bind(item.flagged)
         .bind(PgTimestamptz(item.updated_at))
         .bind(&item.id)
         .bind(client)
@@ -459,6 +516,30 @@ pub struct CloseSampleItem {
     pub id: SampleItemId,
 }
 
+/// Command to flag a `SampleItem` whose review is due. The review receiver sends it.
+#[derive(Debug, Clone)]
+pub struct FlagSampleItem {
+    /// Aggregate identifier to flag.
+    pub id: SampleItemId,
+}
+
+/// The review timer: how long after opening a sample item is looked at again, and the dispatch
+/// job's target, the address of this service's review endpoint. The build function asks the
+/// receivers for the address ([`Receivers::dispatch_target`]) and hands it in as a value.
+#[derive(Debug, Clone)]
+pub struct Review {
+    /// How long after opening the review is due.
+    pub after: SignedDuration,
+    /// The absolute URL of the review endpoint.
+    pub target: String,
+}
+
+/// The review timer's payload.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ReviewData {
+    id: String,
+}
+
 /// Use case: `open-sample-item`.
 #[derive(Clone)]
 pub struct OpenSampleItemUseCase {
@@ -466,6 +547,7 @@ pub struct OpenSampleItemUseCase {
     ids: Ids,
     clock: Arc<dyn Clock>,
     events: Events,
+    review: Review,
 }
 
 impl UseCase for OpenSampleItemUseCase {
@@ -490,12 +572,26 @@ impl UseCase for OpenSampleItemUseCase {
         let id: SampleItemId = self.ids.next();
         let now = self.clock.now();
         let item = Fresh::new(ctx, SampleItem::open(id.clone(), cmd.title.clone(), now));
+        // The review timer: a dispatch job to this service's own review endpoint that the
+        // platform holds until it is due. It is in the plan, so it is written in the transaction
+        // that stores the sample item, or not at all. The key makes a use case that runs twice
+        // set one timer.
+        let review_at = now + self.review.after;
+        let timer = DispatchJob::builder(REVIEW_JOB, &self.review.target)
+            .scheduled_for(review_at)
+            .idempotency_key(&format!("review:{}", id.as_str()))
+            .json_payload(&ReviewData {
+                id: id.as_str().to_owned(),
+            })
+            .build()
+            .map_err(UseCaseError::failure)?;
         let event = SampleItemOpened {
             meta: self.events.metadata::<SampleItemOpened>(ctx, id.as_str()),
             sample_item_id: id,
             title: cmd.title.clone(),
+            review_at,
         };
-        Ok(Plan::save(item, &self.repo, event))
+        Ok(Plan::save(item, &self.repo, event).and_dispatch(timer))
     }
 
     fn audit_data(&self, cmd: &OpenSampleItem) -> Option<AuditData> {
@@ -558,19 +654,80 @@ impl UseCase for CloseSampleItemUseCase {
     }
 }
 
-/// Bundle of `SampleItem` use cases built once at startup.
+/// Use case: `flag-sample-item`. The review timer's receiver runs it.
+#[derive(Clone)]
+pub struct FlagSampleItemUseCase {
+    repo: SampleItemRepository,
+    clock: Arc<dyn Clock>,
+    events: Events,
+}
+
+impl UseCase for FlagSampleItemUseCase {
+    const NAME: UseCaseName = UseCaseName::of("flag-sample-item");
+    type Command = FlagSampleItem;
+    type Event = SampleItemFlagged;
+
+    // Nobody is waiting to reload a form, so a conflict is tried again.
+    fn conflict_policy(&self) -> ConflictPolicy {
+        ConflictPolicy::retry(3, Duration::from_millis(25))
+    }
+
+    // Only the application's service principal, which a receiver runs as.
+    async fn authorize(
+        &self,
+        ctx: &Context,
+        _cmd: Valid<'_, FlagSampleItem>,
+    ) -> Result<Grant, UseCaseError> {
+        Grant::require_service(ctx)
+    }
+
+    // A timer cannot be taken back, so this decides from the state it finds: a sample item closed
+    // or flagged since the timer was set is no change.
+    async fn execute<'a>(
+        &'a self,
+        ctx: &'a Context,
+        cmd: Authorized<'a, FlagSampleItem>,
+        db: &'a Db,
+    ) -> Result<Plan<'a, SampleItemFlagged>, UseCaseError> {
+        let loaded = self
+            .repo
+            .find(db, ctx.client(), &cmd.id)
+            .await?
+            .ok_or_else(not_found_usecase)?;
+        if !loaded.get().is_open() || loaded.get().flagged {
+            return Ok(Plan::no_change_because("closed or flagged already"));
+        }
+        let now = self.clock.now();
+        let updated = loaded.map(|item| item.flag(now));
+        let events = &self.events;
+        let event = SampleItemFlagged {
+            meta: events.metadata::<SampleItemFlagged>(ctx, cmd.id.as_str()),
+            sample_item_id: cmd.id.clone(),
+        };
+        Ok(Plan::save(updated, &self.repo, event))
+    }
+
+    fn audit_data(&self, cmd: &FlagSampleItem) -> Option<AuditData> {
+        Some(AuditData::new().with("sampleItemId", cmd.id.as_str()))
+    }
+}
+
+/// Bundle of `SampleItem` use cases built once at startup. They are the only way a sample item
+/// changes: the page, the JSON operations and the receiver all run them.
 #[derive(Clone)]
 pub struct SampleItemUseCases {
     /// `open-sample-item`.
     pub open: OpenSampleItemUseCase,
     /// `close-sample-item`.
     pub close: CloseSampleItemUseCase,
+    /// `flag-sample-item`.
+    pub flag: FlagSampleItemUseCase,
 }
 
 impl SampleItemUseCases {
-    /// Constructs the use cases with injected ids, clock and event metadata factory.
+    /// Constructs the use cases with injected ids, clock, event metadata factory and review timer.
     #[must_use]
-    pub fn new(ids: Ids, clock: Arc<dyn Clock>, events: Events) -> Self {
+    pub fn new(ids: Ids, clock: Arc<dyn Clock>, events: Events, review: Review) -> Self {
         let repo = SampleItemRepository;
         Self {
             open: OpenSampleItemUseCase {
@@ -578,14 +735,98 @@ impl SampleItemUseCases {
                 ids,
                 clock: Arc::clone(&clock),
                 events: events.clone(),
+                review,
             },
             close: CloseSampleItemUseCase {
+                repo,
+                clock: Arc::clone(&clock),
+                events: events.clone(),
+            },
+            flag: FlagSampleItemUseCase {
                 repo,
                 clock,
                 events,
             },
         }
     }
+}
+
+// ---- the review timer's receiver ---------------------------------------------------------------
+
+/// Registers the review timer's handler on [`REVIEW_ENDPOINT`]. Call it in the build function,
+/// before the receivers are mounted.
+///
+/// # Errors
+///
+/// Returns the registry's message when the endpoint or the pattern is refused.
+pub fn register_review(
+    receivers: &Receivers,
+    db: &Db,
+    use_cases: &UseCases,
+    cases: &SampleItemUseCases,
+) -> Result<(), String> {
+    let handler = review_handler(db.clone(), use_cases.clone(), cases.flag.clone());
+    receivers.on_dispatch_named(REVIEW_ENDPOINT, REVIEW_JOB, handler)
+}
+
+/// The review timer's handler. A delivery can arrive more than once, and a timer cannot be taken
+/// back, so it decides from the state it finds: the Flag use case returns no change for a
+/// sample item closed or flagged since, and the claim in `fw_dispatch_once` skips a job done
+/// already.
+/// It answers `Ack` when the work is done or there is nothing left to do, `Reject` for a delivery
+/// that can never be processed, and an error for a failure that may pass, which the platform
+/// retries.
+fn review_handler(db: Db, use_cases: UseCases, flag: FlagSampleItemUseCase) -> DispatchHandler {
+    Arc::new(move |ctx: Context, delivery: Delivery| {
+        let db = db.clone();
+        let use_cases = use_cases.clone();
+        let flag = flag.clone();
+        Box::pin(async move {
+            let Some(data) = delivery
+                .data
+                .and_then(|value| serde_json::from_value::<ReviewData>(value).ok())
+            else {
+                return Ok(DispatchResult::Reject(
+                    "the delivery names no sample item".to_owned(),
+                ));
+            };
+            let Ok(id) = SampleItemId::parse(&data.id) else {
+                return Ok(DispatchResult::Reject(
+                    "the delivery's sample item id is malformed".to_owned(),
+                ));
+            };
+
+            // One transaction: the claim, the sample item, its event and its audit row commit
+            // together, so a delivery that fails half way is done again in full.
+            let mut tx = db.begin_read_committed().await.map_err(|e| e.to_string())?;
+            let first = claim_once(&mut tx, REVIEW_HANDLER, &delivery.meta.job_id)
+                .await
+                .map_err(|e| e.to_string())?;
+            if !first {
+                tx.rollback().await.map_err(|e| e.to_string())?;
+                return Ok(DispatchResult::Ack);
+            }
+            match use_cases
+                .run_joined(&flag, &ctx, FlagSampleItem { id }, &mut tx)
+                .await
+            {
+                Ok(_) => {
+                    tx.commit().await.map_err(|e| e.to_string())?;
+                    Ok(DispatchResult::Ack)
+                }
+                Err(err) if err.kind() == ErrorKind::NotFound => {
+                    tx.rollback().await.map_err(|e| e.to_string())?;
+                    Ok(DispatchResult::Reject(
+                        "the sample item does not exist".to_owned(),
+                    ))
+                }
+                Err(err) => {
+                    tx.rollback().await.map_err(|e| e.to_string())?;
+                    Err(err.to_string())
+                }
+            }
+        })
+    })
 }
 
 // ---- HTTP wire types & OpenAPI specs -----------------------------------------------------------
@@ -600,6 +841,8 @@ pub struct SampleItemView {
     pub title: String,
     /// Current status.
     pub status: SampleItemStatus,
+    /// Whether the record was still open when its review was due.
+    pub flagged: bool,
     /// Optimistic-locking version.
     pub version: i64,
     /// When the record was opened.
@@ -619,6 +862,7 @@ impl SampleItemView {
             id: item.id.as_str().to_owned(),
             title: item.title.as_str().to_owned(),
             status: item.status,
+            flagged: item.flagged,
             version: loaded.version().get(),
             created_at: item.created_at,
             updated_at: item.updated_at,
@@ -1033,9 +1277,22 @@ pub fn render_list_page(ctx: &RenderCtx, items: &[SampleItemView]) -> Html {
                 },
                 &Html::text(item.status.as_str()),
             );
+            let mut status_cell = HtmlBuf::new();
+            status_cell.push(&status_badge);
+            if item.flagged {
+                status_cell.push(&Html::text(" "));
+                status_cell.push(&badge(
+                    ctx,
+                    &BadgeProps {
+                        variant: "warn".to_owned(),
+                        ..BadgeProps::default()
+                    },
+                    &Html::text("FLAGGED"),
+                ));
+            }
             let mut cells = HtmlBuf::new();
             cells.push(&td(ctx, &TdProps::default(), &Html::text(&item.title)));
-            cells.push(&td(ctx, &TdProps::default(), &status_badge));
+            cells.push(&td(ctx, &TdProps::default(), &status_cell.finish()));
             cells.push(&td(
                 ctx,
                 &TdProps::default(),

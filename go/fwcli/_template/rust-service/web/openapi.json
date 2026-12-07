@@ -1044,6 +1044,9 @@
               "CLOSED"
             ]
           },
+          "flagged": {
+            "type": "boolean"
+          },
           "version": {
             "type": "integer",
             "format": "int64"
@@ -1061,6 +1064,7 @@
           "id",
           "title",
           "status",
+          "flagged",
           "version",
           "createdAt",
           "updatedAt"

@@ -1,14 +1,15 @@
-//! Application assembly: module declarations, settings, roles, auth, admin, UI views, HTTP
-//! router, and CLI commands (`serve`, `openapi`, `sync`).
+//! Application assembly: module declarations, settings, the definitions the platform is told
+//! (event types and roles), the receivers, auth, admin, UI views, HTTP router, and CLI commands
+//! (`serve`, `openapi`, `sync`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fw_admin::{AdminRegistry, AdminRuntime, register_config_section};
+use fw_admin::{AdminRegistry, AdminRuntime, AdminSection, register_config_section};
 use fw_auth::openapi::{auth_security_schemes, get_auth_session_spec, logout_spec};
 use fw_auth::{
     AuthConfig, AuthService, MemorySessionStore, PermissionMapper, PlatformJwks,
@@ -16,18 +17,19 @@ use fw_auth::{
 };
 use fw_core::config::{Optional, Present, SettingHandle};
 use fw_core::{
-    AppBuilder, AppName, ApplicationCode, Boot, BoxFuture, Command, DeclarationCommand,
-    Declarations, Module, ModuleId, Problem, Secret, StartupError,
+    AppBuilder, AppName, ApplicationCode, Boot, DeclarationCommand, Declarations, Module, ModuleId,
+    Problem, Secret, StartupError,
 };
 use fw_db::{DatabaseDeclared, DatabaseModule, Databases, Db};
 use fw_flowcatalyst::{
-    PlatformClient, PlatformConfig, RoleDef, check_client_managed_role_conflicts,
+    Catalog, CatalogConfig, Definitions, JobTargetConfig, PlatformClient, PlatformConfig,
+    ReceiverConfig, Receivers, RoleDef, SignatureGate, SyncCommand,
 };
 use fw_http::openapi::{OpenApiInfo, OpenApiInput, emit};
 use fw_http::{Dispatcher, DispatcherConfig, Router};
 use fw_ui::kit::appshell::{AppShellProps, Brand, NavGroup, NavItem};
 use fw_ui::{Assets, Views, ViewsConfig};
-use fw_usecase::{Events, OutboxModule, UseCases};
+use fw_usecase::{DomainEvent, Events, OutboxModule, UseCases};
 use jiff::Timestamp;
 use tokio::net::TcpListener;
 
@@ -38,6 +40,9 @@ pub const APPLICATION_CODE: &str = "sample-app";
 
 /// Default local HTTP port.
 pub const DEFAULT_PORT: u16 = 18091;
+
+/// Path prefix of the receivers: the platform delivers to `{RECEIVERS_PATH}/dispatch/{endpoint}`.
+pub const RECEIVERS_PATH: &str = "/fc";
 
 /// Configuration settings declared by this service.
 pub mod service_settings {
@@ -110,12 +115,13 @@ pub mod service_settings {
     )
     .default("http://localhost:18091");
 
-    /// Whether webhook receivers are enabled (`FLOWCATALYST_RECEIVERS_ENABLED`).
+    /// Whether the receivers' routes are mounted when the platform is on
+    /// (`FLOWCATALYST_RECEIVERS_ENABLED`).
     pub const FC_RECEIVERS_ENABLED: Setting<bool, Present> = Setting::new(
         Key::of("flowcatalyst.receivers.enabled"),
-        "Enable FlowCatalyst webhook receivers.",
+        "Mount the receivers' routes when flowcatalyst.enabled is true.",
     )
-    .default(false);
+    .default(true);
 
     /// HMAC signing secret for webhook deliveries (`FLOWCATALYST_RECEIVERS_SIGNING_SECRET`).
     pub const FC_SIGNING_SECRET: Setting<Secret, Optional> = Setting::new(
@@ -247,50 +253,80 @@ pub fn new_app() -> (AppBuilder, Declared) {
     (app, declared)
 }
 
-/// Roles declared by this service for FlowCatalyst sync and local permission mapping.
+/// The roles of the application's own. Each is written once: `sync` declares it to the platform
+/// (as `sample-app:<name>`), and the sign-in maps a person's roles to the permissions here, so
+/// the two cannot drift apart. The administrator's role, `admin`, is not in this list: it is made
+/// from the admin sections ([`definitions`]) and grants each of their permissions, never a
+/// wildcard.
 #[must_use]
 pub fn roles() -> Vec<RoleDef> {
     vec![
-        RoleDef {
-            name: "sample-app:viewer".to_owned(),
-            display_name: "Viewer".to_owned(),
-            description: Some("List and read sample items.".to_owned()),
-            client_managed: true,
-            permissions: vec![domain::READ_PERMISSION.to_owned()],
-        },
-        RoleDef {
-            name: "sample-app:editor".to_owned(),
-            display_name: "Editor".to_owned(),
-            description: Some("Open and close sample items.".to_owned()),
-            client_managed: true,
-            permissions: vec![
-                domain::READ_PERMISSION.to_owned(),
-                domain::MANAGE_PERMISSION.to_owned(),
-            ],
-        },
-        RoleDef {
-            name: "sample-app:admin".to_owned(),
-            display_name: "Administrator".to_owned(),
-            description: Some("Access the sample-app admin area.".to_owned()),
-            client_managed: false,
-            permissions: vec![
-                domain::READ_PERMISSION.to_owned(),
-                domain::MANAGE_PERMISSION.to_owned(),
-                "sample-app:admin:*:*".to_owned(),
-            ],
-        },
+        RoleDef::new("viewer", [domain::READ_PERMISSION])
+            .with_display_name("Viewer")
+            .with_description("Reads the sample items.")
+            .with_client_managed(),
+        RoleDef::new(
+            "editor",
+            [domain::READ_PERMISSION, domain::MANAGE_PERMISSION],
+        )
+        .with_display_name("Editor")
+        .with_description("Opens and closes sample items.")
+        .with_client_managed(),
     ]
 }
 
-/// Maps platform scopes and declared roles to effective permissions.
+/// What the platform is told about this application, in code: the event types the use cases
+/// write (so the platform accepts them and another service can subscribe), the roles, and the
+/// permissions and the `admin` role of the admin sections. `sync` sends them at deploy time. The
+/// review timer needs no subscription: a job without one is signed by the application's service
+/// account.
 #[must_use]
-pub fn permission_mapper() -> PermissionMapper {
-    let role_defs = roles();
+pub fn definitions(admin_sections: &[AdminSection]) -> Definitions {
+    let mut defs = Definitions::new();
+    defs.module("sample-items")
+        .event_type(
+            domain::SampleItemOpened::TYPE.as_str(),
+            "Sample item opened",
+            "A sample item was opened.",
+        )
+        .event_type(
+            domain::SampleItemClosed::TYPE.as_str(),
+            "Sample item closed",
+            "A sample item was closed.",
+        )
+        .event_type(
+            domain::SampleItemFlagged::TYPE.as_str(),
+            "Sample item flagged",
+            "A sample item was still open when its review was due.",
+        );
+    let mut own_roles = defs.module("roles");
+    for role in roles() {
+        own_roles = own_roles.role(role);
+    }
+    // After the application's own roles: it adds the sections' permissions and the role `admin`.
+    defs.admin_definitions(admin_sections);
+    defs
+}
+
+/// Maps a person's platform roles (`sample-app:<name>`) to the permissions the catalog's roles
+/// grant, beside the scopes the sign-in carries.
+#[must_use]
+pub fn permission_mapper(catalog: &Catalog) -> PermissionMapper {
+    let table: BTreeMap<String, Vec<String>> = catalog
+        .roles()
+        .iter()
+        .map(|role| {
+            (
+                format!("{}:{}", catalog.application().as_str(), role.name),
+                role.permissions.clone(),
+            )
+        })
+        .collect();
     Arc::new(move |principal: &Principal| {
         let mut perms: BTreeSet<String> = principal.scopes.iter().cloned().collect();
         for role in &principal.roles {
-            if let Some(def) = role_defs.iter().find(|r| r.name == *role) {
-                perms.extend(def.permissions.iter().cloned());
+            if let Some(granted) = table.get(role) {
+                perms.extend(granted.iter().cloned());
             }
         }
         perms.into_iter().collect()
@@ -394,6 +430,10 @@ pub struct AppServices {
     pub views: Arc<Views>,
     /// FlowCatalyst platform client.
     pub platform: Arc<PlatformClient>,
+    /// The receivers of the platform's deliveries.
+    pub receivers: Arc<Receivers>,
+    /// The validated definitions `sync` sends.
+    pub catalog: Catalog,
     /// Configured HTTP port.
     pub port: u16,
 }
@@ -403,15 +443,12 @@ pub struct AppServices {
 ///
 /// # Errors
 ///
-/// Returns [`StartupError`] on any database, auth, admin, UI, or routing configuration error.
+/// Returns [`StartupError`] on any database, platform, auth, admin, UI, or routing configuration
+/// error.
 pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, StartupError> {
     let dbs = Databases::connect(boot, &declared.database).await?;
     dbs.migrate(boot).await?;
     let db = dbs.require_default("app")?.clone();
-
-    let use_cases = UseCases::build(boot, &dbs)?;
-    let events = Events::new(boot.clock(), boot.ids().clone());
-    let sample_items = domain::SampleItemUseCases::new(boot.ids().clone(), boot.clock(), events);
 
     let cfg = boot.config();
     let port = cfg.get(declared.settings.http_port);
@@ -436,6 +473,71 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
             .map_err(|e| startup_problem("flowcatalyst", e.to_string()))?,
     );
 
+    // The receivers of the platform's deliveries. A delivery is refused unless it is signed with
+    // flowcatalyst.receivers.signing-secret, and its handler runs as the application's service
+    // principal, which the platform client reads from its own token.
+    let target_base_url = cfg.get(declared.settings.fc_target_base_url);
+    let receivers = Arc::new(Receivers::new(ReceiverConfig {
+        prefix: RECEIVERS_PATH.to_owned(),
+        subscription_target_base_url: Some(target_base_url.clone()),
+        application: app_code.clone(),
+        gate: SignatureGate::new(
+            cfg.find(declared.settings.fc_signing_secret),
+            cfg.find(declared.settings.fc_bearer_token),
+            true,
+            boot.clock(),
+        ),
+        principal: Receivers::principal_from_client(Arc::clone(&platform)),
+        dispatch_timeout: Duration::from_secs(25),
+        job_default_timeout: Duration::from_secs(300),
+        job_lock_lease: Duration::from_secs(30),
+        completion_retry_delay: Duration::from_millis(100),
+        lock: None,
+        completion_reporter: None,
+    }));
+    let serve_receivers = platform.enabled() && cfg.get(declared.settings.fc_receivers_enabled);
+
+    // The use cases. The review timer's target is this service's own review endpoint, asked for
+    // once here and handed to the use case as a value.
+    let use_cases = UseCases::build(boot, &dbs)?;
+    let events = Events::new(boot.clock(), boot.ids().clone());
+    let review = domain::Review {
+        after: domain::REVIEW_AFTER,
+        target: receivers
+            .dispatch_target(domain::REVIEW_ENDPOINT)
+            .map_err(|e| startup_problem("flowcatalyst.subscription-target-base-url", e))?,
+    };
+    let ids = boot.ids().clone();
+    let sample_items = domain::SampleItemUseCases::new(ids, boot.clock(), events, review);
+
+    // The admin area, then the definitions: the catalog needs the sections, for the `admin` role
+    // and to refuse a client-managed role that would grant an operators-only permission.
+    let admin_runtime = AdminRuntime {
+        application: app_code.clone(),
+        framework: Some("flowcatalyst-rust".to_owned()),
+        environment: env_name.clone(),
+        started_at: boot.clock().now(),
+        health: Arc::new(boot.health().clone()),
+    };
+    let admin = AdminRegistry::new(admin_runtime, false);
+    register_config_section(&admin, Arc::new(cfg.statuses().to_vec()), allow_plain_http);
+    admin.section(domain::admin_section(Some(db.clone())));
+    let admin_sections = admin.sections();
+    let catalog = definitions(&admin_sections)
+        .catalog(
+            &app_code,
+            &CatalogConfig {
+                targets: JobTargetConfig {
+                    subscription_target_base_url: Some(target_base_url),
+                    receivers_path: RECEIVERS_PATH.to_owned(),
+                    receivers_enabled: serve_receivers,
+                    has_scheduled_job_handler: false,
+                },
+                admin_sections: &admin_sections,
+            },
+        )
+        .map_err(StartupError::new)?;
+
     let jwks = Arc::new(
         PlatformJwks::new(
             cfg.get(declared.settings.auth_issuer),
@@ -455,31 +557,10 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
         cfg.get(declared.settings.auth_public_base_url),
     );
     auth_cfg.secure_cookies = !allow_plain_http;
-    auth_cfg.permission_mapper = permission_mapper();
+    auth_cfg.permission_mapper = permission_mapper(&catalog);
     let auth = Arc::new(AuthService::new(auth_cfg, jwks, sessions, boot.clock()));
 
     let views = build_views(allow_plain_http).map_err(|e| startup_problem("ui", e))?;
-
-    let admin_runtime = AdminRuntime {
-        application: app_code,
-        framework: Some("flowcatalyst-rust".to_owned()),
-        environment: env_name.clone(),
-        started_at: boot.clock().now(),
-        health: Arc::new(boot.health().clone()),
-    };
-    let admin = AdminRegistry::new(admin_runtime, false);
-    register_config_section(&admin, Arc::new(cfg.statuses().to_vec()), allow_plain_http);
-    admin.section(domain::admin_section(Some(db.clone())));
-
-    let role_conflicts = check_client_managed_role_conflicts(&roles(), &admin.sections());
-    if !role_conflicts.is_empty() {
-        return Err(StartupError::new(
-            role_conflicts
-                .into_iter()
-                .map(|m| Problem::new(Some("roles"), None, m))
-                .collect(),
-        ));
-    }
 
     let mut router = Router::new();
     router.openapi_info(APPLICATION_CODE, "1");
@@ -499,6 +580,14 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
                 .collect(),
         )
     })?;
+
+    // The review timer's handler, on its own named endpoint. The routes are mounted only with the
+    // platform on: without it nothing can sign a delivery or name the service principal.
+    domain::register_review(&receivers, &db, &use_cases, &sample_items)
+        .map_err(|e| startup_problem("flowcatalyst.receivers", e))?;
+    if serve_receivers {
+        receivers.mount(&mut router);
+    }
 
     let dispatcher = router
         .build(DispatcherConfig {
@@ -534,9 +623,8 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
         Ok(())
     });
 
-    boot.command(SyncCommand {
-        platform: Arc::clone(&platform),
-    });
+    // `sync` (and `sync --dry-run`) sends the definitions; every deploy runs it.
+    boot.command(SyncCommand::new(Arc::clone(&platform), catalog.clone()));
 
     Ok(AppServices {
         databases: dbs,
@@ -546,64 +634,10 @@ pub async fn build(boot: &mut Boot, declared: &Declared) -> Result<AppServices, 
         dispatcher,
         views,
         platform,
+        receivers,
+        catalog,
         port,
     })
-}
-
-struct SyncCommand {
-    platform: Arc<PlatformClient>,
-}
-
-impl Command for SyncCommand {
-    fn name(&self) -> &'static str {
-        "sync"
-    }
-
-    fn run<'a>(
-        &'a self,
-        _args: Vec<String>,
-        out: &'a mut (dyn Write + Send),
-    ) -> BoxFuture<'a, ExitCode> {
-        Box::pin(async move {
-            if !self.platform.enabled() {
-                writeln!(
-                    out,
-                    "flowcatalyst.enabled is false; set APP_ENV=local or FLOWCATALYST_ENABLED=true to sync."
-                )
-                .ok();
-                return ExitCode::FAILURE;
-            }
-            let declared_roles = roles();
-            let body = serde_json::json!({ "roles": declared_roles });
-            let path = format!(
-                "/api/applications/{}/roles/sync",
-                self.platform.application().as_str()
-            );
-            match self
-                .platform
-                .exchange(http::Method::POST, &path, &[], Some(&body), true)
-                .await
-            {
-                Ok(_) => {
-                    if writeln!(
-                        out,
-                        "synced {} role(s) for {}",
-                        declared_roles.len(),
-                        self.platform.application().as_str()
-                    )
-                    .is_err()
-                    {
-                        return ExitCode::FAILURE;
-                    }
-                    ExitCode::SUCCESS
-                }
-                Err(err) => {
-                    writeln!(out, "sync failed: {err}").ok();
-                    ExitCode::FAILURE
-                }
-            }
-        })
-    }
 }
 
 fn startup_problem(key: &str, message: String) -> StartupError {

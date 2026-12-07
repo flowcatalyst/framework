@@ -1,4 +1,4 @@
-//! Contract, HTTP, UI, authorization, and OpenAPI tests for Sample Title (`sample-app`).
+//! Contract, HTTP, UI, authorization, platform and OpenAPI tests for Sample Title (`sample-app`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::fs;
@@ -13,14 +13,20 @@ use fw_core::{
     AppBuilder, AppName, ApplicationCode, Boot, ClientId, Clock, Context, FixedClock, Ids,
     Permission, PrincipalId, ServiceError,
 };
-use fw_flowcatalyst::check_client_managed_role_conflicts;
+use fw_flowcatalyst::{
+    CatalogConfig, Category, JobTargetConfig, Outcome, PlatformClient, PlatformConfig, SyncMode,
+    TestDelivery, deliver_to, sync,
+};
 use fw_http::{DispatcherConfig, Request, Router, TestClient};
-use fw_usecase::{ErrorKind, Events, UseCase};
+use fw_usecase::{DomainEvent, ErrorKind, Events, UseCase};
 use http::{HeaderValue, Method};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
-use sample_app::app::{APPLICATION_CODE, build, build_views, declare, openapi_json, roles};
+use sample_app::app::{
+    APPLICATION_CODE, RECEIVERS_PATH, build, build_views, declare, definitions, openapi_json,
+    permission_mapper,
+};
 use sample_app::sample_items as domain;
 
 fn build_test_client() -> TestClient {
@@ -134,7 +140,11 @@ fn domain_validation_and_authorization_rules() {
 
     // UseCase trait types wire cleanly with the clock, ids and events factory.
     let events = Events::new(clock.clone(), ids.clone());
-    let cases = domain::SampleItemUseCases::new(ids, clock, events);
+    let review = domain::Review {
+        after: domain::REVIEW_AFTER,
+        target: "http://localhost:18091/fc/dispatch/sample-items-review".to_owned(),
+    };
+    let cases = domain::SampleItemUseCases::new(ids, clock, events, review);
     assert_eq!(
         <domain::OpenSampleItemUseCase as UseCase>::NAME.as_str(),
         "open-sample-item"
@@ -143,12 +153,109 @@ fn domain_validation_and_authorization_rules() {
         <domain::CloseSampleItemUseCase as UseCase>::NAME.as_str(),
         "close-sample-item"
     );
+    assert_eq!(
+        <domain::FlagSampleItemUseCase as UseCase>::NAME.as_str(),
+        "flag-sample-item"
+    );
     let _cmd = domain::OpenSampleItem::parse("Valid title").unwrap();
     let _ = cases;
 
-    // Declared roles have no client-managed / operators-only conflicts.
-    let conflicts = check_client_managed_role_conflicts(&roles(), &[domain::admin_section(None)]);
-    assert!(conflicts.is_empty(), "role conflicts: {conflicts:?}");
+    // Flagging marks a sample item and leaves it open.
+    let flagged = item_for_flag().flag(Timestamp::UNIX_EPOCH);
+    assert!(flagged.flagged);
+    assert!(flagged.is_open());
+}
+
+fn item_for_flag() -> domain::SampleItem {
+    let clock = Arc::new(FixedClock::at(Timestamp::UNIX_EPOCH));
+    let ids = Ids::seeded(clock.clone(), 2);
+    domain::SampleItem::open(
+        ids.next(),
+        domain::SampleItemTitle::parse("To review").unwrap(),
+        clock.now(),
+    )
+}
+
+/// What `sync` sends is declared in code and passes the catalog's checks: the three event types,
+/// the two roles of the application's own and the `admin` role of the admin sections. A dry run
+/// reports them and makes no request (the platform's address here answers nothing).
+#[tokio::test]
+async fn definitions_are_declared_and_a_dry_run_sync_reports_them() {
+    let app_code = ApplicationCode::try_from(APPLICATION_CODE).unwrap();
+    let sections = [domain::admin_section(None)];
+    let catalog = definitions(&sections)
+        .catalog(
+            &app_code,
+            &CatalogConfig {
+                targets: JobTargetConfig {
+                    subscription_target_base_url: Some("http://localhost:18091".to_owned()),
+                    receivers_path: RECEIVERS_PATH.to_owned(),
+                    receivers_enabled: true,
+                    has_scheduled_job_handler: false,
+                },
+                admin_sections: &sections,
+            },
+        )
+        .unwrap();
+
+    let event_types: Vec<&str> = catalog
+        .event_types()
+        .iter()
+        .map(|e| e.code.as_str())
+        .collect();
+    assert_eq!(
+        event_types,
+        [
+            domain::SampleItemOpened::TYPE.as_str(),
+            domain::SampleItemClosed::TYPE.as_str(),
+            domain::SampleItemFlagged::TYPE.as_str(),
+        ]
+    );
+    let roles: Vec<&str> = catalog.roles().iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(roles, ["viewer", "editor", "admin"]);
+    // Every permission a role may be given is granted by one, and none through a wildcard.
+    assert!(catalog.permissions_without_role().is_empty());
+    assert!(
+        catalog
+            .roles()
+            .iter()
+            .all(|r| r.permissions.iter().all(|p| !p.contains('*')))
+    );
+
+    // The sign-in maps a person's platform roles to the same permissions.
+    let mapper = permission_mapper(&catalog);
+    let editor = fw_auth::Principal {
+        roles: vec![format!("{APPLICATION_CODE}:editor")],
+        ..test_principal()
+    };
+    assert_eq!(
+        mapper(&editor),
+        [domain::MANAGE_PERMISSION, domain::READ_PERMISSION]
+    );
+    let admin = fw_auth::Principal {
+        roles: vec![format!("{APPLICATION_CODE}:admin")],
+        ..test_principal()
+    };
+    assert!(mapper(&admin).contains(&domain::ADMIN_VIEW_PERMISSION.to_owned()));
+
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock::at(Timestamp::UNIX_EPOCH));
+    let platform = PlatformClient::new(
+        PlatformConfig {
+            enabled: true,
+            // Nothing listens here: a dry run that made a request would fail.
+            base_url: "http://127.0.0.1:9".to_owned(),
+            ..PlatformConfig::disabled(app_code)
+        },
+        clock,
+    )
+    .unwrap();
+    let report = sync(&platform, &catalog, SyncMode::DryRun).await.unwrap();
+    let events = report.of(Category::EventTypes).unwrap();
+    assert_eq!(events.outcome, Outcome::WouldSync);
+    assert_eq!(events.codes, event_types);
+    let synced_roles = report.of(Category::Roles).unwrap();
+    assert_eq!(synced_roles.outcome, Outcome::WouldSync);
+    assert_eq!(synced_roles.codes, ["viewer", "editor", "admin"]);
 }
 
 #[tokio::test]
@@ -226,15 +333,84 @@ async fn http_health_auth_validation_admin_and_ui_routes() {
     );
 }
 
+fn test_principal() -> fw_auth::Principal {
+    fw_auth::Principal {
+        id: "user-1".to_owned(),
+        kind: fw_core::PrincipalKind::User,
+        name: String::new(),
+        email: String::new(),
+        tier: String::new(),
+        home_client: String::new(),
+        clients: Vec::new(),
+        applications: Vec::new(),
+        roles: Vec::new(),
+        scopes: Vec::new(),
+    }
+}
+
+/// The signing secret the test's deliveries are signed with, as the platform signs them.
+const SIGNING_SECRET: &str = "test-only-signing-secret";
+
+fn base64url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0_u32, |acc, (i, b)| acc | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..=chunk.len() {
+            out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+/// A stand-in for the platform's token endpoint. A delivery's handler runs as the application's
+/// service principal, which the platform client reads from its own token; nothing else of the
+/// platform is needed to deliver a job to this service.
+async fn start_token_endpoint() -> String {
+    let claims = base64url(br#"{"type":"SERVICE","sub":"svc_test"}"#);
+    let token = format!("{}.{claims}.", base64url(br#"{"alg":"none"}"#));
+    let body =
+        json!({ "access_token": token, "token_type": "Bearer", "expires_in": 300 }).to_string();
+    let router = axum::Router::new().route(
+        "/oauth/token",
+        axum::routing::post(move || {
+            let body = body.clone();
+            async move { ([(http::header::CONTENT_TYPE, "application/json")], body) }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    format!("http://{address}")
+}
+
+async fn outbox_count(db: &fw_db::Db, kind: &str) -> i64 {
+    let row: (i64,) = sqlx::query_as("SELECT count(*) FROM outbox_messages WHERE type = $1")
+        .bind(kind)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    row.0
+}
+
+/// The whole write path against PostgreSQL (Docker, or `FW_TEST_DATABASE_URL`): the use cases
+/// write their events, audit rows and the review timer to the outbox in their own transaction;
+/// the timer, delivered to its named endpoint signed as the platform signs it, flags the
+/// sample item once; a delivery for a closed sample item changes nothing.
 #[tokio::test]
-#[ignore = "requires Docker or FW_TEST_DATABASE_URL"]
-async fn postgres_end_to_end_use_cases_and_outbox() {
+async fn postgres_end_to_end_use_cases_outbox_and_review_timer() {
     let db = fw_test::postgres()
         .await
         .unwrap()
         .fresh_database()
         .await
         .unwrap();
+    let platform_url = start_token_endpoint().await;
 
     let mut app = AppBuilder::new(AppName::of(APPLICATION_CODE))
         .config_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/config"))
@@ -243,20 +419,29 @@ async fn postgres_end_to_end_use_cases_and_outbox() {
             ("DATABASE_INSTANCES_MAIN_URL", db.jdbc_url.as_str()),
             ("DATABASE_INSTANCES_MAIN_USERNAME", db.username.as_str()),
             ("DATABASE_INSTANCES_MAIN_PASSWORD", db.password.as_str()),
+            ("FLOWCATALYST_ENABLED", "true"),
+            ("FLOWCATALYST_BASE_URL", platform_url.as_str()),
+            ("FLOWCATALYST_CLIENT_ID", "test-client"),
+            ("FLOWCATALYST_CLIENT_SECRET", "test-only-client-secret"),
+            ("FLOWCATALYST_RECEIVERS_SIGNING_SECRET", SIGNING_SECRET),
         ]));
     let declared = declare(&mut app);
     let mut built_services = None;
+    let mut built_clock = None;
     let _built = app
         .configure()
         .await
         .unwrap()
         .build(async |boot: &mut Boot| {
+            built_clock = Some(boot.clock());
             built_services = Some(build(boot, &declared).await?);
             Ok(())
         })
         .await
         .unwrap();
     let services = built_services.unwrap();
+    let clock = built_clock.unwrap();
+    let client = TestClient::new(services.dispatcher.clone());
 
     let editor = Context::new(ClientId::new("acme").unwrap())
         .with_principal(PrincipalId::new("user-1").unwrap())
@@ -265,6 +450,7 @@ async fn postgres_end_to_end_use_cases_and_outbox() {
             Permission::try_from(domain::MANAGE_PERMISSION).unwrap(),
         ]);
 
+    // Open: the sample item, its event, its audit row and the review timer, in one transaction.
     let opened = services
         .use_cases
         .run(
@@ -276,6 +462,86 @@ async fn postgres_end_to_end_use_cases_and_outbox() {
         .unwrap()
         .into_inner()
         .unwrap();
+    assert_eq!(outbox_count(&services.db, "EVENT").await, 1);
+    assert_eq!(outbox_count(&services.db, "AUDIT_LOG").await, 1);
+    assert_eq!(outbox_count(&services.db, "DISPATCH_JOB").await, 1);
+
+    // The timer as the use case wrote it: held until the review is due, to the review endpoint.
+    let (timer,): (String,) =
+        sqlx::query_as("SELECT payload FROM outbox_messages WHERE type = 'DISPATCH_JOB'")
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+    let job: Value = serde_json::from_str(&timer).unwrap();
+    assert_eq!(job["code"], domain::REVIEW_JOB);
+    assert_eq!(
+        job["targetUrl"],
+        services
+            .receivers
+            .dispatch_target(domain::REVIEW_ENDPOINT)
+            .unwrap()
+    );
+    assert_eq!(job["scheduledFor"], fw_core::instant_text(opened.review_at));
+
+    // A person may not flag a sample item: the use case admits only the service principal.
+    let refused = services
+        .use_cases
+        .run(
+            &services.sample_items.flag,
+            &editor,
+            domain::FlagSampleItem {
+                id: opened.sample_item_id.clone(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Authorization);
+
+    // The platform delivers it. The handler flags the sample item, as the service principal.
+    let delivery = TestDelivery::of_job(&timer).unwrap();
+    let answer = deliver_to(
+        &client,
+        SIGNING_SECRET,
+        clock.now(),
+        domain::REVIEW_ENDPOINT,
+        &delivery,
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(answer.json::<Value>().unwrap(), json!({ "ack": true }));
+    let flagged: (bool,) = sqlx::query_as("SELECT flagged FROM sample_items WHERE id = $1")
+        .bind(opened.sample_item_id.as_str())
+        .fetch_one(services.db.pool())
+        .await
+        .unwrap();
+    assert!(flagged.0);
+    assert_eq!(outbox_count(&services.db, "EVENT").await, 2);
+
+    // Delivered again, it is acknowledged and nothing is written: the job was done already.
+    let again = deliver_to(
+        &client,
+        SIGNING_SECRET,
+        clock.now(),
+        domain::REVIEW_ENDPOINT,
+        &delivery,
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.status, 200, "{}", again.text());
+    assert_eq!(outbox_count(&services.db, "EVENT").await, 2);
+
+    // A delivery that is not signed with the secret is refused.
+    let forged = deliver_to(
+        &client,
+        "another-secret",
+        clock.now(),
+        domain::REVIEW_ENDPOINT,
+        &delivery,
+    )
+    .await
+    .unwrap();
+    assert_eq!(forged.status, 401, "{}", forged.text());
 
     // Closing once commits an event; closing a second time is an idempotent NoChange.
     let closed = services
@@ -304,6 +570,49 @@ async fn postgres_end_to_end_use_cases_and_outbox() {
         .unwrap();
     assert!(second_close.into_inner().is_none());
 
+    // A sample item closed before its review is due: the timer still arrives, and changes nothing.
+    let second = services
+        .use_cases
+        .run(
+            &services.sample_items.open,
+            &editor,
+            domain::OpenSampleItem::parse("Second item").unwrap(),
+        )
+        .await
+        .unwrap()
+        .into_inner()
+        .unwrap();
+    services
+        .use_cases
+        .run(
+            &services.sample_items.close,
+            &editor,
+            domain::CloseSampleItem {
+                id: second.sample_item_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let events_before = outbox_count(&services.db, "EVENT").await;
+    let (second_timer,): (String,) = sqlx::query_as(
+        "SELECT payload FROM outbox_messages WHERE type = 'DISPATCH_JOB' AND payload LIKE $1",
+    )
+    .bind(format!("%{}%", second.sample_item_id.as_str()))
+    .fetch_one(services.db.pool())
+    .await
+    .unwrap();
+    let late = deliver_to(
+        &client,
+        SIGNING_SECRET,
+        clock.now(),
+        domain::REVIEW_ENDPOINT,
+        &TestDelivery::of_job(&second_timer).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(late.status, 200, "{}", late.text());
+    assert_eq!(outbox_count(&services.db, "EVENT").await, events_before);
+
     // Another client cannot see or close the record.
     let other_client = Context::new(ClientId::new("other").unwrap())
         .with_principal(PrincipalId::new("user-2").unwrap())
@@ -323,10 +632,6 @@ async fn postgres_end_to_end_use_cases_and_outbox() {
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::NotFound);
 
-    // Outbox holds 2 EVENT + 2 AUDIT_LOG rows (second close wrote nothing).
-    let counts: (i64,) = sqlx::query_as("SELECT count(*) FROM outbox_messages")
-        .fetch_one(services.db.pool())
-        .await
-        .unwrap();
-    assert_eq!(counts.0, 4);
+    // What `sync` would send, from the running service: the definitions passed the catalog.
+    assert_eq!(services.catalog.event_types().len(), 3);
 }

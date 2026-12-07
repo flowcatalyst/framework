@@ -139,10 +139,12 @@ workspace has, and a dependency only the workspace's lock file pins.
 - The service is the one `fw new --lang rust` writes. It is the check's subject because it is what a
   new service starts as, and it uses what a service uses: settings and secret settings read from
   configuration, a database with migrations, use cases whose events and audit rows are written to
-  the outbox in the use case's transaction, event types, roles and subscriptions declared in code
-  and sent by `sync`, a receiver for the platform's deliveries, sign-in, the admin area,
+  the outbox in the use case's transaction, a durable timer written to the outbox with the record
+  that needs it, event types and roles declared in code and sent by `sync`, a receiver on a named
+  dispatch endpoint that the timer is delivered to, signed, in a test, sign-in, the admin area,
   server-rendered pages, and an OpenAPI document generated from the declared operations and
-  compared with the committed one. A capability the template stops using is a capability the
+  compared with the committed one ([application template contract](application-template.md)
+  section 10a). A capability the template stops using is a capability the
   release check stops proving, so the template does not drop one without this list changing.
 - `make -C go rust-template-git-check REV=<commit>` (the release script runs it with `HEAD`):
   generates the service with each answer set, rewrites every `fw-*` dependency to this repository

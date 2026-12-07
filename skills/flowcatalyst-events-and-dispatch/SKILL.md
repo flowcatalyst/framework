@@ -46,7 +46,7 @@ registered for its code, as an event reaches the handler registered for its type
 | Handler, default | `flowcatalyst.OnDispatch(fc.Receivers(), pattern, h)` | `receivers.onDispatch(pattern, h)` | `receivers.on_dispatch(pattern, h)` |
 | Handler, named | `flowcatalyst.OnDispatchNamed(fc.Receivers(), endpoint, pattern, h)` | `receivers.onDispatch(endpoint, pattern, h)` | `receivers.on_dispatch_named(endpoint, pattern, h)` |
 | Own target URL | `fc.DispatchTarget(endpoint)` | `receivers.dispatchTarget(endpoint)` | `receivers.dispatch_target(endpoint)` |
-| Definitions | `d.Definitions(mod).EventTypeOf(...)`, `flowcatalyst.NewSubscription(...).InPool(pool)` | `Definitions.in(app.module(id)).eventType(...)`, `Definition.Subscription.of(...).inPool(pool)` | `fw-flowcatalyst` `definitions` and `PlatformClient` sync payloads |
+| Definitions | `d.Definitions(mod).EventTypeOf(...)`, `flowcatalyst.NewSubscription(...).InPool(pool)` | `Definitions.in(app.module(id)).eventType(...)`, `Definition.Subscription.of(...).inPool(pool)` | `Definitions::new()`, `defs.module(id).event_type(...)`, `SubscriptionDef::new(...).in_pool(pool)`, `defs.catalog(...)`, `SyncCommand::new(platform, catalog)` |
 
 A named endpoint is `POST {flowcatalyst.receivers.path}/dispatch/{endpoint}` (prefix `/fc` by
 default); its name matches `[a-z0-9][a-z0-9._-]{0,63}`. A subscription's target is that path,

@@ -4,10 +4,12 @@ Sample Title (`sample-app`) is a Rust (edition 2024, toolchain 1.98.1) service o
 framework, made by `fw new --lang rust`. Where code lives:
 
 - `src/main.rs` calls `fw_core::launch` (`serve`, `openapi`, `sync`); `src/app.rs` declares modules,
-  settings, roles, auth, admin sections, UI views and HTTP routes in one linear `build` function.
-- `src/sample_items.rs` holds the `SampleItem` aggregate, events, repository, use cases, typed HTTP
-  operations, admin overview and server-rendered UI page (`fw-ui`). A second aggregate is a second
-  module beside it, declared and built in `src/app.rs` (skill `flowcatalyst-application-layout`).
+  settings, the definitions `sync` sends (event types and roles), the receivers, auth, admin
+  sections, UI views and HTTP routes in one linear `build` function.
+- `src/sample_items.rs` holds the `SampleItem` aggregate, events, repository, use cases, the review
+  timer's receiver, typed HTTP operations, admin overview and server-rendered UI page (`fw-ui`). A
+  second aggregate is a second module beside it, declared and built in `src/app.rs` (skill
+  `flowcatalyst-application-layout`).
 - `migrations/` holds SQL migrations; `config/` holds settings; `web/openapi.json` is generated and
   committed; `tests/service.rs` holds integration and contract tests.
 
@@ -27,8 +29,14 @@ framework, made by `fw new --lang rust`. Where code lives:
   call `jiff::Timestamp::now` or `std::time::SystemTime::now` (`clippy.toml` forbids both).
 - The client comes from `fw_core::Context`, never from a request body, path or query; every query
   on an aggregate table filters on `client_id`.
-- A permission is declared on the `OperationBuilder` and checked again in `UseCase::authorize`;
-  roles are mapped in `src/app.rs` and checked against operators-only admin sections.
+- A permission is declared on the `OperationBuilder` and checked again in `UseCase::authorize`.
+  A role is written once, in `roles()` in `src/app.rs`: `sync` declares it to the platform and the
+  sign-in maps it to its permissions. No role grants a wildcard.
+- An event type a use case writes is declared in `definitions()` in `src/app.rs`, or the platform
+  refuses the event.
+- A deadline or a reminder is a dispatch job with `scheduled_for`, added to the plan with
+  `and_dispatch`, never a timer in memory. Its handler is on a named dispatch endpoint of its own,
+  claims the delivery with `claim_once` and runs a use case with `run_joined` in one transaction.
 - No secret in the repository: values come from environment variables or `config/secrets.local.yaml`
   (read only when `APP_ENV` is `local` or `test`).
 - Never edit `web/openapi.json` by hand; regenerate it with `make openapi`.

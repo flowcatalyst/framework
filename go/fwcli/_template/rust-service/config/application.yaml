@@ -37,6 +37,6 @@ flowcatalyst:
   application: sample-app
   base-url: http://localhost:8080
   client-id: ""
+  # This service's address as the platform sees it: the review timer is sent to
+  # <this>/fc/dispatch/sample-items-review. FLOWCATALYST_SUBSCRIPTION_TARGET_BASE_URL.
   subscription-target-base-url: http://localhost:18091
-  receivers:
-    enabled: false

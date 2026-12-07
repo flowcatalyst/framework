@@ -104,6 +104,20 @@ segment must equal `flowcatalyst.application`); a bad one fails start-up.
   `POST /api/applications/{app}/mail-types/sync` (a route the platform does not have yet).
   `OnMailOutcomes` adds the subscription of the platform's mail outcome events to the catalog at
   build time, as `ServeLongRuns` adds its event type.
+- **Rust (2026-12-07, `fw-flowcatalyst`).** The definitions are collected in code
+  (`Definitions::new()`, `defs.module(id)` with `event_type`, `permission`, `role`, `subscription`,
+  `connection`, `dispatch_pool`, `scheduled_job`, `process`, `docs`; `admin_definitions(sections)`
+  for the admin sections' permissions and the `admin` role), validated into a `Catalog`
+  (`defs.catalog(application, config)`: unique codes, no wildcard in a role, targets resolved, the
+  operators-only rule) and sent by `sync(client, catalog, mode)` or the command
+  `SyncCommand::new(platform, catalog)` (`sync`, `sync --dry-run`; exit 0, 1 for a failed category,
+  2 for a disabled platform or a bad argument). Categories in order: roles, event types,
+  connections, dispatch pools, subscriptions, processes, scheduled jobs, docs; a failed category
+  does not stop the rest. A role is sent by its short name. Not built in Rust: sync on boot
+  (`flowcatalyst.sync.on-boot`); a seam that joins the other modules' categories (mail types,
+  flags, meters, push, the MCP resource) to the one report, each of which still builds its own
+  payload; adding a module's event types (the long-run end event) to the catalog for the
+  application; a conformance vector for the sync bodies.
 - **Docs sync:** the platform has `POST /api/applications/{appCode}/docs/sync` but the Java SDK
   has no docs category. Platform/SDK work: add it to the SDK; until then `docs(...)` definitions
   are accepted and skipped with a warning.
