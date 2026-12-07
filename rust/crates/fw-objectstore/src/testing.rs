@@ -187,6 +187,44 @@ pub mod cases {
         assert_eq!(result.len(), 512);
         assert!(result.iter().all(|b| *b == result[0]));
     }
+
+    /// `put_object`/`get_object` preserve content types, default to `application/octet-stream`,
+    /// replace them on overwrite, and refuse invalid media types.
+    pub async fn content_type_is_stored_replaced_and_validated(h: &impl ObjectStoreHarness) {
+        let s = h.store();
+        let k = key("ct");
+        s.put(&k, b"raw").await.unwrap();
+        let obj = s.get_object(&k).await.unwrap().unwrap();
+        assert_eq!(obj.content, b"raw");
+        assert_eq!(obj.content_type, crate::DEFAULT_CONTENT_TYPE);
+
+        s.put_object(&k, b"{}", "application/json; charset=utf-8")
+            .await
+            .unwrap();
+        let obj = s.get_object(&k).await.unwrap().unwrap();
+        assert_eq!(obj.content, b"{}");
+        assert_eq!(obj.content_type, "application/json; charset=utf-8");
+
+        s.put_object(&k, b"plain", "").await.unwrap();
+        let obj = s.get_object(&k).await.unwrap().unwrap();
+        assert_eq!(obj.content_type, crate::DEFAULT_CONTENT_TYPE);
+
+        for bad in [
+            "not-a-type",
+            "text/plain\r\nX-Inject: 1",
+            "text/plain; bad",
+            "text/",
+            "/plain",
+        ] {
+            assert!(
+                matches!(
+                    s.put_object(&k, b"x", bad).await,
+                    Err(ObjectStoreError::Argument(_))
+                ),
+                "expected invalid media type refusal for {bad:?}"
+            );
+        }
+    }
 }
 
 /// Runs every case, one after another, in the calling test.
@@ -202,6 +240,7 @@ pub async fn run_all(h: &impl ObjectStoreHarness) {
     cases::keys_that_could_escape_or_are_malformed_are_refused(h).await;
     cases::content_over_the_limit_is_refused_and_nothing_is_stored(h).await;
     cases::concurrent_puts_to_one_key_leave_one_whole_value(h).await;
+    cases::content_type_is_stored_replaced_and_validated(h).await;
 }
 
 /// Expands to one test per contract case, each with `$harness.await` for its harness; `$attr` is
@@ -220,7 +259,8 @@ macro_rules! object_store_suite {
             a_caller_cannot_change_a_stored_value_afterwards,
             keys_that_could_escape_or_are_malformed_are_refused,
             content_over_the_limit_is_refused_and_nothing_is_stored,
-            concurrent_puts_to_one_key_leave_one_whole_value
+            concurrent_puts_to_one_key_leave_one_whole_value,
+            content_type_is_stored_replaced_and_validated
         );
     };
     (@cases $harness:expr, #[$attr:meta], $($case:ident),*) => {

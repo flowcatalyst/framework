@@ -175,6 +175,7 @@ async fn run(
         fs::write(dir.path().join(name), text).unwrap();
     }
     let mut app = AppBuilder::new(AppName::of("vectors"))
+        .without_key_rules()
         .config_dir(dir.path())
         .environment(Environment::from_pairs(env.clone()));
     // Consecutive declarations of one module go to one module, in order.

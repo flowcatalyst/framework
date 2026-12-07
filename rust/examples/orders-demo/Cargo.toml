@@ -8,8 +8,10 @@ license.workspace = true
 publish = false
 
 [dependencies]
+fw-auth = { workspace = true }
 fw-core = { workspace = true, features = ["sqlx"] }
 fw-db = { workspace = true }
+fw-http = { workspace = true }
 fw-usecase = { workspace = true }
 serde = { workspace = true }
 sqlx = { workspace = true }

@@ -84,6 +84,7 @@ impl Demo {
             )
             .await?
             .into_inner()
+            .unwrap()
             .order_id)
     }
 
@@ -95,6 +96,7 @@ impl Demo {
             .run(&self.app.orders.add_line, ctx, cmd)
             .await?
             .into_inner()
+            .unwrap()
             .line_count)
     }
 
@@ -106,6 +108,7 @@ impl Demo {
             .run(&self.app.orders.cancel_order, ctx, cmd)
             .await?
             .into_inner()
+            .unwrap()
             .line_count)
     }
 

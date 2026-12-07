@@ -50,6 +50,7 @@ impl Module for RedisModule {
                     KeySpec::new("url", KeyType::String).required(),
                     KeySpec::new("password", KeyType::Secret),
                     KeySpec::new("timeout", KeyType::Duration),
+                    KeySpec::new("pool.max", KeyType::Integer),
                 ],
             ));
         RedisDeclared {
@@ -155,7 +156,7 @@ impl RedisConnections {
                     )?;
                     by_name.insert(instance.name().to_owned(), c);
                 }
-                Err(p) => problems.push(p),
+                Err(ps) => problems.extend(ps),
             }
         }
         if !problems.is_empty() {
@@ -203,20 +204,53 @@ fn problem(name: &str, message: impl Into<String>) -> Problem {
     )
 }
 
-async fn open(instance: &InstanceConfig) -> Result<RedisConnection, Problem> {
+fn key_problem(name: &str, key: &str, message: impl Into<String>) -> Problem {
+    Problem::new(
+        Some(ID.as_str()),
+        Some(&format!("redis.instances.{name}.{key}")),
+        message,
+    )
+}
+
+async fn open(instance: &InstanceConfig) -> Result<RedisConnection, Vec<Problem>> {
     let name = instance.name();
-    let url = instance.string("url").unwrap_or_default();
-    let mut info = url
-        .into_connection_info()
-        .map_err(|e| problem(name, format!("url is not a redis:// URL: {e}")))?;
-    if let Some(password) = instance.secret("password").filter(|p| !p.is_empty()) {
-        info.redis.password = Some(password.reveal().to_owned());
-    }
+    let mut problems = Vec::new();
+
     let timeout = instance
         .duration("timeout")
         .unwrap_or(Duration::from_secs(2));
+    if timeout.is_zero() || timeout > Duration::from_secs(300) {
+        problems.push(key_problem(
+            name,
+            "timeout",
+            "must be greater than 0 and at most 5m",
+        ));
+    }
+    let pool_max = instance.integer("pool.max").unwrap_or(16);
+    if !(1..=1000).contains(&pool_max) {
+        problems.push(key_problem(name, "pool.max", "must be 1 to 1000"));
+    }
+
+    let url = instance.string("url").unwrap_or_default();
+    if !(url.starts_with("redis://") || url.starts_with("rediss://")) {
+        problems.push(key_problem(
+            name,
+            "url",
+            "must start with redis:// or rediss://",
+        ));
+    }
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+
+    let mut info = url
+        .into_connection_info()
+        .map_err(|e| vec![problem(name, format!("url is not a redis:// URL: {e}"))])?;
+    if let Some(password) = instance.secret("password").filter(|p| !p.is_empty()) {
+        info.redis.password = Some(password.reveal().to_owned());
+    }
     let client =
-        Client::open(info).map_err(|e| problem(name, format!("url is not usable: {e}")))?;
+        Client::open(info).map_err(|e| vec![problem(name, format!("url is not usable: {e}"))])?;
     let config = ConnectionManagerConfig::new()
         .set_connection_timeout(timeout)
         .set_response_timeout(timeout)
@@ -224,20 +258,20 @@ async fn open(instance: &InstanceConfig) -> Result<RedisConnection, Problem> {
     let manager = ConnectionManager::new_with_config(client, config)
         .await
         .map_err(|e| {
-            problem(
+            vec![problem(
                 name,
                 format!("cannot connect to Redis instance '{name}': {e}"),
-            )
+            )]
         })?;
     let connection = RedisConnection {
         name: Arc::from(name),
         manager,
     };
     connection.ping().await.map_err(|e| {
-        problem(
+        vec![problem(
             name,
             format!("cannot connect to Redis instance '{name}': {e}"),
-        )
+        )]
     })?;
     Ok(connection)
 }

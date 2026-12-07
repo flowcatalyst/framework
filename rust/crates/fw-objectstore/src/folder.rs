@@ -1,7 +1,8 @@
 //! The `folder` driver: a file per value under one folder, a key's `/` being folders. A put writes
 //! a hidden temporary file beside the target and renames it into place, so a reader sees the old
-//! value or the new one. Keys cannot start a segment with a dot (see [`crate::check_key`]), so
-//! temporary files never collide with a key and a key cannot leave the folder.
+//! value or the new one. A non-default content type is stored beside the value in
+//! `.<name>.content-type`. Keys cannot start a segment with a dot (see [`crate::check_key`]), so
+//! temporary and metadata files never collide with a key and a key cannot leave the folder.
 
 use std::error::Error;
 use std::io::{self, ErrorKind};
@@ -11,7 +12,10 @@ use fw_core::BoxFuture;
 use tokio::fs;
 
 use crate::key::check_key;
-use crate::store::{ObjectStore, ObjectStoreError, check_put};
+use crate::store::{
+    DEFAULT_CONTENT_TYPE, MAX_CONTENT_TYPE_LENGTH, ObjectStore, ObjectStoreError, StoredObject,
+    check_content_type, check_put_object, content_type_or_default,
+};
 
 /// Values as files. Build it with [`crate::FolderStore`], which applies the environment guard.
 pub struct FolderObjectStore {
@@ -38,6 +42,14 @@ impl FolderObjectStore {
         let target = self.root.join(key);
         let dir = target.parent().unwrap_or(&self.root).to_path_buf();
         Ok((target, dir))
+    }
+
+    fn type_file(target: &Path) -> PathBuf {
+        let name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        target.with_file_name(format!(".{name}.content-type"))
     }
 
     fn failed(
@@ -75,26 +87,55 @@ impl FolderObjectStore {
         }
     }
 
-    async fn write(&self, key: &str, content: &[u8]) -> Result<(), ObjectStoreError> {
-        let (target, dir) = self.target(key)?;
-        fs::create_dir_all(&dir)
-            .await
-            .map_err(|e| self.failed("write", key, e))?;
-        self.refuse_links(&dir).await?;
+    async fn atomic_replace(
+        &self,
+        dir: &Path,
+        target: &Path,
+        content: &[u8],
+        what: &str,
+        key: &str,
+    ) -> Result<(), ObjectStoreError> {
         let tmp = dir.join(format!(".tmp-{:032x}", rand::random::<u128>()));
         let written = async {
             fs::write(&tmp, content).await?;
-            fs::rename(&tmp, &target).await
+            fs::rename(&tmp, target).await
         }
         .await;
         if let Err(e) = written {
-            // the temporary file is hidden and harmless if this fails too
             if let Err(cleanup) = fs::remove_file(&tmp).await
                 && cleanup.kind() != ErrorKind::NotFound
             {
                 tracing::debug!(error = %cleanup, "cannot remove a temporary file");
             }
-            return Err(self.failed("write", key, e));
+            return Err(self.failed(what, key, e));
+        }
+        Ok(())
+    }
+
+    async fn write(
+        &self,
+        key: &str,
+        content: &[u8],
+        content_type: &str,
+    ) -> Result<(), ObjectStoreError> {
+        let (target, dir) = self.target(key)?;
+        fs::create_dir_all(&dir)
+            .await
+            .map_err(|e| self.failed("write", key, e))?;
+        self.refuse_links(&dir).await?;
+        self.atomic_replace(&dir, &target, content, "write", key)
+            .await?;
+        let ct = content_type_or_default(content_type);
+        let meta = Self::type_file(&target);
+        if ct == DEFAULT_CONTENT_TYPE {
+            match fs::remove_file(&meta).await {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => return Err(self.failed("write the content type of", key, e)),
+            }
+        } else {
+            self.atomic_replace(&dir, &meta, ct.as_bytes(), "write the content type of", key)
+                .await?;
         }
         Ok(())
     }
@@ -103,7 +144,6 @@ impl FolderObjectStore {
     async fn is_value(&self, target: &Path) -> Result<bool, io::Error> {
         match fs::symlink_metadata(target).await {
             Ok(meta) => Ok(meta.is_file()),
-            // absent, or a key that is a value used as a folder
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
                 Ok(false)
             }
@@ -111,7 +151,39 @@ impl FolderObjectStore {
         }
     }
 
-    async fn read(&self, key: &str) -> Result<Option<Vec<u8>>, ObjectStoreError> {
+    async fn read_content_type(
+        &self,
+        target: &Path,
+        key: &str,
+    ) -> Result<String, ObjectStoreError> {
+        let meta = Self::type_file(target);
+        let bytes = match fs::read(&meta).await {
+            Ok(b) => b,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(DEFAULT_CONTENT_TYPE.to_owned()),
+            Err(e) => return Err(self.failed("read the content type of", key, e)),
+        };
+        if bytes.len() > MAX_CONTENT_TYPE_LENGTH {
+            return Err(ObjectStoreError::failed(format!(
+                "object store '{}': the content type file of '{key}' does not hold a content type",
+                self.name
+            )));
+        }
+        let Ok(ct) = String::from_utf8(bytes) else {
+            return Err(ObjectStoreError::failed(format!(
+                "object store '{}': the content type file of '{key}' does not hold a content type",
+                self.name
+            )));
+        };
+        if ct.is_empty() || check_content_type(&ct).is_err() {
+            return Err(ObjectStoreError::failed(format!(
+                "object store '{}': the content type file of '{key}' does not hold a content type",
+                self.name
+            )));
+        }
+        Ok(ct)
+    }
+
+    async fn read(&self, key: &str) -> Result<Option<StoredObject>, ObjectStoreError> {
         let (target, dir) = self.target(key)?;
         if !self
             .is_value(&target)
@@ -132,11 +204,16 @@ impl FolderObjectStore {
                 self.name, self.max_bytes
             )));
         }
-        match fs::read(&target).await {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(self.failed("read", key, e)),
-        }
+        let bytes = match fs::read(&target).await {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(self.failed("read", key, e)),
+        };
+        let content_type = self.read_content_type(&target, key).await?;
+        Ok(Some(StoredObject {
+            content: bytes,
+            content_type,
+        }))
     }
 
     async fn remove(&self, key: &str) -> Result<(), ObjectStoreError> {
@@ -152,6 +229,11 @@ impl FolderObjectStore {
                 Err(e) if e.kind() == ErrorKind::NotFound => {}
                 Err(e) => return Err(self.failed("delete", key, e)),
             }
+            match fs::remove_file(Self::type_file(&target)).await {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => return Err(self.failed("delete the content type of", key, e)),
+            }
         }
         Ok(())
     }
@@ -162,18 +244,22 @@ impl ObjectStore for FolderObjectStore {
         &self.name
     }
 
-    fn put<'a>(
+    fn put_object<'a>(
         &'a self,
         key: &'a str,
         content: &'a [u8],
+        content_type: &'a str,
     ) -> BoxFuture<'a, Result<(), ObjectStoreError>> {
         Box::pin(async move {
-            check_put(key, content, self.max_bytes)?;
-            self.write(key, content).await
+            check_put_object(key, content, content_type, self.max_bytes)?;
+            self.write(key, content, content_type).await
         })
     }
 
-    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, ObjectStoreError>> {
+    fn get_object<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<StoredObject>, ObjectStoreError>> {
         Box::pin(self.read(key))
     }
 

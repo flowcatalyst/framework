@@ -6,16 +6,34 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use fw_core::background::LoopOptions;
+use fw_core::config::{Key, Present, Setting, SettingHandle};
 use fw_core::health::HealthReport;
-use fw_core::{AppBuilder, Boot, StartupError};
+use fw_core::{AppBuilder, Boot, Declarations, Module, ModuleId, StartupError};
 use fw_db::{DatabaseDeclared, DatabaseModule, Databases};
 use fw_locks::{
-    LeaseLength, LockGate, LockKey, LockName, Locks, LocksDeclared, LocksModule, MaxWait, WithLock,
+    LeaseLength, LockGate, LockKey, LockName, LockStores, Locks, LocksDeclared, LocksModule,
+    MaxWait, WithLock,
 };
 use fw_redis::{RedisConnections, RedisDeclared, RedisModule};
 
 const DEMO: LockName = LockName::of("locks-demo");
 const HEARTBEAT: LockName = LockName::of("locks-demo-heartbeat");
+const REDIS_PREFIX: Setting<String, Present> = Setting::new(
+    Key::of("demo.redis-prefix"),
+    "Prefix for Redis lock keys in the demo.",
+)
+.default("fw:lock:");
+
+struct DemoSettingsModule;
+impl Module for DemoSettingsModule {
+    type Declared = SettingHandle<String, Present>;
+    fn id(&self) -> ModuleId {
+        ModuleId::of("locks-demo")
+    }
+    fn declare(self, d: &mut Declarations<'_>) -> Self::Declared {
+        d.setting(REDIS_PREFIX)
+    }
+}
 
 /// Where the demo writes what happens, in order: the binary prints it, the test reads it.
 #[derive(Debug, Clone, Default)]
@@ -45,7 +63,8 @@ impl Journal {
 pub struct Declared {
     database: DatabaseDeclared,
     redis: RedisDeclared,
-    locks: LocksDeclared,
+    _locks: LocksDeclared,
+    redis_prefix: SettingHandle<String, Present>,
 }
 
 /// Adds the modules.
@@ -53,7 +72,8 @@ pub fn declare(app: &mut AppBuilder) -> Declared {
     Declared {
         database: app.module(DatabaseModule),
         redis: app.module(RedisModule),
-        locks: app.module(LocksModule),
+        _locks: app.module(LocksModule),
+        redis_prefix: app.module(DemoSettingsModule),
     }
 }
 
@@ -75,7 +95,15 @@ pub async fn build(
         j.write("shutdown: after the database pools' own close was queued")
     });
     let redis = RedisConnections::connect(boot, &declared.redis).await?;
-    let locks = Locks::builder(boot, &declared.locks)
+    let prefix = boot.config().get(declared.redis_prefix);
+    let locks = Locks::builder()
+        .store("main", LockStores::database())
+        .store(
+            "shared",
+            LockStores::redis_with(Some("default".to_owned()), prefix),
+        )
+        .store("local", LockStores::memory())
+        .default_store("main")
         .databases(&dbs)
         .redis(&redis)
         .build()

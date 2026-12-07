@@ -8,7 +8,15 @@ use fw_db::{DbError, Tx};
 use crate::aggregate::{Aggregate, Loaded, Version, VersionCheck, Write};
 use crate::dispatch::DispatchJob;
 use crate::event::{DomainEvent, ErasedEvent};
+use crate::push::Push;
 use crate::repository::Repository;
+
+/// Writes an append-only row (an activity entry, a log line, a projection) inside a plan's
+/// transaction. Never version-checked and never the audit subject.
+pub trait Appender<R>: Send + Sync {
+    /// Inserts `row` inside `tx`.
+    fn append<'a>(&'a self, tx: &'a mut Tx, row: &'a R) -> BoxFuture<'a, Result<(), DbError>>;
+}
 
 /// What applying one write gave.
 pub(crate) enum Applied {
@@ -21,8 +29,8 @@ pub(crate) enum Applied {
 
 /// One planned write, its type erased.
 pub(crate) trait Persist: Send + Sync {
-    fn client(&self) -> &ClientId;
-    fn entity(&self) -> (&'static str, &str);
+    /// `Some((client, entity_type, entity_id))` for an aggregate step; `None` for an append-only step.
+    fn aggregate(&self) -> Option<(&ClientId, &'static str, &str)>;
     fn apply<'t>(&'t self, tx: &'t mut Tx) -> BoxFuture<'t, Result<Applied, DbError>>;
 }
 
@@ -47,19 +55,12 @@ struct Save<'a, A, R> {
 }
 
 impl<A: Aggregate, R: Repository<A>> Persist for Save<'_, A, R> {
-    fn client(&self) -> &ClientId {
-        match &self.write {
-            Write::Insert(f) => &f.client,
-            Write::Update(l) => &l.client,
-        }
-    }
-
-    fn entity(&self) -> (&'static str, &str) {
-        let a = match &self.write {
-            Write::Insert(f) => &f.value,
-            Write::Update(l) => &l.value,
+    fn aggregate(&self) -> Option<(&ClientId, &'static str, &str)> {
+        let (client, a) = match &self.write {
+            Write::Insert(f) => (&f.client, &f.value),
+            Write::Update(l) => (&l.client, &l.value),
         };
-        (A::entity_type(), a.id().as_ref())
+        Some((client, A::entity_type(), a.id().as_ref()))
     }
 
     fn apply<'t>(&'t self, tx: &'t mut Tx) -> BoxFuture<'t, Result<Applied, DbError>> {
@@ -85,12 +86,12 @@ struct Delete<'a, A, R> {
 }
 
 impl<A: Aggregate, R: Repository<A>> Persist for Delete<'_, A, R> {
-    fn client(&self) -> &ClientId {
-        &self.loaded.client
-    }
-
-    fn entity(&self) -> (&'static str, &str) {
-        (A::entity_type(), self.loaded.value.id().as_ref())
+    fn aggregate(&self) -> Option<(&ClientId, &'static str, &str)> {
+        Some((
+            &self.loaded.client,
+            A::entity_type(),
+            self.loaded.value.id().as_ref(),
+        ))
     }
 
     fn apply<'t>(&'t self, tx: &'t mut Tx) -> BoxFuture<'t, Result<Applied, DbError>> {
@@ -105,10 +106,29 @@ impl<A: Aggregate, R: Repository<A>> Persist for Delete<'_, A, R> {
     }
 }
 
+struct Append<'a, R, A> {
+    row: R,
+    appender: &'a A,
+}
+
+impl<R: Send + Sync, A: Appender<R>> Persist for Append<'_, R, A> {
+    fn aggregate(&self) -> Option<(&ClientId, &'static str, &str)> {
+        None
+    }
+
+    fn apply<'t>(&'t self, tx: &'t mut Tx) -> BoxFuture<'t, Result<Applied, DbError>> {
+        Box::pin(async move {
+            self.appender.append(tx, &self.row).await?;
+            Ok(Applied::Done)
+        })
+    }
+}
+
 pub(crate) enum StepEvent<'a> {
     /// The plan's result event.
     Result,
     Other(Box<dyn ErasedEvent + 'a>),
+    None,
 }
 
 pub(crate) struct Step<'a> {
@@ -116,26 +136,54 @@ pub(crate) struct Step<'a> {
     pub(crate) event: StepEvent<'a>,
 }
 
-/// What a use case's `execute` decided to write: aggregates in order, an event per step (the first
-/// is the use case's result), and dispatch jobs. Built with [`Plan::save`], [`Plan::delete`] or
-/// [`Plan::emit`], then `and_*`. Only the runner applies a plan.
+/// What a use case's `execute` decided to write: aggregates/appends in order, events, dispatch
+/// jobs, and pushes — or an idempotent [`Plan::no_change`] with nothing written.
 pub struct Plan<'a, E> {
-    pub(crate) result: E,
+    pub(crate) result: Option<E>,
+    pub(crate) no_change_reason: Option<String>,
     pub(crate) steps: Vec<Step<'a>>,
     pub(crate) jobs: Vec<DispatchJob>,
+    pub(crate) pushes: Vec<Push>,
 }
 
 impl<E: fmt::Debug> fmt::Debug for Plan<'_, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Plan")
             .field("result", &self.result)
+            .field("no_change_reason", &self.no_change_reason)
             .field("steps", &self.steps.len())
             .field("jobs", &self.jobs.len())
+            .field("pushes", &self.pushes.len())
             .finish()
     }
 }
 
 impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
+    /// An idempotent no-op: nothing is written, no transaction is opened, and metrics record
+    /// `outcome="no_change"`.
+    #[must_use]
+    pub fn no_change() -> Self {
+        Self {
+            result: None,
+            no_change_reason: None,
+            steps: Vec::new(),
+            jobs: Vec::new(),
+            pushes: Vec::new(),
+        }
+    }
+
+    /// An idempotent no-op with a caller-visible reason.
+    #[must_use]
+    pub fn no_change_because(reason: impl Into<String>) -> Self {
+        Self {
+            result: None,
+            no_change_reason: Some(reason.into()),
+            steps: Vec::new(),
+            jobs: Vec::new(),
+            pushes: Vec::new(),
+        }
+    }
+
     /// Saves an aggregate (an insert for [`crate::Fresh`], an update for [`Loaded`]) with the
     /// result event.
     pub fn save<A, R>(write: impl Into<Write<A>>, repo: &'a R, event: E) -> Self
@@ -144,7 +192,8 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         R: Repository<A>,
     {
         Self {
-            result: event,
+            result: Some(event),
+            no_change_reason: None,
             steps: vec![Step {
                 write: Some(Box::new(Save {
                     write: write.into(),
@@ -153,6 +202,7 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
                 event: StepEvent::Result,
             }],
             jobs: Vec::new(),
+            pushes: Vec::new(),
         }
     }
 
@@ -163,7 +213,8 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         R: Repository<A>,
     {
         Self {
-            result: event,
+            result: Some(event),
+            no_change_reason: None,
             steps: vec![Step {
                 write: Some(Box::new(Delete {
                     loaded: aggregate,
@@ -172,18 +223,21 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
                 event: StepEvent::Result,
             }],
             jobs: Vec::new(),
+            pushes: Vec::new(),
         }
     }
 
     /// Writes only the result event.
     pub fn emit(event: E) -> Self {
         Self {
-            result: event,
+            result: Some(event),
+            no_change_reason: None,
             steps: vec![Step {
                 write: None,
                 event: StepEvent::Result,
             }],
             jobs: Vec::new(),
+            pushes: Vec::new(),
         }
     }
 
@@ -231,6 +285,21 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         self
     }
 
+    /// Writes an append-only row in the plan's transaction (in plan order). Must accompany at
+    /// least one aggregate step (otherwise the runner fails with `INTERNAL / APPEND_ONLY_PLAN`).
+    #[must_use]
+    pub fn and_append<R, A>(mut self, row: R, appender: &'a A) -> Self
+    where
+        R: Send + Sync + 'a,
+        A: Appender<R>,
+    {
+        self.steps.push(Step {
+            write: Some(Box::new(Append { row, appender })),
+            event: StepEvent::None,
+        });
+        self
+    }
+
     /// Writes another event.
     #[must_use]
     pub fn and_emit(mut self, event: impl DomainEvent + 'a) -> Self {
@@ -248,9 +317,22 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         self
     }
 
-    /// The result event.
+    /// Writes a push message to clients in the same transaction.
     #[must_use]
-    pub fn result(&self) -> &E {
-        &self.result
+    pub fn and_push(mut self, push: Push) -> Self {
+        self.pushes.push(push);
+        self
+    }
+
+    /// Whether this plan is an idempotent no-op.
+    #[must_use]
+    pub fn is_no_change(&self) -> bool {
+        self.result.is_none()
+    }
+
+    /// The result event, when not a no-op.
+    #[must_use]
+    pub fn result(&self) -> Option<&E> {
+        self.result.as_ref()
     }
 }

@@ -53,10 +53,18 @@ impl ObjectStore for Closing {
     fn name(&self) -> &str {
         "c"
     }
-    fn put<'a>(&'a self, _: &'a str, _: &'a [u8]) -> BoxFuture<'a, Result<(), ObjectStoreError>> {
+    fn put_object<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a [u8],
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<(), ObjectStoreError>> {
         Box::pin(async { Ok(()) })
     }
-    fn get<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, ObjectStoreError>> {
+    fn get_object<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<Option<fw_objectstore::StoredObject>, ObjectStoreError>> {
         Box::pin(async { Ok(None) })
     }
     fn delete<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), ObjectStoreError>> {

@@ -1,13 +1,12 @@
-//! The `locks` section, its drivers, and the registry of named lock instances.
+//! The registry of named lock instances, built in code (config-and-code contract section 3.7).
 
 use std::collections::BTreeMap;
-use std::fmt;
+#[cfg(not(any(feature = "postgres", feature = "redis")))]
+use std::marker::PhantomData;
 use std::sync::Arc;
+use std::{fmt, mem};
 
-use fw_core::config::{DriverSpec, InstanceConfig, InstanceSection, InstancesHandle};
-#[cfg(any(feature = "postgres", feature = "redis"))]
-use fw_core::config::{KeySpec, KeyType};
-use fw_core::{Boot, Declarations, Module, ModuleId, Problem, StartupError};
+use fw_core::{Declarations, Module, ModuleId, Problem, StartupError};
 
 use crate::lock::Lock;
 use crate::memory::MemoryLockStore;
@@ -33,25 +32,15 @@ pub fn migration_set() -> fw_core::MigrationSet {
     )
 }
 
-/// Declares the `locks` section with every driver compiled in: `memory` always, `database` with
-/// the feature `postgres` (and its migration set), `redis` with the feature `redis`.
-///
-/// ```yaml
-/// locks:
-///   default: main
-///   instances:
-///     main:   { driver: database }                          # database: optional, the default instance
-///     shared: { driver: redis, connection: default, prefix: "fw:lock:" }
-///     local:  { driver: memory }
-/// ```
+/// Claims the `locks` configuration component (which has no configuration keys: lock stores are
+/// named in code via [`Locks::builder`]) and, with feature `postgres`, contributes the
+/// `locks-database` migration set.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LocksModule;
 
 /// What [`LocksModule`] declared.
 #[derive(Debug, Clone, Copy)]
-pub struct LocksDeclared {
-    instances: InstancesHandle,
-}
+pub struct LocksDeclared;
 
 impl Module for LocksModule {
     type Declared = LocksDeclared;
@@ -61,30 +50,106 @@ impl Module for LocksModule {
     }
 
     fn declare(self, d: &mut Declarations<'_>) -> LocksDeclared {
-        let section =
-            InstanceSection::new("locks", "LockStore").driver(DriverSpec::new("memory", []));
-        #[cfg(feature = "postgres")]
-        let section = section.driver(DriverSpec::new(
-            "database",
-            [KeySpec::new("database", KeyType::String)],
-        ));
-        #[cfg(not(feature = "postgres"))]
-        let section = section.not_compiled("database", "`postgres` of fw-locks");
-        #[cfg(feature = "redis")]
-        let section = section.driver(DriverSpec::new(
-            "redis",
-            [
-                KeySpec::new("connection", KeyType::String),
-                KeySpec::new("prefix", KeyType::String),
-            ],
-        ));
-        #[cfg(not(feature = "redis"))]
-        let section = section.not_compiled("redis", "`redis` of fw-locks");
+        d.claim_component("locks");
         #[cfg(feature = "postgres")]
         d.migrations(migration_set());
-        LocksDeclared {
-            instances: d.instances(section),
+        LocksDeclared
+    }
+}
+
+/// A factory describing which lock driver backs one named lock store.
+#[derive(Clone)]
+pub enum LockStoreFactory {
+    /// In-process memory store (one process only).
+    Memory,
+    /// PostgreSQL store on the default or a named database instance.
+    #[cfg(feature = "postgres")]
+    Database {
+        /// `None` uses the default database instance.
+        instance: Option<String>,
+    },
+    /// Redis store on the default or a named Redis connection, with a key prefix.
+    #[cfg(feature = "redis")]
+    Redis {
+        /// `None` uses the default Redis connection.
+        connection: Option<String>,
+        /// Key prefix (default `fw:lock:`, not blank, at most 100 chars).
+        prefix: String,
+    },
+    /// A custom or pre-built store (tests, extensions).
+    Custom(Arc<dyn LockStore>),
+}
+
+impl fmt::Debug for LockStoreFactory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Memory => f.write_str("Memory"),
+            #[cfg(feature = "postgres")]
+            Self::Database { instance } => f
+                .debug_struct("Database")
+                .field("instance", instance)
+                .finish(),
+            #[cfg(feature = "redis")]
+            Self::Redis { connection, prefix } => f
+                .debug_struct("Redis")
+                .field("connection", connection)
+                .field("prefix", prefix)
+                .finish(),
+            Self::Custom(_) => f.write_str("Custom(..)"),
         }
+    }
+}
+
+/// Constructors for [`LockStoreFactory`] values passed to [`LocksBuilder::store`].
+pub struct LockStores;
+
+impl LockStores {
+    /// In-process memory lock store.
+    #[must_use]
+    pub fn memory() -> LockStoreFactory {
+        LockStoreFactory::Memory
+    }
+
+    /// PostgreSQL lock store on the default database instance.
+    #[cfg(feature = "postgres")]
+    #[must_use]
+    pub fn database() -> LockStoreFactory {
+        LockStoreFactory::Database { instance: None }
+    }
+
+    /// PostgreSQL lock store on a named database instance.
+    #[cfg(feature = "postgres")]
+    #[must_use]
+    pub fn database_instance(instance: impl Into<String>) -> LockStoreFactory {
+        LockStoreFactory::Database {
+            instance: Some(instance.into()),
+        }
+    }
+
+    /// Redis lock store on the default Redis connection with prefix `fw:lock:`.
+    #[cfg(feature = "redis")]
+    #[must_use]
+    pub fn redis() -> LockStoreFactory {
+        LockStoreFactory::Redis {
+            connection: None,
+            prefix: DEFAULT_PREFIX.to_owned(),
+        }
+    }
+
+    /// Redis lock store on a named connection (or `None` for default) with a custom prefix.
+    #[cfg(feature = "redis")]
+    #[must_use]
+    pub fn redis_with(connection: Option<String>, prefix: impl Into<String>) -> LockStoreFactory {
+        LockStoreFactory::Redis {
+            connection,
+            prefix: prefix.into(),
+        }
+    }
+
+    /// A pre-built custom lock store.
+    #[must_use]
+    pub fn custom(store: Arc<dyn LockStore>) -> LockStoreFactory {
+        LockStoreFactory::Custom(store)
     }
 }
 
@@ -105,16 +170,19 @@ impl fmt::Debug for Locks {
 }
 
 impl Locks {
-    /// Builds the configured instances; give it the connections the drivers in use need.
+    /// Starts a lock registry builder (stores are named in code; config-and-code contract 3.7).
     #[must_use]
-    pub fn builder<'b>(boot: &'b Boot, declared: &LocksDeclared) -> LocksBuilder<'b> {
+    pub fn builder<'b>() -> LocksBuilder<'b> {
         LocksBuilder {
-            boot,
-            instances: declared.instances,
+            factories: Vec::new(),
+            default: None,
+            problems: Vec::new(),
             #[cfg(feature = "postgres")]
             databases: None,
             #[cfg(feature = "redis")]
             redis: None,
+            #[cfg(not(any(feature = "postgres", feature = "redis")))]
+            _marker: PhantomData,
         }
     }
 
@@ -147,12 +215,15 @@ impl Locks {
 
 /// Builds [`Locks`] (from [`Locks::builder`]).
 pub struct LocksBuilder<'b> {
-    boot: &'b Boot,
-    instances: InstancesHandle,
+    factories: Vec<(String, LockStoreFactory)>,
+    default: Option<String>,
+    problems: Vec<Problem>,
     #[cfg(feature = "postgres")]
     databases: Option<&'b fw_db::Databases>,
     #[cfg(feature = "redis")]
     redis: Option<&'b fw_redis::RedisConnections>,
+    #[cfg(not(any(feature = "postgres", feature = "redis")))]
+    _marker: PhantomData<&'b ()>,
 }
 
 impl fmt::Debug for LocksBuilder<'_> {
@@ -169,7 +240,41 @@ fn problem(name: &str, message: impl Into<String>) -> Problem {
     )
 }
 
+fn is_store_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.first().is_some_and(u8::is_ascii_lowercase)
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
 impl<'b> LocksBuilder<'b> {
+    /// Adds a named lock store (`[a-z][a-z0-9-]*`, unique).
+    #[must_use]
+    pub fn store(mut self, name: &str, factory: LockStoreFactory) -> Self {
+        if !is_store_name(name) {
+            self.problems.push(problem(
+                name,
+                format!("lock store name must match [a-z][a-z0-9-]*, was '{name}'"),
+            ));
+        } else if self.factories.iter().any(|(n, _)| n == name) {
+            self.problems.push(problem(
+                name,
+                format!("lock store '{name}' is already given"),
+            ));
+        } else {
+            self.factories.push((name.to_owned(), factory));
+        }
+        self
+    }
+
+    /// Names the default store returned by [`Locks::default_lock`]. Required when registering
+    /// multiple stores; with one store, that store is the default automatically.
+    #[must_use]
+    pub fn default_store(mut self, name: &str) -> Self {
+        self.default = Some(name.to_owned());
+        self
+    }
+
     /// The database instances, for the `database` driver.
     #[cfg(feature = "postgres")]
     #[must_use]
@@ -186,20 +291,58 @@ impl<'b> LocksBuilder<'b> {
         self
     }
 
-    /// Builds every configured instance; the problems of all of them are reported together.
+    /// Builds every registered store; all problems are reported together.
     ///
     /// # Errors
     ///
-    /// A driver whose connections were not given, a named database or Redis instance that is not
-    /// configured, a missing `fw_lock` table on a non-default database, scripts that cannot load.
-    pub async fn build(self) -> Result<Locks, StartupError> {
-        let configured = self.boot.config().instances(self.instances).clone();
-        let mut problems = Vec::new();
+    /// Bad or duplicate names, missing default with multiple stores, missing database/Redis
+    /// connections, unknown instance names, missing `fw_lock` on non-default DB, or invalid prefix.
+    pub async fn build(mut self) -> Result<Locks, StartupError> {
+        let mut problems = mem::take(&mut self.problems);
+        let names_list = || {
+            if self.factories.is_empty() {
+                "(none)".to_owned()
+            } else {
+                self.factories
+                    .iter()
+                    .map(|(n, _)| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        };
+        let default = match self.default {
+            Some(ref d) if !self.factories.iter().any(|(n, _)| n == d) => {
+                problems.push(Problem::new(
+                    Some(ID.as_str()),
+                    Some("locks.default"),
+                    format!(
+                        "default store '{d}' is not a store; stores: {}",
+                        names_list()
+                    ),
+                ));
+                None
+            }
+            Some(ref d) => Some(d.clone()),
+            None if self.factories.len() == 1 => self.factories.first().map(|(n, _)| n.clone()),
+            None if self.factories.len() > 1 => {
+                problems.push(Problem::new(
+                    Some(ID.as_str()),
+                    Some("locks.default"),
+                    format!(
+                        "several lock stores ({}): name the default with default_store",
+                        names_list()
+                    ),
+                ));
+                None
+            }
+            None => None,
+        };
+
         let mut by_name = BTreeMap::new();
-        for instance in configured.iter() {
-            match self.store(instance).await {
+        for (name, factory) in &self.factories {
+            match self.build_store(name, factory).await {
                 Ok(store) => {
-                    by_name.insert(instance.name().to_owned(), Lock::new(store));
+                    by_name.insert(name.clone(), Lock::new(store));
                 }
                 Err(p) => problems.push(p),
             }
@@ -207,22 +350,27 @@ impl<'b> LocksBuilder<'b> {
         if !problems.is_empty() {
             return Err(StartupError::new(problems));
         }
-        Ok(Locks {
-            default: configured.default_name().map(str::to_owned),
-            by_name,
-        })
+        Ok(Locks { default, by_name })
     }
 
-    async fn store(&self, instance: &InstanceConfig) -> Result<Arc<dyn LockStore>, Problem> {
-        let name = instance.name();
-        match instance.driver() {
-            "memory" => Ok(Arc::new(MemoryLockStore::new())),
+    async fn build_store(
+        &self,
+        #[cfg_attr(
+            not(any(feature = "postgres", feature = "redis")),
+            allow(unused_variables)
+        )]
+        name: &str,
+        factory: &LockStoreFactory,
+    ) -> Result<Arc<dyn LockStore>, Problem> {
+        match factory {
+            LockStoreFactory::Memory => Ok(Arc::new(MemoryLockStore::new())),
+            LockStoreFactory::Custom(store) => Ok(Arc::clone(store)),
             #[cfg(feature = "postgres")]
-            "database" => {
+            LockStoreFactory::Database { instance } => {
                 let dbs = self.databases.ok_or_else(|| {
                     problem(name, "uses driver 'database', but Locks::builder was not given the databases (.databases(&dbs))")
                 })?;
-                let db = match instance.string("database") {
+                let db = match instance.as_deref() {
                     Some(n) => dbs.get(n).ok_or_else(|| {
                         problem(
                             name,
@@ -254,11 +402,17 @@ impl<'b> LocksBuilder<'b> {
                 Ok(Arc::new(PostgresLockStore::new(db.clone())))
             }
             #[cfg(feature = "redis")]
-            "redis" => {
+            LockStoreFactory::Redis { connection, prefix } => {
+                if prefix.trim().is_empty() || prefix.len() > 100 {
+                    return Err(problem(
+                        name,
+                        "Redis lock prefix must not be blank and must be at most 100 characters",
+                    ));
+                }
                 let conns = self.redis.ok_or_else(|| {
                     problem(name, "uses driver 'redis', but Locks::builder was not given the Redis connections (.redis(&redis))")
                 })?;
-                let conn = match instance.string("connection") {
+                let conn = match connection.as_deref() {
                     Some(n) => conns.get(n).ok_or_else(|| {
                         problem(
                             name,
@@ -272,16 +426,11 @@ impl<'b> LocksBuilder<'b> {
                         )
                     })?,
                 };
-                let prefix = instance.string("prefix").unwrap_or(DEFAULT_PREFIX);
                 let store = RedisLockStore::new(conn.clone(), prefix)
                     .await
                     .map_err(|e| problem(name, format!("driver 'redis' failed: {e}")))?;
                 Ok(Arc::new(store))
             }
-            other => Err(problem(
-                name,
-                format!("driver '{other}' is not built by this crate"),
-            )),
         }
     }
 }

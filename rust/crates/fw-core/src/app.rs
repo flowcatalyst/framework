@@ -22,12 +22,15 @@ use tokio_util::sync::CancellationToken;
 use crate::BoxFuture;
 use crate::background::Background;
 use crate::clock::{Clock, SystemClock};
-use crate::config::{self, Config, ConfigEnum, Environment, Key, Present, Setting, SettingHandle};
+use crate::config::{
+    self, Config, ConfigEnum, Environment, Key, KeyRules, Present, Setting, SettingHandle,
+};
 use crate::health::Health;
 use crate::ids::Ids;
 use crate::metrics::{MAX_SERIES_LIMIT, Metrics};
 use crate::module::{DeclState, Declarations, MigrationSet, Module, ModuleId, is_lower_code};
 use crate::problem::{Problem, StartupError};
+use crate::service_error::{DrainSignal, Unavailability};
 
 const CORE: ModuleId = ModuleId::of("core");
 
@@ -135,6 +138,7 @@ pub struct AppBuilder {
     clock: Arc<dyn Clock>,
     config_dir: Option<PathBuf>,
     ids_seed: Option<u64>,
+    apply_key_rules: bool,
     decl: DeclState,
     core: CoreHandles,
 }
@@ -156,6 +160,7 @@ impl AppBuilder {
         decl.modules.push(CORE);
         let core = {
             let mut d = Declarations::new(CORE, &mut decl);
+            d.claim_component("app");
             CoreHandles {
                 drain: d.setting(settings::SHUTDOWN_DRAIN),
                 health_timeout: d.setting(settings::HEALTH_TIMEOUT),
@@ -171,9 +176,33 @@ impl AppBuilder {
             clock: Arc::new(SystemClock),
             config_dir: None,
             ids_seed: None,
+            apply_key_rules: true,
             decl,
             core,
         }
+    }
+
+    /// Disables removed-key and claimed-component checks (for raw config-loader conformance tests).
+    #[must_use]
+    pub fn without_key_rules(mut self) -> Self {
+        self.apply_key_rules = false;
+        self
+    }
+
+    /// Runs a declaration-phase command (e.g. `openapi`) without loading config or building
+    /// services. Returns `None` when no module declared a command with `name`.
+    pub fn run_declaration_command(
+        &self,
+        name: &str,
+        args: Vec<String>,
+        out: &mut dyn Write,
+    ) -> Option<ExitCode> {
+        let cmd = self
+            .decl
+            .declaration_commands
+            .iter()
+            .find(|c| c.name() == name)?;
+        Some(cmd.run(args, out))
     }
 
     /// The environment variables to read (tests: a fixed map).
@@ -236,12 +265,19 @@ impl AppBuilder {
             clock,
             config_dir,
             ids_seed,
+            apply_key_rules,
             mut decl,
             core,
         } = self;
         let dir = config_dir.unwrap_or_else(|| PathBuf::from("config"));
         let mut problems = mem::take(&mut decl.problems);
-        let config = match config::load(&dir, &environment, &decl.settings, &decl.sections) {
+        let rules = if apply_key_rules {
+            KeyRules::framework(mem::take(&mut decl.claims))
+        } else {
+            KeyRules::none()
+        };
+        let config = match config::load(&dir, &environment, &decl.settings, &decl.sections, &rules)
+        {
             Ok(c) => Some(c),
             Err(p) => {
                 problems.extend(p);
@@ -357,6 +393,8 @@ impl Configured {
     where
         F: AsyncFnOnce(&mut Boot) -> Result<(), StartupError>,
     {
+        let token = CancellationToken::new();
+        let drain_signal = DrainSignal::from_token(token.clone());
         let mut boot = Boot {
             name: self.name,
             config: self.config,
@@ -369,7 +407,9 @@ impl Configured {
             started: Vec::new(),
             shutdown: Vec::new(),
             commands: Vec::new(),
-            token: CancellationToken::new(),
+            token,
+            drain_signal,
+            unavailability: Unavailability::new(),
             drain: self.drain,
         };
         let result = build(&mut boot).await;
@@ -414,6 +454,8 @@ pub struct Boot {
     shutdown: Vec<(String, ShutdownAction)>,
     commands: Vec<Arc<dyn Command>>,
     token: CancellationToken,
+    drain_signal: DrainSignal,
+    unavailability: Unavailability,
     drain: Duration,
 }
 
@@ -484,6 +526,18 @@ impl Boot {
     #[must_use]
     pub fn shutdown_token(&self) -> CancellationToken {
         self.token.child_token()
+    }
+
+    /// The drain signal fired when shutdown begins.
+    #[must_use]
+    pub fn drain_signal(&self) -> DrainSignal {
+        self.drain_signal.clone()
+    }
+
+    /// Registry of unavailability detectors (e.g. circuit-open mapping to `503 UNAVAILABLE`).
+    #[must_use]
+    pub fn unavailability(&self) -> &Unavailability {
+        &self.unavailability
     }
 
     /// Work that needs every part built (core contract, `started`). Runs in registration order on
@@ -718,6 +772,13 @@ where
 {
     let mut args = args.into_iter().skip(1);
     let first = args.next();
+    let rest: Vec<String> = args.collect();
+    if let Some(name) = first.as_deref() {
+        let mut out = io::stdout();
+        if let Some(code) = app.run_declaration_command(name, rest.clone(), &mut out) {
+            return code;
+        }
+    }
     let fail = |e: &StartupError| {
         tracing::error!("{e}");
         let mut err = io::stderr();
@@ -738,7 +799,7 @@ where
     {
         let mut out = io::stdout();
         return built
-            .run_command(name, args.collect(), &mut out)
+            .run_command(name, rest, &mut out)
             .await
             .unwrap_or(ExitCode::FAILURE);
     }

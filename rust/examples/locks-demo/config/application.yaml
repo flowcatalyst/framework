@@ -18,9 +18,5 @@ redis:
   instances:
     default: { url: "redis://localhost:6379/0", timeout: 2s }
 
-locks:
-  default: main
-  instances:
-    main: { driver: database }
-    shared: { driver: redis, connection: default, prefix: "fw:lock:" }
-    local: { driver: memory }
+demo:
+  redis-prefix: "fw:lock:"

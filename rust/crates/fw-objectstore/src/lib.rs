@@ -32,5 +32,8 @@ pub use key::{MAX_KEY_LENGTH, check_key};
 pub use memory::MemoryObjectStore;
 #[cfg(feature = "s3")]
 pub use s3::S3ObjectStore;
-pub use store::{ObjectStore, ObjectStoreError};
+pub use store::{
+    DEFAULT_CONTENT_TYPE, MAX_CONTENT_TYPE_LENGTH, ObjectStore, ObjectStoreError, StoredObject,
+    check_content_type, content_type_or_default,
+};
 pub use stores::{ObjectStores, ObjectStoresBuilder};

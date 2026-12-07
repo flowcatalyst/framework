@@ -70,7 +70,36 @@ sha2 = "0.10"
 hex = "0.4"
 subtle = "2.6"
 zeroize = "1.8"
-uuid = { version = "1", default-features = false, features = ["v4", "std"] }
+uuid = { version = "1", default-features = false, features = ["v4", "std", "serde"] }
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+bytes = "1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "http1", "server-auto"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tokio-stream = "0.1"
+regex = "1"
+url = "2"
+percent-encoding = "2"
+mime = "0.3"
+lru = "0.18"
+base64 = "0.22"
+hmac = "0.12"
+hkdf = "0.12"
+ring = "0.17"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+flate2 = "1"
+html5ever = "0.40"
+markup5ever_rcdom = "0.40"
+syn = { version = "2", features = ["full"] }
+quote = "1"
+proc-macro2 = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "deflate", "json"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "macros", "chrono", "json"] }
 redis = { version = "0.29", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
 # S3 driver of fw-objectstore. No sigv4a (multi-region access points), nothing else the driver uses.
@@ -86,4 +115,19 @@ fw-redis = { path = "crates/fw-redis" }
 fw-locks = { path = "crates/fw-locks" }
 fw-objectstore = { path = "crates/fw-objectstore" }
 fw-usecase = { path = "crates/fw-usecase" }
+fw-measure = { path = "crates/fw-measure" }
+fw-openapi-derive = { path = "crates/fw-openapi-derive" }
+fw-http = { path = "crates/fw-http" }
+fw-ratelimit = { path = "crates/fw-ratelimit" }
+fw-httpclient = { path = "crates/fw-httpclient" }
+fw-secrets = { path = "crates/fw-secrets" }
+fw-client-settings = { path = "crates/fw-client-settings" }
+fw-flags = { path = "crates/fw-flags" }
+fw-partitions = { path = "crates/fw-partitions" }
+fw-auth = { path = "crates/fw-auth" }
+fw-admin = { path = "crates/fw-admin" }
+fw-flowcatalyst = { path = "crates/fw-flowcatalyst" }
+fw-push = { path = "crates/fw-push" }
+fw-i18n = { path = "crates/fw-i18n" }
+fw-ui = { path = "crates/fw-ui" }
 fw-test = { path = "crates/fw-test" }

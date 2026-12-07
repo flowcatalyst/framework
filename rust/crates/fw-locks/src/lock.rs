@@ -11,7 +11,7 @@ use rand::Rng;
 use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
 
-use crate::key::LockKey;
+use crate::key::{LockKey, MAX_FUNNEL_SLOTS, MIN_FUNNEL_SLOTS};
 use crate::lease::{Acquire, Lease, LeaseLength, MaxWait, Refresh, Release, WithLock};
 use crate::store::{LockStore, LockStoreError};
 
@@ -191,6 +191,103 @@ impl Lock {
         let Acquire::Acquired(first) = self.acquire(key, lease, max_wait).await? else {
             return Ok(WithLock::NotAcquired);
         };
+        Ok(self.run_with_lease(first, lease, action).await)
+    }
+
+    /// Tries once to acquire one of `slots` funnel slots (`1..=100`) on `key` (resilience
+    /// contract section 2a), starting at a random slot and wrapping around.
+    ///
+    /// # Errors
+    ///
+    /// [`LockStoreError::InvalidArgument`] when `slots` is outside `1..=100` or the longest slot
+    /// key exceeds 200 characters; [`LockStoreError::Unavailable`] when the store fails.
+    pub async fn try_acquire_funnel(
+        &self,
+        key: &LockKey,
+        slots: usize,
+        lease: LeaseLength,
+    ) -> Result<Acquire, LockStoreError> {
+        let slot_keys = validate_funnel_slots(key, slots)?;
+        self.try_acquire_slots(&slot_keys, lease).await
+    }
+
+    /// Acquires one of `slots` funnel slots, retrying with the lock backoff until a slot is
+    /// acquired or `max_wait` elapses.
+    ///
+    /// # Errors
+    ///
+    /// [`LockStoreError::InvalidArgument`] for invalid `slots` or key length;
+    /// [`LockStoreError::Unavailable`] when the store fails.
+    pub async fn acquire_funnel(
+        &self,
+        key: &LockKey,
+        slots: usize,
+        lease: LeaseLength,
+        max_wait: MaxWait,
+    ) -> Result<Acquire, LockStoreError> {
+        let slot_keys = validate_funnel_slots(key, slots)?;
+        let started = Instant::now();
+        let mut backoff = BACKOFF_START;
+        loop {
+            let result = self.try_acquire_slots(&slot_keys, lease).await?;
+            if matches!(result, Acquire::Acquired(_)) {
+                return Ok(result);
+            }
+            let left = max_wait.get().saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Ok(result);
+            }
+            let jittered = rand::rng().random_range(backoff / 2..=backoff);
+            time::sleep(jittered.min(left).max(Duration::from_millis(1))).await;
+            backoff = (backoff * 2).min(BACKOFF_MAX);
+        }
+    }
+
+    /// Runs `action` while holding one of `slots` funnel slots, refreshing and releasing the
+    /// slot's lease exactly as [`Self::with_lock`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`LockStoreError::InvalidArgument`] for invalid `slots` or key length;
+    /// [`LockStoreError::Unavailable`] when acquiring fails.
+    pub async fn with_funnel<T>(
+        &self,
+        key: &LockKey,
+        slots: usize,
+        lease: LeaseLength,
+        max_wait: MaxWait,
+        action: impl AsyncFnOnce(&Lease) -> T,
+    ) -> Result<WithLock<T>, LockStoreError> {
+        let Acquire::Acquired(first) = self.acquire_funnel(key, slots, lease, max_wait).await?
+        else {
+            return Ok(WithLock::NotAcquired);
+        };
+        Ok(self.run_with_lease(first, lease, action).await)
+    }
+
+    async fn try_acquire_slots(
+        &self,
+        slot_keys: &[LockKey],
+        lease: LeaseLength,
+    ) -> Result<Acquire, LockStoreError> {
+        let n = slot_keys.len();
+        let start = rand::rng().random_range(0..n);
+        for offset in 0..n {
+            let k = &slot_keys[(start + offset) % n];
+            let res = self.try_acquire(k, lease).await?;
+            if matches!(res, Acquire::Acquired(_)) {
+                return Ok(res);
+            }
+        }
+        Ok(Acquire::Busy)
+    }
+
+    async fn run_with_lease<T>(
+        &self,
+        first: Lease,
+        lease: LeaseLength,
+        action: impl AsyncFnOnce(&Lease) -> T,
+    ) -> WithLock<T> {
         let period = (lease.get() / 3).max(Duration::from_millis(1));
         let retry = period.clamp(Duration::from_millis(10), REFRESH_RETRY_MAX);
         let mut current = first.clone();
@@ -200,9 +297,9 @@ impl Lock {
             tokio::select! {
                 value = &mut run => {
                     if let Err(e) = self.release(&current).await {
-                        tracing::warn!(key = %key, error = %e, "could not release lock");
+                        tracing::warn!(key = %first.key(), error = %e, "could not release lock");
                     }
-                    return Ok(WithLock::Completed(value));
+                    return WithLock::Completed(value);
                 }
                 () = time::sleep_until(next_refresh) => {
                     match self.refresh(&current, lease).await {
@@ -212,11 +309,11 @@ impl Lock {
                         }
                         Ok(Refresh::Lost) => break,
                         Err(e) if current.expired_locally() => {
-                            tracing::warn!(key = %key, error = %e, "lock lost: refresh kept failing until the lease deadline");
+                            tracing::warn!(key = %first.key(), error = %e, "lock lost: refresh kept failing until the lease deadline");
                             break;
                         }
                         Err(e) => {
-                            tracing::warn!(key = %key, error = %e, "refreshing lock failed; will retry until its deadline");
+                            tracing::warn!(key = %first.key(), error = %e, "refreshing lock failed; will retry until its deadline");
                             next_refresh = Instant::now() + retry;
                         }
                     }
@@ -224,6 +321,22 @@ impl Lock {
             }
         }
         first.lost.cancel();
-        Ok(WithLock::Lost(run.now_or_never()))
+        WithLock::Lost(run.now_or_never())
     }
+}
+
+fn validate_funnel_slots(key: &LockKey, slots: usize) -> Result<Vec<LockKey>, LockStoreError> {
+    if !(MIN_FUNNEL_SLOTS..=MAX_FUNNEL_SLOTS).contains(&slots) {
+        return Err(LockStoreError::InvalidArgument(format!(
+            "funnel slots must be {MIN_FUNNEL_SLOTS} to {MAX_FUNNEL_SLOTS}, got {slots}"
+        )));
+    }
+    let mut keys = Vec::with_capacity(slots);
+    for slot in 0..slots {
+        let k = key
+            .funnel_slot(slot)
+            .map_err(|e| LockStoreError::InvalidArgument(e.to_string()))?;
+        keys.push(k);
+    }
+    Ok(keys)
 }

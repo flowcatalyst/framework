@@ -34,33 +34,46 @@ impl Command for Demo {
             let ctx = Context::new(client).with_principal(principal);
             let app = &self.0;
             let result = async {
-                let placed = app
+                let Some(placed) = app
                     .use_cases
                     .run(&app.orders.place_order, &ctx, PlaceOrder::parse("Acme")?)
                     .await?
-                    .into_inner();
+                    .into_inner()
+                else {
+                    return Err(fw_usecase::UseCaseError::internal(
+                        fw_usecase::ErrorCode::of("NO_CHANGE"),
+                    ));
+                };
                 let order = placed.order_id.clone();
-                let line = app
+                let Some(line) = app
                     .use_cases
                     .run(
                         &app.orders.add_line,
                         &ctx,
                         AddLine::parse(order.clone(), "BOLT-1", 3, 125)?,
                     )
-                    .await?;
-                let cancelled = app
+                    .await?
+                    .into_inner()
+                else {
+                    return Err(fw_usecase::UseCaseError::internal(
+                        fw_usecase::ErrorCode::of("NO_CHANGE"),
+                    ));
+                };
+                let Some(cancelled) = app
                     .use_cases
                     .run(
                         &app.orders.cancel_order,
                         &ctx,
                         CancelOrder::parse(order, "changed mind")?,
                     )
-                    .await?;
-                Ok::<_, fw_usecase::UseCaseError>((
-                    placed,
-                    line.into_inner(),
-                    cancelled.into_inner(),
-                ))
+                    .await?
+                    .into_inner()
+                else {
+                    return Err(fw_usecase::UseCaseError::internal(
+                        fw_usecase::ErrorCode::of("NO_CHANGE"),
+                    ));
+                };
+                Ok::<_, fw_usecase::UseCaseError>((placed, line, cancelled))
             }
             .await;
             match result {

@@ -4,11 +4,14 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use std::io::Write;
 use std::marker::PhantomData;
+use std::process::ExitCode;
+use std::sync::Arc;
 
 use crate::config::{
-    Declared, DeclaredSection, InstanceSection, InstancesHandle, Setting, SettingHandle,
-    SettingType,
+    ComponentClaim, Declared, DeclaredSection, InstanceSection, InstancesHandle, Setting,
+    SettingHandle, SettingType,
 };
 use crate::problem::Problem;
 
@@ -146,6 +149,16 @@ impl MigrationSet {
     }
 }
 
+/// A command that runs in the declaration phase (no configuration, database, or network needed),
+/// such as `openapi` (OpenAPI contract section 9).
+pub trait DeclarationCommand: Send + Sync {
+    /// The name claimed as the first argument, `[a-z][a-z0-9-]*`.
+    fn name(&self) -> &'static str;
+
+    /// Runs synchronously with the remaining arguments, writing output to `out`.
+    fn run(&self, args: Vec<String>, out: &mut dyn Write) -> ExitCode;
+}
+
 /// Everything modules declared, in declaration order.
 #[derive(Default)]
 pub(crate) struct DeclState {
@@ -153,6 +166,8 @@ pub(crate) struct DeclState {
     pub(crate) settings: Vec<Declared>,
     pub(crate) sections: Vec<DeclaredSection>,
     pub(crate) migrations: Vec<MigrationSet>,
+    pub(crate) claims: Vec<ComponentClaim>,
+    pub(crate) declaration_commands: Vec<Arc<dyn DeclarationCommand>>,
     pub(crate) problems: Vec<Problem>,
 }
 
@@ -212,5 +227,19 @@ impl<'a> Declarations<'a> {
     /// Contributes a migration set, applied in declaration order to the default database instance.
     pub fn migrations(&mut self, set: MigrationSet) {
         self.state.migrations.push(set);
+    }
+
+    /// Claims a top-level configuration component (config-and-code contract section 5): any
+    /// undeclared key under `<component>.*` in a config file fails start-up.
+    pub fn claim_component(&mut self, component: &'static str) {
+        self.state.claims.push(ComponentClaim {
+            module: self.module.as_str().to_owned(),
+            component: component.to_owned(),
+        });
+    }
+
+    /// Registers a declaration-phase command (e.g. `openapi`), runnable before configuration.
+    pub fn declaration_command(&mut self, command: impl DeclarationCommand + 'static) {
+        self.state.declaration_commands.push(Arc::new(command));
     }
 }

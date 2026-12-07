@@ -14,9 +14,10 @@ use fw_core::{
     PrincipalId, tsid,
 };
 use fw_db::{Db, migrations};
+use fw_usecase::push::DEFAULT_MAX_DATA_BYTES;
 use fw_usecase::{
     AuditData, AuditEntry, DispatchJob, DispatchKind, DispatchMode, DispatchQueue, DomainEvent,
-    ErasedEvent, EventMetadata, EventType, OutboxWriter, Sink, migration_set,
+    ErasedEvent, EventMetadata, EventType, OutboxWriter, Push, Sink, migration_set,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -379,5 +380,92 @@ fn the_outbox_migration_is_the_java_file() {
         )))
         .unwrap();
         assert_eq!(f.bytes(), java.as_slice(), "{}", f.name());
+    }
+}
+
+fn push_from_vector(p: &Value) -> Push {
+    let topic = p["topic"].as_str().unwrap_or_default();
+    let typ = p["type"].as_str().unwrap_or_default();
+    let mut push = if let Some(raw) = p["dataText"].as_str() {
+        Push::from_json_text(topic, typ, raw)
+    } else if let Some(pad) = p["padBytes"].as_u64() {
+        let pad_len = usize::try_from(pad).unwrap();
+        let body = format!("{{\"p\":\"{}\"}}", "x".repeat(pad_len));
+        Push::from_json_text(topic, typ, &body)
+    } else {
+        Push::new(topic, typ, &p["data"])
+    };
+    if let Some(id) = p["id"].as_str() {
+        push = push.with_id(id);
+    }
+    if let Some(code) = p["clientCode"].as_str() {
+        push = push.with_client_code(code);
+    }
+    if let Some(group) = p["messageGroup"].as_str() {
+        push = push.with_message_group(group);
+    }
+    if p["ungrouped"].as_bool().unwrap_or(false) {
+        push = push.ungrouped();
+    }
+    push
+}
+
+#[tokio::test]
+async fn push_outbox_rows_match_byte_for_byte() {
+    let doc = json("outbox/outbox-push.json");
+    for case in doc["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let pool = common::fresh().await;
+        migrations::apply("main", &pool, &[migration_set()])
+            .await
+            .unwrap();
+        let now: DateTime<Utc> = case["now"].as_str().unwrap().parse().unwrap();
+        let ctx = context(&case["context"]);
+        let events: Vec<Box<dyn ErasedEvent>> = case["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| event(&ctx, now, e))
+            .collect();
+        let refs: Vec<&dyn ErasedEvent> = events.iter().map(AsRef::as_ref).collect();
+        let pushes: Vec<Push> = case["pushes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(push_from_vector)
+            .collect();
+        for p in &pushes {
+            p.validate(DEFAULT_MAX_DATA_BYTES, true).unwrap();
+        }
+        let entry = audit(&ctx, now, &case["audit"]);
+        let clock = Arc::new(FixedClock::at(now));
+        let writer = OutboxWriter::new(Ids::new(clock.clone()), clock);
+        let db = Db::from_pool("main", pool.clone(), true);
+        let mut tx = db.begin_read_committed().await.unwrap();
+        writer.write_events(&mut tx, &ctx, &refs).await.unwrap();
+        writer.write_pushes(&mut tx, &ctx, &pushes).await.unwrap();
+        writer.write_audit(&mut tx, &entry).await.unwrap();
+        tx.commit().await.unwrap();
+        let got = rows(&pool).await;
+        let expected = case["rows"].as_array().unwrap();
+        assert_eq!(got.len(), expected.len(), "{name}");
+        for (g, e) in got.iter().zip(expected) {
+            assert_eq!(g["payloadText"], e["payloadText"], "{name}: payload bytes");
+            assert_eq!(g, e, "{name}");
+        }
+    }
+}
+
+#[test]
+fn invalid_pushes_are_refused_with_expected_codes() {
+    for case in json("outbox/outbox-push.json")["invalidPushes"]
+        .as_array()
+        .unwrap()
+    {
+        let push = push_from_vector(case);
+        let err = push
+            .validate(DEFAULT_MAX_DATA_BYTES, true)
+            .expect_err(&format!("expected failure for {case}"));
+        assert_eq!(err.reason, case["code"].as_str().unwrap(), "{case}");
     }
 }

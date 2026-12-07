@@ -1,0 +1,34 @@
+//! FlowCatalyst UI-kit component library (`ui-kit/components/*.md`).
+
+pub mod appshell;
+pub mod button;
+pub mod calendar;
+pub mod chart;
+pub(crate) mod chartgeom;
+pub mod code;
+pub mod codeeditor;
+pub mod common;
+pub mod dateinput;
+pub mod diagram;
+pub mod display;
+pub mod form;
+pub mod forms;
+pub mod forms2;
+pub mod icon;
+pub mod interactive;
+pub mod list;
+pub mod markdown;
+pub mod multiselect;
+pub mod navigate;
+pub mod overlay;
+pub mod password;
+pub mod permissiondenied;
+pub mod picklist;
+pub mod searchselect;
+pub mod secretref;
+pub mod surface;
+pub mod table;
+pub mod tablist;
+pub mod tabs;
+pub mod theme;
+pub mod time;
