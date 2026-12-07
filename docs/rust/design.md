@@ -1,6 +1,6 @@
 # Rust framework: design (draft 1, 2026-10-11)
 
-**PARKED (owner, 2026-10-13).** R0 to R2 are built (workspace, core, config, database, locks, Redis, the use-case write path with checked SQL; outbox rows byte for byte with Java). R3 onward is not started and nothing more is built until the owner resumes. To resume: read [`milestones.md`](milestones.md) section 0, re-run the Rust CI locally (`CARGO_INCREMENTAL=0`, see the notes there), and re-check the conformance vectors still pass against the Java writer. Nothing is published.
+**UN-PARKED (owner, 2026-12-07; reverses the 2026-10-13 parking).** R0 to R5 are built and on `main` (rows R0 to R5 of [`../STATUS.md`](../STATUS.md), which also lists what Rust does not have yet); the Rust CI runs on every push that touches `rust/` or `conformance/`. Nothing is published: how the crates are released is not settled (the [Rust build contract](../contracts/rust-build.md) section 7).
 
 Status (original draft): a design. Nothing is built. Names are placeholders (implementation plan, open question 6);
 crate names below use the prefix `fw-` for readability only.

@@ -17,7 +17,8 @@ deviations from this plan and from [`design.md`](design.md) are recorded here.
 | R2 | **Built** (2026-10-12) | see below |
 
 Standing rulings (owner, 2026-10-12): the crates are **not published** and their names stay as they
-are (`fw-*`); `.github/workflows/rust.yml` exists but is not to be run yet. The dispatch receiver's
+are (`fw-*`); `.github/workflows/rust.yml` exists but is not to be run yet (superseded: the workflow
+runs on `main`, and the implementation is un-parked, owner 2026-12-07). The dispatch receiver's
 principal is a design note for R4 in [`capabilities.md`](capabilities.md) section 11.
 
 **R0 as built.** `rust/` workspace (edition 2024, toolchain 1.98.1, the platform's lint table plus

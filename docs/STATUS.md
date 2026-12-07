@@ -1,6 +1,6 @@
 # Status
 
-Last verified against commit fe64c363 (2026-12-07). Update this line, this page and the matching page
+Last verified against commit 1373fb18 (2026-12-07). Update this line, this page and the matching page
 on the docs site (<https://docs.flowcatalyst.tech/framework/>, repository `flowcatalyst-docs`) with any
 change to public API or behaviour.
 
@@ -46,7 +46,7 @@ repository; nothing here has been u in production. The plan, with owner rulings,
 A second implementation of the contracts, in `rust/` ([overview](rust/guide/index.md), design in
 [`docs/rust/`](rust/design.md)). It shares the contracts, `ui-kit/` and the conformance vectors
 in `conformance/`, which the Java tests write (`-Dconformance.update=true`) and the Rust tests
-compare. Nothing is published.
+compare. **Un-parked (owner, 2026-12-07; reverses the 2026-10-13 parking).** Nothing is published.
 
 | # | Scope | State | Guide page |
 |---|---|---|---|
@@ -66,7 +66,8 @@ A further implementation of the contracts, in `go/` ([overview](https://docs.flo
 [`docs/go/`](go/design.md): gap analysis against the Go SDK and platform, design, capabilities,
 the orders example, the UI, milestones G0 to G7). It shares the contracts and the conformance
 vectors in `conformance/`, which the Java tests write and the Go tests compare. Nothing is
-published. The Rust and TypeScript implementations are parked (owner, 2026-10-13).
+published. The TypeScript implementation is parked (owner, 2026-10-13); the Rust implementation was
+parked with it and is un-parked (owner, 2026-12-07).
 
 | # | Scope | State | Guide page |
 |---|---|---|---|

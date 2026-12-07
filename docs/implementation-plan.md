@@ -45,8 +45,9 @@ repository honouring the same wire and storage contracts, milestones T0 to T9, c
 shared with the Java tests. Nothing is built; the T0 spike (approved) informs decision 0, TypeScript or
 Go, and the other decisions in `typescript/design.md` section 8.
 
-**Parked (owner, 2026-10-13):** the Rust and TypeScript implementations; nothing more is built or
-designed for them until the owner resumes them.
+**Parked (owner, 2026-10-13):** the TypeScript implementation; nothing more is built or designed for
+it until the owner resumes it. The Rust implementation was parked with it and is **un-parked** (owner,
+2026-12-07).
 
 **Go implementation (design only, 2026-10-13):** owner decision 2026-10-13 to build a Go framework
 alongside the Java one; later a part of a business application is built on both and compared.
