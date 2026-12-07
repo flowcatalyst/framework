@@ -26,7 +26,7 @@ async fn three_instances_report_and_shut_down_in_order() {
             ("DATABASE_INSTANCES_MAIN_USERNAME", db.username.as_str()),
             ("DATABASE_INSTANCES_MAIN_PASSWORD", db.password.as_str()),
             ("REDIS_INSTANCES_DEFAULT_URL", redis.url()),
-            ("LOCKS_INSTANCES_SHARED_PREFIX", &redis.unique_prefix()),
+            ("DEMO_REDIS_PREFIX", &redis.unique_prefix()),
         ]));
     let declared = declare(&mut app);
     let journal = Journal::default();

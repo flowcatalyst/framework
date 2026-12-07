@@ -45,15 +45,19 @@ pub use app::{
 };
 pub use clock::{Clock, FixedClock, ManualClock, SystemClock};
 pub use context::{
-    ApplicationCode, CausationId, ClientId, Context, CorrelationId, ExecutionId, IdTextError,
-    PrincipalId,
+    Actor, ApplicationCode, CausationId, ClientId, ClientResult, ClientTaskError, Context,
+    CorrelationId, ExecutionId, IdTextError, Permission, PrincipalId, PrincipalKind, TIER_ANCHOR,
+    each_client,
 };
 pub use ids::{Id, IdError, IdKind, IdPrefix, IdPrefixError, Ids};
 pub use instant::{instant_serde, instant_text, parse_instant};
-pub use module::{Declarations, MigrationFile, MigrationSet, Module, ModuleId};
+pub use module::{DeclarationCommand, Declarations, MigrationFile, MigrationSet, Module, ModuleId};
 pub use problem::{Problem, StartupError};
 pub use secret::Secret;
-pub use service_error::ServiceError;
+pub use service_error::{
+    DrainSignal, ServiceError, Unavailability, UnavailableDetector, UnavailableError,
+    UnavailableInfo,
+};
 
 /// A boxed, `Send` future: what dyn-compatible async trait methods return.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

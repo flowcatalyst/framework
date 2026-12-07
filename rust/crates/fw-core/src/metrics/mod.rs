@@ -500,6 +500,28 @@ impl Metrics {
         series.insert(key, Arc::clone(&cell));
         Ok(Some(cell))
     }
+
+    fn remove_series(
+        &self,
+        family: &Family,
+        label_name: &str,
+        label_value: &str,
+    ) -> Result<usize, MetricsError> {
+        let Some(pos) = family.labels.iter().position(|l| l == label_name) else {
+            return Err(err(
+                &family.name,
+                format!("unknown label name '{label_name}'"),
+            ));
+        };
+        if !self.0.recording {
+            return Ok(0);
+        }
+        let target = truncate(label_value);
+        let mut series = family.series.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = series.len();
+        series.retain(|k, _| k.get(pos).is_none_or(|v| v != &target));
+        Ok(before - series.len())
+    }
 }
 
 fn truncate(v: &str) -> String {
@@ -587,6 +609,21 @@ impl Counter {
             s.inc();
         }
     }
+
+    /// Removes every series whose value for `label_name` equals `label_value`.
+    ///
+    /// # Errors
+    ///
+    /// When `label_name` is not one of the family's label names.
+    pub fn remove_series(
+        &self,
+        label_name: &str,
+        label_value: &str,
+    ) -> Result<usize, MetricsError> {
+        self.0
+            .metrics
+            .remove_series(&self.0.family, label_name, label_value)
+    }
 }
 
 impl CounterSeries {
@@ -628,6 +665,21 @@ impl Gauge {
     /// When the number of values differs from the family's label names.
     pub fn labels(&self, values: &[&str]) -> Result<GaugeSeries, MetricsError> {
         self.0.metrics.cell(&self.0.family, values).map(GaugeSeries)
+    }
+
+    /// Removes every series whose value for `label_name` equals `label_value`.
+    ///
+    /// # Errors
+    ///
+    /// When `label_name` is not one of the family's label names.
+    pub fn remove_series(
+        &self,
+        label_name: &str,
+        label_value: &str,
+    ) -> Result<usize, MetricsError> {
+        self.0
+            .metrics
+            .remove_series(&self.0.family, label_name, label_value)
     }
 }
 
@@ -681,6 +733,21 @@ impl Timer {
             cell,
             bounds: Arc::clone(&self.0.family),
         })
+    }
+
+    /// Removes every series whose value for `label_name` equals `label_value`.
+    ///
+    /// # Errors
+    ///
+    /// When `label_name` is not one of the family's label names.
+    pub fn remove_series(
+        &self,
+        label_name: &str,
+        label_value: &str,
+    ) -> Result<usize, MetricsError> {
+        self.0
+            .metrics
+            .remove_series(&self.0.family, label_name, label_value)
     }
 }
 

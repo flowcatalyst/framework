@@ -36,7 +36,7 @@ fn test_credentials() {
 
 #[derive(Default)]
 struct State {
-    objects: BTreeMap<String, Vec<u8>>,
+    objects: BTreeMap<String, (Vec<u8>, Option<String>)>,
 }
 
 struct FakeS3 {
@@ -82,7 +82,12 @@ impl FakeS3 {
     }
 
     fn object(&self, key: &str) -> Option<Vec<u8>> {
-        self.state.lock().unwrap().objects.get(key).cloned()
+        self.state
+            .lock()
+            .unwrap()
+            .objects
+            .get(key)
+            .map(|(b, _)| b.clone())
     }
 
     fn put_raw(&self, key: &str, content: Vec<u8>) {
@@ -90,13 +95,14 @@ impl FakeS3 {
             .lock()
             .unwrap()
             .objects
-            .insert(key.to_owned(), content);
+            .insert(key.to_owned(), (content, None));
     }
 }
 
 struct Request {
     method: String,
     path: String,
+    content_type: Option<String>,
     body: Vec<u8>,
 }
 
@@ -156,7 +162,13 @@ async fn read_request(socket: &mut TcpStream) -> io::Result<Request> {
     if aws_chunked {
         body = decode_chunks(&body);
     }
-    Ok(Request { method, path, body })
+    let content_type = header("content-type");
+    Ok(Request {
+        method,
+        path,
+        content_type,
+        body,
+    })
 }
 
 /// `<hex size>[;extension]\r\n<data>\r\n` frames up to a zero-size frame (HTTP and aws-chunked).
@@ -222,11 +234,18 @@ async fn serve(
         let mut state = state.lock().unwrap();
         match request.method.as_str() {
             "PUT" => {
-                state.objects.insert(key.to_owned(), request.body);
+                state
+                    .objects
+                    .insert(key.to_owned(), (request.body, request.content_type));
                 ("200 OK", "ETag: \"x\"\r\n".to_owned(), Vec::new())
             }
             "GET" => match state.objects.get(key) {
-                Some(v) => ("200 OK", String::new(), v.clone()),
+                Some((v, ct)) => {
+                    let h = ct
+                        .as_deref()
+                        .map_or_else(String::new, |c| format!("Content-Type: {c}\r\n"));
+                    ("200 OK", h, v.clone())
+                }
                 None => ("404 Not Found", String::new(), xml_error("NoSuchKey")),
             },
             "DELETE" => {

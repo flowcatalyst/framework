@@ -52,6 +52,7 @@ impl Module for DatabaseModule {
                     KeySpec::new("pool.max", KeyType::Integer),
                     KeySpec::new("pool.min-idle", KeyType::Integer),
                     KeySpec::new("pool.connect-timeout", KeyType::Duration),
+                    KeySpec::new("pool.login-timeout", KeyType::Duration),
                     KeySpec::new("migrate", KeyType::Boolean),
                 ],
             ));
@@ -216,6 +217,45 @@ impl Tx {
     pub async fn rollback(self) -> Result<(), DbError> {
         self.inner.rollback().await
     }
+
+    /// Creates a savepoint within this transaction. Framework-internal (for joined use cases).
+    ///
+    /// # Errors
+    ///
+    /// When the SQL statement fails.
+    #[doc(hidden)]
+    pub async fn savepoint(&mut self, name: &str) -> Result<(), DbError> {
+        self.inner
+            .execute(format!("SAVEPOINT {name}").as_str())
+            .await
+            .map(|_| ())
+    }
+
+    /// Releases a savepoint. Framework-internal.
+    ///
+    /// # Errors
+    ///
+    /// When the SQL statement fails.
+    #[doc(hidden)]
+    pub async fn release_savepoint(&mut self, name: &str) -> Result<(), DbError> {
+        self.inner
+            .execute(format!("RELEASE SAVEPOINT {name}").as_str())
+            .await
+            .map(|_| ())
+    }
+
+    /// Rolls back to a savepoint. Framework-internal.
+    ///
+    /// # Errors
+    ///
+    /// When the SQL statement fails.
+    #[doc(hidden)]
+    pub async fn rollback_to_savepoint(&mut self, name: &str) -> Result<(), DbError> {
+        self.inner
+            .execute(format!("ROLLBACK TO SAVEPOINT {name}").as_str())
+            .await
+            .map(|_| ())
+    }
 }
 
 /// The configured database instances.
@@ -280,7 +320,7 @@ impl Databases {
                     )?;
                     by_name.insert(instance.name().to_owned(), db);
                 }
-                Err(p) => problems.push(p),
+                Err(ps) => problems.extend(ps),
             }
         }
         if !problems.is_empty() {
@@ -353,26 +393,80 @@ impl Databases {
     }
 }
 
-async fn open(instance: &InstanceConfig) -> Result<Db, Problem> {
+fn key_problem(name: &str, key: &str, message: impl Into<String>) -> Problem {
+    Problem::new(
+        Some(ID.as_str()),
+        Some(&format!("database.instances.{name}.{key}")),
+        message,
+    )
+}
+
+async fn open(instance: &InstanceConfig) -> Result<Db, Vec<Problem>> {
     let name = instance.name();
-    let url = instance.string("url").unwrap_or_default();
-    let mut options = parse_url(url).map_err(|e| problem(name, e))?;
-    if let Some(user) = instance.string("username").filter(|u| !u.is_empty()) {
-        options = options.username(user);
+    let mut problems = Vec::new();
+
+    let max_i32 = instance.integer("pool.max").unwrap_or(10);
+    if !(1..=1000).contains(&max_i32) {
+        problems.push(key_problem(name, "pool.max", "must be 1 to 1000"));
     }
-    if let Some(password) = instance.secret("password").filter(|p| !p.is_empty()) {
-        options = options.password(password.reveal());
+    let min_i32 = instance.integer("pool.min-idle").unwrap_or(1);
+    if min_i32 < 0 || (max_i32 >= 1 && min_i32 > max_i32) {
+        problems.push(key_problem(
+            name,
+            "pool.min-idle",
+            format!("must be 0 to pool.max ({max_i32})"),
+        ));
     }
-    let max = u32::try_from(instance.integer("pool.max").unwrap_or(10))
-        .unwrap_or(10)
-        .max(1);
-    let min = u32::try_from(instance.integer("pool.min-idle").unwrap_or(1))
-        .unwrap_or(1)
-        .min(max);
     let timeout = instance
         .duration("pool.connect-timeout")
-        .unwrap_or(Duration::from_secs(5))
-        .max(Duration::from_millis(250));
+        .unwrap_or(Duration::from_secs(5));
+    if timeout < Duration::from_millis(250) || timeout > Duration::from_secs(300) {
+        problems.push(key_problem(
+            name,
+            "pool.connect-timeout",
+            "must be 250ms to 5m",
+        ));
+    }
+    let login_timeout = instance
+        .duration("pool.login-timeout")
+        .unwrap_or(Duration::from_secs(10));
+    if login_timeout < Duration::from_secs(1)
+        || login_timeout > Duration::from_secs(300)
+        || login_timeout.subsec_nanos() != 0
+    {
+        problems.push(key_problem(
+            name,
+            "pool.login-timeout",
+            "must be 1s to 5m in whole seconds",
+        ));
+    }
+
+    let url = instance.string("url").unwrap_or_default();
+    let options = match parse_url(url) {
+        Ok(mut opts) => {
+            if let Some(user) = instance.string("username").filter(|u| !u.is_empty()) {
+                opts = opts.username(user);
+            }
+            if let Some(password) = instance.secret("password").filter(|p| !p.is_empty()) {
+                opts = opts.password(password.reveal());
+            }
+            Some(opts)
+        }
+        Err(e) => {
+            problems.push(problem(name, e));
+            None
+        }
+    };
+
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    let Some(options) = options else {
+        return Err(problems);
+    };
+
+    let max = u32::try_from(max_i32).unwrap_or(10);
+    let min = u32::try_from(min_i32).unwrap_or(1);
     let pool = PgPoolOptions::new()
         .max_connections(max)
         .min_connections(min)
@@ -385,10 +479,10 @@ async fn open(instance: &InstanceConfig) -> Result<Db, Problem> {
     };
     if let Err(e) = db.ping().await {
         db.pool.close().await;
-        return Err(problem(
+        return Err(vec![problem(
             name,
             format!("cannot connect to database instance '{name}': {e}"),
-        ));
+        )]);
     }
     Ok(db)
 }

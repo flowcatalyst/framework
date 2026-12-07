@@ -225,7 +225,8 @@ async fn duplicate_declarations_modules_and_collisions() {
         "application.yaml",
         "svc: { name: x }\nlocks:\n  instances:\n    a-b: { driver: memory }\n    a_b: { driver: memory }\n",
     );
-    let (mut app, _h) = app(&dir, &[]);
+    let (app, _h) = app(&dir, &[]);
+    let mut app = app.without_key_rules();
     app.module(Mail);
     app.module(MailAgain);
     let e = app.configure().await.unwrap_err();
@@ -237,5 +238,28 @@ async fn duplicate_declarations_modules_and_collisions() {
             "module 'mail': key 'mail.host_name': reads environment variable MAIL_HOST_NAME, which key 'mail.host-name' (declared by module 'mail') reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them",
             "key 'locks.instances.a_b.driver': reads environment variable LOCKS_INSTANCES_A_B_DRIVER, which key 'locks.instances.a-b.driver' (an instance setting in config/application.yaml) reads too; keys may contain '_' and both '.' and '-' become '_', so rename one of them",
         ]
+    );
+}
+
+#[tokio::test]
+async fn removed_keys_and_claimed_components_fail_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        &dir,
+        "application.yaml",
+        "svc: { name: x }\napp: { unknown-key: 1 }\nlocks: { default: main }\n",
+    );
+    let (app, _h) = app(&dir, &[]);
+    let e = app.configure().await.unwrap_err();
+    let msgs = lines(&e, &dir);
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("app.unknown-key") && m.contains("unknown key")),
+        "{msgs:?}"
+    );
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("locks.default") && m.contains("moved to code")),
+        "{msgs:?}"
     );
 }

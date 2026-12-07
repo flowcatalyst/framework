@@ -1,15 +1,16 @@
-//! Use cases and the runner (write-path contract sections 3 and 4).
+//! Use cases and the runner (write-path contract sections 3, 3a, 4, 4a, and 5).
 
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use std::{fmt, panic};
 
 use futures::FutureExt;
 use fw_core::metrics::{Counter, Metrics, MetricsError, Timer};
-use fw_core::{Clock, Context, Ids};
+use fw_core::{Clock, Context, Ids, Permission, PrincipalKind};
 use fw_db::{Databases, Db, Tx};
 use rand::Rng;
 use tokio::time::{self, Instant};
@@ -18,6 +19,7 @@ use crate::error::{ErrorCode, ErrorKind, UseCaseError};
 use crate::event::{DomainEvent, ErasedEvent};
 use crate::outbox::{AuditData, AuditEntry, OutboxWriter, Sink, SinkError};
 use crate::plan::{Applied, Plan, StepEvent};
+use crate::push::{DEFAULT_MAX_DATA_BYTES, insert_hosted_push};
 
 /// A use-case name, `[a-z][a-z0-9-]*`, for logs, metrics and the audit row; checked during
 /// constant evaluation.
@@ -120,8 +122,9 @@ impl<C> Deref for Valid<'_, C> {
     }
 }
 
-/// A command that passed `validate` and `authorize`: what `execute` receives. Only the runner
-/// makes one, so business logic never runs on an unchecked command.
+/// A command that passed `validate` and `authorize`: what `load`, `authorize_loaded`, and
+/// `execute` receive. Only the runner makes one, so business logic never runs on an unchecked
+/// command.
 #[derive(Debug, Clone, Copy)]
 pub struct Authorized<'a, C>(&'a C);
 
@@ -132,7 +135,7 @@ impl<C> Deref for Authorized<'_, C> {
     }
 }
 
-/// What `authorize` returns when access is granted.
+/// What `authorize` and `authorize_loaded` return when access is granted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Grant(());
 
@@ -143,28 +146,100 @@ impl Grant {
         Self(())
     }
 
-    /// The use case checked the context and allows it.
+    /// The use case checked the context (or loaded record) and allows it.
     #[must_use]
     pub const fn allowed() -> Self {
         Self(())
     }
-}
 
-/// The successful result of a run: the plan's first event. Only the runner makes one.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Committed<E>(E);
-
-impl<E> Committed<E> {
-    /// The event.
+    /// Explicit opt-out for [`LoadedUseCase::authorize_loaded`] when no record-level check applies
+    /// (Go `usecase.NoRecordCheck`): greppable.
     #[must_use]
-    pub fn event(&self) -> &E {
-        &self.0
+    pub const fn no_record_check() -> Self {
+        Self(())
     }
 
-    /// The event, owned.
+    /// Grants when `ctx` holds a permission matching `permission`, else returns an
+    /// `AUTHORIZATION / PERMISSION_REQUIRED` error.
+    ///
+    /// # Errors
+    ///
+    /// `AUTHORIZATION / PERMISSION_REQUIRED` when the context lacks the permission.
+    pub fn require(ctx: &Context, permission: &Permission) -> Result<Self, UseCaseError> {
+        if ctx.has_permission(permission) {
+            Ok(Self(()))
+        } else {
+            Err(UseCaseError::authorization(
+                ErrorCode::of("PERMISSION_REQUIRED"),
+                format!("The permission {permission} is required."),
+            ))
+        }
+    }
+
+    /// Grants when `ctx` has a service principal (`PrincipalKind::Service`), else returns
+    /// `AUTHORIZATION / SERVICE_REQUIRED`.
+    ///
+    /// # Errors
+    ///
+    /// `AUTHORIZATION / SERVICE_REQUIRED` for non-service principals or absent principals.
+    pub fn require_service(ctx: &Context) -> Result<Self, UseCaseError> {
+        if ctx.principal_kind() == Some(PrincipalKind::Service) {
+            Ok(Self(()))
+        } else {
+            Err(UseCaseError::authorization(
+                ErrorCode::of("SERVICE_REQUIRED"),
+                "Only a service may do this.",
+            ))
+        }
+    }
+}
+
+/// The successful result of a run: either a committed plan's first event (`is_changed() == true`),
+/// or an idempotent [`Plan::no_change`] (`is_changed() == false`, nothing written). Only the
+/// runner makes one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Committed<E> {
+    event: Option<E>,
+    no_change_reason: Option<String>,
+}
+
+impl<E> Committed<E> {
+    fn changed(event: E) -> Self {
+        Self {
+            event: Some(event),
+            no_change_reason: None,
+        }
+    }
+
+    fn no_change(reason: Option<String>) -> Self {
+        Self {
+            event: None,
+            no_change_reason: reason,
+        }
+    }
+
+    /// Whether the run committed a change (`true`) or completed as an idempotent no-op (`false`).
     #[must_use]
-    pub fn into_inner(self) -> E {
-        self.0
+    pub fn is_changed(&self) -> bool {
+        self.event.is_some()
+    }
+
+    /// The committed result event, or `None` when [`Self::is_changed`] is `false`.
+    #[must_use]
+    pub fn event(&self) -> Option<&E> {
+        self.event.as_ref()
+    }
+
+    /// The committed result event, owned, or `None` for a no-op.
+    #[must_use]
+    pub fn into_inner(self) -> Option<E> {
+        self.event
+    }
+
+    /// The caller-visible reason passed to [`Plan::no_change_because`], if any.
+    #[must_use]
+    pub fn no_change_reason(&self) -> Option<&str> {
+        self.no_change_reason.as_deref()
     }
 }
 
@@ -192,7 +267,7 @@ pub trait UseCase: Send + Sync {
         Ok(())
     }
 
-    /// The resource-level access check.
+    /// The permission-level access check.
     fn authorize(
         &self,
         ctx: &Context,
@@ -213,6 +288,79 @@ pub trait UseCase: Send + Sync {
     }
 }
 
+/// A use case operating on one loaded record (write-path contract section 3a):
+/// `validate` -> `authorize` -> `load` -> `authorize_loaded` -> `execute`.
+///
+/// Both `authorize` and `authorize_loaded` have no default so neither can be forgotten; return
+/// [`Grant::no_record_check()`] when a use case genuinely needs no record-level check.
+pub trait LoadedUseCase: Send + Sync {
+    /// The name.
+    const NAME: UseCaseName;
+    /// The command.
+    type Command: Send + Sync;
+    /// The result event.
+    type Event: DomainEvent;
+    /// The loaded record passed from `load` to `authorize_loaded` and `execute`.
+    type Record: Send + Sync;
+
+    /// The conflict policy (default fail).
+    fn conflict_policy(&self) -> ConflictPolicy {
+        ConflictPolicy::Fail
+    }
+
+    /// Checks the command's shape, without loading data.
+    ///
+    /// # Errors
+    ///
+    /// The validation error.
+    fn validate(&self, _ctx: &Context, _cmd: &Self::Command) -> Result<(), UseCaseError> {
+        Ok(())
+    }
+
+    /// The permission-level access check (runs before `load`).
+    fn authorize(
+        &self,
+        ctx: &Context,
+        cmd: Valid<'_, Self::Command>,
+    ) -> impl Future<Output = Result<Grant, UseCaseError>> + Send;
+
+    /// Loads the target record scoped to `ctx.client()`. Returning `Ok(None)` ends the run with
+    /// [`Self::when_missing`]; returning `Err(e)` ends with `INTERNAL / LOAD` if unexpected.
+    fn load<'a>(
+        &'a self,
+        ctx: &'a Context,
+        cmd: Authorized<'a, Self::Command>,
+        db: &'a Db,
+    ) -> impl Future<Output = Result<Option<Self::Record>, UseCaseError>> + Send;
+
+    /// The error returned when `load` returns `Ok(None)` (conventionally `NOT_FOUND`).
+    fn when_missing(&self) -> UseCaseError;
+
+    /// Record-level access check (runs after `load` and before `execute`). Return
+    /// [`Grant::no_record_check()`] if no record-level check applies, or `Err(self.when_missing())`
+    /// to avoid revealing existence.
+    fn authorize_loaded<'a>(
+        &'a self,
+        ctx: &'a Context,
+        cmd: Authorized<'a, Self::Command>,
+        record: &'a Self::Record,
+    ) -> impl Future<Output = Result<Grant, UseCaseError>> + Send;
+
+    /// Applies business rules to the loaded, authorized record and returns a plan.
+    fn execute<'a>(
+        &'a self,
+        ctx: &'a Context,
+        cmd: Authorized<'a, Self::Command>,
+        record: Self::Record,
+        db: &'a Db,
+    ) -> impl Future<Output = Result<Plan<'a, Self::Event>, UseCaseError>> + Send;
+
+    /// Command data for the audit row (default none).
+    fn audit_data(&self, _cmd: &Self::Command) -> Option<AuditData> {
+        None
+    }
+}
+
 const SERIALIZATION_FAILURE: &str = "40001";
 const DEADLOCK_DETECTED: &str = "40P01";
 const UNIQUE_VIOLATION: &str = "23505";
@@ -223,6 +371,9 @@ struct Inner {
     clock: Arc<dyn Clock>,
     runs: Counter,
     durations: Timer,
+    push_max_data_bytes: usize,
+    platform_pushes: bool,
+    savepoint_seq: AtomicU64,
 }
 
 /// The runner: applies a use case's plan atomically. The only place that begins, commits or
@@ -284,7 +435,7 @@ impl UseCases {
     ) -> Result<Self, MetricsError> {
         let runs = metrics.counter(
             "fw_usecase_runs_total",
-            "Use case runs by use case and outcome: committed, or the failure's kind.",
+            "Use case runs by use case and outcome: committed, no_change, or the failure's kind.",
             &["usecase", "outcome"],
         )?;
         let durations = metrics.timer(
@@ -298,7 +449,41 @@ impl UseCases {
             clock,
             runs,
             durations,
+            push_max_data_bytes: DEFAULT_MAX_DATA_BYTES,
+            platform_pushes: false,
+            savepoint_seq: AtomicU64::new(1),
         })))
+    }
+
+    /// Configures the maximum push data payload size (`push.max-data-bytes`).
+    #[must_use]
+    pub fn with_push_max_data_bytes(&self, max_bytes: usize) -> Self {
+        Self(Arc::new(Inner {
+            db: self.0.db.clone(),
+            sink: Arc::clone(&self.0.sink),
+            clock: Arc::clone(&self.0.clock),
+            runs: self.0.runs.clone(),
+            durations: self.0.durations.clone(),
+            push_max_data_bytes: max_bytes,
+            platform_pushes: self.0.platform_pushes,
+            savepoint_seq: AtomicU64::new(1),
+        }))
+    }
+
+    /// Configures `push.driver=platform` mode (writes `PUSH` rows to `outbox_messages` via the sink
+    /// instead of `fw_push_outbox`).
+    #[must_use]
+    pub fn with_platform_pushes(&self, enabled: bool) -> Self {
+        Self(Arc::new(Inner {
+            db: self.0.db.clone(),
+            sink: Arc::clone(&self.0.sink),
+            clock: Arc::clone(&self.0.clock),
+            runs: self.0.runs.clone(),
+            durations: self.0.durations.clone(),
+            push_max_data_bytes: self.0.push_max_data_bytes,
+            platform_pushes: enabled,
+            savepoint_seq: AtomicU64::new(1),
+        }))
     }
 
     /// The runner of an application, on its default database instance.
@@ -321,8 +506,7 @@ impl UseCases {
         &self.0.db
     }
 
-    /// Runs a use case. Never panics for an expected outcome; a rejection, a conflict and an
-    /// unexpected failure are all `Err(UseCaseError)`.
+    /// Runs a [`UseCase`] in its own `READ COMMITTED` transaction.
     ///
     /// # Errors
     ///
@@ -334,31 +518,101 @@ impl UseCases {
         ctx: &Context,
         cmd: U::Command,
     ) -> Result<Committed<U::Event>, UseCaseError> {
+        self.record_metrics(U::NAME.as_str(), self.run_plain(uc, ctx, &cmd, None))
+            .await
+    }
+
+    /// Runs a [`UseCase`] inside the caller's transaction under a savepoint (write-path contract
+    /// section 4a), so it composes with `DispatchDelivery::once`. The runner never commits or
+    /// rolls back `joined`.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::run`].
+    pub async fn run_joined<U: UseCase>(
+        &self,
+        uc: &U,
+        ctx: &Context,
+        cmd: U::Command,
+        joined: &mut Tx,
+    ) -> Result<Committed<U::Event>, UseCaseError> {
+        self.record_metrics(
+            U::NAME.as_str(),
+            self.run_plain(uc, ctx, &cmd, Some(joined)),
+        )
+        .await
+    }
+
+    /// Runs a [`LoadedUseCase`] (`validate` -> `authorize` -> `load` -> `authorize_loaded` ->
+    /// `execute`) in its own `READ COMMITTED` transaction.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::run`], plus `when_missing` and `INTERNAL / LOAD`.
+    pub async fn run_loaded<U: LoadedUseCase>(
+        &self,
+        uc: &U,
+        ctx: &Context,
+        cmd: U::Command,
+    ) -> Result<Committed<U::Event>, UseCaseError> {
+        self.record_metrics(U::NAME.as_str(), self.run_loaded_inner(uc, ctx, &cmd, None))
+            .await
+    }
+
+    /// Runs a [`LoadedUseCase`] inside the caller's transaction under a savepoint.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::run_loaded`].
+    pub async fn run_loaded_joined<U: LoadedUseCase>(
+        &self,
+        uc: &U,
+        ctx: &Context,
+        cmd: U::Command,
+        joined: &mut Tx,
+    ) -> Result<Committed<U::Event>, UseCaseError> {
+        self.record_metrics(
+            U::NAME.as_str(),
+            self.run_loaded_inner(uc, ctx, &cmd, Some(joined)),
+        )
+        .await
+    }
+
+    async fn record_metrics<E>(
+        &self,
+        name: &str,
+        fut: impl Future<Output = Result<Committed<E>, UseCaseError>>,
+    ) -> Result<Committed<E>, UseCaseError> {
         let started = Instant::now();
-        let result = self.attempts(uc, ctx, &cmd).await;
+        let result = fut.await;
         let outcome = match &result {
-            Ok(_) => "committed",
+            Ok(c) if c.is_changed() => "committed",
+            Ok(_) => "no_change",
             Err(e) => e.kind().label(),
         };
-        if let Ok(s) = self.0.runs.labels(&[U::NAME.as_str(), outcome]) {
+        if let Ok(s) = self.0.runs.labels(&[name, outcome]) {
             s.inc();
         }
-        if let Ok(s) = self.0.durations.labels(&[U::NAME.as_str()]) {
+        if let Ok(s) = self.0.durations.labels(&[name]) {
             s.record(started.elapsed());
         }
         result
     }
 
-    async fn attempts<U: UseCase>(
+    async fn run_plain<U: UseCase>(
         &self,
         uc: &U,
         ctx: &Context,
         cmd: &U::Command,
+        mut joined: Option<&mut Tx>,
     ) -> Result<Committed<U::Event>, UseCaseError> {
         let policy = uc.conflict_policy();
         let mut attempt: u8 = 1;
         loop {
-            match self.attempt(uc, ctx, cmd).await {
+            let outcome = self
+                .attempt_plain(uc, ctx, cmd, joined.as_deref_mut())
+                .await;
+            match outcome {
                 Attempt::Done(r) => return r,
                 Attempt::Conflict if attempt >= policy.max_attempts() => {
                     tracing::info!(
@@ -369,26 +623,62 @@ impl UseCases {
                     return Err(stale());
                 }
                 Attempt::Conflict => {
-                    tracing::debug!(
-                        use_case = U::NAME.as_str(),
-                        attempt,
-                        "use case conflicted; running again"
-                    );
-                    if let ConflictPolicy::Retry { backoff, .. } = policy {
-                        let factor = 0.5 + rand::rng().random::<f64>();
-                        time::sleep(backoff.mul_f64(factor)).await;
-                    }
+                    self.backoff_sleep(U::NAME.as_str(), attempt, policy).await;
                     attempt += 1;
                 }
             }
         }
     }
 
-    async fn attempt<U: UseCase>(
+    async fn run_loaded_inner<U: LoadedUseCase>(
         &self,
         uc: &U,
         ctx: &Context,
         cmd: &U::Command,
+        mut joined: Option<&mut Tx>,
+    ) -> Result<Committed<U::Event>, UseCaseError> {
+        let policy = uc.conflict_policy();
+        let mut attempt: u8 = 1;
+        loop {
+            let outcome = self
+                .attempt_loaded(uc, ctx, cmd, joined.as_deref_mut())
+                .await;
+            match outcome {
+                Attempt::Done(r) => return r,
+                Attempt::Conflict if attempt >= policy.max_attempts() => {
+                    tracing::info!(
+                        use_case = U::NAME.as_str(),
+                        attempt,
+                        "use case conflicted; giving up"
+                    );
+                    return Err(stale());
+                }
+                Attempt::Conflict => {
+                    self.backoff_sleep(U::NAME.as_str(), attempt, policy).await;
+                    attempt += 1;
+                }
+            }
+        }
+    }
+
+    async fn backoff_sleep(&self, name: &str, attempt: u8, policy: ConflictPolicy) {
+        tracing::debug!(
+            use_case = name,
+            attempt,
+            "use case conflicted; running again"
+        );
+        if let ConflictPolicy::Retry { backoff, .. } = policy {
+            let factor = 0.5 + rand::rng().random::<f64>();
+            time::sleep(backoff.mul_f64(factor)).await;
+        }
+    }
+
+    async fn attempt_plain<U: UseCase>(
+        &self,
+        uc: &U,
+        ctx: &Context,
+        cmd: &U::Command,
+        joined: Option<&mut Tx>,
     ) -> Attempt<U::Event> {
         let name = U::NAME.as_str();
         // validate
@@ -415,46 +705,186 @@ impl UseCases {
             Ok(Err(e)) => return self.failure(name, "EXECUTE", e),
             Err(_) => return self.panicked(name, "EXECUTE"),
         };
-        // the client check
-        if plan
-            .steps
-            .iter()
-            .filter_map(|s| s.write.as_ref())
-            .any(|w| w.client() != ctx.client())
-        {
-            tracing::error!(use_case = name, client = %ctx.client(), "BUG: use case planned a write for an aggregate of another client");
-            return fail(UseCaseError::internal(ErrorCode::of("CROSS_CLIENT_WRITE")));
+        let audit_data = uc.audit_data(cmd);
+        self.apply_plan(name, ctx, audit_data, plan, joined).await
+    }
+
+    async fn attempt_loaded<U: LoadedUseCase>(
+        &self,
+        uc: &U,
+        ctx: &Context,
+        cmd: &U::Command,
+        joined: Option<&mut Tx>,
+    ) -> Attempt<U::Event> {
+        let name = U::NAME.as_str();
+        // validate
+        match panic::catch_unwind(AssertUnwindSafe(|| uc.validate(ctx, cmd))) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return self.failure(name, "VALIDATE", e),
+            Err(_) => return self.panicked(name, "VALIDATE"),
         }
-        let audit = self.audit_entry(name, ctx, uc.audit_data(cmd), &plan);
-        // begin
-        let mut tx = match self.0.db.begin_read_committed().await {
-            Ok(tx) => tx,
-            Err(e) => return self.failure(name, "BEGIN", UseCaseError::failure(e)),
-        };
-        match AssertUnwindSafe(self.persist(ctx, &plan, &audit, &mut tx))
+        // authorize
+        match AssertUnwindSafe(uc.authorize(ctx, Valid(cmd)))
             .catch_unwind()
             .await
         {
-            Ok(Ok(Persisted::Written)) => {}
-            Ok(Ok(Persisted::Stale)) => {
-                rollback(tx).await;
-                return Attempt::Conflict;
-            }
-            Ok(Err((step, e))) => {
-                rollback(tx).await;
-                return self.failure(name, step, e);
-            }
-            Err(_) => return self.panicked(name, "PERSIST"),
+            Ok(Ok(_grant)) => {}
+            Ok(Err(e)) => return self.failure(name, "AUTHORIZE", e),
+            Err(_) => return self.panicked(name, "AUTHORIZE"),
         }
-        match tx.commit().await {
-            Ok(()) => Attempt::Done(Ok(Committed(plan.result))),
-            Err(e) => self.failure(name, "COMMIT", UseCaseError::failure(e)),
+        // load
+        let record = match AssertUnwindSafe(uc.load(ctx, Authorized(cmd), &self.0.db))
+            .catch_unwind()
+            .await
+        {
+            Ok(Ok(Some(record))) => record,
+            Ok(Ok(None)) => return fail(uc.when_missing()),
+            Ok(Err(e)) => return self.failure(name, "LOAD", e),
+            Err(_) => return self.panicked(name, "LOAD"),
+        };
+        // authorize_loaded
+        match AssertUnwindSafe(uc.authorize_loaded(ctx, Authorized(cmd), &record))
+            .catch_unwind()
+            .await
+        {
+            Ok(Ok(_grant)) => {}
+            Ok(Err(e)) => return self.failure(name, "AUTHORIZE", e),
+            Err(_) => return self.panicked(name, "AUTHORIZE"),
+        }
+        // execute
+        let plan = match AssertUnwindSafe(uc.execute(ctx, Authorized(cmd), record, &self.0.db))
+            .catch_unwind()
+            .await
+        {
+            Ok(Ok(plan)) => plan,
+            Ok(Err(e)) => return self.failure(name, "EXECUTE", e),
+            Err(_) => return self.panicked(name, "EXECUTE"),
+        };
+        let audit_data = uc.audit_data(cmd);
+        self.apply_plan(name, ctx, audit_data, plan, joined).await
+    }
+
+    async fn apply_plan<E: DomainEvent>(
+        &self,
+        name: &str,
+        ctx: &Context,
+        audit_data: Option<AuditData>,
+        plan: Plan<'_, E>,
+        joined: Option<&mut Tx>,
+    ) -> Attempt<E> {
+        // Idempotent no-op: no transaction, nothing written.
+        let Some(ref result_event) = plan.result else {
+            return Attempt::Done(Ok(Committed::no_change(plan.no_change_reason)));
+        };
+
+        // Append-only plan check: appends must accompany at least one aggregate write.
+        let mut has_aggregate = false;
+        let mut has_append = false;
+        for step in &plan.steps {
+            if let Some(write) = &step.write {
+                if let Some((client, _, _)) = write.aggregate() {
+                    has_aggregate = true;
+                    if client != ctx.client() {
+                        tracing::error!(
+                            use_case = name,
+                            client = %ctx.client(),
+                            "BUG: use case planned a write for an aggregate of another client"
+                        );
+                        return fail(UseCaseError::internal(ErrorCode::of("CROSS_CLIENT_WRITE")));
+                    }
+                } else {
+                    has_append = true;
+                }
+            }
+        }
+        if has_append && !has_aggregate {
+            tracing::error!(
+                use_case = name,
+                "BUG: use case planned append-only writes with no aggregate step"
+            );
+            return fail(UseCaseError::internal(ErrorCode::of("APPEND_ONLY_PLAN")));
+        }
+
+        // Push validation before opening a transaction.
+        for push in &plan.pushes {
+            if let Err(e) = push.validate(self.0.push_max_data_bytes, self.0.platform_pushes) {
+                tracing::error!(use_case = name, reason = e.reason, message = %e.message, "BUG: invalid push planned");
+                return fail(UseCaseError::internal(ErrorCode::of("INVALID_PUSH")));
+            }
+        }
+
+        let audit = self.audit_entry(name, ctx, audit_data, result_event, &plan);
+
+        if let Some(tx) = joined {
+            let sp = format!(
+                "fw_uc_sp_{}",
+                self.0.savepoint_seq.fetch_add(1, Ordering::Relaxed)
+            );
+            if let Err(e) = tx.savepoint(&sp).await {
+                return self.failure(name, "BEGIN", UseCaseError::failure(e));
+            }
+            match AssertUnwindSafe(self.persist(ctx, result_event, &plan, &audit, tx))
+                .catch_unwind()
+                .await
+            {
+                Ok(Ok(Persisted::Written)) => {
+                    if let Err(e) = tx.release_savepoint(&sp).await {
+                        return self.failure(name, "COMMIT", UseCaseError::failure(e));
+                    }
+                    let Some(ev) = plan.result else {
+                        return Attempt::Done(Ok(Committed::no_change(None)));
+                    };
+                    Attempt::Done(Ok(Committed::changed(ev)))
+                }
+                Ok(Ok(Persisted::Stale)) => {
+                    rollback_savepoint(tx, &sp).await;
+                    Attempt::Conflict
+                }
+                Ok(Err((step, e))) => {
+                    rollback_savepoint(tx, &sp).await;
+                    self.failure(name, step, e)
+                }
+                Err(_) => {
+                    rollback_savepoint(tx, &sp).await;
+                    self.panicked(name, "PERSIST")
+                }
+            }
+        } else {
+            let mut tx = match self.0.db.begin_read_committed().await {
+                Ok(tx) => tx,
+                Err(e) => return self.failure(name, "BEGIN", UseCaseError::failure(e)),
+            };
+            match AssertUnwindSafe(self.persist(ctx, result_event, &plan, &audit, &mut tx))
+                .catch_unwind()
+                .await
+            {
+                Ok(Ok(Persisted::Written)) => {}
+                Ok(Ok(Persisted::Stale)) => {
+                    rollback(tx).await;
+                    return Attempt::Conflict;
+                }
+                Ok(Err((step, e))) => {
+                    rollback(tx).await;
+                    return self.failure(name, step, e);
+                }
+                Err(_) => return self.panicked(name, "PERSIST"),
+            }
+            match tx.commit().await {
+                Ok(()) => {
+                    let Some(ev) = plan.result else {
+                        return Attempt::Done(Ok(Committed::no_change(None)));
+                    };
+                    Attempt::Done(Ok(Committed::changed(ev)))
+                }
+                Err(e) => self.failure(name, "COMMIT", UseCaseError::failure(e)),
+            }
         }
     }
 
     async fn persist<E: DomainEvent>(
         &self,
         ctx: &Context,
+        result_event: &E,
         plan: &Plan<'_, E>,
         audit: &AuditEntry,
         tx: &mut Tx,
@@ -465,7 +895,9 @@ impl UseCases {
                 Ok(Applied::Done) => {}
                 Ok(Applied::Stale) => return Ok(Persisted::Stale),
                 Ok(Applied::TooMany(n)) => {
-                    let (entity, id) = write.entity();
+                    let (entity, id) = write
+                        .aggregate()
+                        .map_or(("append", ""), |(_, t, id)| (t, id));
                     tracing::error!(
                         entity,
                         id,
@@ -480,9 +912,10 @@ impl UseCases {
         let events: Vec<&dyn ErasedEvent> = plan
             .steps
             .iter()
-            .map(|s| match &s.event {
-                StepEvent::Result => &plan.result as &dyn ErasedEvent,
-                StepEvent::Other(e) => e.as_ref(),
+            .filter_map(|s| match &s.event {
+                StepEvent::Result => Some(result_event as &dyn ErasedEvent),
+                StepEvent::Other(e) => Some(e.as_ref()),
+                StepEvent::None => None,
             })
             .collect();
         let sink = &self.0.sink;
@@ -493,6 +926,27 @@ impl UseCases {
             sink.write_dispatch_jobs(tx, ctx, &plan.jobs)
                 .await
                 .map_err(|e| ("OUTBOX", sink_failure(e)))?;
+        }
+        if !plan.pushes.is_empty() {
+            if self.0.platform_pushes {
+                sink.write_pushes(tx, ctx, &plan.pushes)
+                    .await
+                    .map_err(|e| ("PUSH", sink_failure(e)))?;
+            } else {
+                let now = self.0.clock.now();
+                for push in &plan.pushes {
+                    insert_hosted_push(
+                        tx,
+                        push.topic(),
+                        push.event_type(),
+                        ctx.client(),
+                        push.data_json(),
+                        now,
+                    )
+                    .await
+                    .map_err(|e| ("PUSH", UseCaseError::failure(e)))?;
+                }
+            }
         }
         sink.write_audit(tx, audit)
             .await
@@ -505,14 +959,17 @@ impl UseCases {
         operation: &str,
         ctx: &Context,
         data: Option<AuditData>,
+        result_event: &E,
         plan: &Plan<'_, E>,
     ) -> AuditEntry {
-        let first = DomainEvent::metadata(&plan.result);
-        let (entity_type, entity_id) = match plan.steps.iter().find_map(|s| s.write.as_ref()) {
-            Some(w) => {
-                let (t, id) = w.entity();
-                (t.to_owned(), id.to_owned())
-            }
+        let first = DomainEvent::metadata(result_event);
+        let (entity_type, entity_id) = match plan
+            .steps
+            .iter()
+            .filter_map(|s| s.write.as_ref())
+            .find_map(|w| w.aggregate())
+        {
+            Some((_, t, id)) => (t.to_owned(), id.to_owned()),
             None => {
                 // domain.aggregate.id, where the id may itself contain dots
                 let parts: Vec<&str> = first.subject().splitn(3, '.').collect();
@@ -613,5 +1070,14 @@ struct SinkFailure(String);
 async fn rollback(tx: Tx) {
     if let Err(e) = tx.rollback().await {
         tracing::warn!(error = %e, "rollback failed");
+    }
+}
+
+async fn rollback_savepoint(tx: &mut Tx, name: &str) {
+    if let Err(e) = tx.rollback_to_savepoint(name).await {
+        tracing::warn!(savepoint = name, error = %e, "rollback to savepoint failed");
+    }
+    if let Err(e) = tx.release_savepoint(name).await {
+        tracing::warn!(savepoint = name, error = %e, "release savepoint failed");
     }
 }

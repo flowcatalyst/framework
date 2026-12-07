@@ -21,6 +21,9 @@ pub enum LockStoreError {
     /// A lease from another lock instance was passed in (a programming error).
     #[error("this lease was not issued by this lock")]
     ForeignLease,
+    /// An invalid argument (such as funnel slot count outside `1..=100` or slot key over 200 chars).
+    #[error("invalid lock argument: {0}")]
+    InvalidArgument(String),
 }
 
 impl LockStoreError {

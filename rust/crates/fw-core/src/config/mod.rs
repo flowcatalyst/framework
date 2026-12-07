@@ -10,8 +10,10 @@
 mod duration;
 mod instances;
 mod key;
+mod keyrules;
 mod raw;
 mod setting;
+mod status;
 mod types;
 
 use std::any::Any;
@@ -26,7 +28,11 @@ pub use instances::{
     KeyType,
 };
 pub use key::{Key, KeyError, env_name};
+pub use keyrules::{ComponentClaim, KeyRules, RemovedKey, framework_removed_keys};
 pub use setting::{Optional, Present, Setting, SettingHandle};
+pub use status::{
+    ConfigUri, SettingState, SettingStatus, duration_iso8601, is_credential_key, strip_url,
+};
 pub use types::{ConfigEnum, NoDefault, SettingType};
 
 pub(crate) use setting::{ErasedSetting, Resolved};
@@ -103,6 +109,7 @@ pub struct Config {
     values: HashMap<&'static str, Box<dyn Any + Send + Sync>>,
     secrets: Vec<&'static str>,
     sections: HashMap<&'static str, ConfiguredInstances>,
+    statuses: Vec<SettingStatus>,
 }
 
 impl fmt::Debug for Config {
@@ -155,14 +162,22 @@ impl Config {
         static EMPTY: ConfiguredInstances = ConfiguredInstances::EMPTY;
         self.sections.get(handle.section).unwrap_or(&EMPTY)
     }
+
+    /// Safe status snapshots of every declared setting, in declaration order (admin contract
+    /// section 10).
+    #[must_use]
+    pub fn statuses(&self) -> &[SettingStatus] {
+        &self.statuses
+    }
 }
 
-/// Loads and validates configuration. Every problem is returned.
+/// Loads and validates configuration with key rules. Every problem is returned.
 pub(crate) fn load(
     directory: &Path,
     environment: &Environment,
     declarations: &[Declared],
     sections: &[DeclaredSection],
+    rules: &KeyRules,
 ) -> Result<Config, Vec<Problem>> {
     let mut problems = Vec::new();
     let env_name_value = environment
@@ -193,9 +208,10 @@ pub(crate) fn load(
         env: environment.clone(),
     };
 
-    let mut declared_by: HashMap<&'static str, &str> = HashMap::new();
+    let mut declared_by: BTreeMap<String, String> = BTreeMap::new();
     let mut values: HashMap<&'static str, Box<dyn Any + Send + Sync>> = HashMap::new();
     let mut secrets = Vec::new();
+    let mut statuses = Vec::new();
     for d in declarations {
         let key = d.setting.key();
         if let Some(first) = declared_by.get(key.as_str()) {
@@ -206,14 +222,17 @@ pub(crate) fn load(
             ));
             continue;
         }
-        declared_by.insert(key.as_str(), &d.module);
+        declared_by.insert(key.as_str().to_owned(), d.module.clone());
         if d.setting.is_secret() {
             secrets.push(key.as_str());
         }
-        resolve(d, &sources, &mut values, &mut problems);
+        if let Some(st) = resolve(d, &sources, &mut values, &mut problems) {
+            statuses.push(st);
+        }
     }
 
     check_environment_names(declarations, &sources.leaves, &mut problems);
+    keyrules::check(rules, &declared_by, &sources, &mut problems);
 
     let mut configured = HashMap::new();
     let mut seen_sections: HashMap<&'static str, &str> = HashMap::new();
@@ -240,6 +259,7 @@ pub(crate) fn load(
             values,
             secrets,
             sections: configured,
+            statuses,
         })
     } else {
         Err(problems)
@@ -251,7 +271,7 @@ fn resolve(
     sources: &Sources,
     values: &mut HashMap<&'static str, Box<dyn Any + Send + Sync>>,
     problems: &mut Vec<Problem>,
-) {
+) -> Option<SettingStatus> {
     let key = d.setting.key();
     let env_var = key.env_name();
     let from_env = sources
@@ -266,8 +286,27 @@ fn resolve(
     };
     let found = from_env.or_else(from_file);
     match d.setting.resolve(found.as_ref().map(|(raw, _)| raw)) {
-        Resolved::Value(v) => {
-            values.insert(key.as_str(), v);
+        Resolved::Value {
+            boxed,
+            display,
+            from_default,
+        } => {
+            values.insert(key.as_str(), boxed);
+            let origin = if from_default {
+                "default".to_owned()
+            } else {
+                found.map_or_else(|| "default".to_owned(), |(_, src)| src)
+            };
+            Some(status::build_status(
+                &d.module,
+                key.as_str(),
+                d.setting.describe(),
+                d.setting.is_secret(),
+                d.setting.is_required(),
+                d.setting.description(),
+                Some(origin),
+                Some(display),
+            ))
         }
         Resolved::Malformed => {
             if let Some((raw, source)) = found {
@@ -285,6 +324,7 @@ fn resolve(
                     .with_source(source),
                 );
             }
+            None
         }
         Resolved::Missing { required: true } => {
             let secret_hint = if d.setting.is_secret() {
@@ -299,8 +339,18 @@ fn resolve(
                     "missing required setting; set it in config/application.yaml{secret_hint} or as environment variable {env_var}"
                 ),
             ));
+            None
         }
-        Resolved::Missing { required: false } => {}
+        Resolved::Missing { required: false } => Some(status::build_status(
+            &d.module,
+            key.as_str(),
+            d.setting.describe(),
+            d.setting.is_secret(),
+            d.setting.is_required(),
+            d.setting.description(),
+            None,
+            None,
+        )),
     }
 }
 

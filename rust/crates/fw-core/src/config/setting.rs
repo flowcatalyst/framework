@@ -161,8 +161,14 @@ impl<T: SettingType, P> SettingHandle<T, P> {
 
 /// What resolving a setting against its sources gave.
 pub(crate) enum Resolved {
-    Value(Box<dyn Any + Send + Sync>),
-    Missing { required: bool },
+    Value {
+        boxed: Box<dyn Any + Send + Sync>,
+        display: String,
+        from_default: bool,
+    },
+    Missing {
+        required: bool,
+    },
     Malformed,
 }
 
@@ -170,6 +176,8 @@ pub(crate) enum Resolved {
 pub(crate) trait ErasedSetting: Send + Sync {
     fn key(&self) -> Key;
     fn is_secret(&self) -> bool;
+    fn is_required(&self) -> bool;
+    fn description(&self) -> &'static str;
     fn describe(&self) -> String;
     fn resolve(&self, raw: Option<&Raw>) -> Resolved;
 }
@@ -181,17 +189,38 @@ impl<T: SettingType, P: 'static> ErasedSetting for Setting<T, P> {
     fn is_secret(&self) -> bool {
         T::SECRET
     }
+    fn is_required(&self) -> bool {
+        self.required
+    }
+    fn description(&self) -> &'static str {
+        self.description
+    }
     fn describe(&self) -> String {
         T::describe()
     }
     fn resolve(&self, raw: Option<&Raw>) -> Resolved {
         match raw {
             Some(raw) => match T::parse(raw) {
-                Ok(v) => Resolved::Value(Box::new(v)),
+                Ok(v) => {
+                    let display = v.display_value();
+                    Resolved::Value {
+                        boxed: Box::new(v),
+                        display,
+                        from_default: false,
+                    }
+                }
                 Err(_) => Resolved::Malformed,
             },
             None => match self.default {
-                Some(c) => Resolved::Value(Box::new(T::from_const(c))),
+                Some(c) => {
+                    let v = T::from_const(c);
+                    let display = v.display_value();
+                    Resolved::Value {
+                        boxed: Box::new(v),
+                        display,
+                        from_default: true,
+                    }
+                }
                 None => Resolved::Missing {
                     required: self.required,
                 },

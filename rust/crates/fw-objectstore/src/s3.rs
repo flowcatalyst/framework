@@ -12,7 +12,9 @@ use aws_sdk_s3::primitives::ByteStream;
 use fw_core::BoxFuture;
 
 use crate::key::check_key;
-use crate::store::{ObjectStore, ObjectStoreError, check_put};
+use crate::store::{
+    ObjectStore, ObjectStoreError, StoredObject, check_put_object, content_type_or_default,
+};
 
 /// Values as S3 objects.
 pub struct S3ObjectStore {
@@ -82,7 +84,7 @@ impl S3ObjectStore {
         ))
     }
 
-    async fn read(&self, key: &str) -> Result<Option<Vec<u8>>, ObjectStoreError> {
+    async fn read(&self, key: &str) -> Result<Option<StoredObject>, ObjectStoreError> {
         check_key(key)?;
         let response = match self
             .client
@@ -104,12 +106,17 @@ impl S3ObjectStore {
                 self.name, self.max_bytes
             )));
         }
+        let content_type =
+            content_type_or_default(response.content_type().unwrap_or("")).to_owned();
         let body = response
             .body
             .collect()
             .await
             .map_err(|e| self.failed("read", key, &e))?;
-        Ok(Some(body.to_vec()))
+        Ok(Some(StoredObject {
+            content: body.to_vec(),
+            content_type,
+        }))
     }
 }
 
@@ -118,17 +125,20 @@ impl ObjectStore for S3ObjectStore {
         &self.name
     }
 
-    fn put<'a>(
+    fn put_object<'a>(
         &'a self,
         key: &'a str,
         content: &'a [u8],
+        content_type: &'a str,
     ) -> BoxFuture<'a, Result<(), ObjectStoreError>> {
         Box::pin(async move {
-            check_put(key, content, self.max_bytes)?;
+            check_put_object(key, content, content_type, self.max_bytes)?;
+            let ct = content_type_or_default(content_type);
             self.client
                 .put_object()
                 .bucket(&self.bucket)
                 .key(format!("{}{key}", self.prefix))
+                .content_type(ct)
                 .body(ByteStream::from(content.to_vec()))
                 .send()
                 .await
@@ -137,7 +147,10 @@ impl ObjectStore for S3ObjectStore {
         })
     }
 
-    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, ObjectStoreError>> {
+    fn get_object<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<StoredObject>, ObjectStoreError>> {
         Box::pin(self.read(key))
     }
 

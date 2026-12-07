@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use super::duration;
 use super::raw::Raw;
+use super::status::{ConfigUri, duration_iso8601};
 use crate::secret::Secret;
 use sealed::Malformed;
 
@@ -21,6 +22,8 @@ pub(crate) mod sealed {
         fn describe() -> String;
         /// Parses a raw value; `Err` means "not of the expected shape".
         fn parse(raw: &Raw) -> Result<Self, Malformed>;
+        /// Safe display value for admin/tooling inspection (secrets are withheld by caller).
+        fn display_value(&self) -> String;
         /// Whether values are secrets (never quoted in an error message).
         const SECRET: bool = false;
     }
@@ -54,12 +57,38 @@ impl sealed::Parse for String {
     fn parse(raw: &Raw) -> Result<Self, Malformed> {
         text(raw).map(str::to_owned)
     }
+    fn display_value(&self) -> String {
+        self.clone()
+    }
 }
 
 impl SettingType for String {
     type Const = &'static str;
     fn from_const(value: &'static str) -> Self {
         value.to_owned()
+    }
+}
+
+impl sealed::Parse for ConfigUri {
+    fn describe() -> String {
+        "a URI".to_owned()
+    }
+    fn parse(raw: &Raw) -> Result<Self, Malformed> {
+        Self::parse(text(raw)?).map_err(|_| Malformed)
+    }
+    fn display_value(&self) -> String {
+        self.redacted()
+    }
+}
+
+impl SettingType for ConfigUri {
+    type Const = &'static str;
+    #[expect(
+        clippy::expect_used,
+        reason = "default URI literal in Setting::default"
+    )]
+    fn from_const(value: &'static str) -> Self {
+        Self::parse(value).expect("default ConfigUri must be valid")
     }
 }
 
@@ -71,6 +100,9 @@ macro_rules! integer_type {
             }
             fn parse(raw: &Raw) -> Result<Self, Malformed> {
                 text(raw)?.trim().parse().map_err(|_| Malformed)
+            }
+            fn display_value(&self) -> String {
+                self.to_string()
             }
         }
 
@@ -101,6 +133,9 @@ impl sealed::Parse for bool {
             _ => Err(Malformed),
         }
     }
+    fn display_value(&self) -> String {
+        self.to_string()
+    }
 }
 
 impl SettingType for bool {
@@ -116,6 +151,9 @@ impl sealed::Parse for Duration {
     }
     fn parse(raw: &Raw) -> Result<Self, Malformed> {
         duration::parse(text(raw)?.trim()).ok_or(Malformed)
+    }
+    fn display_value(&self) -> String {
+        duration_iso8601(*self)
     }
 }
 
@@ -144,6 +182,9 @@ impl sealed::Parse for Vec<String> {
             Raw::Other => Err(Malformed),
         }
     }
+    fn display_value(&self) -> String {
+        self.join(",")
+    }
 }
 
 impl SettingType for Vec<String> {
@@ -159,6 +200,9 @@ impl sealed::Parse for Secret {
     }
     fn parse(raw: &Raw) -> Result<Self, Malformed> {
         text(raw).map(Secret::new)
+    }
+    fn display_value(&self) -> String {
+        String::new()
     }
     const SECRET: bool = true;
 }
@@ -203,6 +247,9 @@ impl<E: ConfigEnum> sealed::Parse for E {
             .copied()
             .find(|v| v.name().eq_ignore_ascii_case(&t))
             .ok_or(Malformed)
+    }
+    fn display_value(&self) -> String {
+        self.name().to_owned()
     }
 }
 

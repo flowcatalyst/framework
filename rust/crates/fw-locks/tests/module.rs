@@ -11,8 +11,8 @@ use fw_core::config::Environment;
 use fw_core::{AppBuilder, AppName, Boot};
 use fw_db::{DatabaseModule, Databases};
 use fw_locks::{
-    LeaseLength, LockGate, LockKey, LockName, Locks, LocksModule, MaxWait, MemoryLockStore,
-    WithLock,
+    LeaseLength, LockGate, LockKey, LockName, LockStores, Locks, LocksModule, MaxWait,
+    MemoryLockStore, WithLock,
 };
 use fw_redis::{RedisConnections, RedisModule};
 use tokio::time;
@@ -38,12 +38,12 @@ async fn three_drivers_from_configuration() {
         .unwrap();
     let redis = fw_test::redis().await.unwrap();
     let (mut app, _dir) = app(&format!(
-        "database:\n  instances:\n    main: {{ url: \"{}\" }}\nredis:\n  instances:\n    default: {{ url: \"{}\" }}\nlocks:\n  default: main\n  instances:\n    main: {{ driver: database }}\n    shared: {{ driver: redis, connection: default, prefix: \"{}\" }}\n    local: {{ driver: memory }}\n",
+        "database:\n  instances:\n    main: {{ url: \"{}\" }}\nredis:\n  instances:\n    default: {{ url: \"{}\" }}\n",
         db.url,
         redis.url(),
-        redis.unique_prefix()
     ));
-    let (database, redis_decl, locks_decl) = (
+    let prefix = redis.unique_prefix();
+    let (database, redis_decl, _locks_decl) = (
         app.module(DatabaseModule),
         app.module(RedisModule),
         app.module(LocksModule),
@@ -57,7 +57,14 @@ async fn three_drivers_from_configuration() {
             let dbs = Databases::connect(boot, &database).await?;
             dbs.migrate(boot).await?;
             let redis = RedisConnections::connect(boot, &redis_decl).await?;
-            let locks = Locks::builder(boot, &locks_decl)
+            let locks = Locks::builder()
+                .store("main", LockStores::database())
+                .store(
+                    "shared",
+                    LockStores::redis_with(Some("default".to_owned()), prefix),
+                )
+                .store("local", LockStores::memory())
+                .default_store("main")
                 .databases(&dbs)
                 .redis(&redis)
                 .build()
@@ -89,15 +96,25 @@ async fn three_drivers_from_configuration() {
 
 #[tokio::test]
 async fn missing_connections_and_unknown_names_are_start_up_problems() {
-    let (mut app, _dir) = app(
-        "locks:\n  instances:\n    a: { driver: database }\n    b: { driver: redis, connection: nope }\n    c: { driver: memory }\n  default: c\n",
-    );
-    let locks_decl = app.module(LocksModule);
+    let (mut app, _dir) = app("");
+    let _locks_decl = app.module(LocksModule);
     let e = app
         .configure()
         .await
         .unwrap()
-        .build(async |boot: &mut Boot| Locks::builder(boot, &locks_decl).build().await.map(|_| ()))
+        .build(async |_boot: &mut Boot| {
+            Locks::builder()
+                .store("a", LockStores::database())
+                .store(
+                    "b",
+                    LockStores::redis_with(Some("nope".to_owned()), "fw:lock:"),
+                )
+                .store("c", LockStores::memory())
+                .default_store("c")
+                .build()
+                .await
+                .map(|_| ())
+        })
         .await
         .unwrap_err();
     let lines: Vec<String> = e.problems().iter().map(ToString::to_string).collect();

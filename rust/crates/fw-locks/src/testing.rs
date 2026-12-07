@@ -369,6 +369,146 @@ pub mod cases {
         assert!(MaxWait::new(Duration::ZERO).is_ok());
         assert!(MaxWait::new(Duration::from_secs(24 * 3600 + 1)).is_err());
     }
+
+    /// Funnel: `slots` holders succeed concurrently and the next is `Busy`.
+    pub async fn funnel_limits_to_slots(h: &impl LockHarness) {
+        let lock = h.lock();
+        let k = key("funnel-limit");
+        let mut held = Vec::new();
+        for _ in 0..3 {
+            match lock.try_acquire_funnel(&k, 3, lease(5000)).await.unwrap() {
+                Acquire::Acquired(l) => held.push(l),
+                Acquire::Busy => panic!("expected slot to be free"),
+            }
+        }
+        assert!(matches!(
+            lock.try_acquire_funnel(&k, 3, lease(5000)).await.unwrap(),
+            Acquire::Busy
+        ));
+        for l in held {
+            assert_eq!(lock.release(&l).await.unwrap(), Release::Released);
+        }
+    }
+
+    /// Funnel: releasing a slot lets a waiter acquire it.
+    pub async fn funnel_waiter_acquires_released_slot(h: &impl LockHarness) {
+        let lock = h.lock();
+        let k = key("funnel-wait");
+        let Acquire::Acquired(first) = lock.try_acquire_funnel(&k, 2, lease(5000)).await.unwrap()
+        else {
+            panic!("first slot")
+        };
+        let Acquire::Acquired(second) = lock.try_acquire_funnel(&k, 2, lease(5000)).await.unwrap()
+        else {
+            panic!("second slot")
+        };
+        let releaser = lock.clone();
+        tokio::spawn(async move {
+            time::sleep(Duration::from_millis(40)).await;
+            releaser.release(&first).await.unwrap();
+        });
+        let got = lock
+            .acquire_funnel(
+                &k,
+                2,
+                lease(5000),
+                MaxWait::new(Duration::from_secs(2)).unwrap(),
+            )
+            .await
+            .unwrap();
+        let Acquire::Acquired(third) = got else {
+            panic!("expected waiter to acquire released slot");
+        };
+        lock.release(&second).await.unwrap();
+        lock.release(&third).await.unwrap();
+    }
+
+    /// Funnel: N concurrent acquirers never exceed `slots` simultaneous holders.
+    pub async fn funnel_concurrent_never_exceeds_slots(h: &impl LockHarness) {
+        let lock = h.lock();
+        let k = key("funnel-race");
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let tasks: Vec<_> = (0..12)
+            .map(|_| {
+                let (lock, k, active, peak) = (
+                    lock.clone(),
+                    k.clone(),
+                    Arc::clone(&active),
+                    Arc::clone(&peak),
+                );
+                tokio::spawn(async move {
+                    let res = lock
+                        .with_funnel(
+                            &k,
+                            3,
+                            lease(5000),
+                            MaxWait::new(Duration::from_secs(5)).unwrap(),
+                            async |_l| {
+                                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                                peak.fetch_max(now, Ordering::SeqCst);
+                                time::sleep(Duration::from_millis(15)).await;
+                                active.fetch_sub(1, Ordering::SeqCst);
+                            },
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(res, WithLock::Completed(()));
+                })
+            })
+            .collect();
+        for t in tasks {
+            t.await.unwrap();
+        }
+        assert!(peak.load(Ordering::SeqCst) <= 3);
+        assert!(peak.load(Ordering::SeqCst) >= 1);
+    }
+
+    /// Funnel: slot count limits (`1..=100`) and 200-char slot key limit.
+    pub async fn funnel_argument_limits(h: &impl LockHarness) {
+        let lock = h.lock();
+        let k = key("funnel-args");
+        assert!(lock.try_acquire_funnel(&k, 0, lease(1000)).await.is_err());
+        assert!(lock.try_acquire_funnel(&k, 101, lease(1000)).await.is_err());
+        let long_name = LockName::parse(&"a".repeat(195)).unwrap();
+        let long_key = LockKey::service(&long_name);
+        // `:slot:0` adds 7 chars -> 202 > 200
+        assert!(
+            lock.try_acquire_funnel(&long_key, 1, lease(1000))
+                .await
+                .is_err()
+        );
+    }
+
+    /// Funnel: `with_funnel` refreshes beyond the lease length.
+    pub async fn with_funnel_refreshes_beyond_lease(h: &impl LockHarness) {
+        let lock = h.lock();
+        let k = key("funnel-refresh");
+        let res = lock
+            .with_funnel(&k, 2, lease(300), MaxWait::ZERO, async |_l| {
+                h.pass(Duration::from_millis(700)).await;
+                42
+            })
+            .await
+            .unwrap();
+        assert_eq!(res, WithLock::Completed(42));
+    }
+
+    /// Funnel: `with_funnel` reports `Lost` when its slot lease expires in the store.
+    pub async fn with_funnel_reports_lost(h: &impl LockHarness) {
+        let lock = h.lock();
+        let k = key("funnel-lost");
+        let l2 = lock.clone();
+        let res = lock
+            .with_funnel(&k, 1, lease(300), MaxWait::ZERO, async move |l| {
+                l2.expire_now(l.key()).await.unwrap();
+                l.lost().cancelled().await;
+                "noticed"
+            })
+            .await
+            .unwrap();
+        assert!(matches!(res, WithLock::Lost(_)));
+    }
 }
 
 /// Expands to one `#[tokio::test]` (or the attribute given) per contract case, each calling the
@@ -394,7 +534,13 @@ macro_rules! lock_store_suite {
             with_lock_releases_after_an_error,
             with_lock_not_acquired,
             a_foreign_lease_is_refused,
-            argument_limits
+            argument_limits,
+            funnel_limits_to_slots,
+            funnel_waiter_acquires_released_slot,
+            funnel_concurrent_never_exceeds_slots,
+            funnel_argument_limits,
+            with_funnel_refreshes_beyond_lease,
+            with_funnel_reports_lost
         );
     };
     (@cases $harness:expr, #[$attr:meta], $($case:ident),*) => {

@@ -5,6 +5,7 @@
 //!
 //! [`docs/rust/orders-showcase.md`]: https://github.com/flowcatalyst/framework/blob/main/docs/rust/orders-showcase.md
 
+pub mod api;
 pub mod domain;
 pub mod events;
 pub mod repository;

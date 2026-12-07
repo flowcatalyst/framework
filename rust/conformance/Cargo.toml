@@ -14,14 +14,35 @@ serde_json = { workspace = true }
 fw-core = { workspace = true }
 fw-db = { workspace = true }
 fw-locks = { workspace = true, features = ["postgres", "redis"] }
+fw-measure = { workspace = true }
+fw-http = { workspace = true, features = ["postgres"] }
+fw-ratelimit = { workspace = true, features = ["redis"] }
+fw-httpclient = { workspace = true, features = ["module"] }
+fw-secrets = { workspace = true }
+fw-client-settings = { workspace = true }
+fw-flags = { workspace = true, features = ["postgres", "redis"] }
+fw-partitions = { workspace = true }
+fw-auth = { workspace = true, features = ["postgres", "redis"] }
+fw-admin = { workspace = true }
+fw-flowcatalyst = { workspace = true, features = ["postgres"] }
+fw-push = { workspace = true, features = ["postgres", "redis"] }
+fw-i18n = { workspace = true }
+fw-ui = { workspace = true, features = ["push"] }
+axum = { workspace = true }
+tokio-util = { workspace = true }
 fw-objectstore = { workspace = true }
 fw-test = { workspace = true }
 fw-usecase = { workspace = true }
 jiff = { workspace = true }
+hex = { workspace = true }
+http = { workspace = true }
+bytes = { workspace = true }
 serde = { workspace = true }
+sha2 = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+uuid = { workspace = true }
 
 [lints]
 workspace = true

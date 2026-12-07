@@ -1,0 +1,38 @@
+//! FlowCatalyst platform client, signed webhook receivers, definition sync, platform secrets,
+//! and platform-backed admin sections.
+
+pub mod admin;
+pub mod client;
+pub mod definitions;
+pub mod gate;
+pub mod once;
+pub mod receivers;
+pub mod secrets;
+
+pub use admin::{
+    AdminAttempt, AdminContextEntry, AdminDispatchJob, AdminDispatchJobDetail, AdminEvent,
+    AdminEventDetail, AdminEventType, AdminEventTypeDetail, AdminEventTypeStatus, AdminInvitation,
+    AdminInvitationStatus, AdminRole, AdminRoleDetail, AdminSpecVersion, AdminUser, InviteBody,
+    InviteResult, ResendBody, ResendResult, register_activity_section, register_catalog_sections,
+    register_users_section,
+};
+pub use client::{
+    AttemptInfo, DispatchJobInfo, EventInfo, EventTypeInfo, InvitationInfo, InvitationPageInfo,
+    PlatformClient, PlatformConfig, PlatformError, PlatformErrorKind, RoleInfo, SpecVersionInfo,
+    UserInfo, UserPageInfo,
+};
+pub use definitions::{
+    JobTargetConfig, RoleDef, ScheduledJobDef, check_client_managed_role_conflicts,
+    resolve_job_targets,
+};
+pub use gate::{
+    SIGNATURE_HEADER, SignatureFailure, SignatureGate, TIMESTAMP_HEADER, check_bearer, hmac_hex,
+    parse_timestamp,
+};
+#[cfg(feature = "postgres")]
+pub use once::{FLOWCATALYST_MODULE_ID, claim_once, migration_set, purge_once_before};
+pub use receivers::{
+    CompletionReporter, Delivery, DeliveryClient, DeliveryMeta, DispatchHandler, DispatchResult,
+    Firing, JobHandler, JobOptions, JobResult, ReceiverConfig, Receivers, ServicePrincipalProvider,
+};
+pub use secrets::{DEFAULT_SECRETS_SECTION, PlatformSecretStore};

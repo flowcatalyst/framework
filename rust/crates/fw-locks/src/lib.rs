@@ -35,12 +35,12 @@ mod store;
 pub mod testing;
 
 pub use gate::LockGate;
-pub use key::{LockKey, LockName};
+pub use key::{LockKey, LockName, MAX_FUNNEL_SLOTS, MIN_FUNNEL_SLOTS, SLOT_SUFFIX};
 pub use lease::{Acquire, Lease, LeaseLength, MaxWait, Refresh, Release, WithLock};
 pub use lock::Lock;
 #[cfg(feature = "postgres")]
 pub use locks::migration_set;
-pub use locks::{Locks, LocksBuilder, LocksDeclared, LocksModule};
+pub use locks::{LockStoreFactory, LockStores, Locks, LocksBuilder, LocksDeclared, LocksModule};
 pub use memory::MemoryLockStore;
 pub use store::{LockStore, LockStoreError};
 

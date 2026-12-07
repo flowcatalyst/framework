@@ -490,7 +490,7 @@ async fn commits_the_aggregate_the_events_in_step_order_the_jobs_then_one_audit_
         .run(&uc, &h.ctx, create("thg_1", "bolt"))
         .await
         .unwrap();
-    assert_eq!(done.event().thing_id, "thg_1");
+    assert_eq!(done.event().unwrap().thing_id, "thg_1");
     assert_eq!(h.things().await, 1);
     assert_eq!(
         h.rows().await,
@@ -735,7 +735,7 @@ async fn serialization_failures_and_deadlocks_are_conflicts_retried_from_the_sta
             )
             .await
             .unwrap();
-        assert_eq!(done.event().name, format!("nut-{state}"));
+        assert_eq!(done.event().unwrap().name, format!("nut-{state}"));
         assert_eq!(
             h.repo.finds.load(Ordering::SeqCst),
             3,

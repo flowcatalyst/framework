@@ -17,6 +17,7 @@ use sqlx::types::JsonValue;
 
 use crate::dispatch::{DispatchJob, PLATFORM_CLIENT};
 use crate::event::ErasedEvent;
+use crate::push::Push;
 
 /// What a sink failure carries (logged by the runner, never shown to a caller).
 pub type SinkError = Box<dyn Error + Send + Sync>;
@@ -29,6 +30,7 @@ pub const INSERT_SQL: &str = include_str!("sql/insert.sql");
 const TYPE_EVENT: &str = "EVENT";
 const TYPE_AUDIT_LOG: &str = "AUDIT_LOG";
 const TYPE_DISPATCH_JOB: &str = "DISPATCH_JOB";
+const TYPE_PUSH: &str = "PUSH";
 
 /// The migration set of the outbox table, recorded under the Java module id `outbox`: `V0001` is
 /// the FlowCatalyst Java SDK's `001_create_outbox_messages.sql` byte for byte, `V0002` widens
@@ -118,6 +120,16 @@ pub trait Sink: Send + Sync {
         _jobs: &'a [DispatchJob],
     ) -> BoxFuture<'a, Result<(), SinkError>> {
         Box::pin(async { Err::<(), SinkError>("this sink does not write dispatch jobs".into()) })
+    }
+
+    /// Writes platform `PUSH` outbox rows (for `push.driver=platform`).
+    fn write_pushes<'a>(
+        &'a self,
+        _tx: &'a mut Tx,
+        _ctx: &'a Context,
+        _pushes: &'a [Push],
+    ) -> BoxFuture<'a, Result<(), SinkError>> {
+        Box::pin(async { Err::<(), SinkError>("this sink does not write push rows".into()) })
     }
 
     /// Writes the audit row.
@@ -332,6 +344,36 @@ impl Sink for OutboxWriter {
                 });
             }
             self.insert(tx, rows).await
+        })
+    }
+
+    fn write_pushes<'a>(
+        &'a self,
+        tx: &'a mut Tx,
+        ctx: &'a Context,
+        pushes: &'a [Push],
+    ) -> BoxFuture<'a, Result<(), SinkError>> {
+        Box::pin(async move {
+            if pushes.is_empty() {
+                return Ok(());
+            }
+            let mut rows = Vec::with_capacity(pushes.len());
+            for push in pushes {
+                let id = push.id().map_or_else(|| self.ids.generate(), str::to_owned);
+                let payload = push.platform_payload_json(&id, ctx.client());
+                rows.push(Row {
+                    id,
+                    kind: TYPE_PUSH,
+                    group: push.effective_message_group().map(str::to_owned),
+                    payload,
+                    client_id: ctx.client().as_str().to_owned(),
+                });
+            }
+            self.insert(tx, rows).await?;
+            sqlx::query("SELECT pg_notify('fc_outbox_push', '')")
+                .execute(tx.conn())
+                .await?;
+            Ok(())
         })
     }
 

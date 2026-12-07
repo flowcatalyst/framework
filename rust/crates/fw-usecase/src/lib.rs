@@ -14,6 +14,7 @@ mod error;
 mod event;
 mod outbox;
 mod plan;
+pub mod push;
 mod repository;
 mod usecase;
 
@@ -29,10 +30,12 @@ pub use event::{DomainEvent, ErasedEvent, EventMetadata, EventType, Events};
 /// The Java `Instant.toString()`, as the outbox payloads carry it (re-exported from `fw-core`).
 pub use fw_core::instant_text;
 pub use outbox::{AuditData, AuditEntry, INSERT_SQL, OutboxWriter, Sink, SinkError, migration_set};
-pub use plan::Plan;
+pub use plan::{Appender, Plan};
+pub use push::{Push, PushValidationError};
 pub use repository::Repository;
 pub use usecase::{
-    Attempts, Authorized, Committed, ConflictPolicy, Grant, UseCase, UseCaseName, UseCases, Valid,
+    Attempts, Authorized, Committed, ConflictPolicy, Grant, LoadedUseCase, UseCase, UseCaseName,
+    UseCases, Valid,
 };
 
 /// Contributes the outbox table's migration set (`outbox`: the SDK's file byte for byte, then the
