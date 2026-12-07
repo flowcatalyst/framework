@@ -1413,7 +1413,9 @@ mod tests {
                 .output()
                 .expect("openssl genpkey");
             assert!(output.status.success(), "openssl genpkey failed");
-            let key = RsaKeyPair::from_pkcs8(&output.stdout).expect("valid pkcs8 rsa key");
+            let key = RsaKeyPair::from_pkcs8(&output.stdout)
+                .or_else(|_| RsaKeyPair::from_der(&output.stdout))
+                .expect("valid pkcs8 or pkcs1 rsa key");
             Self {
                 key,
                 rng: SystemRandom::new(),
