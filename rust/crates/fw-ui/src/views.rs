@@ -5,17 +5,29 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::body::Body;
+use fw_core::Context;
+use fw_http::{Request, RouteOptions, Router};
 use fw_i18n::{LocaleConfig, LocaleResolver};
-use http::header::{CONTENT_TYPE, COOKIE, LOCATION, SET_COOKIE};
-use http::{HeaderMap, HeaderValue, Response, StatusCode};
+use http::header::{
+    ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, ETAG, IF_NONE_MATCH, LOCATION,
+    SET_COOKIE,
+};
+use http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
 use thiserror::Error;
+use url::form_urlencoded;
 
-use crate::assets::Assets;
+use crate::assets::{Assets, SPRITE_ALIAS_PATH, matches_etag};
 use crate::ds::{
     DatastarError, PatchOptions, SignalsOptions, format_patch_elements, format_patch_signals,
     format_redirect, is_datastar, is_local_path, sse_response,
 };
 use crate::html::{Html, HtmlBuf, RenderCtx, escape_html};
+use crate::kit::appshell::{
+    AppShellProps, app_shell, html_attrs, nav_open_from_headers, nav_scroll_from_headers,
+    shell_html_attrs, sidebar_collapsed_from_headers,
+};
+use crate::kit::theme::{theme_from_headers, theme_html_attrs};
+use crate::theme::{CLIENT_THEME_FILE_NAME, ClientTheme, ThemeError, check_file, css_version};
 
 /// Cookie carrying a flash message key across a 303 redirect (contract section 9).
 pub const FLASH_COOKIE: &str = "fw_flash";
@@ -37,6 +49,15 @@ pub enum ViewsError {
     /// Invalid stylesheet asset name or login path/parameter.
     #[error("views: {0}")]
     Config(String),
+    /// Invalid application theme asset or CSS syntax.
+    #[error("views: theme {name}: {source}")]
+    InvalidTheme {
+        /// Asset name of the rejected theme file.
+        name: String,
+        /// Underlying theme validation failure.
+        #[source]
+        source: ThemeError,
+    },
     /// Datastar SSE formatting or redirect error.
     #[error(transparent)]
     Datastar(#[from] DatastarError),
@@ -332,12 +353,34 @@ impl Patches {
     }
 }
 
+/// Callback building [`AppShellProps`] for a request's headers when shell wrapping is enabled.
+pub type ShellBuilder = Arc<dyn Fn(&HeaderMap) -> AppShellProps + Send + Sync>;
+
+/// Callback resolving a client's [`ClientTheme`] override from the authenticated request
+/// [`Context`] (contract section 18 rule 9). Returning `Ok(ClientTheme::default())` means
+/// "no override".
+pub type ClientThemeSource = Arc<dyn Fn(&Context) -> Result<ClientTheme, String> + Send + Sync>;
+
+/// Callback invoked when resolving or validating a client's theme fails (contract section 18
+/// rule 11). The message never contains rejected token or brand values.
+pub type ClientThemeReporter = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Configuration for [`Views`].
 pub struct ViewsConfig {
     /// Suffix appended to every page title (e.g. `" - Orders"`).
     pub title_suffix: String,
-    /// Additional CSS asset names linked after `kit.css`.
+    /// Additional CSS asset names linked after `kit.css` (and after [`Self::theme`] if set).
     pub stylesheets: Vec<String>,
+    /// Optional application theme CSS asset name, validated with [`check_file`] at build time
+    /// and linked right after `kit.css` (contract section 18 rules 7 and 8).
+    pub theme: Option<String>,
+    /// Optional app shell builder wrapping rendered documents in [`app_shell`].
+    pub shell: Option<ShellBuilder>,
+    /// Optional per-client theme override source resolved from request [`Context`]
+    /// (contract section 18 rules 9–12).
+    pub client_theme: Option<ClientThemeSource>,
+    /// Optional reporter invoked when [`Self::client_theme`] errors or returns a refused override.
+    pub client_theme_reporter: Option<ClientThemeReporter>,
     /// Optional login path for 401 session-expired redirects.
     pub login_path: Option<String>,
     /// Query parameter carrying the return URL (defaults to `"returnTo"`).
@@ -359,6 +402,10 @@ impl Default for ViewsConfig {
         Self {
             title_suffix: String::new(),
             stylesheets: Vec::new(),
+            theme: None,
+            shell: None,
+            client_theme: None,
+            client_theme_reporter: None,
             login_path: None,
             login_param: DEFAULT_LOGIN_PARAM.to_owned(),
             script_hashes: Vec::new(),
@@ -370,12 +417,64 @@ impl Default for ViewsConfig {
     }
 }
 
+impl ViewsConfig {
+    /// Configures the application's CSS theme asset (validated by [`check_file`] at [`Views::new`]
+    /// and linked immediately after `kit.css`, before any further [`Self::stylesheets`]).
+    #[must_use]
+    pub fn with_theme(mut self, name: impl Into<String>) -> Self {
+        self.theme = Some(name.into());
+        self
+    }
+
+    /// Appends additional CSS asset names to link after `kit.css` and [`Self::theme`].
+    #[must_use]
+    pub fn with_stylesheets(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.stylesheets.extend(names.into_iter().map(Into::into));
+        self
+    }
+
+    /// Wraps full HTML documents in the kit's [`app_shell`] built from each request's headers.
+    #[must_use]
+    pub fn with_shell(
+        mut self,
+        shell: impl Fn(&HeaderMap) -> AppShellProps + Send + Sync + 'static,
+    ) -> Self {
+        self.shell = Some(Arc::new(shell));
+        self
+    }
+
+    /// Configures per-client theme overrides resolved from the authenticated request [`Context`]
+    /// (contract section 18 rules 9–12).
+    #[must_use]
+    pub fn with_client_theme(
+        mut self,
+        source: impl Fn(&Context) -> Result<ClientTheme, String> + Send + Sync + 'static,
+    ) -> Self {
+        self.client_theme = Some(Arc::new(source));
+        self
+    }
+
+    /// Sets a callback invoked whenever the client theme source fails or returns a refused
+    /// override (contract section 18 rule 11).
+    #[must_use]
+    pub fn with_client_theme_reporter(
+        mut self,
+        reporter: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Self {
+        self.client_theme_reporter = Some(Arc::new(reporter));
+        self
+    }
+}
+
 /// Page renderer answering browser navigations with full HTML5 documents (with CSP & flash stack)
 /// and Datastar requests with `#fw-page` morph patches.
 pub struct Views {
     assets: Arc<Assets>,
     title_suffix: String,
     stylesheets: Vec<String>,
+    shell: Option<ShellBuilder>,
+    client_theme: Option<ClientThemeSource>,
+    client_theme_reporter: Option<ClientThemeReporter>,
     csp: String,
     flashes: BTreeMap<String, Flash>,
     plain_http_cookies: bool,
@@ -383,11 +482,12 @@ pub struct Views {
 }
 
 impl Views {
-    /// Builds a [`Views`] renderer validating CSP, stylesheets, flashes, and login config.
+    /// Builds a [`Views`] renderer validating CSP, application theme, stylesheets, flashes, and
+    /// login config.
     ///
     /// # Errors
     ///
-    /// Returns [`ViewsError`] on invalid configuration.
+    /// Returns [`ViewsError`] on invalid configuration or a failing application theme file.
     pub fn new(assets: Arc<Assets>, cfg: ViewsConfig) -> Result<Self, ViewsError> {
         let hashes: Vec<&str> = cfg.script_hashes.iter().map(String::as_str).collect();
         let imgs: Vec<&str> = cfg.image_sources.iter().map(String::as_str).collect();
@@ -402,6 +502,29 @@ impl Views {
         }
 
         let mut sheets = vec!["kit.css".to_owned()];
+
+        if let Some(theme_name) = cfg.theme {
+            if !theme_name.ends_with(".css") {
+                return Err(ViewsError::Config(format!(
+                    "theme {theme_name:?} is not a registered CSS asset"
+                )));
+            }
+            let Some(theme_bytes) = assets.bytes(&theme_name) else {
+                return Err(ViewsError::Config(format!(
+                    "theme {theme_name:?} is not a registered CSS asset"
+                )));
+            };
+            if let Err(source) = check_file(theme_bytes) {
+                return Err(ViewsError::InvalidTheme {
+                    name: theme_name,
+                    source,
+                });
+            }
+            if !sheets.contains(&theme_name) {
+                sheets.push(theme_name);
+            }
+        }
+
         for s in cfg.stylesheets {
             if !s.ends_with(".css") || assets.url(&s).is_none() {
                 return Err(ViewsError::Config(format!(
@@ -427,6 +550,9 @@ impl Views {
             assets,
             title_suffix: cfg.title_suffix,
             stylesheets: sheets,
+            shell: cfg.shell,
+            client_theme: cfg.client_theme,
+            client_theme_reporter: cfg.client_theme_reporter,
             csp,
             flashes: cfg.flashes,
             plain_http_cookies: cfg.plain_http_cookies,
@@ -444,6 +570,95 @@ impl Views {
     #[must_use]
     pub fn assets(&self) -> &Assets {
         &self.assets
+    }
+
+    /// Returns the route path for the per-client override stylesheet
+    /// (`"<prefix>client/theme.css"`, default `"/fw-ui/client/theme.css"`).
+    #[must_use]
+    pub fn client_theme_path(&self) -> String {
+        format!("{}{CLIENT_THEME_FILE_NAME}", self.assets.prefix())
+    }
+
+    /// Reports whether a per-client theme override source is configured.
+    #[must_use]
+    pub fn has_client_theme(&self) -> bool {
+        self.client_theme.is_some()
+    }
+
+    /// Registers the UI static asset routes (`GET`/`HEAD <prefix>{file}` and the Lucide sprite
+    /// alias `/icons/lucide-sprite.svg`) on `router`, and — only when [`Self::has_client_theme`]
+    /// is `true` — registers `GET`/`HEAD <prefix>client/theme.css` requiring an authenticated
+    /// request [`Context`] (contract section 18 rule 10).
+    pub fn register_routes(self: &Arc<Self>, router: &mut Router) {
+        let asset_pattern = format!("{}{{file}}", self.assets.prefix());
+        let asset_opts = RouteOptions {
+            registrant: "ui".to_owned(),
+            ..RouteOptions::default()
+        };
+        for method in [Method::GET, Method::HEAD] {
+            let assets = Arc::clone(&self.assets);
+            router.route(
+                method.clone(),
+                &asset_pattern,
+                Arc::new(move |req: Request| {
+                    let assets = Arc::clone(&assets);
+                    Box::pin(async move {
+                        Ok(assets.serve(
+                            &req.method,
+                            &req.raw_path,
+                            req.query.as_deref(),
+                            &req.headers,
+                        ))
+                    })
+                }),
+                asset_opts.clone(),
+            );
+            let assets = Arc::clone(&self.assets);
+            router.route(
+                method,
+                SPRITE_ALIAS_PATH,
+                Arc::new(move |req: Request| {
+                    let assets = Arc::clone(&assets);
+                    Box::pin(async move {
+                        Ok(assets.serve(
+                            &req.method,
+                            &req.raw_path,
+                            req.query.as_deref(),
+                            &req.headers,
+                        ))
+                    })
+                }),
+                asset_opts.clone(),
+            );
+        }
+
+        if self.has_client_theme() {
+            let path = self.client_theme_path();
+            let client_opts = RouteOptions {
+                require_context: true,
+                registrant: "ui".to_owned(),
+                ..RouteOptions::default()
+            };
+            for method in [Method::GET, Method::HEAD] {
+                let views = Arc::clone(self);
+                router.route(
+                    method,
+                    &path,
+                    Arc::new(move |req: Request| {
+                        let views = Arc::clone(&views);
+                        Box::pin(async move {
+                            Ok(views.serve_client_theme(
+                                &req.method,
+                                req.query.as_deref(),
+                                &req.headers,
+                                req.context(),
+                            ))
+                        })
+                    }),
+                    client_opts.clone(),
+                );
+            }
+        }
     }
 
     /// Resolves a [`RenderCtx`] for a request's headers and optional user/tenant locale hints.
@@ -484,7 +699,7 @@ impl Views {
         ))
     }
 
-    /// Renders a page response:
+    /// Renders a page response without an authenticated request context:
     /// - For Datastar requests (`Datastar-Request: true`), answers with 200 `text/event-stream`
     ///   morphing `#fw-page`.
     /// - For browser navigations, answers with 200 `text/html; charset=utf-8`, CSP header,
@@ -500,6 +715,26 @@ impl Views {
         body: &Html,
         ctx: &RenderCtx,
     ) -> Result<Response<Body>, ViewsError> {
+        self.page_with_context(headers, None, title, body, ctx)
+    }
+
+    /// Renders a page response using an optional authenticated request [`Context`] to resolve
+    /// per-client theme overrides and shell branding (contract section 18 rules 9–12).
+    ///
+    /// When `request_ctx` is `None` or no client theme source is configured, the client theme
+    /// source is not called and the document is byte-identical to [`Self::page`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ViewsError`] on SSE formatting errors.
+    pub fn page_with_context(
+        &self,
+        headers: &HeaderMap,
+        request_ctx: Option<&Context>,
+        title: &str,
+        body: &Html,
+        ctx: &RenderCtx,
+    ) -> Result<Response<Body>, ViewsError> {
         let wrapped = format!("<div id=\"fw-page\">{}</div>", body.as_str());
         if is_datastar(headers) {
             let mut patches = Patches::new();
@@ -508,9 +743,26 @@ impl Views {
                 .unwrap_or_else(|_| Response::new(Body::empty())));
         }
 
+        let (client_theme, client_css) = match self.resolve_client_theme(request_ctx) {
+            ClientThemeLookup::Ready(ct, css) => (ct, css),
+            ClientThemeLookup::None => (ClientTheme::default(), None),
+            ClientThemeLookup::Refused(msg) | ClientThemeLookup::SourceFailed(msg) => {
+                self.report_client_theme(&msg);
+                (ClientTheme::default(), None)
+            }
+        };
+
         let (flashes, had_cookie) = self.take_flash(headers, ctx);
         let full_title = format!("{title}{}", self.title_suffix);
-        let doc = self.render_document(&full_title, &wrapped, &flashes, ctx);
+        let doc = self.render_document(&DocumentInput {
+            headers,
+            title: &full_title,
+            page_html: &wrapped,
+            flashes: &flashes,
+            client_theme: &client_theme,
+            client_css: client_css.as_deref(),
+            ctx,
+        });
 
         let mut builder = Response::builder()
             .status(StatusCode::OK)
@@ -530,6 +782,142 @@ impl Views {
         Ok(builder
             .body(Body::from(doc.into_string()))
             .unwrap_or_else(|_| Response::new(Body::empty())))
+    }
+
+    /// Renders a page response for a [`fw_http::Request`], forwarding its headers and optional
+    /// authenticated [`Context`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ViewsError`] on SSE formatting errors.
+    pub fn page_for_request(
+        &self,
+        req: &Request,
+        title: &str,
+        body: &Html,
+        ctx: &RenderCtx,
+    ) -> Result<Response<Body>, ViewsError> {
+        self.page_with_context(&req.headers, req.context(), title, body, ctx)
+    }
+
+    /// Serves the per-client override stylesheet (`GET`/`HEAD <prefix>client/theme.css`) resolved
+    /// solely from `request_ctx` (contract section 18 rule 10):
+    /// - `405 Method Not Allowed` with `Allow: GET, HEAD` for other methods.
+    /// - `503 Service Unavailable` with `Cache-Control: no-store` when the source fails.
+    /// - `404 Not Found` with `Cache-Control: private, no-cache` when no source is configured,
+    ///   `request_ctx` is `None`, the override is refused, or the client has no token overrides.
+    /// - `304 Not Modified` when `If-None-Match` matches the stylesheet's `ETag`.
+    /// - `200 OK` with `Content-Type: text/css; charset=utf-8`, `ETag`,
+    ///   `X-Content-Type-Options: nosniff`, and `Cache-Control: private, max-age=31536000,
+    ///   immutable` when `?v=` matches the current version (otherwise `private, no-cache`).
+    #[must_use]
+    pub fn serve_client_theme(
+        &self,
+        method: &Method,
+        query: Option<&str>,
+        headers: &HeaderMap,
+        request_ctx: Option<&Context>,
+    ) -> Response<Body> {
+        if *method != Method::GET && *method != Method::HEAD {
+            return Response::builder()
+                .status(StatusCode::METHOD_NOT_ALLOWED)
+                .header(ALLOW, "GET, HEAD")
+                .body(Body::from("method not allowed"))
+                .unwrap_or_else(|_| Response::new(Body::empty()));
+        }
+
+        let css = match self.resolve_client_theme(request_ctx) {
+            ClientThemeLookup::Ready(_, Some(css)) => css,
+            ClientThemeLookup::Ready(_, None) | ClientThemeLookup::None => {
+                return client_theme_not_found();
+            }
+            ClientThemeLookup::Refused(msg) => {
+                self.report_client_theme(&msg);
+                return client_theme_not_found();
+            }
+            ClientThemeLookup::SourceFailed(msg) => {
+                self.report_client_theme(&msg);
+                return Response::builder()
+                    .status(StatusCode::SERVICE_UNAVAILABLE)
+                    .header(CACHE_CONTROL, "no-store")
+                    .body(Body::from("the theme is unavailable"))
+                    .unwrap_or_else(|_| Response::new(Body::empty()));
+            }
+        };
+
+        let (version, etag) = css_version(&css);
+        let version_matches = query.is_some_and(|q| {
+            form_urlencoded::parse(q.as_bytes()).any(|(k, v)| k == "v" && v == version)
+        });
+        let cache_control = if version_matches {
+            "private, max-age=31536000, immutable"
+        } else {
+            "private, no-cache"
+        };
+
+        if let Some(inm) = headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok())
+            && matches_etag(inm, &etag)
+        {
+            return Response::builder()
+                .status(StatusCode::NOT_MODIFIED)
+                .header(CACHE_CONTROL, cache_control)
+                .header(ETAG, &etag)
+                .header("X-Content-Type-Options", "nosniff")
+                .body(Body::empty())
+                .unwrap_or_else(|_| Response::new(Body::empty()));
+        }
+
+        let body = if *method == Method::HEAD {
+            Body::empty()
+        } else {
+            Body::from(css.clone())
+        };
+        Response::builder()
+            .status(StatusCode::OK)
+            .header(
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/css; charset=utf-8"),
+            )
+            .header(CACHE_CONTROL, cache_control)
+            .header(ETAG, &etag)
+            .header("X-Content-Type-Options", "nosniff")
+            .header(CONTENT_LENGTH, css.len().to_string())
+            .body(body)
+            .unwrap_or_else(|_| Response::new(Body::empty()))
+    }
+
+    fn resolve_client_theme(&self, request_ctx: Option<&Context>) -> ClientThemeLookup {
+        let (Some(source), Some(cx)) = (&self.client_theme, request_ctx) else {
+            return ClientThemeLookup::None;
+        };
+        let ct = match source(cx) {
+            Ok(ct) => ct,
+            Err(err) => {
+                return ClientThemeLookup::SourceFailed(format!(
+                    "views: the client theme's source failed: {err}"
+                ));
+            }
+        };
+        if let Some(problem) = ct.problem() {
+            return ClientThemeLookup::Refused(format!(
+                "views: the client theme is refused: {problem}"
+            ));
+        }
+        if ct.tokens.is_empty() {
+            return ClientThemeLookup::Ready(ct, None);
+        }
+        match ct.to_css() {
+            Ok(css) => ClientThemeLookup::Ready(ct, Some(css)),
+            Err(err) => {
+                ClientThemeLookup::Refused(format!("views: the client theme is refused: {err}"))
+            }
+        }
+    }
+
+    fn report_client_theme(&self, msg: &str) {
+        if let Some(reporter) = &self.client_theme_reporter {
+            reporter(msg);
+        }
     }
 
     /// Answers a successful form POST: 303 See Other to a local `path` (or a Datastar redirect
@@ -618,18 +1006,18 @@ impl Views {
         (Vec::new(), false)
     }
 
-    fn render_document(
-        &self,
-        title: &str,
-        page_html: &str,
-        flashes: &[Flash],
-        ctx: &RenderCtx,
-    ) -> Html {
-        let mut b = HtmlBuf::with_capacity(page_html.len() + 512);
+    fn render_document(&self, input: &DocumentInput<'_>) -> Html {
+        let mut b = HtmlBuf::with_capacity(input.page_html.len() + 512);
         b.raw("<!doctype html><html");
-        b.attr("lang", ctx.locale());
+        b.attr("lang", input.ctx.locale());
+        if self.shell.is_some() {
+            let (choice, dark) = theme_from_headers(input.headers);
+            let collapsed = sidebar_collapsed_from_headers(input.headers);
+            let attrs = html_attrs(&[theme_html_attrs(choice, dark), shell_html_attrs(collapsed)]);
+            b.spread_attrs(&attrs);
+        }
         b.raw("><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>");
-        b.text(title);
+        b.text(input.title);
         b.raw("</title>");
         for sheet in &self.stylesheets {
             if let Some(url) = self.assets.url(sheet) {
@@ -638,22 +1026,79 @@ impl Views {
                 b.raw(">");
             }
         }
+        if let Some(css) = input.client_css {
+            let (version, _) = css_version(css);
+            let href = format!("{}?v={version}", self.client_theme_path());
+            b.raw("<link rel=\"stylesheet\"");
+            b.attr("href", &href);
+            b.raw(">");
+        }
         if let Some(ds_url) = self.assets.url("datastar.js") {
             b.raw("<script type=\"module\"");
             b.attr("src", &ds_url);
             b.raw("></script>");
         }
         b.raw("</head><body class=\"min-h-screen bg-background text-foreground antialiased\">");
-        b.raw("<div id=\"fw-flash-stack\" class=\"fixed top-4 right-4 z-50 flex flex-col gap-2\" aria-live=\"polite\">");
-        for f in flashes {
-            b.push(&render_flash_item(f));
+        if let Some(shell_builder) = &self.shell {
+            let mut props = shell_builder(input.headers);
+            if props.theme.is_empty() {
+                let (choice, _) = theme_from_headers(input.headers);
+                props.theme = choice.as_str().to_owned();
+            }
+            input.client_theme.apply_brand(&mut props);
+            if props.nav_open.is_empty() {
+                props.nav_open = nav_open_from_headers(input.headers);
+            }
+            if props.nav_scroll == 0 {
+                props.nav_scroll = nav_scroll_from_headers(input.headers);
+            }
+            let mut inner = HtmlBuf::with_capacity(input.page_html.len() + 128);
+            inner.raw("<div id=\"fw-flash-stack\" class=\"fixed top-4 right-4 z-50 flex flex-col gap-2\" aria-live=\"polite\">");
+            for f in input.flashes {
+                inner.push(&render_flash_item(f));
+            }
+            inner.raw("</div>");
+            inner.raw(input.page_html);
+            let inner_html = inner.finish();
+            b.push(&app_shell(input.ctx, &props, &inner_html));
+        } else {
+            b.raw("<div id=\"fw-flash-stack\" class=\"fixed top-4 right-4 z-50 flex flex-col gap-2\" aria-live=\"polite\">");
+            for f in input.flashes {
+                b.push(&render_flash_item(f));
+            }
+            b.raw("</div>");
+            b.raw("<main>");
+            b.raw(input.page_html);
+            b.raw("</main>");
         }
-        b.raw("</div>");
-        b.raw("<main>");
-        b.raw(page_html);
-        b.raw("</main></body></html>");
+        b.raw("</body></html>");
         b.finish()
     }
+}
+
+struct DocumentInput<'a> {
+    headers: &'a HeaderMap,
+    title: &'a str,
+    page_html: &'a str,
+    flashes: &'a [Flash],
+    client_theme: &'a ClientTheme,
+    client_css: Option<&'a str>,
+    ctx: &'a RenderCtx,
+}
+
+enum ClientThemeLookup {
+    None,
+    Ready(ClientTheme, Option<String>),
+    Refused(String),
+    SourceFailed(String),
+}
+
+fn client_theme_not_found() -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header(CACHE_CONTROL, "private, no-cache")
+        .body(Body::empty())
+        .unwrap_or_else(|_| Response::new(Body::empty()))
 }
 
 fn format_flash_cookie(value: &str, max_age: i64, secure: bool) -> String {
@@ -685,4 +1130,545 @@ fn render_flash_item(flash: &Flash) -> Html {
     }
     b.close("div");
     b.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::future::Future;
+    use std::pin::pin;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::task::{Context as TaskContext, Poll, Waker};
+
+    use fw_core::{ClientId, Context};
+    use http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
+    use http_body_util::BodyExt as _;
+    use regex::Regex;
+
+    use super::*;
+    use crate::kit::appshell::{AppShellProps, Brand};
+    use crate::theme::{ClientTheme, ThemeValues};
+
+    const APP_THEME: &str =
+        ":root { --primary: #4f46e5; --radius-md: 6px; }\n.dark { --primary: #818cf8; }\n";
+
+    fn poll_immediate<F: Future>(fut: F) -> F::Output {
+        let mut cx = TaskContext::from_waker(Waker::noop());
+        let mut fut = pin!(fut);
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(v) => v,
+            Poll::Pending => panic!("expected immediate future"),
+        }
+    }
+
+    fn body_text(resp: Response<Body>) -> String {
+        let bytes = poll_immediate(resp.into_body().collect())
+            .unwrap()
+            .to_bytes();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    fn stylesheets(html: &str) -> Vec<String> {
+        let re = Regex::new(r#"<link rel="stylesheet" href="([^"]+)""#).unwrap();
+        re.captures_iter(html)
+            .map(|c| c[1].replace("&amp;", "&"))
+            .collect()
+    }
+
+    fn client_ctx(id: &str) -> Context {
+        Context::new(ClientId::new(id).unwrap())
+    }
+
+    fn blue_theme() -> ClientTheme {
+        let mut tokens = ThemeValues::default();
+        tokens
+            .root
+            .insert("--primary".to_owned(), "#1d4ed8".to_owned());
+        tokens
+            .root
+            .insert("--radius-md".to_owned(), "6px".to_owned());
+        tokens
+            .dark
+            .insert("--primary".to_owned(), "#60a5fa".to_owned());
+        ClientTheme {
+            tokens,
+            brand: Brand::default(),
+        }
+    }
+
+    #[test]
+    fn application_theme_linked_after_kit_and_served_as_asset() {
+        let assets = Arc::new(
+            Assets::load()
+                .with_theme("app-theme.css", APP_THEME.as_bytes().to_vec())
+                .unwrap(),
+        );
+        let views = Views::new(
+            Arc::clone(&assets),
+            ViewsConfig::default().with_theme("app-theme.css"),
+        )
+        .unwrap();
+
+        let headers = HeaderMap::new();
+        let ctx = views.render_ctx(&headers, None, None);
+        let resp = views
+            .page(&headers, "Orders", &Html::raw("<p>orders</p>"), &ctx)
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let html = body_text(resp);
+        assert!(!html.contains("<style"));
+        assert_eq!(
+            stylesheets(&html),
+            vec![
+                assets.url("kit.css").unwrap(),
+                assets.url("app-theme.css").unwrap(),
+            ]
+        );
+
+        let url = assets.url("app-theme.css").unwrap();
+        let (path, query) = url.split_once('?').unwrap();
+        let served = assets.serve(&Method::GET, path, Some(query), &HeaderMap::new());
+        assert_eq!(served.status(), StatusCode::OK);
+        assert_eq!(
+            served.headers().get(CACHE_CONTROL).unwrap(),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(
+            served.headers().get(CONTENT_TYPE).unwrap(),
+            "text/css; charset=utf-8"
+        );
+        assert_eq!(body_text(served), APP_THEME);
+    }
+
+    #[test]
+    fn application_theme_precedes_extra_stylesheets() {
+        let assets = Arc::new(
+            Assets::load()
+                .with_file("app-theme.css", APP_THEME.as_bytes().to_vec())
+                .with_file("extra.css", b"p{}".to_vec()),
+        );
+        let views = Views::new(
+            Arc::clone(&assets),
+            ViewsConfig::default()
+                .with_stylesheets(["extra.css"])
+                .with_theme("app-theme.css"),
+        )
+        .unwrap();
+
+        let headers = HeaderMap::new();
+        let ctx = views.render_ctx(&headers, None, None);
+        let html = body_text(
+            views
+                .page(&headers, "Orders", &Html::raw("<p>x</p>"), &ctx)
+                .unwrap(),
+        );
+        assert_eq!(
+            stylesheets(&html),
+            vec![
+                assets.url("kit.css").unwrap(),
+                assets.url("app-theme.css").unwrap(),
+                assets.url("extra.css").unwrap(),
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_theme_or_non_css_fails_build() {
+        let assets = Arc::new(
+            Assets::load()
+                .with_file("bad.css", b":root { --primary: #000; }".to_vec())
+                .with_file("x.js", b"1".to_vec()),
+        );
+        for name in ["bad.css", "x.js", "missing.css"] {
+            assert!(
+                Views::new(Arc::clone(&assets), ViewsConfig::default().with_theme(name)).is_err(),
+                "Views::new should reject {name}"
+            );
+        }
+        let err = Views::new(assets, ViewsConfig::default().with_theme("bad.css"))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("bad.css"), "got {err}");
+        assert!(err.contains("--primary"), "got {err}");
+
+        assert!(
+            Assets::load()
+                .with_theme("bad.css", b"body { color: red; }".to_vec())
+                .is_err()
+        );
+        assert!(
+            Assets::load()
+                .with_theme("not-css.js", b"".to_vec())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn client_override_reaches_only_that_client_and_never_puts_id_in_url() {
+        let mut map = BTreeMap::new();
+        map.insert("c1".to_owned(), blue_theme());
+        let mut c2_tokens = ThemeValues::default();
+        c2_tokens
+            .root
+            .insert("--radius-md".to_owned(), "0".to_owned());
+        map.insert(
+            "c2".to_owned(),
+            ClientTheme {
+                tokens: c2_tokens,
+                brand: Brand::default(),
+            },
+        );
+
+        let reported = Arc::new(Mutex::new(Vec::<String>::new()));
+        let reported_cb = Arc::clone(&reported);
+        let assets = Arc::new(
+            Assets::load()
+                .with_theme("app-theme.css", APP_THEME.as_bytes().to_vec())
+                .unwrap(),
+        );
+        let views = Views::new(
+            Arc::clone(&assets),
+            ViewsConfig::default()
+                .with_theme("app-theme.css")
+                .with_client_theme(move |cx| {
+                    Ok(map.get(cx.client().as_str()).cloned().unwrap_or_default())
+                })
+                .with_client_theme_reporter(move |msg| {
+                    reported_cb.lock().unwrap().push(msg.to_owned());
+                }),
+        )
+        .unwrap();
+
+        let headers = HeaderMap::new();
+        let rctx = views.render_ctx(&headers, None, None);
+        let c1 = client_ctx("c1");
+        let c2 = client_ctx("c2");
+        let c3 = client_ctx("c3");
+
+        let html1 = body_text(
+            views
+                .page_with_context(
+                    &headers,
+                    Some(&c1),
+                    "Orders",
+                    &Html::raw("<p>hi</p>"),
+                    &rctx,
+                )
+                .unwrap(),
+        );
+        assert!(!html1.contains("<style"));
+        let links1 = stylesheets(&html1);
+        assert_eq!(links1.len(), 3);
+        assert_eq!(links1[0], assets.url("kit.css").unwrap());
+        assert_eq!(links1[1], assets.url("app-theme.css").unwrap());
+        assert!(links1[2].starts_with("/fw-ui/client/theme.css?v="));
+        assert!(!links1[2].contains("c1"));
+
+        let (_, query1) = links1[2].split_once('?').unwrap();
+        let css1 = views.serve_client_theme(&Method::GET, Some(query1), &headers, Some(&c1));
+        assert_eq!(css1.status(), StatusCode::OK);
+        assert_eq!(
+            css1.headers().get(CONTENT_TYPE).unwrap(),
+            "text/css; charset=utf-8"
+        );
+        assert_eq!(
+            css1.headers().get(CACHE_CONTROL).unwrap(),
+            "private, max-age=31536000, immutable"
+        );
+        let etag1 = css1.headers().get(ETAG).unwrap().clone();
+        assert_eq!(body_text(css1), blue_theme().to_css().unwrap());
+
+        // If-None-Match returns 304 with empty body.
+        let mut inm = HeaderMap::new();
+        inm.insert(IF_NONE_MATCH, etag1);
+        let not_mod = views.serve_client_theme(&Method::GET, Some(query1), &inm, Some(&c1));
+        assert_eq!(not_mod.status(), StatusCode::NOT_MODIFIED);
+        assert!(body_text(not_mod).is_empty());
+
+        // Outdated version gets private, no-cache.
+        let old =
+            views.serve_client_theme(&Method::GET, Some("v=000000000000"), &headers, Some(&c1));
+        assert_eq!(old.status(), StatusCode::OK);
+        assert_eq!(
+            old.headers().get(CACHE_CONTROL).unwrap(),
+            "private, no-cache"
+        );
+
+        // Another client requesting c1's URL gets its own values, never c1's, with private, no-cache.
+        let other = views.serve_client_theme(&Method::GET, Some(query1), &headers, Some(&c2));
+        assert_eq!(other.status(), StatusCode::OK);
+        assert_eq!(
+            other.headers().get(CACHE_CONTROL).unwrap(),
+            "private, no-cache"
+        );
+        let other_body = body_text(other);
+        assert!(!other_body.contains("#1d4ed8"));
+        assert_eq!(other_body, ":root{--radius-md:0}\n");
+
+        // Client without override has no link and 404 stylesheet.
+        let html3 = body_text(
+            views
+                .page_with_context(
+                    &headers,
+                    Some(&c3),
+                    "Orders",
+                    &Html::raw("<p>hi</p>"),
+                    &rctx,
+                )
+                .unwrap(),
+        );
+        assert_eq!(stylesheets(&html3).len(), 2);
+        let missing = views.serve_client_theme(&Method::GET, Some(query1), &headers, Some(&c3));
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert!(reported.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn refused_override_is_dropped_whole_and_reported_without_values() {
+        let mut bad_tokens = ThemeValues::default();
+        bad_tokens
+            .root
+            .insert("--primary".to_owned(), "#fff;}body{display:none".to_owned());
+        bad_tokens
+            .root
+            .insert("--radius-md".to_owned(), "6px".to_owned());
+        let bad = ClientTheme {
+            tokens: bad_tokens,
+            brand: Brand {
+                name: "Bad".to_owned(),
+                logo_url: "/logo.png".to_owned(),
+                logo_svg: String::new(),
+                logo_height: 0,
+            },
+        };
+
+        let reported = Arc::new(Mutex::new(Vec::<String>::new()));
+        let reported_cb = Arc::clone(&reported);
+        let assets = Arc::new(Assets::load());
+        let views = Views::new(
+            assets,
+            ViewsConfig::default()
+                .with_shell(|_| AppShellProps::default())
+                .with_client_theme(move |_| Ok(bad.clone()))
+                .with_client_theme_reporter(move |msg| {
+                    reported_cb.lock().unwrap().push(msg.to_owned());
+                }),
+        )
+        .unwrap();
+
+        let headers = HeaderMap::new();
+        let rctx = views.render_ctx(&headers, None, None);
+        let c1 = client_ctx("c1");
+        let page = views
+            .page_with_context(
+                &headers,
+                Some(&c1),
+                "Orders",
+                &Html::raw("<p>hi</p>"),
+                &rctx,
+            )
+            .unwrap();
+        assert_eq!(page.status(), StatusCode::OK);
+        let html = body_text(page);
+        assert_eq!(stylesheets(&html).len(), 1);
+        assert!(!html.contains("/logo.png"));
+
+        let msgs = reported.lock().unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert!(!msgs[0].contains("display:none"));
+        drop(msgs);
+
+        let css = views.serve_client_theme(&Method::GET, None, &headers, Some(&c1));
+        assert_eq!(css.status(), StatusCode::NOT_FOUND);
+        assert!(!body_text(css).contains("display"));
+    }
+
+    #[test]
+    fn failing_source_leaves_page_ok_and_stylesheet_503_no_store() {
+        let reported = Arc::new(AtomicUsize::new(0));
+        let reported_cb = Arc::clone(&reported);
+        let assets = Arc::new(Assets::load());
+        let views = Views::new(
+            assets,
+            ViewsConfig::default()
+                .with_client_theme(|_| Err("database down".to_owned()))
+                .with_client_theme_reporter(move |_| {
+                    reported_cb.fetch_add(1, Ordering::Relaxed);
+                }),
+        )
+        .unwrap();
+
+        let headers = HeaderMap::new();
+        let rctx = views.render_ctx(&headers, None, None);
+        let c1 = client_ctx("c1");
+        let page = views
+            .page_with_context(
+                &headers,
+                Some(&c1),
+                "Orders",
+                &Html::raw("<p>hi</p>"),
+                &rctx,
+            )
+            .unwrap();
+        assert_eq!(page.status(), StatusCode::OK);
+        assert_eq!(stylesheets(&body_text(page)).len(), 1);
+        assert_eq!(reported.load(Ordering::Relaxed), 1);
+
+        let css = views.serve_client_theme(&Method::GET, None, &headers, Some(&c1));
+        assert_eq!(css.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(css.headers().get(CACHE_CONTROL).unwrap(), "no-store");
+    }
+
+    #[test]
+    fn unused_theme_options_produce_byte_identical_output() {
+        let assets = Arc::new(Assets::load());
+        let plain_views = Views::new(Arc::clone(&assets), ViewsConfig::default()).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_cb = Arc::clone(&calls);
+        let with_client_views = Views::new(
+            Arc::clone(&assets),
+            ViewsConfig::default().with_client_theme(move |_| {
+                calls_cb.fetch_add(1, Ordering::Relaxed);
+                Ok(ClientTheme::default())
+            }),
+        )
+        .unwrap();
+
+        let headers = HeaderMap::new();
+        let rctx = plain_views.render_ctx(&headers, None, None);
+        let body = Html::raw("<p>orders</p>");
+        let plain = body_text(plain_views.page(&headers, "Orders", &body, &rctx).unwrap());
+
+        // Without context, source is not called and output is byte-identical.
+        let no_ctx = body_text(
+            with_client_views
+                .page(&headers, "Orders", &body, &rctx)
+                .unwrap(),
+        );
+        assert_eq!(no_ctx, plain);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        // With context returning empty ClientTheme, source is called once and output is byte-identical.
+        let c1 = client_ctx("c1");
+        let empty_override = body_text(
+            with_client_views
+                .page_with_context(&headers, Some(&c1), "Orders", &body, &rctx)
+                .unwrap(),
+        );
+        assert_eq!(empty_override, plain);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+        // Without client theme configured, serve_client_theme answers 404.
+        let resp = plain_views.serve_client_theme(&Method::GET, None, &headers, Some(&c1));
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn client_brand_fills_shell_unless_shell_has_one() {
+        let branded = ClientTheme {
+            tokens: ThemeValues::default(),
+            brand: Brand {
+                name: "Client One".to_owned(),
+                logo_url: "/brand/c1.png".to_owned(),
+                logo_svg: String::new(),
+                logo_height: 28,
+            },
+        };
+        let assets = Arc::new(Assets::load());
+        let b1 = branded.clone();
+        let views = Views::new(
+            Arc::clone(&assets),
+            ViewsConfig::default()
+                .with_shell(|_| AppShellProps::default())
+                .with_client_theme(move |_| Ok(b1.clone())),
+        )
+        .unwrap();
+
+        let headers = HeaderMap::new();
+        let rctx = views.render_ctx(&headers, None, None);
+        let c1 = client_ctx("c1");
+        let html = body_text(
+            views
+                .page_with_context(
+                    &headers,
+                    Some(&c1),
+                    "Orders",
+                    &Html::raw("<p>hi</p>"),
+                    &rctx,
+                )
+                .unwrap(),
+        );
+        assert!(html.contains(r#"src="/brand/c1.png""#));
+        assert!(html.contains(r#"alt="Client One""#));
+        // Brand without tokens links no client stylesheet.
+        assert_eq!(stylesheets(&html).len(), 1);
+
+        // When the shell has its own brand, the shell's brand wins.
+        let views_own = Views::new(
+            assets,
+            ViewsConfig::default()
+                .with_shell(|_| AppShellProps {
+                    brand: Brand {
+                        name: "Application".to_owned(),
+                        logo_url: "/app.png".to_owned(),
+                        logo_svg: String::new(),
+                        logo_height: 0,
+                    },
+                    ..AppShellProps::default()
+                })
+                .with_client_theme(move |_| Ok(branded.clone())),
+        )
+        .unwrap();
+        let html_own = body_text(
+            views_own
+                .page_with_context(
+                    &headers,
+                    Some(&c1),
+                    "Orders",
+                    &Html::raw("<p>hi</p>"),
+                    &rctx,
+                )
+                .unwrap(),
+        );
+        assert!(!html_own.contains("/brand/c1.png"));
+        assert!(html_own.contains(r#"src="/app.png""#));
+    }
+
+    #[test]
+    fn client_theme_method_not_allowed_and_head() {
+        let assets = Arc::new(Assets::load());
+        let views = Views::new(
+            assets,
+            ViewsConfig::default().with_client_theme(|_| Ok(blue_theme())),
+        )
+        .unwrap();
+        let c1 = client_ctx("c1");
+        let headers = HeaderMap::new();
+
+        let post = views.serve_client_theme(&Method::POST, None, &headers, Some(&c1));
+        assert_eq!(post.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(post.headers().get(ALLOW).unwrap(), "GET, HEAD");
+
+        let head = views.serve_client_theme(&Method::HEAD, None, &headers, Some(&c1));
+        assert_eq!(head.status(), StatusCode::OK);
+        assert!(head.headers().get(CONTENT_LENGTH).is_some());
+        let etag = head
+            .headers()
+            .get(ETAG)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(body_text(head).is_empty());
+
+        let mut weak_inm = HeaderMap::new();
+        weak_inm.insert(
+            IF_NONE_MATCH,
+            HeaderValue::from_str(&format!("W/{etag}")).unwrap(),
+        );
+        let weak_304 = views.serve_client_theme(&Method::GET, None, &weak_inm, Some(&c1));
+        assert_eq!(weak_304.status(), StatusCode::NOT_MODIFIED);
+    }
 }

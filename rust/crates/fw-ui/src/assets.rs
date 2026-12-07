@@ -16,6 +16,8 @@ use http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
 use sha2::{Digest, Sha256};
 use url::form_urlencoded;
 
+use crate::theme::{ThemeError, check_file};
+
 /// Default URL prefix under which UI-kit assets are served.
 pub const DEFAULT_PREFIX: &str = "/fw-ui/";
 
@@ -181,6 +183,24 @@ impl Assets {
         self
     }
 
+    /// Validates an application CSS theme file with [`check_file`] and registers it as a static
+    /// asset (contract section 18 rules 7 and 8).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ThemeError::InvalidFile`] if `name` does not end with `.css` or `css` fails
+    /// [`check_file`].
+    pub fn with_theme(self, name: impl Into<String>, css: Vec<u8>) -> Result<Self, ThemeError> {
+        let name = name.into();
+        if !name.ends_with(".css") {
+            return Err(ThemeError::InvalidFile(format!(
+                "{name:?} is not a .css file"
+            )));
+        }
+        check_file(&css)?;
+        Ok(self.with_file(name, css))
+    }
+
     /// Returns the URL mount prefix (always ends with `/`).
     #[must_use]
     pub fn prefix(&self) -> &str {
@@ -254,7 +274,7 @@ impl Assets {
         };
 
         if let Some(inm) = headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok())
-            && inm.trim() == file.etag
+            && matches_etag(inm, &file.etag)
         {
             return Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
@@ -300,6 +320,13 @@ impl Assets {
             .body(body)
             .unwrap_or_else(|_| Response::new(Body::empty()))
     }
+}
+
+pub(crate) fn matches_etag(header: &str, etag: &str) -> bool {
+    header.split(',').any(|part| {
+        let t = part.trim();
+        t == "*" || t == etag || t.strip_prefix("W/") == Some(etag)
+    })
 }
 
 fn not_found() -> Response<Body> {

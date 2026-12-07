@@ -4,7 +4,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use http::HeaderMap;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::html::{AttrValue, Attrs, Html, HtmlBuf, RenderCtx, check_url};
 use crate::kit::common::or_default;
@@ -58,7 +58,7 @@ const MOBILE_ESCAPE_EXPR: &str = "evt.key === 'Escape' && $sidebarMobileOpen && 
 
 /// Application brand logo configuration for [`app_shell`] and [`app_sidebar`]
 /// (`app-shell.md`, Brand). The default value renders the FlowCatalyst bolt at 32px.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Brand {
     /// Accessible name (`alt` on an image logo; `aria-label` on the default bolt).
@@ -76,6 +76,15 @@ pub struct Brand {
 }
 
 impl Brand {
+    /// Reports whether every field of the brand is at its default empty/zero value.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.name.is_empty()
+            && self.logo_url.is_empty()
+            && self.logo_svg.is_empty()
+            && self.logo_height == 0
+    }
+
     const fn height(&self) -> i32 {
         if self.logo_height > 0 {
             self.logo_height

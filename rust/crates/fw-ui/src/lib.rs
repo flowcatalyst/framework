@@ -10,6 +10,7 @@ pub mod kit;
 #[cfg(feature = "push")]
 pub mod live;
 pub mod md;
+pub mod theme;
 pub mod views;
 
 pub use assets::Assets;
@@ -28,7 +29,14 @@ pub use htmlnorm::{diff, normalize};
 #[cfg(feature = "push")]
 pub use live::{DEFAULT_LIVE_DEBOUNCE, DEFAULT_LIVE_FALLBACK_POLL, LiveOptions, live_stream};
 pub use md::render_markdown;
+pub use theme::{
+    CLIENT_THEME_FILE_NAME, ClientTheme, MAX_BRAND_LOGO_HEIGHT, MAX_BRAND_LOGO_SVG,
+    MAX_BRAND_LOGO_URL, MAX_BRAND_NAME_CHARS, MAX_FILE_VALUE_LENGTH, MAX_VALUE_LENGTH, TOKENS_JSON,
+    ThemeError, ThemeValues, Token, TokenKind, Values, check_file, check_token_value, check_value,
+    lookup, tokens,
+};
 pub use views::{
-    DEFAULT_LOGIN_PARAM, FLASH_COOKIE, Flash, FlashKind, Patches, Views, ViewsConfig, ViewsError,
-    csp, csp_with_image_sources, is_valid_flash_key,
+    ClientThemeReporter, ClientThemeSource, DEFAULT_LOGIN_PARAM, FLASH_COOKIE, Flash, FlashKind,
+    Patches, ShellBuilder, Views, ViewsConfig, ViewsError, csp, csp_with_image_sources,
+    is_valid_flash_key,
 };
