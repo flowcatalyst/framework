@@ -37,6 +37,21 @@ The toolbar above a list: quick search (left); result-size select, refresh, Clea
 </form>
 ```
 
+### With the page's buttons
+
+A list page without a page header (the selected sidebar entry and the document title name it) shows its own buttons, New, Import and the like, at the right end of the toolbar, the primary one last. They are the `actions` slot. They sit beside the form, not inside it, because a page's button may be a form of its own (a POST) and forms do not nest; a wrapper row holds both and takes over the bottom border:
+
+```html
+<div class="fc-toolbar-row">
+  <form id="roles-list" method="get" action="/roles" class="fc-table-toolbar">
+    ...
+  </form>
+  <div class="fc-toolbar-actions"><a href="/roles/new" class="fc-btn fc-btn-primary">Create role</a></div>
+</div>
+```
+
+Without the slot the form is rendered alone, as above.
+
 ## Parts
 
 | Part | Element | Classes / attributes | Role |
@@ -50,6 +65,8 @@ The toolbar above a list: quick search (left); result-size select, refresh, Clea
 | Clear All | `<a class="fc-btn fc-btn-text">` |  | Only when a search or filter is active; links to the list without them |
 | Filters button | `<button type="button" class="fc-btn fc-btn-primary-outline" popovertarget="{form_id}-filters">` |  | Last child of the state; contains the `.fc-badge` count when > 0 |
 | Popover | `<div id="{form_id}-filters" popover class="fc-filter-popover">` | `position: fixed; width: min(360px, 100vw - 32px); bottom: 16px; max-height: stretch (scrolls inside when the filters outgrow the viewport); padding 16px; border; shadow` | Immediately after the state (its positioning reads `previousElementSibling`); slot: the filter fields (`.fc-filter-popover-body` flex column, 14px gap) |
+| Row | `<div class="fc-toolbar-row">` | flex, wraps (12px between the form and the buttons, 8px between wrapped lines); carries the toolbar's padding and bottom border (the form's are removed inside it) | Only with the `actions` slot |
+| Actions | `<div class="fc-toolbar-actions">` | flex, 8px gap, wraps; takes no room while it holds no control (`a`, `button`, `input`, `select`), which is what a person who may use none of the buttons gets | The `actions` slot |
 
 ## Options
 
@@ -84,6 +101,7 @@ Language-neutral parameters (see `_conventions.md`, Props). Fixtures, from the u
 | `searchAttrs` | attrs | - | on the search input |
 | `formAttrs` | attrs | - | on the form |
 | `filters` | slot | - | popover body; omitted → no Filters button |
+| `actions` | slot | - | the page's own buttons, beside the form (`.fc-toolbar-row` > form + `.fc-toolbar-actions`); omitted → the form alone |
 
 **table-toolbar-state** (the state part on its own, for a live update): `formId` (string), `hidden`, `clearHref`, `clearAttrs`, `activeFilterCount` (as above) and `filters` (boolean: render the Filters button; true when the toolbar has a filters slot). The toolbar renders it with the same values, so the full page and a patch produce the same markup.
 

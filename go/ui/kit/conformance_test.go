@@ -125,6 +125,7 @@ var renderers = map[string]renderer{
 	"cursor-pager":         simple(CursorPager),
 	"confirm-dialog":       simple(ConfirmDialog),
 	"app-sidebar":          simple(AppSidebar),
+	"nav-flyouts":          simple(NavFlyouts),
 	"user-menu":            simple(UserMenu),
 	"app-shell":            simple(AppShell),
 	"form-dialog":          simple(FormDialog),
@@ -184,6 +185,7 @@ var renderers = map[string]renderer{
 	"table-toolbar": func(f *fixture) (templ.Component, error) {
 		p, err := decode[TableToolbarProps](f)
 		p.Filters = f.slot("filters")
+		p.Actions = f.slot("actions")
 		return TableToolbar(p), err
 	},
 	"dialog": func(f *fixture) (templ.Component, error) {

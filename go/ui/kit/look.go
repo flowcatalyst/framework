@@ -2,8 +2,8 @@ package kit
 
 import (
 	"context"
-	"maps"
 	"net/http"
+	"strconv"
 
 	"github.com/a-h/templ"
 
@@ -34,7 +34,7 @@ func (Look) HTMLAttrs(r *http.Request, shell bool) templ.Attributes {
 	choice, dark := ThemeFromRequest(r)
 	attrs := ThemeHTMLAttrs(choice, dark)
 	if shell {
-		maps.Copy(attrs, ShellHTMLAttrs(SidebarCollapsed(r)))
+		attrs = HTMLAttrs(attrs, ShellHTMLAttrs(SidebarCollapsed(r)))
 	}
 	return attrs
 }
@@ -73,6 +73,20 @@ func ThemeFromRequest(r *http.Request) (choice ThemeChoice, dark bool) {
 
 // SidebarCollapsed reads the fc_sidebar cookie.
 func SidebarCollapsed(r *http.Request) bool { return cookieValue(r, SidebarCookie) == "collapsed" }
+
+// NavOpenFromRequest reads the fc_nav cookie: the section the person last left open (a section's key,
+// or NavNone for every section closed), "" without one. It is AppShellProps.NavOpen.
+func NavOpenFromRequest(r *http.Request) string { return cookieValue(r, NavCookie) }
+
+// NavScrollFromRequest reads the fc_nav_scroll cookie: the navigation's scroll offset in CSS pixels, 0
+// without one or when it is not a number in range. It is AppShellProps.NavScroll.
+func NavScrollFromRequest(r *http.Request) int {
+	n, err := strconv.Atoi(cookieValue(r, NavScrollCookie))
+	if err != nil || n < 0 || n > navScrollMax {
+		return 0
+	}
+	return n
+}
 
 // cookieValue is the value of the named request cookie, "" when there is none.
 func cookieValue(r *http.Request, name string) string {

@@ -54,10 +54,30 @@ type TableToolbarProps struct {
 	FormAttrs   templ.Attributes `json:"formAttrs"`
 	// Filters is the popover's slot (FilterSelects); nil omits the Filters button.
 	Filters templ.Component `json:"-"`
+	// Actions is the slot of the page's own buttons (New, Import), the primary
+	// last: a list page without a page header shows them at the toolbar's right
+	// end. They sit beside the form, not in it (a button may be a form of its
+	// own); nil renders the form alone.
+	Actions templ.Component `json:"-"`
 }
 
-// TableToolbar is table-toolbar.md: the list's GET form.
+// TableToolbar is table-toolbar.md: the list's GET form, and with Actions the
+// row that holds the form and the page's buttons.
 templ TableToolbar(p TableToolbarProps) {
+	if p.Actions != nil {
+		<div class="fc-toolbar-row">
+			@tableToolbarForm(p)
+			<div class="fc-toolbar-actions">
+				@p.Actions
+			</div>
+		</div>
+	} else {
+		@tableToolbarForm(p)
+	}
+}
+
+// tableToolbarForm is the toolbar's form.
+templ tableToolbarForm(p TableToolbarProps) {
 	<form id={ ID(p.ID) } method="get" action={ SafeURL(p.Action) } class="fc-table-toolbar" { Attrs(p.FormAttrs)... }>
 		<div class="fc-toolbar-start">
 			if !p.HideSearch {

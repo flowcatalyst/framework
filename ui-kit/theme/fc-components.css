@@ -354,6 +354,33 @@
     padding: 0.75rem 1rem;
     border-bottom: 1px solid var(--border);
   }
+  /* With the page's own buttons (table-toolbar.md, Actions): the form and the
+     buttons share one row, and the row carries the bottom border. */
+  .fc-toolbar-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .fc-toolbar-row > .fc-table-toolbar {
+    flex: 1 1 0%;
+    min-width: min(100%, 320px);
+    padding: 0;
+    border-bottom: 0;
+  }
+  .fc-toolbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  /* A person who may use none of the page's buttons gets an actions slot with
+     no control in it: it takes no room, so the form reaches the row's end. */
+  .fc-toolbar-actions:not(:has(a, button, input, select)) {
+    display: none;
+  }
   .fc-toolbar-start,
   .fc-toolbar-end {
     display: flex;
@@ -925,90 +952,124 @@
     flex: 1;
     overflow-x: hidden;
     overflow-y: auto;
-    padding: 16px 0;
+    padding: 12px 0;
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--fc-sidebar-ink) 20%, transparent) transparent;
   }
-  .fc-nav-group {
-    margin-bottom: 24px;
-  }
-  .fc-nav-group-label {
-    display: block;
-    margin-bottom: 8px;
-    padding: 0 20px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    /* 55 %: 5.4:1 on the default shell (40 % read 3.6:1 once the shell was a flat colour axe can measure) */
-    color: color-mix(in srgb, var(--fc-sidebar-ink) 55%, transparent);
-  }
-  .fc-nav-item {
+  /* The offset the server drew the navigation at (app-shell.md, Scroll): its
+     content is pulled up by it until Datastar makes it the real scroll offset
+     and removes the property, so the page is drawn where it was left. */
+  .fc-sidebar-nav > :first-child { margin-top: calc(-1 * var(--fc-nav-scroll, 0px)); }
+
+  /* Rows (app-shell.md, Navigation): a page (.fc-nav-item), a section's button
+     (.fc-nav-section-btn), a section's icon on the collapsed sidebar
+     (.fc-nav-rail-btn) and a fly-out's heading and pages share one row: the
+     icon in an 18px column, 12px to the label. */
+  .fc-nav-item,
+  .fc-nav-section-btn,
+  .fc-nav-rail-btn,
+  .fc-nav-flyout-item,
+  .fc-nav-flyout-head {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 12px;
     width: 100%;
     padding: 10px 20px;
     font-size: 14px;
+    line-height: 20px;
     color: color-mix(in srgb, var(--fc-sidebar-ink) 70%, transparent);
+    text-align: left;
     text-decoration: none;
     cursor: pointer;
-    list-style: none;
-    transition: all 0.2s ease;
+    transition: background-color 0.15s ease, color 0.15s ease;
   }
-  .fc-nav-item::-webkit-details-marker {
-    display: none;
-  }
-  .fc-nav-item > svg:first-child {
-    flex-shrink: 0;
+  .fc-nav-icon {
+    flex: none;
     width: 18px;
     height: 18px;
   }
-  .fc-nav-item:hover {
-    background: color-mix(in srgb, var(--fc-sidebar-ink) 8%, transparent);
-    color: var(--fc-sidebar-ink);
-  }
-  .fc-nav-item[aria-current="page"] {
-    background: color-mix(in srgb, var(--fc-sidebar-accent) 15%, transparent);
-    color: var(--fc-sidebar-accent);
-    box-shadow: inset -3px 0 0 var(--fc-sidebar-accent);
-  }
   .fc-nav-label {
+    min-width: 0;
+    flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .fc-nav-item:hover,
+  .fc-nav-section-btn:hover,
+  .fc-nav-rail-btn:hover,
+  .fc-nav-rail-btn[data-open],
+  .fc-nav-flyout-item:hover {
+    background: color-mix(in srgb, var(--fc-sidebar-ink) 8%, transparent);
+    color: var(--fc-sidebar-ink);
+  }
+  .fc-nav-item[aria-current="page"],
+  .fc-nav-flyout-item[aria-current="page"] {
+    background: color-mix(in srgb, var(--fc-sidebar-accent) 15%, transparent);
+    color: var(--fc-sidebar-accent);
+    box-shadow: inset -3px 0 0 var(--fc-sidebar-accent);
+  }
+  /* Focus inside the row, so the sidebar's edge does not cut the outline off. */
+  .fc-nav-item:focus-visible,
+  .fc-nav-section-btn:focus-visible,
+  .fc-nav-rail-btn:focus-visible,
+  .fc-nav-flyout-item:focus-visible {
+    outline: var(--fc-focus-width) solid var(--fc-sidebar-accent);
+    outline-offset: -2px;
+  }
+
+  /* Sections: the button is a row in semibold; its chevron is down while the
+     section is open, right while it is closed. The section holding the current
+     page reads brighter, its icon in the accent. */
+  .fc-nav-section { margin-top: 2px; }
+  .fc-nav-section-btn,
+  .fc-nav-rail-btn {
+    font-weight: 600;
+    color: color-mix(in srgb, var(--fc-sidebar-ink) 60%, transparent);
+  }
   .fc-nav-chevron {
-    margin-left: auto;
+    flex: none;
     width: 14px;
     height: 14px;
-    transition: transform 0.2s ease;
   }
-  details[open] > .fc-nav-item .fc-nav-chevron {
-    transform: rotate(90deg);
+  .fc-nav-section-btn[aria-expanded="true"] .fc-nav-chevron-closed,
+  .fc-nav-section-btn[aria-expanded="false"] .fc-nav-chevron-open { display: none; }
+  .fc-nav-section-current .fc-nav-section-btn,
+  .fc-nav-section-current .fc-nav-rail-btn { color: var(--fc-sidebar-ink); }
+  .fc-nav-section-current .fc-nav-section-btn > .fc-nav-icon,
+  .fc-nav-section-current .fc-nav-rail-btn > .fc-nav-icon { color: var(--fc-sidebar-accent); }
+  /* The collapsed sidebar's button; the full sidebar shows the section's own. */
+  .fc-nav-rail-btn { display: none; }
+  /* A section's pages are indented by the icon column: the page's icon starts
+     under the section's label. Padding, not margin, so the hover and current
+     fills still start at the sidebar's edge. */
+  .fc-nav-section-items .fc-nav-item { padding-left: 50px; }
+
+  /* A section's fly-out on the collapsed sidebar: a popover beside its icon,
+     placed by the kit (app-shell.md, Collapsed), in the sidebar's colours. */
+  .fc-nav-flyout {
+    position: fixed;
+    inset: auto;
+    width: 232px;
+    max-height: calc(100vh - 16px);
+    margin: 0;
+    padding: 6px 0;
+    overflow-y: auto;
+    border: 1px solid color-mix(in srgb, var(--fc-sidebar-ink) 14%, transparent);
+    border-radius: var(--fc-radius-popover);
+    background: var(--fc-sidebar-background);
+    box-shadow: var(--fc-shadow-menu);
   }
-  .fc-nav-child {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 8px 20px 8px 44px;
-    font-size: 13px;
-    color: color-mix(in srgb, var(--fc-sidebar-ink) 60%, transparent);
-    text-decoration: none;
-    transition: all 0.2s ease;
+  .fc-nav-flyout-head {
+    margin-bottom: 4px;
+    padding: 10px 16px;
+    border-bottom: 1px solid color-mix(in srgb, var(--fc-sidebar-ink) 10%, transparent);
+    font-weight: 600;
+    color: var(--fc-sidebar-ink);
+    cursor: default;
   }
-  .fc-nav-child > svg {
-    width: 15px;
-    height: 15px;
-  }
-  .fc-nav-child:hover {
-    background: color-mix(in srgb, var(--fc-sidebar-ink) 5%, transparent);
-    color: color-mix(in srgb, var(--fc-sidebar-ink) 90%, transparent);
-  }
-  .fc-nav-child[aria-current="page"] {
-    background: color-mix(in srgb, var(--fc-sidebar-accent) 10%, transparent);
-    color: var(--fc-sidebar-accent);
-  }
+  .fc-nav-flyout-item { padding: 10px 16px; }
   .fc-sidebar-footer {
     padding: 8px;
     border-top: 1px solid color-mix(in srgb, var(--fc-sidebar-ink) 10%, transparent);
@@ -1078,14 +1139,30 @@
     .fc-collapsed .fc-sidebar { width: 72px; }
     .fc-collapsed .fc-main { margin-left: 72px; }
     .fc-collapsed .fc-sidebar-logo,
-    .fc-collapsed .fc-nav-group-label,
-    .fc-collapsed .fc-nav-label,
-    .fc-collapsed .fc-nav-chevron,
-    .fc-collapsed .fc-nav-children,
     .fc-collapsed .fc-user-text { display: none; }
     .fc-collapsed .fc-sidebar-header { justify-content: center; }
     .fc-collapsed .fc-collapse-btn svg { transform: rotate(180deg); }
-    .fc-collapsed .fc-nav-item { justify-content: center; padding: 12px; }
+    .fc-collapsed .fc-nav-item,
+    .fc-collapsed .fc-nav-rail-btn { justify-content: center; gap: 0; padding: 12px; }
+    /* The label stays the row's accessible name; only its text is hidden. */
+    .fc-collapsed .fc-sidebar-nav .fc-nav-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    /* A section is its icon, which opens the fly-out; its pages are there. */
+    .fc-collapsed .fc-nav-section { margin-top: 0; }
+    .fc-collapsed .fc-nav-section-btn,
+    .fc-collapsed .fc-nav-section-items { display: none; }
+    .fc-collapsed .fc-nav-rail-btn { display: flex; }
+    /* The icon of the section holding the current page carries the bar. */
+    .fc-collapsed .fc-nav-section-current .fc-nav-rail-btn {
+      background: color-mix(in srgb, var(--fc-sidebar-accent) 15%, transparent);
+      box-shadow: inset -3px 0 0 var(--fc-sidebar-accent);
+    }
     .fc-collapsed .fc-user-trigger { justify-content: center; }
   }
 

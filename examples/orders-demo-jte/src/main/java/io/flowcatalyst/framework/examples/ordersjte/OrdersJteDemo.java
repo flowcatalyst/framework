@@ -50,10 +50,10 @@ public final class OrdersJteDemo {
         "/orders",
         List.of(
             new Props.NavGroup(
-                "Demo",
+                null,
                 List.of(
-                    new Props.NavItem("Orders", "/orders", "list", true, false, null),
-                    new Props.NavItem("Admin", "/admin", "settings", false, false, null)))),
+                    new Props.NavItem("Orders", "/orders", "list", true),
+                    new Props.NavItem("Admin", "/admin", "settings", false)))),
         new Props.ShellUser("Demo user", "demo@example.com", "D"),
         "demo",
         "/orders",

@@ -405,7 +405,7 @@ class AdminPagesTest {
   static Props.AppShell shell(io.flowcatalyst.framework.http.Request r) {
     return new Props.AppShell(
         "/orders",
-        List.of(new Props.NavGroup("Orders", List.of(new Props.NavItem("All orders", "/orders", null, false, false, null)))),
+        List.of(new Props.NavGroup("Orders", List.of(new Props.NavItem("All orders", "/orders", null, false)))),
         new Props.ShellUser("Ann Smith", null, "AS"),
         "1",
         null,
@@ -478,6 +478,12 @@ class AdminPagesTest {
     String op = r.call("GET", "/admin/users", EVERYTHING, Context.TIER_ANCHOR, false, null, null).body();
     assertThat(op).contains("href=\"/admin/ops\"", "#i-layout-grid");
     assertThat(r.pages.navigation(fakeRequestFor(r))).isNotEmpty();
+    // the admin pages are one labelled group (a section) with the settings icon, then the way back at the top level
+    List<Props.NavGroup> groups = r.pages.navigation(fakeRequestFor(r));
+    assertThat(groups.get(0).label()).isNotEmpty();
+    assertThat(groups.get(0).icon()).isEqualTo("settings");
+    assertThat(groups.get(1).label()).isNull();
+    assertThat(body).contains("fc-nav-section-btn", "fc-nav-fly-");
   }
 
   /** A request on a route the navigation is read from (the Java API, not only through the pages). */
@@ -778,7 +784,7 @@ class AdminPagesTest {
                 Markup.raw("<p>edited</p>"),
                 List.of(),
                 List.of(),
-                s -> new Props.AppShell(s.logoHref(), List.of(new Props.NavGroup(null, List.of(new Props.NavItem("Elsewhere", "/elsewhere", null, false, false, null)))), s.user(), s.version(), s.profileHref(), s.resetPasswordHref(), s.signOutAction(), s.signOutAttrs(), s.theme(), s.brand())));
+                s -> new Props.AppShell(s.logoHref(), List.of(new Props.NavGroup(null, List.of(new Props.NavItem("Elsewhere", "/elsewhere", null, false)))), s.user(), s.version(), s.profileHref(), s.resetPasswordHref(), s.signOutAction(), s.signOutAttrs(), s.theme(), s.brand())));
     ASSETS.register(routes.forModule("ui"));
     TestClient c = TestClient.of(routes);
     assertThat(c.get("/plain").send().body()).contains("All orders").doesNotContain("Elsewhere");

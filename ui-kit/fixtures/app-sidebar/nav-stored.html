@@ -1,0 +1,121 @@
+<aside id="fc-sidebar" class="fc-sidebar">
+<div class="fc-sidebar-header">
+<a href="#" class="fc-sidebar-logo" style="height: 32px;">
+<span style="width: 32px; height: 32px;">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" width="100%" height="100%" aria-label="FlowCatalyst">
+<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M13 10V3L4 14h7v7l9-11h-7z">
+</path>
+</svg>
+</span>
+</a> <button type="button" id="fc-sidebar-close" class="fc-sidebar-close" aria-label="Close navigation" data-on:click="$sidebarMobileOpen = false; document.getElementById(&#39;fc-topbar-menu&#39;).focus()">
+<svg width="1em" height="1em" class="size-[1.25rem]" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-x">
+</use>
+</svg>
+</button> <button type="button" class="fc-collapse-btn" aria-label="Collapse sidebar" aria-expanded="true" data-attr:aria-expanded="$sidebarCollapsed ? 'false' : 'true'" data-on:click="$sidebarCollapsed = !$sidebarCollapsed; document.cookie = &#39;fc_sidebar=&#39; + ($sidebarCollapsed ? &#39;collapsed&#39; : &#39;&#39;) + &#39;;path=/;max-age=31536000;samesite=lax&#39;">
+<svg width="1em" height="1em" class="size-[1rem]" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-chevron-left">
+</use>
+</svg>
+</button>
+</div>
+<nav class="fc-sidebar-nav" aria-label="Main" data-signals="{&#34;navOpen&#34;:&#34;settings&#34;}" data-init="const o = parseInt(el.style.getPropertyValue(&#39;--fc-nav-scroll&#39;)) || 0; el.style.removeProperty(&#39;--fc-nav-scroll&#39;); el.scrollTop = o; const c = el.querySelector(&#39;[aria-current=&#34;page&#34;]&#39;); const r = c &amp;&amp; c.getClientRects().length ? c.getBoundingClientRect() : null; const n = el.getBoundingClientRect(); r &amp;&amp; r.top &lt; n.top &amp;&amp; (el.scrollTop -= n.top - r.top + 8); r &amp;&amp; r.bottom &gt; n.bottom &amp;&amp; (el.scrollTop += r.bottom - n.bottom + 8); true" data-on:click="document.cookie = &#39;fc_nav_scroll=&#39; + Math.round(el.scrollTop) + &#39;;path=/;max-age=31536000;samesite=lax&#39;" data-on:scroll__debounce.100ms="document.cookie = &#39;fc_nav_scroll=&#39; + Math.round(el.scrollTop) + &#39;;path=/;max-age=31536000;samesite=lax&#39;" style="--fc-nav-scroll: 120px;">
+<a href="#" class="fc-nav-item" title="Dashboard" aria-current="page">
+<svg width="1em" height="1em" class="fc-nav-icon" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-layout-dashboard">
+</use>
+</svg>
+<span class="fc-nav-label">Dashboard</span>
+</a>
+<a href="#" class="fc-nav-item" title="Event types">
+<svg width="1em" height="1em" class="fc-nav-icon" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-workflow">
+</use>
+</svg>
+<span class="fc-nav-label">Event types</span>
+</a>
+<div class="fc-nav-section">
+<button type="button" id="fc-nav-btn-authorization" class="fc-nav-section-btn" aria-controls="fc-nav-sec-authorization" aria-expanded="false" data-attr:aria-expanded="$navOpen === &#34;authorization&#34; ? &#39;true&#39; : &#39;false&#39;" data-on:click="$navOpen = $navOpen === &#34;authorization&#34; ? &#39;&#39; : &#34;authorization&#34;; document.cookie = &#39;fc_nav=&#39; + ($navOpen || &#39;-&#39;) + &#39;;path=/;max-age=31536000;samesite=lax&#39;">
+<svg width="1em" height="1em" class="fc-nav-icon" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-shield-check">
+</use>
+</svg>
+<span class="fc-nav-label">Authorization</span>
+<svg width="1em" height="1em" class="fc-nav-chevron fc-nav-chevron-open" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-chevron-down">
+</use>
+</svg>
+<svg width="1em" height="1em" class="fc-nav-chevron fc-nav-chevron-closed" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-chevron-right">
+</use>
+</svg>
+</button> <button type="button" class="fc-nav-rail-btn" popovertarget="fc-nav-fly-authorization" title="Authorization">
+<svg width="1em" height="1em" class="fc-nav-icon" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-shield-check">
+</use>
+</svg>
+<span class="fc-nav-label">Authorization</span>
+</button>
+<div id="fc-nav-sec-authorization" class="fc-nav-section-items" role="group" aria-labelledby="fc-nav-btn-authorization" data-show="$navOpen === &#34;authorization&#34;" style="display: none">
+<a href="#" class="fc-nav-item" title="Roles">
+<svg width="1em" height="1em" class="fc-nav-icon" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-key-round">
+</use>
+</svg>
+<span class="fc-nav-label">Roles</span>
+</a>
+<a href="#" class="fc-nav-item" title="Users">
+<svg width="1em" height="1em" class="fc-nav-icon" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-users">
+</use>
+</svg>
+<span class="fc-nav-label">Users</span>
+</a>
+</div>
+</div>
+<div class="fc-nav-section">
+<button type="button" id="fc-nav-btn-settings" class="fc-nav-section-btn" aria-controls="fc-nav-sec-settings" aria-expanded="true" data-attr:aria-expanded="$navOpen === &#34;settings&#34; ? &#39;true&#39; : &#39;false&#39;" data-on:click="$navOpen = $navOpen === &#34;settings&#34; ? &#39;&#39; : &#34;settings&#34;; document.cookie = &#39;fc_nav=&#39; + ($navOpen || &#39;-&#39;) + &#39;;path=/;max-age=31536000;samesite=lax&#39;">
+<svg width="1em" height="1em" class="fc-nav-icon" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-settings">
+</use>
+</svg>
+<span class="fc-nav-label">Settings</span>
+<svg width="1em" height="1em" class="fc-nav-chevron fc-nav-chevron-open" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-chevron-down">
+</use>
+</svg>
+<svg width="1em" height="1em" class="fc-nav-chevron fc-nav-chevron-closed" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-chevron-right">
+</use>
+</svg>
+</button> <button type="button" class="fc-nav-rail-btn" popovertarget="fc-nav-fly-settings" title="Settings">
+<svg width="1em" height="1em" class="fc-nav-icon" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-settings">
+</use>
+</svg>
+<span class="fc-nav-label">Settings</span>
+</button>
+<div id="fc-nav-sec-settings" class="fc-nav-section-items" role="group" aria-labelledby="fc-nav-btn-settings" data-show="$navOpen === &#34;settings&#34;">
+<a href="#" class="fc-nav-item" title="General">
+<svg width="1em" height="1em" class="fc-nav-icon" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-settings">
+</use>
+</svg>
+<span class="fc-nav-label">General</span>
+</a>
+</div>
+</div>
+</nav>
+<div class="fc-sidebar-footer">
+<button type="button" class="fc-user-trigger" popovertarget="fc-user-menu" aria-label="Account menu">
+<span class="fc-avatar">AL</span> <span class="fc-user-text min-w-0 flex-1">
+<span class="fc-user-name">Ada Lovelace</span>
+<span class="fc-user-email">ada@example.com</span>
+</span>
+<svg width="1em" height="1em" class="shrink-0 text-white/50 fc-user-text size-[11px]" aria-hidden="true">
+<use href="/icons/lucide-sprite.svg#i-chevron-up">
+</use>
+</svg>
+</button>
+</div>
+</aside>

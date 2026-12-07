@@ -12,6 +12,7 @@ import io.flowcatalyst.framework.ui.i18n.LocaleResolver;
 import io.flowcatalyst.framework.ui.i18n.Messages;
 import io.flowcatalyst.framework.ui.kit.Kit;
 import io.flowcatalyst.framework.ui.kit.Markup;
+import io.flowcatalyst.framework.ui.kit.Nav;
 import io.flowcatalyst.framework.ui.kit.Props;
 import io.flowcatalyst.framework.ui.kit.Theme;
 import io.flowcatalyst.framework.ui.theme.ThemeFile;
@@ -590,7 +591,7 @@ public final class Views {
     String theme = Theme.normalize(cookies.get(Theme.THEME_COOKIE));
     boolean dark =
         theme.equals("dark") || (theme.equals("system") && "dark".equals(cookies.get(Theme.SCHEME_COOKIE)));
-    Map<String, Object> html = new LinkedHashMap<>();
+    Map<String, Object> shellAttrs = Map.of();
     ClientTheme client = clientThemeFor(request);
     List<String> stylesheets = new ArrayList<>(themeUrls);
     if (!client.tokens().isEmpty()) {
@@ -598,7 +599,7 @@ public final class Views {
     }
     Content body;
     if (shell != null) {
-      html.putAll(Theme.shellHtmlAttrs("collapsed".equals(cookies.get(Theme.SIDEBAR_COOKIE))));
+      shellAttrs = Theme.shellHtmlAttrs("collapsed".equals(cookies.get(Theme.SIDEBAR_COOKIE)));
       Props.AppShell s = shellEdit.apply(shell.apply(request));
       Content inside =
           out -> {
@@ -609,6 +610,10 @@ public final class Views {
           new Props.AppShell(
               s.logoHref(),
               s.nav(),
+              s.navOpen() != null && !s.navOpen().isEmpty()
+                  ? s.navOpen()
+                  : Nav.openFromCookie(cookies.get(Nav.COOKIE)),
+              s.navScroll() != 0 ? s.navScroll() : Nav.scrollFromCookie(cookies.get(Nav.SCROLL_COOKIE)),
               s.user(),
               s.version(),
               s.profileHref(),
@@ -627,7 +632,7 @@ public final class Views {
             out.writeContent("</main>");
           };
     }
-    html.putAll(Theme.htmlAttrs(theme, dark));
+    Map<String, Object> html = Theme.join(Theme.htmlAttrs(theme, dark), shellAttrs);
     Props.Document doc =
         new Props.Document(
             title + titleSuffix,

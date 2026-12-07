@@ -3,30 +3,12 @@
     "logoHref": "#",
     "nav": [
       {
-        "label": "Platform",
         "items": [
           {
             "label": "Dashboard",
             "href": "#",
             "icon": "layout-dashboard",
             "current": true
-          },
-          {
-            "label": "Authorization",
-            "icon": "shield-check",
-            "open": true,
-            "children": [
-              {
-                "label": "Roles",
-                "href": "#",
-                "icon": "key-round"
-              },
-              {
-                "label": "Users",
-                "href": "#",
-                "icon": "users"
-              }
-            ]
           },
           {
             "label": "Event types",
@@ -36,7 +18,24 @@
         ]
       },
       {
+        "label": "Authorization",
+        "icon": "shield-check",
+        "items": [
+          {
+            "label": "Roles",
+            "href": "#",
+            "icon": "key-round"
+          },
+          {
+            "label": "Users",
+            "href": "#",
+            "icon": "users"
+          }
+        ]
+      },
+      {
         "label": "Settings",
+        "icon": "settings",
         "items": [
           {
             "label": "General",

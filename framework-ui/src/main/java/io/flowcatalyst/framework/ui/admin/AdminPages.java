@@ -352,11 +352,11 @@ public final class AdminPages {
     List<Props.NavItem> items = new ArrayList<>();
     for (AdminSection s : Admin.visibleTo(sections, request.context())) {
       boolean current = path.equals(s.path()) || path.startsWith(s.path() + "/");
-      items.add(new Props.NavItem(title(m, s), s.path(), icon(s), current, false, null));
+      items.add(new Props.NavItem(title(m, s), s.path(), icon(s), current));
     }
     return List.of(
-        new Props.NavGroup(m.t("admin.title"), items),
-        new Props.NavGroup(null, List.of(new Props.NavItem(m.t("admin.back"), back, "arrow-left", false, false, null))));
+        new Props.NavGroup(m.t("admin.title"), null, "settings", items),
+        new Props.NavGroup(null, List.of(new Props.NavItem(m.t("admin.back"), back, "arrow-left", false))));
   }
 
   // ---- the gate and the shell ----------------------------------------------------------------------
@@ -440,6 +440,8 @@ public final class AdminPages {
         new Props.AppShell(
             s.logoHref(),
             nav,
+            s.navOpen(),
+            s.navScroll(),
             s.user(),
             s.version(),
             s.profileHref(),

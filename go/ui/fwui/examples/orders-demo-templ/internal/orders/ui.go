@@ -23,7 +23,6 @@ func Shell(*http.Request) kit.AppShellProps {
 	return kit.AppShellProps{
 		LogoHref: "/orders",
 		Nav: []kit.NavGroup{{
-			Label: "Demo",
 			Items: []kit.NavItem{{Label: "Orders", Href: "/orders", Icon: "list", Current: true}, {Label: "Admin", Href: "/admin", Icon: "settings"}},
 		}},
 		User:          kit.ShellUser{Name: "Demo user", Email: "demo@example.com", Initials: "D"},

@@ -112,7 +112,7 @@ application's page must answer at the section's path).
 **The shell.** An admin page is a document in the application's own app shell (`views.WithShell`, Java
 `Views.Builder.shell`) with its navigation replaced for that page (section 11):
 
-1. one group, titled "Admin", with an item for each section the viewer may use (admin contract section 3,
+1. one section (a labelled group, with the settings icon), titled "Admin", with an item for each section the viewer may use (admin contract section 3,
    layer 2: the section's permission, and a platform operator for an operators-only section; Go
    `admin.VisibleTo`, Java `Admin.visibleTo`), in registration order, the current one marked;
 2. a last group with one item, "Back to the application", to the back-to path.

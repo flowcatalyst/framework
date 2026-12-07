@@ -138,7 +138,7 @@ final class Renderers {
     r("empty-row", Props.EmptyRow.class, (p, s) -> Kit.emptyRow(p));
     r("data-table", Props.DataTable.class, (p, s) -> Kit.dataTable(p, s.get("default")));
     r("row-actions", Props.RowActions.class, (p, s) -> Kit.rowActions(p));
-    r("table-toolbar", Props.TableToolbar.class, (p, s) -> Kit.tableToolbar(p, s.get("filters")));
+    r("table-toolbar", Props.TableToolbar.class, (p, s) -> Kit.tableToolbar(p, s.get("filters"), s.get("actions")));
     r("table-toolbar-state", Props.TableToolbarState.class, (p, s) -> Kit.tableToolbarState(p));
     r("pagination", Props.Pagination.class, (p, s) -> Kit.pagination(p));
     r("cursor-pager", Props.CursorPager.class, (p, s) -> Kit.cursorPager(p));
@@ -233,6 +233,7 @@ final class Renderers {
     r("tooltip", Props.Tooltip.class, (p, s) -> Kit.tooltip(p, s.get("trigger")));
     r("app-shell", Props.AppShell.class, (p, s) -> Kit.appShell(p, s.get("default")));
     r("app-sidebar", Props.AppShell.class, (p, s) -> Kit.appSidebar(p));
+    r("nav-flyouts", Props.AppShell.class, (p, s) -> Kit.navFlyouts(p));
     r("user-menu", Props.AppShell.class, (p, s) -> Kit.userMenu(p));
     r("date-input", Props.DateInput.class, (p, s) -> Kit.dateInput(p));
     r("time-input", Props.TimeInput.class, (p, s) -> Kit.timeInput(p));

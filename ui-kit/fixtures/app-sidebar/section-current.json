@@ -1,0 +1,63 @@
+{
+  "props": {
+    "logoHref": "#",
+    "nav": [
+      {
+        "items": [
+          {
+            "label": "Dashboard",
+            "href": "#",
+            "icon": "layout-dashboard"
+          },
+          {
+            "label": "Event types",
+            "href": "#",
+            "icon": "workflow"
+          }
+        ]
+      },
+      {
+        "label": "Authorization",
+        "icon": "shield-check",
+        "items": [
+          {
+            "label": "Roles",
+            "href": "#",
+            "icon": "key-round"
+          },
+          {
+            "label": "Users",
+            "href": "#",
+            "icon": "users"
+          }
+        ]
+      },
+      {
+        "label": "Settings",
+        "icon": "settings",
+        "items": [
+          {
+            "label": "General",
+            "href": "#",
+            "icon": "settings",
+            "current": true
+          }
+        ]
+      }
+    ],
+    "user": {
+      "name": "Ada Lovelace",
+      "email": "ada@example.com",
+      "initials": "AL"
+    },
+    "version": "1.0.0",
+    "profileHref": "#",
+    "resetPasswordHref": "#",
+    "signOutAction": "#",
+    "signOutAttrs": {
+      "data-on:submit": "void 0"
+    },
+    "navOpen": "authorization"
+  },
+  "source": "components/app-shell.md: written from Navigation, \"Which section is open\": the current page is in the second section, so that one is open and marked though the stored choice (navOpen) names the first"
+}

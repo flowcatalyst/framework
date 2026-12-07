@@ -32,7 +32,7 @@ class ViewsTest {
         List.of(
             new Props.NavGroup(
                 "Main",
-                List.of(new Props.NavItem("Orders", "/orders", "inbox", true, false, null)))),
+                List.of(new Props.NavItem("Orders", "/orders", "inbox", true)))),
         new Props.ShellUser("Ada", "ada@example.com", "A"),
         "1.0",
         "/profile",

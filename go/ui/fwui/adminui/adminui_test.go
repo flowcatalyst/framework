@@ -490,6 +490,10 @@ func TestTheShellIsTheApplicationsWithTheAdminNavigation(t *testing.T) {
 	if about >= users || users >= orders || orders >= back {
 		t.Fatalf("navigation order: about %d, users %d, orders %d, back %d", about, users, orders, back)
 	}
+	// the admin pages are one navigation section, whose button carries the settings icon
+	if !regexp.MustCompile(`(?s)class="fc-nav-section-btn".{0,700}?#i-settings"></use></svg><span class="fc-nav-label">Admin</span>`).MatchString(a.body) {
+		t.Fatalf("the admin section's button has no settings icon and its label:\n%s", a.body)
+	}
 	// the icon of a section the sprite lacks is layout-grid; the operators-only section is listed for an operator
 	op := r.do(call{target: "/admin/users", perms: everything, tier: fw.TierAnchor})
 	must(t, op, http.StatusOK, `href="/admin/ops"`, "#i-layout-grid")

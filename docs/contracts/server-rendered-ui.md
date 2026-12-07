@@ -177,6 +177,15 @@ and items with the current item, the user (name, email, initials), version, prof
 the sign-out action, the theme). The module fills in the theme from the cookies. Nothing in the module names an
 application path; every link in the shell comes from those props.
 
+The navigation has two levels. A group without a label is pages at the top level. A group with a label is a
+**section**: a button with an icon (`Icon`, `folder` by default) and the label, which opens and closes its
+pages. One section is open at a time. On load the open section is the one that holds the current page; for a
+page in no section it is the one the person last left open (cookie `fc_nav`), else the first. On the collapsed
+sidebar a section is its icon, which opens a fly-out of its pages. The server renders all of this (which
+section is open, the collapsed class, the navigation's scroll offset from `fc_nav_scroll`), so nothing moves
+when the page's scripts start. The views fill `NavOpen` and `NavScroll` from the cookies. The full rules are
+`ui-kit/components/app-shell.md`.
+
 ## 8. Sessions, CSRF and form posts
 
 1. **Session expiry.** When a login is configured (`sessionExpiredLogin(path)`), the document carries a listener
@@ -208,8 +217,10 @@ application path; every link in the shell comes from those props.
 ## 10. Theme
 
 Cookies `fc_theme` (`light`, `dark`, `system`; anything else is `system`), `fc_scheme` (`dark` when the browser
-reported dark), `fc_sidebar` (`collapsed`). The document's `<html>` attributes follow Java `Theme.htmlAttrs` and
-`Theme.shellHtmlAttrs`; the theme menu sets the cookies itself. The colours, sizes and shapes the theme picks
+reported dark), `fc_sidebar` (`collapsed`), `fc_nav` (the key of the open navigation section, or `-` for
+none) and `fc_nav_scroll` (the navigation's scroll offset in pixels). The document's `<html>` attributes follow
+Java `Theme.htmlAttrs` and `Theme.shellHtmlAttrs`; where both set a class they are joined (Go: `kit.HTMLAttrs`;
+a look of an application's own does the same). The theme menu and the navigation set the cookies themselves. The colours, sizes and shapes the theme picks
 between are the design tokens of section 18.
 
 ## 11. Markdown

@@ -125,7 +125,10 @@ public final class Theme {
   /**
    * The shell attributes of {@code <html>}: the collapse signal (initial value from the {@value
    * #SIDEBAR_COOKIE} cookie) and the class it drives, and the narrow-screen sidebar's signal and
-   * class (closed on load).
+   * class (closed on load). A collapsed page also carries the class itself, so it is drawn
+   * collapsed before Datastar runs and the sidebar's width does not animate on every load. A
+   * document that also takes {@link #htmlAttrs} joins the two with {@link #join}: both may set
+   * class.
    *
    * @param collapsed whether the sidebar starts collapsed
    * @return the attributes
@@ -136,6 +139,36 @@ public final class Theme {
     a.put("data-class:fc-collapsed", "$sidebarCollapsed");
     a.put("data-signals:sidebar-mobile-open", "false");
     a.put("data-class:fc-mobile-open", "$sidebarMobileOpen");
+    if (collapsed) {
+      a.put("class", "fc-collapsed");
+    }
     return a;
+  }
+
+  /**
+   * Joins attribute sets for one element (the theme's and the shell's, for {@code <html>}): a
+   * later set's attribute replaces an earlier one's, except {@code class}, whose values are joined
+   * with a space.
+   *
+   * @param sets the sets, in order
+   * @return the joined attributes
+   */
+  @SafeVarargs
+  public static Map<String, Object> join(Map<String, Object>... sets) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    for (Map<String, Object> set : sets) {
+      for (Map.Entry<String, Object> e : set.entrySet()) {
+        if (e.getKey().equals("class")
+            && out.get("class") instanceof String have
+            && !have.isEmpty()
+            && e.getValue() instanceof String add
+            && !add.isEmpty()) {
+          out.put("class", have + " " + add);
+        } else {
+          out.put(e.getKey(), e.getValue());
+        }
+      }
+    }
+    return out;
   }
 }

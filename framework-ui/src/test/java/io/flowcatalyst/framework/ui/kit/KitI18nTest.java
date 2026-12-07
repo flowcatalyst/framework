@@ -190,8 +190,8 @@ class KitI18nTest {
     }
   }
 
-  /** Keys of components only the Go kit has (the Java sidebar has no collapsible groups). */
-  private static final java.util.Set<String> GO_ONLY = java.util.Set.of("kit.appshell.contains_current");
+  /** Keys of components only the Go kit has (none: both kits render the same sidebar). */
+  private static final java.util.Set<String> GO_ONLY = java.util.Set.of();
 
   @Test
   void everyEnglishKitKeyIsUsedBySources() throws IOException {

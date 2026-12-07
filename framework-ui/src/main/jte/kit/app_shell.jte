@@ -3,6 +3,7 @@
 @param Props.AppShell p
 @param gg.jte.Content body = null
 @template.kit.app_sidebar(p = p)
+@template.kit.nav_flyouts(p = p)
 @template.kit.user_menu(p = p)
 <div class="fc-sidebar-backdrop" aria-hidden="true" data-on:click="${AppShells.MOBILE_CLOSE}" data-on:keydown__window="${AppShells.MOBILE_ESCAPE}"></div>
 <div class="fc-main">

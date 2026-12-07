@@ -1,0 +1,62 @@
+{
+  "props": {
+    "logoHref": "#",
+    "nav": [
+      {
+        "items": [
+          {
+            "label": "Dashboard",
+            "href": "#",
+            "icon": "layout-dashboard",
+            "current": true
+          },
+          {
+            "label": "Event types",
+            "href": "#",
+            "icon": "workflow"
+          }
+        ]
+      },
+      {
+        "label": "Authorization",
+        "icon": "shield-check",
+        "items": [
+          {
+            "label": "Roles",
+            "href": "#",
+            "icon": "key-round"
+          },
+          {
+            "label": "Users",
+            "href": "#",
+            "icon": "users"
+          }
+        ],
+        "key": "authz"
+      },
+      {
+        "label": "Settings",
+        "items": [
+          {
+            "label": "General",
+            "href": "#",
+            "icon": "settings"
+          }
+        ]
+      }
+    ],
+    "user": {
+      "name": "Ada Lovelace",
+      "email": "ada@example.com",
+      "initials": "AL"
+    },
+    "version": "1.0.0",
+    "profileHref": "#",
+    "resetPasswordHref": "#",
+    "signOutAction": "#",
+    "signOutAttrs": {
+      "data-on:submit": "void 0"
+    }
+  },
+  "source": "components/app-shell.md: written from Navigation: a section with its own key (ids, signal value) and a section that names no icon (the default, folder)"
+}

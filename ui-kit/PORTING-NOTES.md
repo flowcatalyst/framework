@@ -129,12 +129,12 @@ None. Behaviour is attributes only. The expressions that are genuinely JavaScrip
 - **Endpoints for (c):** return `text/event-stream` with `datastar-patch-elements`/`-signals`; read signals from `?datastar=` (GET) or the JSON body, forms from the form body.
 - **Tailwind:** add the template directories as `@source` in the build so wrapper classes are emitted.
 - **Sprite:** serve `icons/lucide-sprite.svg` same-origin.
-- **Cookies:** `fc_sidebar=collapsed` (sidebar) if first-paint state is wanted.
+- **Cookies:** `fc_sidebar=collapsed` (sidebar), `fc_nav` (open navigation section) and `fc_nav_scroll` (navigation scroll offset), if first-paint state is wanted.
 
 ## Verification performed
 
 - Built `dist/kit.css` with Tailwind 4.3.2; opened the gallery in system Chrome (headless, Playwright) in light and dark; screenshots in `gallery/screenshots/`.
-- Scripted checks (see the report) on dialogs (modal, Tab trap, Escape, focus return, mask dismiss, alert dialog behaviour), sheets (4 sides), dropdown (outside click, Escape, submenu, item close), tooltip and hover card, native popover, tabs, accordion, switch/checkbox/radio, dirty form, list page (filter, empty state, sort, drawer, Escape), toolbar popover positioning, pick list, local time, theme bridge, both shells (desktop collapse, rail, user menu, `<details>` nav, mobile sheet open/close by button, Escape, backdrop). Browser console: no errors or warnings.
+- Scripted checks (see the report) on dialogs (modal, Tab trap, Escape, focus return, mask dismiss, alert dialog behaviour), sheets (4 sides), dropdown (outside click, Escape, submenu, item close), tooltip and hover card, native popover, tabs, accordion, switch/checkbox/radio, dirty form, list page (filter, empty state, sort, drawer, Escape), toolbar popover positioning, pick list, local time, theme bridge, both shells (desktop collapse, rail, user menu, navigation sections, mobile sheet open/close by button, Escape, backdrop). Browser console: no errors or warnings.
 - Datastar server round trips verified against a throwaway mock SSE server (not part of the kit).
 - Not verified: Firefox and Safari rendering (only Chrome was available), a real server, screen-reader output, touch devices, the `base-select` picker in non-Chromium browsers.
 

@@ -2995,30 +2995,44 @@ public final class Props {
   // ---- app shell
 
   /**
-   * One sidebar entry: a link, or (with children) an expandable group.
+   * One page of the sidebar: a row with its icon and label.
    *
    * @param label the text
    * @param href the link
    * @param icon the icon
    * @param current marks the page's own entry
-   * @param open starts a group expanded
-   * @param children a group's entries
    */
   public record NavItem(
-      @Nullable String label,
-      @Nullable String href,
-      @Nullable String icon,
-      boolean current,
-      boolean open,
-      @Nullable List<NavItem> children) {}
+      @Nullable String label, @Nullable String href, @Nullable String icon, boolean current) {}
 
   /**
-   * A labelled group of sidebar entries.
+   * A run of the sidebar's entries (app-shell.md, Navigation). Without a label its items are pages
+   * at the top level. With one it is a section: a button with its own icon that opens and closes
+   * its pages, one section open at a time, the one holding the current page open on load; on the
+   * collapsed sidebar its icon opens a fly-out of its pages.
    *
-   * @param label the heading
+   * @param label the section's heading; empty or null for top-level pages
+   * @param key names a section in its element ids, the navOpen signal and the fc_nav cookie; empty
+   *     is a slug of the label ({@link Nav#key}); unique among the sections
+   * @param icon a section's icon (the collapsed sidebar shows only it); empty is {@code folder}
    * @param items the entries
    */
-  public record NavGroup(@Nullable String label, @Nullable List<NavItem> items) {}
+  public record NavGroup(
+      @Nullable String label,
+      @Nullable String key,
+      @Nullable String icon,
+      @Nullable List<NavItem> items) {
+
+    /**
+     * A group with no key (a slug of the label) and the default icon.
+     *
+     * @param label the section's heading; null for top-level pages
+     * @param items the entries
+     */
+    public NavGroup(@Nullable String label, @Nullable List<NavItem> items) {
+      this(label, null, null, items);
+    }
+  }
 
   /**
    * The signed-in user shown in the sidebar footer and the user menu.
@@ -3035,6 +3049,10 @@ public final class Props {
    *
    * @param logoHref the logo's link
    * @param nav the navigation groups
+   * @param navOpen the section the person last left open: the fc_nav cookie's value, a section's
+   *     key or {@code -}; decides the open section only on a page that is in no section
+   * @param navScroll the navigation's scroll offset to draw the page at, in CSS pixels (the
+   *     fc_nav_scroll cookie's value); 0 draws it from the top
    * @param user the user
    * @param version the version text
    * @param profileHref the profile link
@@ -3047,6 +3065,8 @@ public final class Props {
   public record AppShell(
       @Nullable String logoHref,
       @Nullable List<NavGroup> nav,
+      @Nullable String navOpen,
+      int navScroll,
       @Nullable ShellUser user,
       @Nullable String version,
       @Nullable String profileHref,
@@ -3055,6 +3075,47 @@ public final class Props {
       @Nullable Map<String, Object> signOutAttrs,
       @Nullable String theme,
       @Nullable Brand brand) {
+
+    /**
+     * The shell with no stored navigation state (every section's initial state from the page, the
+     * navigation drawn from the top).
+     *
+     * @param logoHref the logo's link
+     * @param nav the navigation groups
+     * @param user the user
+     * @param version the version text
+     * @param profileHref the profile link
+     * @param resetPasswordHref empty hides the item (IdP-managed users)
+     * @param signOutAction the POST target of the Sign Out form
+     * @param signOutAttrs attributes for the Sign Out form
+     * @param theme system, light or dark; non-empty renders the theme picker
+     * @param brand the application's logo; null is the bolt
+     */
+    public AppShell(
+        @Nullable String logoHref,
+        @Nullable List<NavGroup> nav,
+        @Nullable ShellUser user,
+        @Nullable String version,
+        @Nullable String profileHref,
+        @Nullable String resetPasswordHref,
+        @Nullable String signOutAction,
+        @Nullable Map<String, Object> signOutAttrs,
+        @Nullable String theme,
+        @Nullable Brand brand) {
+      this(
+          logoHref,
+          nav,
+          null,
+          0,
+          user,
+          version,
+          profileHref,
+          resetPasswordHref,
+          signOutAction,
+          signOutAttrs,
+          theme,
+          brand);
+    }
 
     /**
      * The shell without a brand (the FlowCatalyst bolt), as before {@code brand} existed.
@@ -3082,6 +3143,8 @@ public final class Props {
       this(
           logoHref,
           nav,
+          null,
+          0,
           user,
           version,
           profileHref,

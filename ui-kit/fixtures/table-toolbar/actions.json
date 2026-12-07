@@ -1,0 +1,11 @@
+{
+  "props": {
+    "id": "roles-list",
+    "action": "/roles",
+    "searchPlaceholder": "Search roles"
+  },
+  "slots": {
+    "actions": "<a href=\"/roles/new\" class=\"fc-btn fc-btn-primary\">Create role</a>"
+  },
+  "source": "components/table-toolbar.md: written from the Structure section, \"With the page's buttons\" (a list page without a page header)"
+}

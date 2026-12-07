@@ -222,7 +222,6 @@ func shell(r *http.Request) kit.AppShellProps {
 	return kit.AppShellProps{
 		LogoHref: sampleitem.ListPath,
 		Nav: []kit.NavGroup{{
-			Label: uii18n.T(ctx, "app.nav.group"),
 			Items: []kit.NavItem{
 				{Label: uii18n.T(ctx, "sampleitem.list.title"), Href: sampleitem.ListPath, Icon: "list", Current: true},
 				{Label: uii18n.T(ctx, "app.nav.admin"), Href: adminui.Base, Icon: "settings"},

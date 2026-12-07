@@ -1,0 +1,15 @@
+<div class="fc-toolbar-row">
+  <form id="roles-list" method="get" action="/roles" class="fc-table-toolbar">
+    <div class="fc-toolbar-start">
+      <div class="fc-input-icon fc-toolbar-search">
+        <svg width="1em" height="1em" class="size-[1rem]" aria-hidden="true"><use href="/icons/lucide-sprite.svg#i-search"/></svg>
+        <input type="search" name="q" class="fc-input" placeholder="Search roles" aria-label="Search roles">
+      </div>
+    </div>
+    <div class="fc-toolbar-end">
+      <button type="submit" class="fc-icon-btn" title="Refresh" aria-label="Refresh"><svg width="1em" height="1em" class="size-[1rem]" aria-hidden="true"><use href="/icons/lucide-sprite.svg#i-refresh-cw"/></svg></button>
+      <div id="roles-list-state" class="fc-toolbar-state"></div>
+    </div>
+  </form>
+  <div class="fc-toolbar-actions"><a href="/roles/new" class="fc-btn fc-btn-primary">Create role</a></div>
+</div>

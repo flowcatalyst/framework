@@ -1,0 +1,64 @@
+{
+  "props": {
+    "logoHref": "#",
+    "nav": [
+      {
+        "items": [
+          {
+            "label": "Dashboard",
+            "href": "#",
+            "icon": "layout-dashboard",
+            "current": true
+          },
+          {
+            "label": "Event types",
+            "href": "#",
+            "icon": "workflow"
+          }
+        ]
+      },
+      {
+        "label": "Authorization",
+        "icon": "shield-check",
+        "items": [
+          {
+            "label": "Roles",
+            "href": "#",
+            "icon": "key-round"
+          },
+          {
+            "label": "Users",
+            "href": "#",
+            "icon": "users"
+          }
+        ]
+      },
+      {
+        "label": "Settings",
+        "icon": "settings",
+        "items": [
+          {
+            "label": "General",
+            "href": "#",
+            "icon": "settings"
+          }
+        ]
+      }
+    ],
+    "user": {
+      "name": "Ada Lovelace",
+      "email": "ada@example.com",
+      "initials": "AL"
+    },
+    "version": "1.0.0",
+    "profileHref": "#",
+    "resetPasswordHref": "#",
+    "signOutAction": "#",
+    "signOutAttrs": {
+      "data-on:submit": "void 0"
+    },
+    "navOpen": "settings",
+    "navScroll": 120
+  },
+  "source": "components/app-shell.md: written from Navigation and Scroll: a top-level page with a stored section (navOpen) and a stored scroll offset (navScroll)"
+}

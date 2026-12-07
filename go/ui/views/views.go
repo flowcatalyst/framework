@@ -232,7 +232,7 @@ func New(a *assets.Assets, opts ...Option) (*Views, error) {
 }
 
 // shellFor is the request's shell: the application's own, the kit's [kit.AppShell] built from the props (the
-// theme filled in from the cookies, and the brand from the client's theme, when the props leave them empty), or
+// theme, the open navigation section and the navigation's scroll offset filled in from the cookies, and the brand from the client's theme, when the props leave them empty), or
 // nil.
 func (v *Views) shellFor(r *http.Request, brand kit.Brand, edit func(kit.AppShellProps) kit.AppShellProps) templ.Component {
 	if v.shellComp != nil {
@@ -250,6 +250,12 @@ func (v *Views) shellFor(r *http.Request, brand kit.Brand, edit func(kit.AppShel
 	}
 	if p.Brand == (kit.Brand{}) {
 		p.Brand = brand
+	}
+	if p.NavOpen == "" {
+		p.NavOpen = kit.NavOpenFromRequest(r)
+	}
+	if p.NavScroll == 0 {
+		p.NavScroll = kit.NavScrollFromRequest(r)
 	}
 	return kit.AppShell(p)
 }

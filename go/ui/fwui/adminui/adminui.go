@@ -317,9 +317,9 @@ func (p *Pages) shellEdit(r *http.Request, cx fw.Context) func(kit.AppShellProps
 	}
 }
 
-// Navigation is the admin area's navigation for the request (admin-ui contract section 4): a group
-// with each section the viewer may use, in registration order, the one the request is in marked
-// current, and a last group with the link back to the application. The admin pages put it in the
+// Navigation is the admin area's navigation for the request (admin-ui contract section 4): a section
+// (the kit's labelled group, with the settings icon) with each page the viewer may use, in registration
+// order, the one the request is in marked current, and a last group with the link back to the application. The admin pages put it in the
 // kit's shell themselves; an application with its own shell component puts it there.
 func (p *Pages) Navigation(r *http.Request, cx fw.Context) []kit.NavGroup {
 	ctx := p.ui.Views().Context(r)
@@ -331,7 +331,7 @@ func (p *Pages) Navigation(r *http.Request, cx fw.Context) []kit.NavGroup {
 		})
 	}
 	return []kit.NavGroup{
-		{Label: i18n.T(ctx, "admin.title"), Items: items},
+		{Label: i18n.T(ctx, "admin.title"), Icon: "settings", Items: items},
 		{Items: []kit.NavItem{{Label: i18n.T(ctx, "admin.back"), Href: p.back, Icon: "arrow-left"}}},
 	}
 }

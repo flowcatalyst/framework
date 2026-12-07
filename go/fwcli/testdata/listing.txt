@@ -20,7 +20,7 @@ config/application.yaml	app,app_snake,plural,port,title
 config/secrets.local.example.yaml	
 go.mod	module
 go.sum	
-i18n/en.json	Aggregate words,Plural words,aggregate,aggregate words,aggregatejoined,plural words,title
+i18n/en.json	Aggregate words,Plural words,aggregate,aggregate words,aggregatejoined,plural words
 i18n/i18n.go	
 internal/dbq/db.go	
 internal/dbq/models.go	Plural

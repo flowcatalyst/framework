@@ -563,7 +563,22 @@ public final class Kit {
    * @return the component
    */
   public static Content tableToolbar(Props.TableToolbar p, @Nullable Content filters) {
-    return component("table_toolbar", params(p, "filters", filters));
+    return tableToolbar(p, filters, null);
+  }
+
+  /**
+   * tableToolbar component with the page's own buttons (table-toolbar.md, "With the page's
+   * buttons").
+   *
+   * @param p props
+   * @param filters the filters slot
+   * @param actions the actions slot: the page's buttons beside the form, the primary last; null
+   *     renders the form alone
+   * @return the component
+   */
+  public static Content tableToolbar(
+      Props.TableToolbar p, @Nullable Content filters, @Nullable Content actions) {
+    return component("table_toolbar", params(p, "filters", filters, "actions", actions));
   }
 
   /**
@@ -947,6 +962,17 @@ public final class Kit {
    */
   public static Content appSidebar(Props.AppShell p) {
     return component("app_sidebar", params(p));
+  }
+
+  /**
+   * navFlyouts component: the sections' fly-outs for the collapsed sidebar (app-shell.md,
+   * Collapsed). {@link #appShell} renders them after the sidebar.
+   *
+   * @param p props
+   * @return the component
+   */
+  public static Content navFlyouts(Props.AppShell p) {
+    return component("nav_flyouts", params(p));
   }
 
   /**

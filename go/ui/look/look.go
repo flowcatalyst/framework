@@ -48,7 +48,8 @@ type Look interface {
 	// icon sprite's URL).
 	Context(ctx context.Context, a *assets.Assets) context.Context
 	// HTMLAttrs are the attributes of <html> for the request: the theme's and, when the document
-	// has a shell, the shell's.
+	// has a shell, the shell's. Both may set a class (the shell's is fc-collapsed): a look that merges
+	// them joins the classes, as kit.HTMLAttrs does, so neither drops the other.
 	HTMLAttrs(r *http.Request, shell bool) templ.Attributes
 	// Main wraps a document that has no shell; its children are the flash stack and the page.
 	Main() templ.Component
