@@ -1244,7 +1244,9 @@ impl TestRsaProvider {
             .output()
             .expect("openssl genpkey");
         assert!(output.status.success());
-        let key = RsaKeyPair::from_pkcs8(&output.stdout).expect("pkcs8");
+        let key = RsaKeyPair::from_pkcs8(&output.stdout)
+            .or_else(|_| RsaKeyPair::from_der(&output.stdout))
+            .expect("pkcs8 or pkcs1 rsa key");
         Self {
             key,
             rng: SystemRandom::new(),

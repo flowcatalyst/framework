@@ -74,7 +74,7 @@ if ! git merge-base --is-ancestor "$core_tag" HEAD; then
 	exit 1
 fi
 # Only what the core module ships counts: build tooling and docs in go/ are not part of it.
-if ! git diff --quiet "$core_tag" HEAD -- go ':!go/flowcatalyst' ':!go/ui' ':!go/Makefile' ':!go/tools' ':!go/**/*.md' ':!go/*.md'; then
+if ! git diff --quiet "$core_tag" HEAD -- go ':!go/flowcatalyst' ':!go/ui' ':!go/fwcli' ':!go/Makefile' ':!go/tools' ':!go/**/*.md' ':!go/*.md'; then
 	echo "✗ the core module changed since $core_tag: release it first (make -C go release-go), then require the new version." >&2
 	exit 1
 fi

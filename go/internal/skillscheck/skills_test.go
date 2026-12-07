@@ -23,6 +23,8 @@ const (
 	templateDir = goRoot + "/fwcli/_template/go-service"
 	// javaTemplateDir is the Java application template's files (go/fwcli).
 	javaTemplateDir = goRoot + "/fwcli/_template/java-service"
+	// rustTemplateDir is the Rust application template's files (go/fwcli).
+	rustTemplateDir = goRoot + "/fwcli/_template/rust-service"
 	// embeddedSkills is the copy of the skills fw embeds.
 	embeddedSkills = goRoot + "/fwcli/skills"
 	// docsPages is the docs site's sources, a sibling repository. The link check is skipped when
@@ -79,6 +81,7 @@ func TestEverySkillIsWellFormedAndNamesOnlyWhatExists(t *testing.T) {
 	}
 	api := readGoAPI(t)
 	javaTypes := readJavaTypes(t)
+	rust := readRustAPI(t)
 	_, statErr := os.Stat(docsPages)
 	haveDocs := statErr == nil
 	if !haveDocs {
@@ -111,6 +114,7 @@ func TestEverySkillIsWellFormedAndNamesOnlyWhatExists(t *testing.T) {
 			}
 			checkGoReferences(t, api, body)
 			checkTypeReferences(t, api, javaTypes, body)
+			checkRustReferences(t, rust, body)
 			for _, ref := range skillName.FindAllString(body, -1) {
 				if !slices.Contains(names, ref) && !slices.Contains(notSkills, ref) {
 					t.Errorf("refers to the skill %s, which does not exist", ref)
@@ -438,10 +442,12 @@ func TestTheTemplatesRulesFileAndReadmeNameOnlyWhatExists(t *testing.T) {
 	}
 	api := readGoAPI(t)
 	javaTypes := readJavaTypes(t)
+	rust := readRustAPI(t)
 	_, statErr := os.Stat(docsPages)
 	for _, tpl := range []struct{ name, dir string }{
 		{"go-service", templateDir},
 		{"java-service", javaTemplateDir},
+		{"rust-service", rustTemplateDir},
 	} {
 		for _, f := range []string{"AGENTS.md", "README.md"} {
 			t.Run(tpl.name+"/"+f, func(t *testing.T) {
@@ -455,6 +461,7 @@ func TestTheTemplatesRulesFileAndReadmeNameOnlyWhatExists(t *testing.T) {
 				}
 				checkGoReferences(t, api, text)
 				checkTypeReferences(t, api, javaTypes, text)
+				checkRustReferences(t, rust, text)
 				for _, ref := range skillName.FindAllString(text, -1) {
 					if !slices.Contains(names, ref) && !slices.Contains(notSkills, ref) {
 						t.Errorf("refers to the skill %s, which does not exist", ref)
