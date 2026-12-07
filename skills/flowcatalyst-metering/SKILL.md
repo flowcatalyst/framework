@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-metering
-description: Use when an application built on the FlowCatalyst framework must count what a client uses (documents rendered, shipments dispatched, pages, bytes) for the platform's usage statements, or must stop expensive work when a client's quota is used up (Go `metering`, Java `framework-data` `Meters`). Covers declaring a meter, recording usage in a use case, checking a quota before the work, the drivers, refused usage rows, tests with meteringtest, and what never to build (a usage table, a counter of your own, prices, a USAGE row by hand).
+description: Use when an application built on the FlowCatalyst framework must count what a client uses (documents rendered, shipments dispatched, pages, bytes) for the platform's usage statements, or must stop expensive work when a client's quota is used up (Go `metering`, Java `framework-data` `Meters`, Rust `fw-metering` `Meters`). Covers declaring a meter, recording usage in a use case, checking a quota before the work, the drivers, refused usage rows, tests with meteringtest, and what never to build (a usage table, a counter of your own, prices, a USAGE row by hand).
 ---
 
 # Metering usage
@@ -12,9 +12,9 @@ platform whether a client may use more before expensive work. The platform owns 
 quotas (an operator sets them per client) and the statements, and stops at the statement: there are
 no prices anywhere.
 
-Built in Go (package `metering`, test kit `metering/meteringtest`) and Java (`framework-data` for
-`Meters` and `MeteringTestPlatform`; the platform half `PlatformMetering` in `framework-flowcatalyst`).
-There is no docs page yet.
+Built in Go (`metering`, test kit `metering/meteringtest`), Java (`framework-data` `Meters` and
+`MeteringTestPlatform`; platform half `PlatformMetering` in `framework-flowcatalyst`) and Rust
+(`fw-metering`: `Meter`, `Meters`, `testing::{MeteringTestPlatform, recorded}`). No docs page yet.
 
 **It needs the platform's metering half.** That half is built on the platform but not yet deployed.
 A platform without it fails every `USAGE` row its outbox processor meets, and a check against it is
@@ -34,14 +34,14 @@ place of delivery, and every check is allowed. Do not deploy code that records u
 
 ## Before you start
 
-1. Find where the meters are declared (Go `metering.Declare`, Java `Meters.declare`). A new
-   meter is one more argument there.
+1. Find where the meters are declared (Go `metering.Declare`, Java `Meters.declare`, Rust
+   `MeteringModule::new`). A new meter is one more argument there.
 2. Choose the code `{application}:{subdomain}:{aggregate}:{meter}`, each segment `[a-z][a-z0-9-]*`,
    the first the application's code on the platform. The unit is a label (`count`, `pages`,
    `bytes`), never converted. Never change a unit once usage is recorded: a new unit is a new meter.
 3. Decide, for each check, what happens when the platform cannot be asked (below).
 
-Meters are package-level values. The wiring, from the package's documentation:
+Meters are package-level values. The Go wiring, from the package's documentation:
 
 ```go
 var ShipmentsDispatched = metering.NewMeter("orders:fulfilment:shipment:dispatched", "count",
@@ -55,14 +55,14 @@ meters, err := metering.Build(ctx, b, declared, metering.WithPlatform(flowcataly
 
 `flowcatalyst.Metering` also adds the meters to `sync` (the category `METERS`).
 
-| Part | Go | Java |
-|---|---|---|
-| A meter | package-level `metering.NewMeter(...)` | a constant `new Meter(code, unit, name, description)` |
-| Wiring | `metering.Declare`, `metering.Build` with `WithPlatform`, `WithDatabase`, `WithLocks` | `Meters.declare(app, m)` + `PlatformMetering.declare(fcDecl.declarer(), decl.meters())`; `Meters.builder(boot, decl, db).platform(PlatformMetering.platform(fc.client())).locks(lockStore).build()` |
-| Record, in execute | `meters.Record(cx, m, n, metering.Reference(id))`, the step in the plan | `plan.andStep(meters.record(cx, m, n, id))` |
-| Check | `meters.Check(ctx, cx, m, n, metering.RefuseWhenUnavailable)`, `answer.Refusal()` | `meters.check(cx, m, n, WhenUnavailable.REFUSE)`, `answer.throwIfRefused()` |
-| A bug (undeclared meter, bad quantity) | an error: return it | an `IllegalArgumentException` |
-| Test kit | `meteringtest.New(app)`, `meteringtest.Recorded` | `new MeteringTestPlatform(app)` (pass to `.platform(...)`), `MeteringTestPlatform.recorded(dataSource)` |
+| Part | Go | Java | Rust (`fw-metering`) |
+|---|---|---|---|
+| A meter | `metering.NewMeter(...)` | `new Meter(code, unit, name, desc)` | `Meter::new(code, unit, name, desc)` |
+| Wiring | `metering.Declare`, `metering.Build` (`WithPlatform`, `WithDatabase`, `WithLocks`) | `Meters.declare`, `PlatformMetering.declare`, `Meters.builder(...)` | `app.module(MeteringModule::new(ms))`; `Meters::builder(boot, &d).platform(...).db(&db).locks(&locks).build()` |
+| Record, in execute | `meters.Record(cx, m, n, metering.Reference(id))` | `plan.andStep(meters.record(cx, m, n, id))` | `plan.and_step(meters.record(cx, &m, n, RecordOptions::default().reference(id))?)` |
+| Check | `meters.Check(ctx, cx, m, n, metering.RefuseWhenUnavailable)`, `answer.Refusal()` | `meters.check(cx, m, n, WhenUnavailable.REFUSE)`, `answer.throwIfRefused()` | `meters.check(cx, &m, n, WhenUnavailable::Refuse).await?`, `answer.refusal()` |
+| A bug (undeclared, bad qty) | an error: return it | `IllegalArgumentException` | `Err(MeteringError)` |
+| Test kit | `meteringtest.New(app)`, `meteringtest.Recorded` | `new MeteringTestPlatform(app)`, `MeteringTestPlatform.recorded(ds)` | `testing::MeteringTestPlatform::new(app)`, `testing::recorded(db.pool())` |
 
 ## Recording
 
@@ -76,12 +76,12 @@ if err != nil {
 return usecase.NewPlan(e.dispatched(cx, id), usecase.Insert(usecase.NewFresh(cx, shipment{id: id}), shipmentRepo{}), rec), nil
 ```
 
-An error from `Record` is a bug (an undeclared meter, a quantity outside 1 to 10^12, a reference over
-200 characters, the platform's own context): return it.
+An error from `Record` / `record` is a bug (an undeclared meter, a quantity outside 1 to 10^12, a
+reference over 200 characters, the platform's own context): return it.
 
 ## Checking a quota
 
-Before the work, from a route or a handler (from the package's documentation):
+Before the work, from a route or a handler:
 
 ```go
 answer, err := meters.Check(ctx, cx, DocumentsRendered, int64(pages), metering.RefuseWhenUnavailable)
@@ -93,21 +93,22 @@ if refusal := answer.Refusal(); refusal != nil {
 }
 ```
 
-| Answer | Means | Do |
+| Answer (`CheckAnswer`) | Means | Do |
 |---|---|---|
-| `Allowed` | go ahead (`Limited` and `Remaining` when a quota is set; `NotAsked` when the platform could not be asked and you allowed it) | the work, then record it |
-| `Exceeded` | the quantity would take the client over a quota | from a route, return the refusal (`429 QUOTA_EXCEEDED`, `Retry-After` to the window's end); from a dispatch handler or a job, skip the work or ask to run again after the retry-after duration |
-| `Unavailable` | the platform could not be asked and you chose to refuse | from a route, return the refusal (`503`); from a handler, fail so the job is retried |
+| `Allowed` | go ahead (`Limited` and `Remaining` when a quota is set; `NotAsked` when allowed while unavailable) | the work, then record it |
+| `Exceeded` | the quantity would take the client over a quota | from a route, return the refusal (`429 QUOTA_EXCEEDED`, `Retry-After` to window end); from a handler, skip or defer |
+| `Unavailable` | platform could not be asked and you chose `Refuse` | from a route, return `503`; from a handler, fail so the job is retried |
 
-Allow or refuse when unavailable is required at every check, with no default:
-letting work through unbilled during an outage is a business decision made where the work is.
+Allow or refuse when unavailable (`WhenUnavailable::Allow` / `WhenUnavailable::Refuse` in Rust) is
+required at every check, with no default: letting work through unbilled during an outage is a
+business decision made where the work is.
 
 ## Rules
 
 - **Record only in the use case that caused the usage, as a step of its plan.** It then commits with
   the change and is counted once; recorded anywhere else it can be lost or counted twice.
-- **Never write a `USAGE` row yourself** (Go `usecase.ItemStep`, Java `ModuleStep.item`): they are the
-  framework modules' seam, and the payload must be the platform's byte for byte.
+- **Never write a `USAGE` row yourself** (Go `usecase.ItemStep`, Java `ModuleStep.item`, Rust
+  `ModuleStep::item`): they are the framework modules' seam, and the payload must match the platform.
 - **Never record per HTTP request, and never in a no-change outcome.** A request count is rate
   limiting; a use case that changed nothing used nothing.
 - **Usage is always for the `Context`'s client, never a client named in request input.** The
@@ -123,7 +124,7 @@ letting work through unbilled during an outage is a business decision made where
 - **A `USAGE` row the platform refuses is a bug, not an outcome.** With the `platform` driver the
   loop `metering-refusals` counts each once in `fw_usage_refused_total{meter,code}` and logs one
   `ERROR` line: alert on it. It needs the database (unless `metering.refusals.interval` is `0s`)
-  and, with more than one replica, the lock (`metering.WithLocks`, Java `.locks(lockStore)`).
+  and, with more than one replica, locks (`WithLocks`, `.locks(lockStore)`, `.locks(&locks)`).
 - **Never touch a refused row.** Do not write the header key `fw-usage-refusal-counted`, and do not
   change a row's status or message to silence it: requeueing is an operator's act. Add no sweep or
   table of your own for refusals.
@@ -137,6 +138,6 @@ letting work through unbilled during an outage is a business decision made where
 - A test shows that a rejected command or a failed run records nothing.
 - A test sets an exceeded answer (`answer` on the test kit) and shows the route answers `429` and the
   work was not done; one with `fail` shows the choice made when the platform cannot be asked.
-- The meter is declared, and the platform half (`flowcatalyst.Metering`, `PlatformMetering.declare`
-  and `PlatformMetering.platform(fc.client())`) is in the wiring, so `sync` sends it.
+- The meter is declared, and the platform half (`flowcatalyst.Metering`, `PlatformMetering`,
+  `Meters::meter_definitions` + `HttpMeteringPlatform`) is wired so `sync` sends it.
 - An alert exists on `fw_usage_refused_total`.

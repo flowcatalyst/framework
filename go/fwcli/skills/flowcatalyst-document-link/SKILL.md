@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-document-link
-description: Use when a mail (or another message) of an application built on the FlowCatalyst framework must give its reader a document without a sign-in, such as an invoice sent to a customer who has no account (Go `doclinks`, Java `framework-data` `DocumentLinks`). Covers making the link in the use case that sends the mail, the one route and its rate limit, expiry, use limits and revocation, the client prefix and the client gate, tests with doclinkstest or DocumentLinksTesting, and what never to do (a token table of your own, a signed URL in a body, the link in a log or an event).
+description: Use when a mail (or another message) of an application built on the FlowCatalyst framework must give its reader a document without a sign-in, such as an invoice sent to a customer who has no account (Go `doclinks`, Java `framework-data` `DocumentLinks`, Rust `fw-doclinks` `Links`). Covers making the link in the use case that sends the mail, the one route and its rate limit, expiry, use limits and revocation, the client prefix and the client gate, tests with doclinkstest or DocumentLinksTesting, and what never to do (a token table of your own, a signed URL in a body, the link in a log or an event).
 ---
 
 # Giving a document by a link
@@ -10,20 +10,21 @@ secret, stored only as its SHA-256. One route, `GET {path}/{id}`, rate limited, 
 link with a `303` to an object-store read URL made for that request and valid one minute, and every
 other link with one and the same `404` page. The contract is `docs/contracts/document-links.md`.
 
-Both languages: Go package `doclinks` (test kit `doclinks/doclinkstest`), Java module
-`framework-data` (package `io.flowcatalyst.framework.doclinks`, test kit `DocumentLinksTesting`).
-There is no docs page, as for mail: nothing is sent until the platform sends mail.
+All three languages: Go `doclinks` (`doclinks/doclinkstest`), Java `framework-data`
+(`io.flowcatalyst.framework.doclinks`, `DocumentLinksTesting`), Rust `fw-doclinks` (`Links`,
+`fw_doclinks::testing`). There is no docs page, as for mail: nothing is sent until the platform
+sends mail.
 
 ## Before you start
 
 1. **Choose the shape.** A reader who has an account, or a document for one person only (a medical
-   record, an identity document), gets a route behind the application's sign-in: no link. A link is
-   a bearer credential: whoever holds the mail holds the document until it expires, is used up or is
-   revoked. Use it for documents the recipient may pass on (an invoice, a delivery note).
+   record, an identity document), gets a route behind sign-in: no link. A link is a bearer
+   credential: whoever holds the mail holds the document until it expires, is used up or is revoked.
+   Use it for documents the recipient may pass on (an invoice, a delivery note).
 2. **Write the document to a key of its own, under the client's prefix** (`clients/{client}/` by
-   default, `doclinks.ClientPrefix` or Java `clientPrefix(fn)` for another layout) and never
-   overwrite it: the link serves
-   whatever is at the key when it is opened. The client's purge prefix then deletes it too.
+   default, `doclinks.ClientPrefix`, Java `clientPrefix(fn)`, Rust `DocumentLinksModule::with_client_prefix`)
+   and never overwrite it: the link serves whatever is at the key when opened. The client's purge
+   prefix then deletes it too.
 3. **Wire the module once.** After the database, the partitions and the object stores:
 
 ```go
@@ -36,21 +37,23 @@ handler, err := httpfw.Compile([]*httpfw.Routes{api, objectroutes.New(stores), l
 
 ```java
 DocumentLinks.declare(app); // during declare
-// during build:
 Partitions parts = Partitions.builder(boot, dbs).table(DocumentLinks.table()).build();
 DocumentLinks links = DocumentLinks.builder(boot, db, parts, stores)
     .limit(RateLimit.by(limiter, KeyResolvers.clientAddress()).build())
-    .clientGate(registry::onlyActive) // with the client lifecycle
-    .mount(routes);
+    .clientGate(registry::onlyActive).mount(routes);
 ```
+
+Rust: declare `app.module(DocumentLinksModule::new())`, include `fw_doclinks::table()` in
+`PartitionManager`, build with `Links::builder(&declared).db(db).stores(stores).limit(limit).clients(gate)`
+and mount with `links.mount(&mut router)`.
 
 | Setting or code | Meaning |
 |---|---|
 | `document-links.public-base-url` | where readers reach the application, `https` (default `auth.public-base-url`) |
 | `document-links.path` | the route's base path, default `/document-links` |
-| `doclinks.Options.Limit`, Java `limit` | required; the Redis limiter with more than one replica |
-| `doclinks.Options.Clients`, Java `clientGate` | the client-lifecycle registry: a held client's links get the one answer |
-| `doclinks.Options.RefusalPage`, Java `refusalPage` | your page of the one answer, by language only |
+| `Options.Limit`, Java `limit`, Rust `LinksBuilder::limit` | required; the Redis limiter with more than one replica |
+| `Options.Clients`, Java `clientGate`, Rust `LinksBuilder::clients` | the client-lifecycle registry: a held client's links get the one answer |
+| `Options.RefusalPage`, Java `refusalPage`, Rust `LinksBuilder::refusal_page` | your page of the one answer, by language only |
 
 ## Making the link with the mail
 
@@ -59,18 +62,9 @@ In `Execute`, beside the mail that carries it, so the row and the `MAIL` row com
 ```go
 link, err := links.New(cx, doclinks.Document{Store: "invoices", Key: key, DownloadAs: "invoice-2026-11.pdf"},
 	"invoice:"+invoice.ID, doclinks.Expires(30*24*time.Hour))
-if err != nil {
-	return nil, err
-}
 html := render(invoice, link.URL()) // the URL goes into the bodies, nowhere else
 m, err := mail.New(InvoiceIssued, mail.To(mail.Addr(addr)), mail.HTML(html), mail.Reference("invoice:"+invoice.ID))
-if err != nil {
-	return nil, err
-}
 mailed, err := mails.Mail(cx, m)
-if err != nil {
-	return nil, err
-}
 return usecase.NewPlan(issued, usecase.Update(loaded, repo), link.Step(), mailed), nil
 ```
 
@@ -82,22 +76,29 @@ Mail mail = Mail.builder(INVOICE_ISSUED).to(Address.of(addr)).subject("Your invo
 return link.addTo(Plan.save(invoice, repo, issued)).andStep(mails.mail(cx, mail));
 ```
 
-- `links.New` (Java `create`) writes nothing; `link.Step()` (Java `link.addTo(plan)`) writes the
-  row in the run's transaction. A retried
-  attempt makes a new link and renders the mail again: never keep a link between attempts.
-- Outside a use case (a receiver that only notifies): `links.Write(ctx, tx.Conn(), link)` and
-  `mails.Send(ctx, tx.Conn(), cx, m)` in one transaction (Java `links.write(tx, link)` and
-  `mails.send(tx, cx, m)`). There is no way to write a link alone.
-- Refusals are a `*doclinks.InvalidLinkError` (Java `InvalidDocumentLinkException`, with
-  `reason()`) whose reason names the field (`KEY_OUTSIDE_CLIENT`, `CANNOT_SIGN`, `INVALID_EXPIRY`,
-  ...), never its value. The platform's `Context` has no client and is refused.
+```rust
+let link = links.new_link(cx, Document::new("invoices", &key).with_download_as("invoice-2026-11.pdf"),
+    format!("invoice:{}", invoice.id), LinkOptions::expires_in(Duration::from_secs(30 * 86_400)))?;
+let mail = Mail::builder(invoice_issued).to(Address::new(&addr)).html(render(&invoice, link.url())).reference(format!("invoice:{}", invoice.id)).build()?;
+Ok(Plan::save(loaded, &self.repo, issued).and_step(link.step()).and_step(self.mails.mail(cx, mail)?))
+```
+
+- `links.New` (Java `create`, Rust `Links::new_link`) writes nothing; `link.Step()` (Java
+  `link.addTo(plan)`, Rust `Link::step` / `Link::add_to`) writes the row in the run's transaction.
+  A retried attempt makes a new link and renders the mail again: never keep a link between attempts.
+- Outside a use case (a receiver that only notifies): `links.Write` / `mails.Send` (Java
+  `links.write` / `mails.send`, Rust `Links::write` / `Mails::send`) in one transaction. There is no
+  way to write a link alone.
+- Refusals are `*doclinks.InvalidLinkError` (Java `InvalidDocumentLinkException`, Rust
+  `InvalidLinkError`) naming the reason (`KEY_OUTSIDE_CLIENT`, `CANNOT_SIGN`, `INVALID_EXPIRY`, ...),
+  never the value. The platform's `Context` has no client and is refused.
 
 | Option | Rule |
 |---|---|
-| `doclinks.Expires(d)`, Java `LinkOptions.expiresIn(d)` | 1 hour to 90 days, default 30 days, from the injected clock |
-| `doclinks.MaxUses(n)`, Java `maxUses(n)` | 1 to 1,000, none by default; a use is a redirect answered. Mail scanners open links before the person: give a limit room (5 or more) |
-| `DownloadAs` | the file name of the download; stored in plain text, so never a person's name |
-| the reference | required, ids only (`invoice:inv_7`), normally the mail's `mail.Reference`: revocation finds links by it |
+| `doclinks.Expires(d)`, `LinkOptions.expiresIn(d)`, `LinkOptions::expires_in(d)` | 1 hour to 90 days, default 30 days, from the injected clock |
+| `doclinks.MaxUses(n)`, `maxUses(n)`, `with_max_uses(n)` | 1 to 1,000, none by default; mail scanners pre-open links so leave room (5+) |
+| `DownloadAs` / `with_download_as` | the file name of the download; stored in plain text, so never a person's name |
+| the reference | required, ids only (`invoice:inv_7`), normally the mail's reference: revocation finds links by it |
 
 ## Revoking
 
@@ -105,20 +106,13 @@ When the document is withdrawn, in that use case's plan:
 
 ```go
 revoke, err := links.Revoke(cx, doclinks.ByReference("invoice:"+invoice.ID)) // or doclinks.ByID(id)
-if err != nil {
-	return nil, err
-}
 return usecase.NewPlan(cancelled, usecase.Update(loaded, repo), revoke), nil
 ```
 
-```java
-return links.revoke(cx, Revocation.byReference("invoice:" + invoice.id())) // or Revocation.byId(id)
-    .addTo(Plan.save(invoice, repo, cancelled));
-```
-
-It reaches only the `Context`'s client's links that exist when the step runs: "revoke the old link,
-send a new one" is one plan with `revoke` before the new `link.Step()` (Java
-`link.addTo(revoke.addTo(plan))`). Revoking nothing is not an
+Java: `links.revoke(cx, Revocation.byReference(...)).addTo(Plan.save(...))` (`Revocation.byId(id)`).
+Rust: `plan.and_step(links.revoke(cx, Revocation::by_reference(...))?)` (`Revocation::by_id(id)`).
+It reaches only the `Context`'s client's links that exist when the step runs: "revoke old, send new"
+is one plan with `revoke` before the new `link.Step()` / `link.step()`. Revoking nothing is not an
 error. A revoked link gets the one answer at once.
 
 ## Rules
@@ -138,16 +132,12 @@ error. A revoked link gets the one answer at once.
 
 ## When you are done
 
-- A use-case test reads the row with `doclinkstest.Records(ctx, db)` (store, key, reference,
-  expiry, limit; there is no secret), takes the link out of the mail with
-  `doclinkstest.Find(row.Item.HTML)` after `mailtest.Written`, and visits it with
-  `doclinkstest.Visit(ctx, handler, url)`: a `303` whose `Location` the object routes serve.
-- In Java the same with `DocumentLinksTesting.records(dataSource)`, `DocumentLinksTesting.find`
-  after `WrittenMail.read`, and `DocumentLinksTesting.visit(client, url)` over a `TestClient` of
-  the application's routes.
-- A test moves the injected clock past the expiry (never waits) and shows `doclinkstest.Refused`
-  (Java `DocumentLinksTesting.isRefused`).
+- A use-case test reads the row (`doclinkstest.Records`, `DocumentLinksTesting.records`,
+  `fw_doclinks::testing::records`), extracts the link from the mail (`Find`, `find`) and visits it
+  (`Visit`, `visit`): a `303` whose `Location` the object routes serve.
+- A test moves the injected clock past the expiry (never waits) and shows refusal
+  (`doclinkstest.Refused`, `DocumentLinksTesting.isRefused`, `fw_doclinks::testing::refused`).
 - A revoking use case is tested: the old link is refused, a link made after it in the plan works.
-- `partitions.WithTable(doclinks.Table())` (Java `DocumentLinks.table()`) is given, or the
-  module refuses to start.
-- The mail's bodies carry `link.URL()`; nothing else in the change does.
+- `doclinks.Table()` / `DocumentLinks.table()` / `fw_doclinks::table()` is registered with
+  partitions, or start-up refuses.
+- The mail's bodies carry the link URL; nothing else in the change does.

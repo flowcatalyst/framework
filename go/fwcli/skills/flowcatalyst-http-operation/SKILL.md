@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-http-operation
-description: Use when adding or changing an HTTP route or JSON endpoint in an application built on the FlowCatalyst framework (Go `httpfw`, Java `framework-http`), such as a typed operation, its permission, request validation, error answers, an `Idempotency-Key`, a rate limit, and the committed OpenAPI document with the test that compares it.
+description: Use when adding or changing an HTTP route or JSON endpoint in an application built on the FlowCatalyst framework (Go `httpfw`, Java `framework-http`, Rust `fw-http` and `fw-openapi-derive`), such as a typed operation, its permission, request validation, error answers, an `Idempotency-Key`, a rate limit, and the committed OpenAPI document with the test that compares it.
 ---
 
 # Adding an HTTP operation
@@ -20,7 +20,7 @@ Rate limits: <https://docs.flowcatalyst.tech/framework/web/rate-limiting/>.
 1. Find an operation of the same kind in the application and copy its shape. The orders example in
    the framework's repository has list, read and write operations (Go
    `go/examples/orders-demo/orders/api.go`, Java `OrdersApi` and `OrdersWeb` in
-   `examples/orders-demo`).
+   `examples/orders-demo`, Rust `rust/examples/orders-demo/src/api.rs`).
 2. Decide the id: `[a-z][A-Za-z0-9]*`, unique. It becomes the function name in the generated
    client. Do not rename an existing one.
 3. Decide the permission, and each failure a caller can expect with its status and a stable code.
@@ -46,13 +46,12 @@ AddOrderLineOp = httpfw.Post[AddLineBody, OrderView]("/api/orders/{orderId}/line
 		Error(409, "STALE_AGGREGATE", "the order was changed by someone else; reload it and try again").Build()
 ```
 
-| Step | Go | Java |
-|---|---|---|
-| Describe | `httpfw.Get`, `Post`, `Put`, `Patch`, `Delete`, `PostNoBody` | `Operation.get`, `post`, `put`, `patch`, `delete` |
-| Declare, before configuration is read | `web.Operations(...)` on the `*httpfw.Declared` | `OpenApi.declare(app.module(id), ...)` during declare |
-| Bind the handler | `rt.Bind(httpfw.Handle(op, handler))` in the build function (`web.AddRoutes(rt)` merges tables automatically) | `routes.bind(op, handler)` during build |
-| Read the request | `in.Body`, `param.Value(in.Params)`, the `fw.Context` | `r.body()`, `r.path(P)`, `r.query(P)`, `r.context()` |
-| Answer | the response value, or an error | `Outcome.ok(v)`, `Outcome.noContent()`, `Outcome.failed(...)` |
+| Step | Go | Java | Rust (`fw-http`, `fw-openapi-derive`) |
+|---|---|---|---|
+| Describe | `httpfw.Get`, `Post`, `Put`, `Patch`, `Delete`, `PostNoBody` | `Operation.get`, `post`, `put`, `patch`, `delete` | `OperationBuilder::new(method, pattern, id)` -> `OperationSpec`; `#[derive(ApiSchema)]` on wire types |
+| Declare and bind | `web.Operations(...)`, then `rt.Bind(httpfw.Handle(op, h))` | `OpenApi.declare(...)`, then `routes.bind(op, h)` | `router.operation(spec, handler, RouteOptions::default())` (`Router::operation`) |
+| Read the request | `in.Body`, `param.Value(in.Params)`, `fw.Context` | `r.body()`, `r.path(P)`, `r.query(P)`, `r.context()` | `req.json()`, `req.path_param(k)`, `req.query_param(k)`, `req.context()` |
+| Answer | response value, or error | `Outcome.ok(v)`, `noContent()`, `failed(...)` | `json_response`, `no_content_response`, or `Err(HttpError)` |
 
 A request is checked in a fixed order before the handler runs: the context (`401`), the permission
 (`403 FORBIDDEN`), every parameter (one `400 VALIDATION`), then the body (`415`, `400`).
@@ -62,18 +61,18 @@ A request is checked in a fixed order before the handler runs: the context (`401
 | The situation | Answer |
 |---|---|
 | A bad body or parameter | nothing to write: the validator and the typed parameters answer `400 VALIDATION`, naming every field |
-| The use case failed | pass its error on: Go return the `*usecase.Error`, Java `Outcome.failed(f.error())` |
-| The use case changed nothing | not a failure: answer from the stored record. There is no event to read (Go `Changed()` is false, Java `UseCaseResult.Unchanged`) |
-| The handler itself refuses (no such record) | an error with a status and a code: Go `httpfw.NewError(status, code, message)`, Java `Outcome.failed(status, code, message)` |
+| The use case failed | pass its error on: Go return `*usecase.Error`, Java `Outcome.failed(f.error())`, Rust `map_service_error(err)` |
+| The use case changed nothing | not a failure: answer from the stored record. There is no event to read (Go `Changed()` is false, Java `UseCaseResult.Unchanged`, Rust `!committed.is_changed()`) |
+| The handler itself refuses (no such record) | status and code: Go `httpfw.NewError(status, code, msg)`, Java `Outcome.failed(status, code, msg)`, Rust `HttpError::new(status, code, msg)` |
 | Anything unexpected | return or throw it: the caller gets `500 INTERNAL` and the cause is logged once, with the correlation id |
 
 ## What a route may also need
 
 | The need | Add to the route |
 |---|---|
-| A client retries a `POST` (an offline queue) | the `Idempotency-Key` middleware: Go `httpfw.With(keys.Middleware)` from `httpfw/idempotency`, Java `DatabaseIdempotencyStore.declare(app)` and `DatabaseIdempotencyStore.build(boot, db).middleware()` (`framework-data`) |
-| "How often may this caller do this?" | a rate limit: Go `ratelimit.Middleware(limiter, ratelimit.Principal())` in `httpfw.With`, Java `RateLimit.by(limiter, KeyResolvers.principal()).build()` in `RouteOptions.none().with` |
-| One route takes a larger body than `http.max-body-bytes` | the route's own limit: Go `httpfw.MaxBody(n)`, Java `RouteOptions.none().maxBodyBytes(n)` |
+| A client retries a `POST` (an offline queue) | `Idempotency-Key` middleware: Go `httpfw.With(keys.Middleware)`, Java `DatabaseIdempotencyStore` (`framework-data`), Rust `idempotency_middleware` + `PostgresIdempotencyStore` in `RouteOptions::with_middleware` |
+| "How often may this caller do this?" | rate limit: Go `ratelimit.Middleware(..., ratelimit.Principal())`, Java `RateLimit.by(..., KeyResolvers.principal())`, Rust `fw_ratelimit::middleware` with `fw_ratelimit::principal()` in `RouteOptions::with_middleware` |
+| One route takes a larger body than `http.max-body-bytes` | the route's own limit: Go `httpfw.MaxBody(n)`, Java `RouteOptions.none().maxBodyBytes(n)`, Rust `RouteOptions { max_body_bytes: Some(n), .. }` |
 
 ## Rules
 
@@ -87,19 +86,18 @@ A request is checked in a fixed order before the handler runs: the context (`401
 - **The client comes from the `Context`**, never from the path, the query or the body, and every
   query filters on it. Answer another client's record as not found, so that its existence does not
   leak.
-- **In Go, name validated fields with `validate.For` or `validate.FieldOf`**:
-  `validate.For(func(v *validate.Validator[Body], b *Body) { validate.Bind(v, &b.Name, ...) })`
-  (or `validate.BindOptional` for pointer fields) takes the JSON name from the field pointer.
-  `validate.Field` writes the name as text beside a getter, so keep it for converted or computed
-  values. One spec per field in both languages. In Java `Validator` lives in
-  `io.flowcatalyst.framework.validate` and `framework-errorprone` checks field names at compile time.
+- **Name validated fields with the framework validator**: Go `validate.For` / `validate.FieldOf`
+  (`validate.Bind`, `validate.BindOptional`), Java `Validator` in `io.flowcatalyst.framework.validate`
+  (checked by `framework-errorprone`), Rust `fw_http::validate::Validator::<Body>::builder()`
+  (`.string_field`, `.field`, `.build().describe()`). One spec per field in every language.
 - **Constraints live in the body's validator and nowhere else.** The document and the browser's form
   read the same rules, so a second copy drifts. Share expected errors across use case and operation
   with Go `usecase.ErrorSpec` + `ErrorSpec(...)` on the operation builder.
 - **Give the API its own view types.** Never return an aggregate: the document refuses types it
-  cannot describe, and internal fields would reach the wire. In Go use `int32`, `int64` and
-  `float64`, and a pointer with `omitzero` for an optional field. In Java `@Nullable` means "may be
-  absent". Ids are strings.
+  cannot describe, and internal fields would reach the wire. In Go use `int32`, `int64`, `float64`
+  and pointers with `omitzero`; in Java `@Nullable` means optional; in Rust derive `ApiSchema` and
+  `Serialize`/`Deserialize` with `#[serde(rename_all = "camelCase")]` and `Option<T>` +
+  `skip_serializing_if = "Option::is_none"`. Ids are strings.
 - **Declare every expected failure** on the operation. A status that is not in the document is
   answered but logged at `WARN`, and the generated client does not know it.
 - **An expected outcome is an error with a status and a code.** A plain error or exception becomes
@@ -107,30 +105,29 @@ A request is checked in a fixed order before the handler runs: the context (`401
 - **Keep customer data out of error text.** It is logged and recorded on the trace.
 - **A `GET` changes nothing.** Clients, caches and agents treat it as safe to repeat.
 - **An idempotency key belongs on a route that requires a context**, because it is scoped to the
-  caller. It guards a client's retry only: the version check still guards concurrent edits. In Java
-  use the database store in a deployed service: the memory store is one process.
+  caller. It guards a client's retry only: the version check still guards concurrent edits. Use the
+  PostgreSQL store in a deployed service: the memory store is one process.
 - **Key a limit by client or principal only on the route.** Global middleware runs before the
   context is resolved, and every request then shares one bucket.
 - **Use the Redis limiter where the number matters** (sign-in, a promised limit, more than one
   replica), and deny on a store failure for a security limit. The memory limiter counts per process.
 - **Never read a limit's numbers from the request.** The caller would choose its own limit.
 - **Never edit the OpenAPI document by hand.** It is written from the declarations with the
-  `openapi` command and committed, so that the web build needs no running server.
+  `openapi` command (Rust `Router::emit_openapi` / `fw_http::openapi::emit`) and committed, so that
+  the web build needs no running server.
 - **Do not wrap the handler in a span or an access log of your own.** The framework makes the
   request's span and its log line. In Go, log with the `ctx` you were given.
 
 ## When you are done
 
 - The document is regenerated and committed (`<app> openapi --out web/openapi.json`), and a test
-  fails when it is stale. In Java that is `OpenApiTesting.assertCommitted(app, path)`, which
-  rewrites the file when run with `-Dopenapi.update=true`. In Go it is the comparison below.
+  fails when it is stale: Java `OpenApiTesting.assertCommitted(app, path)` (`-Dopenapi.update=true`),
+  Rust comparing `Router::emit_openapi` / `fw_http::openapi::emit` against the committed JSON
+  (as in `rust/examples/orders-demo/src/api.rs`), or Go below (`fwtest.OpenAPI(t, web)`).
 - Tests cover the success answer, a `400` that names each bad field, each declared error, `403`
   without the permission and `401` without credentials (skill `flowcatalyst-testing`).
 - The browser's generated client is regenerated from the new document.
 - If agents should call the operation, see the skill `flowcatalyst-mcp-tool`.
-
-The Go test of the orders example. `d.web` is the `*httpfw.Declared`; `fwtest.OpenAPI(t, web)` does
-the first half, returning the document or failing the test with every problem.
 
 ```go
 func TestTheCommittedOpenAPIDocumentIsCurrent(t *testing.T) {

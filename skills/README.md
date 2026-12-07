@@ -1,9 +1,10 @@
 # Skills for coding agents
 
-This folder holds **skills** for agents that write applications on the FlowCatalyst framework. A
-skill is one folder with a `SKILL.md`: two fields of front matter (`name`, and a `description` that
-says when to use it) and a short body. An agent reads the descriptions of all skills and loads a
-body only when the task matches, so a skill costs nothing until it is needed.
+This folder holds **skills** for agents that write Go, Java or Rust applications on the
+FlowCatalyst framework. A skill is one folder with a `SKILL.md`: two fields of front matter
+(`name`, and a `description` that says when to use it) and a short body. An agent reads the
+descriptions of all skills and loads a body only when the task matches, so a skill costs nothing
+until it is needed.
 
 They are for **application repositories**, not for work on the framework itself. The rules for
 changing the framework are in `CLAUDE.md` and `AGENTS.md` at the root of this repository; an agent

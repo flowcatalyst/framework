@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-use-case
-description: Use when adding or changing anything that writes business data in an application built on the FlowCatalyst framework (Go `usecase`, Java `framework-data` `UseCases`), such as a new command, a change to an aggregate, a domain event, a rule, a handler that saves something. Covers the use case's phases, the plan, events and the audit row, no-change outcomes, conflicts, and what must never be done inside a use case.
+description: Use when adding or changing anything that writes business data in an application built on the FlowCatalyst framework (Go `usecase`, Java `framework-data` `UseCases`, Rust `fw-usecase` `UseCases`), such as a new command, a change to an aggregate, a domain event, a rule, a handler that saves something. Covers the use case's phases, the plan, events and the audit row, no-change outcomes, conflicts, and what must never be done inside a use case.
 ---
 
 # Writing a use case
@@ -16,7 +16,7 @@ Events, the outbox, dispatch jobs and timers: <https://docs.flowcatalyst.tech/fr
 
 1. Find a use case of the same kind in the application and copy its shape. The orders example in
    the framework's repository has one of each kind (Go `go/examples/orders-demo/orders`, Java
-   `examples/orders-demo`).
+   `examples/orders-demo`, Rust `rust/examples/orders-demo`).
 2. Decide the name: `[a-z][a-z0-9-]*`. It appears in logs, metrics and the audit row. Do not rename
    an existing one.
 3. Decide the event the change produces. A plan needs at least one event.
@@ -28,7 +28,7 @@ A use case has three phases, run in this order. Put each check in the phase it b
 | Phase | Does | Must not |
 |---|---|---|
 | validate | checks the command's shape: required fields, ranges, formats | load anything |
-| authorize | checks the caller may do this, from the `Context`'s principal and permissions | be skipped: a use case without it does not compile (Go) or cannot be defined (Java) |
+| authorize | checks the caller may do this, from the `Context`'s principal and permissions | be skipped: a use case without it does not compile (Go, Rust) or cannot be defined (Java) |
 | execute | loads what the decision needs, applies the rules, returns the outcome | write, call out, or begin a transaction |
 
 In Go a use case implements `usecase.UseCase[C, E]`:
@@ -49,14 +49,18 @@ to `usecase.DefineSpec` (`usecase.Spec[C, E]`, with `usecase.ValidateWith` to re
 validator) or `usecase.DefineLoadedSpec` (`usecase.LoadedSpec[C, A, E]`, with `usecase.NoRecordAuth`
 when permission suffices). In Java use `UseCase.builder(...).validate(validator)`, `CheckResult.allow()`
 / `CheckResult.deny(...)`, `authorizeLoaded(...)`, `Context.requirePrincipal()`, and
-`UseCaseResult.fold(...)` at the HTTP boundary.
+`UseCaseResult.fold(...)` at the HTTP boundary. In Rust (`fw-usecase`) implement `UseCase` or
+`LoadedUseCase` (returning `Grant::require`, `Grant::require_service`, `Grant::public` or
+`Grant::no_record_check`), build plans with `Plan::save`, `Plan::delete`, `Plan::emit` and
+`Plan::and_step` (`ModuleStep`), and execute through `UseCases::run` / `UseCases::run_loaded` (or
+`run_joined` / `run_loaded_joined` inside a caller transaction).
 
 ## Choosing the outcome of execute
 
 | The situation | Return |
 |---|---|
 | The change should happen | a plan: the aggregates to save, the event, and any dispatch jobs |
-| Nothing needs to change (already cancelled, a repeated delivery) | no change: Go `usecase.NoChange[E]()` or `NoChangeBecause[E](reason)`, Java `Decision.noChange()` or `Decision.noChange(reason)` |
+| Nothing needs to change (already cancelled, a repeated delivery) | no change: Go `usecase.NoChange[E]()` or `NoChangeBecause[E](reason)`, Java `Decision.noChange()` or `Decision.noChange(reason)`, Rust `Plan::no_change()` or `Plan::no_change_because(reason)` |
 | A business rule forbids it | a business-rule error with a stable code |
 
 Never report a no-op as a business-rule error. It pollutes the error metrics and makes a redelivery
@@ -67,9 +71,9 @@ fail where it should be acknowledged.
 - **No side effects in a use case.** No HTTP call, no mail sent, no message, no file write. A retried
   attempt runs all three phases again, and a rolled-back transaction does not unsend anything. Work
   for another system is a **dispatch job in the plan**, done later in a receiver. A mail is a step of
-  the plan too (Go: `mails.Mail(cx, m)` for a `mail.New` message; Java: `Mails` in `framework-data`,
-  skill `flowcatalyst-mail`): the platform sends it once the transaction commits. Usage on a meter is
-  recorded the same way (the skill `flowcatalyst-metering`).
+  the plan too (Go `mails.Mail(cx, m)` for a `mail.New` message; Java `Mails` in `framework-data`;
+  Rust `Mails::mail` in `fw-mail`, skill `flowcatalyst-mail`): the platform sends it once the
+  transaction commits. Usage on a meter is recorded the same way (skill `flowcatalyst-metering`).
 - **No transaction of your own, and no write outside the plan.** A row written on the side has no
   version check, no event and no audit row.
 - **Every query on an aggregate's table names the client.** `find` and every write of the root row
@@ -78,14 +82,15 @@ fail where it should be acknowledged.
 - **Every `UPDATE` and `DELETE` of an aggregate matches `id`, `client_id` and `version`.** Without
   the version guard, concurrent edits overwrite each other silently.
 - **Something later is a durable timer**, never `time.AfterFunc`, a sleeping goroutine, a scheduled
-  executor or a loop over a due-date table: a dispatch job with a scheduled time (Go
-  `usecase.ScheduledFor`, Java `scheduledFor` on `DispatchJob.Builder`), added to the plan, with the
-  instant taken from the injected clock. Its handler loads the record and returns no change when
-  nothing is left to do.
+  executor, `tokio::time::sleep`, or a loop over a due-date table: a dispatch job with a scheduled
+  time (Go `usecase.ScheduledFor`, Java `scheduledFor` on `DispatchJob.Builder`, Rust
+  `DispatchJob::builder(...).scheduled_for(due)`), added to the plan, with the instant taken from
+  the injected clock. Its handler loads the record and returns no change when nothing is left to do.
 - **Time comes from the injected clock**, ids from the injected id source.
 - **A use case run by a receiver, a timer or a loop sets a retry conflict policy** (Go
-  `usecase.WithConflictPolicy` with `usecase.Retry(attempts, backoff)`). The default, fail on a
-  stale version, suits a person who can reload a form.
+  `usecase.WithConflictPolicy` with `usecase.Retry(attempts, backoff)`, Rust
+  `UseCase::conflict_policy` returning `ConflictPolicy::retry(attempts, backoff)`). The default,
+  fail on a stale version, suits a person who can reload a form.
 - **Audit data is opt-in.** Never put a secret or personal data in it: it is stored and sent to the
   platform.
 - **The client id in an event is the client's code** (such as `acme`), not the platform's `clt_...`

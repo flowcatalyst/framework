@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-mail
-description: Use when an application built on the FlowCatalyst framework must send an e-mail (a notification, an invoice notice, a sign-in code) or react to whether one was delivered, bounced or dropped (Go `mail`, Java `framework-data` `Mails`). Covers declaring message types, building a message and sending it from a use case or a receiver, outcomes on a named dispatch endpoint, the log driver, tests with mailtest, and what never to add (an SMTP client, a provider SDK or credential, attachments, a signed URL in a body).
+description: Use when an application built on the FlowCatalyst framework must send an e-mail (a notification, an invoice notice, a sign-in code) or react to whether one was delivered, bounced or dropped (Go `mail`, Java `framework-data` `Mails`, Rust `fw-mail` `Mails`). Covers declaring message types, building a message and sending it from a use case or a receiver, outcomes on a named dispatch endpoint, the log driver, tests with mailtest, and what never to add (an SMTP client, a provider SDK or credential, attachments, a signed URL in a body).
 ---
 
 # Sending mail
@@ -11,37 +11,38 @@ the transaction of the change that causes it. Limits, repeat and loop protection
 list, pausing and the sender identities are the platform's. Outcomes (sent, delivered, bounced,
 complained, dropped) come back as platform events.
 
-**Nothing is sent yet.** The framework's half is built in Go (package `mail`, test kit
-`mail/mailtest`) and Java (`framework-data` for `Mails`; `PlatformMail` and `MailOutcomes` in
-`framework-flowcatalyst`); the platform's half is not built. Until it is, a `MAIL` row waits in the
-outbox, `sync` reports the category `MAIL_TYPES` as failed, and no outcome arrives. There is no docs
-page. Write the code to this shape now; locally the `log` driver prints each mail.
+**Nothing is sent yet.** The framework's half is built in Go (`mail`, `mail/mailtest`), Java
+(`framework-data` `Mails`; `PlatformMail` and `MailOutcomes` in `framework-flowcatalyst`) and Rust
+(`fw-mail`: `MailType`, `Mail`, `Mails`, `on_mail_outcomes`, `testing::written_mail`); the
+platform's half is not built. Until it is, a `MAIL` row waits in the outbox, `sync` reports
+`MAIL_TYPES` as failed, and no outcome arrives. There is no docs page. Write the code to this shape
+now; locally the `log` driver prints each mail.
 
 ## Before you start
 
-1. Find where the types are declared (Go `mail.Declare`, Java `Mails.declare`). A new type is
-   one more argument there; a type that was not declared cannot be sent.
+1. Find where the types are declared (Go `mail.Declare`, Java `Mails.declare`, Rust `MailModule::new`).
+   A new type is one more argument there; an undeclared type cannot be sent.
 2. Choose the code `{application}:{subdomain}:{aggregate}:{message}`, the first segment the
    application's code on the platform, and a name and description for the operator's pages.
-3. Choose the repeat window (0 to 24 hours, default 10 minutes): the platform
-   drops a mail whose recipient, subject and bodies were sent within it. `0` for a sign-in code.
-4. Render the bodies in the application, in the recipient's language: templ or JTE with the i18n
-   catalogs for the HTML, a plain function for the text.
+3. Choose the repeat window (0 to 24 hours, default 10 minutes): the platform drops a mail whose
+   recipient, subject and bodies were sent within it. `0` for a sign-in code.
+4. Render the bodies in the application, in the recipient's language: templ, JTE or `fw-ui` with
+   the i18n catalogs for the HTML, a plain function for the text.
 
-| Part | Go | Java |
-|---|---|---|
-| Type | package-level `mail.NewType(code, name, description, mail.RepeatWindow(d))` | a constant `MailType.of(code, name, description).withRepeatWindow(d)` |
-| Declaration and build | `mail.Declare(app, types...)`; `declared.Build(ctx, b, outbox, db)` | `Mails.declare(app, types, PlatformMail.sync())`; `Mails.build(boot, decl, db, outbox)` |
-| Sync of the types | `flowcatalyst.WithMail(declared)` on `flowcatalyst.Build` | `PlatformMail.sync()` passed to `Mails.declare` |
-| Message | `mail.New(type, mail.To(...), ...)` | `Mail.builder(type).to(...)...build()` |
-| In a use case | `mails.Mail(cx, m)`, the step in the plan | `plan.andStep(mails.mail(cx, m))` |
-| Outcomes | `flowcatalyst.OnMailOutcomes(fc, flowcatalyst.MailOutcomesEndpoint, handler)` before `fc.Routes()` | `MailOutcomes.declare(fcDecl.declarer(), MailOutcomes.ENDPOINT)` and `fc.serveMailOutcomes(MailOutcomes.ENDPOINT, handler)` |
-| A refused message | `*mail.InvalidMessageError` | `InvalidMessageException`, `reason()` |
-| Test kit | `mailtest.Written(ctx, db)`; `fakeplatform.MailOutcomeJob` | `WrittenMail.read(dataSource)`; `ReceiverTesting.Delivery.ofMailOutcome` |
+| Part | Go | Java | Rust (`fw-mail`) |
+|---|---|---|---|
+| Type | `mail.NewType(code, name, desc, mail.RepeatWindow(d))` | `MailType.of(code, name, desc).withRepeatWindow(d)` | `MailType::new(code, name, desc)` with repeat window |
+| Declaration and build | `mail.Declare(app, types...)`; `declared.Build(ctx, b, outbox, db)` | `Mails.declare(app, types, PlatformMail.sync())`; `Mails.build(...)` | `app.module(MailModule::new(types))`; `declared.build(boot, opts)` |
+| Sync of types | `flowcatalyst.WithMail(declared)` | `PlatformMail.sync()` passed to `Mails.declare` | `Mails::mail_type_definitions` + `mail_type_sync_path` |
+| Message | `mail.New(type, mail.To(...), ...)` | `Mail.builder(type).to(...)...build()` | `Mail::builder(mail_type).to(...)...build()` |
+| In a use case | `mails.Mail(cx, m)` in the plan | `plan.andStep(mails.mail(cx, m))` | `plan.and_step(mails.mail(cx, m)?)` |
+| Outcomes | `flowcatalyst.OnMailOutcomes(fc, flowcatalyst.MailOutcomesEndpoint, h)` | `MailOutcomes.declare(...)` and `fc.serveMailOutcomes(...)` | `on_mail_outcomes(&receivers, MAIL_OUTCOMES_ENDPOINT, h)` |
+| Refused message | `*mail.InvalidMessageError` | `InvalidMessageException`, `reason()` | `InvalidMessageError` (`InvalidMessageReason`) |
+| Test kit | `mailtest.Written(ctx, db)`; `fakeplatform.MailOutcomeJob` | `WrittenMail.read(ds)`; `ReceiverTesting.Delivery.ofMailOutcome` | `testing::written_mail(db.pool())`; `testing::mail_outcome_delivery` |
 
 ## Sending from a use case
 
-From the package's documentation, in `Execute`:
+From the Go package's documentation, in `Execute`:
 
 ```go
 var InvoiceIssued = mail.NewType("orders:billing:invoice:issued", "Invoice issued",
@@ -61,23 +62,22 @@ if err != nil {
 return usecase.NewPlan(issued, usecase.Update(invoice, repo), mailed), nil
 ```
 
-The other options of `mail.New`: `mail.Cc`, `mail.Bcc` (with `mail.Addr` or `mail.Named`),
-`mail.ReplyTo`, `mail.Sender` (the code of an identity the platform holds; never a From address),
-`mail.IdempotencyKey` (the platform refuses a second mail with the key for 7 days) and
-`mail.ExpiresAt` (not sent after it; take the instant from the injected clock). `mail.New` returns a
-`*mail.InvalidMessageError` whose `Reason` names what is wrong (`NO_RECIPIENT`, `INVALID_ADDRESS`,
-`HEADER_INJECTION`, `SIGNED_URL`, ...) and whose text names the field, never its value.
+Other message fields: `Cc`, `Bcc`, `ReplyTo`, `Sender` (the code of an identity the platform holds;
+never a From address), `IdempotencyKey` (platform refuses a second mail with the key for 7 days)
+and `ExpiresAt` (taken from the injected clock). Validation returns `InvalidMessageError` /
+`InvalidMessageException` naming the reason (`NO_RECIPIENT`, `INVALID_ADDRESS`, `HEADER_INJECTION`,
+`SIGNED_URL`, ...) and the field, never its value.
 
-| Where you are | Go | Java |
-|---|---|---|
-| A use case's execute | the step `mails.Mail(cx, m)` returns, in the plan | `plan.andStep(mails.mail(cx, m))` |
-| A receiver that only notifies, inside once | `mails.Send(ctx, tx.Conn(), cx, m)` | `mails.send(tx, cx, m)` |
-| Neither, and no transaction at hand | `mails.SendAlone(ctx, cx, m)` | `mails.sendAlone(cx, m)` |
+| Where you are | Go | Java | Rust (`Mails`) |
+|---|---|---|---|
+| A use case's execute | `mails.Mail(cx, m)` in the plan | `plan.andStep(mails.mail(cx, m))` | `plan.and_step(mails.mail(cx, m)?)` |
+| A receiver that only notifies, inside once | `mails.Send(ctx, tx.Conn(), cx, m)` | `mails.send(tx, cx, m)` | `mails.send(&mut tx, cx, m).await?` |
+| Neither, and no transaction at hand | `mails.SendAlone(ctx, cx, m)` | `mails.sendAlone(cx, m)` | `mails.send_alone(cx, m).await?` |
 
 ## Outcomes
 
-On a named dispatch endpoint of their own, the work inside `flowcatalyst.Once` (a delivery can come
-twice). `cx` is the mail's client. Checked against the framework:
+On a named dispatch endpoint of their own, the work inside `once` (a delivery can come twice). `cx`
+is the mail's client:
 
 ```go
 return flowcatalyst.OnMailOutcomes(fc, flowcatalyst.MailOutcomesEndpoint, func(ctx context.Context, cx fw.Context, meta flowcatalyst.DeliveryMeta, o flowcatalyst.MailOutcome) (flowcatalyst.DispatchResult, error) {
@@ -98,28 +98,28 @@ return flowcatalyst.OnMailOutcomes(fc, flowcatalyst.MailOutcomesEndpoint, func(c
 
 The outcomes are `MailSent`, `MailDelivered`, `MailBounced` (`Permanent`), `MailComplained`,
 `MailDropped` (`Reason`: `REPEAT`, `SUPPRESSED`, `RECIPIENT_LIMITED`, `LIMITED`, `SANDBOXED`,
-`EXPIRED`), `MailTypePaused` and `MailTypeResumed`; in Java the sealed `MailOutcome` (`Sent`,
-`Delivered`, `Bounced`, `Complained`, `Dropped`, `TypePaused`, `TypeResumed`).
+`EXPIRED`), `MailTypePaused` and `MailTypeResumed`; in Java and Rust the sealed/enum `MailOutcome`
+(`Sent`, `Delivered`, `Bounced`, `Complained`, `Dropped`, `TypePaused`, `TypeResumed`).
 
 ## Rules
 
 - **Never add an SMTP client, a provider SDK (SES, SendGrid, Postmark) or a provider credential.**
   The platform holds the provider, the sender reputation and the limits; a private sender bypasses
   all three. Do not add one while the platform's half is missing either.
-- **Never write a `MAIL` row yourself** (Go `usecase.ItemStep`, Java `ModuleStep.item`): they are the
-  framework modules' seam, and the builder has already checked what the platform would refuse.
-- **Make the mail's step in execute, once per mail.** The message id is made there, so a retried attempt
-  writes a row of its own; the mail is written only if the change commits. A no-change outcome has
-  no steps, so it sends nothing.
+- **Never write a `MAIL` row yourself** (Go `usecase.ItemStep`, Java `ModuleStep.item`, Rust
+  `ModuleStep::item`): they are the framework modules' seam, and the builder has already checked
+  what the platform would refuse.
+- **Make the mail's step in execute, once per mail.** The message id is made there, so a retried
+  attempt writes a row of its own; the mail is written only if the change commits. A no-change
+  outcome has no steps, so it sends nothing.
 - **Correlate outcomes by the reference** (an id such as `invoice:inv_7`), not by the message id,
   which is not returned.
 - **Do not log the recipient's address.** An outcome carries it in clear; with the `platform` driver
   the module logs only the id, the type, the client and the recipient count.
 - **No attachments, and never a signed URL in a body.** A signed URL dies with the credentials that
-  signed it, and the builder refuses an S3 presigned one (`SIGNED_URL`). Link to a route of the
-  application, behind the sign-in, that checks the reader and redirects to a fresh
-  `objectstore.ReadURL`; for a reader without an account, a document link (skill
-  `flowcatalyst-document-link`), made in the same use case. Never a token route of your own.
+  signed it, and the builder refuses an S3 presigned one (`SIGNED_URL`). Link to a route behind
+  sign-in that checks the reader and redirects to a fresh read URL; for a reader without an account,
+  use a document link (skill `flowcatalyst-document-link`), made in the same use case.
 - **Do not rebuild the platform's controls.** No rate limit, repeat check, suppression list or pause
   in the service, and no exemption from the limits in code: only a platform operator marks a type
   essential.
@@ -133,7 +133,9 @@ The outcomes are `MailSent`, `MailDelivered`, `MailBounced` (`Permanent`), `Mail
   reads the rows back with the test kit: one row per mail, with its type, recipients, subject,
   reference and client. Do not add a recording driver: with `log` nothing is written to read.
 - A test shows that a rejected command or a failed run writes no `MAIL` row.
-- An outcome handler is tested with the test kit's outcome job delivered to its endpoint (Go
-  `fakeplatform.DeliverTo`, Java `ReceiverTesting.deliver`); the same job twice has one effect.
-- The type is declared, and the sync is wired (`flowcatalyst.WithMail`, `PlatformMail.sync()`).
+- An outcome handler is tested with an outcome job delivered to its endpoint (Go
+  `fakeplatform.DeliverTo`, Java `ReceiverTesting.deliver`, Rust `fw_flowcatalyst::deliver_to`);
+  the same job twice has one effect.
+- The type is declared, and the sync is wired (`flowcatalyst.WithMail`, `PlatformMail.sync()`,
+  `Mails::mail_type_definitions`).
 - No log line, span, event or audit row in the change carries an address or a body.

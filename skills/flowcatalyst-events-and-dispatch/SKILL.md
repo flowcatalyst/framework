@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-events-and-dispatch
-description: Use when an application built on the FlowCatalyst framework must tell another system that something happened, react to an event, queue work for after the commit, or do something later (Go `usecase` and `flowcatalyst`, Java `framework-data` and `framework-flowcatalyst`). Covers declaring an event type, a dispatch job in a plan, a receiver, a named dispatch endpoint for a subscriber or a process manager, acknowledging a delivery, idempotent handlers, syncing definitions to the platform, and durable timers.
+description: Use when an application built on the FlowCatalyst framework must tell another system that something happened, react to an event, queue work for after the commit, or do something later (Go `usecase` and `flowcatalyst`, Java `framework-data` and `framework-flowcatalyst`, Rust `fw-usecase` and `fw-flowcatalyst`). Covers declaring an event type, a dispatch job in a plan, a receiver, a named dispatch endpoint for a subscriber or a process manager, acknowledging a delivery, idempotent handlers, syncing definitions to the platform, and durable timers.
 ---
 
 # Events, dispatch jobs and receivers
@@ -39,34 +39,31 @@ An event type is `application:domain:aggregate:action`, each segment `[a-z][a-z0
 starts with the application's code, and its target is an absolute URL. A job reaches the handler
 registered for its code, as an event reaches the handler registered for its type.
 
-| Part | Go | Java |
-|---|---|---|
-| Event type | `event.MustType("orders:sales:order:placed")` | `new EventType("orders", "sales", "order", "placed")` |
-| Its definition | `d.Definitions(module).EventTypeOf(type, name, description)` | `Definitions.in(app.module(id)).eventType(type, name, description)` |
-| Job in a plan | `usecase.NewDispatchJob(code, targetURL, opts...)`, then `plan.Dispatch(job)` | `DispatchJob.builder(code, targetUrl)...build()`, then `plan.andDispatch(job)` |
-| Handler, default endpoint | `flowcatalyst.OnDispatch(fc.Receivers(), pattern, h)` | `receivers.onDispatch(pattern, h)` |
-| Handler, named endpoint | `flowcatalyst.OnDispatchNamed(fc.Receivers(), endpoint, pattern, h)` | `receivers.onDispatch(endpoint, pattern, h)` |
-| Target of a job to your own endpoint | `fc.DispatchTarget(endpoint)` | `receivers.dispatchTarget(endpoint)` |
-| Subscription | `flowcatalyst.NewSubscription(code, name, target, types...).InPool(pool)` | `Definition.Subscription.of(code, name, target, types...).inPool(pool)` |
+| Part | Go | Java | Rust (`fw-usecase`, `fw-flowcatalyst`) |
+|---|---|---|---|
+| Event type | `event.MustType("orders:sales:order:placed")` | `new EventType("orders", "sales", "order", "placed")` | `EventType::of("orders:sales:order:placed")` |
+| Job in a plan | `usecase.NewDispatchJob(code, url, opts...)`, `plan.Dispatch(job)` | `DispatchJob.builder(code, url)...build()`, `plan.andDispatch(job)` | `DispatchJob::builder(code, url)...build()`, `plan.and_dispatch(job)` |
+| Handler, default | `flowcatalyst.OnDispatch(fc.Receivers(), pattern, h)` | `receivers.onDispatch(pattern, h)` | `receivers.on_dispatch(pattern, h)` |
+| Handler, named | `flowcatalyst.OnDispatchNamed(fc.Receivers(), endpoint, pattern, h)` | `receivers.onDispatch(endpoint, pattern, h)` | `receivers.on_dispatch_named(endpoint, pattern, h)` |
+| Own target URL | `fc.DispatchTarget(endpoint)` | `receivers.dispatchTarget(endpoint)` | `receivers.dispatch_target(endpoint)` |
+| Definitions | `d.Definitions(mod).EventTypeOf(...)`, `flowcatalyst.NewSubscription(...).InPool(pool)` | `Definitions.in(app.module(id)).eventType(...)`, `Definition.Subscription.of(...).inPool(pool)` | `fw-flowcatalyst` `definitions` and `PlatformClient` sync payloads |
 
-A named endpoint is the route `POST {flowcatalyst.receivers.path}/dispatch/{endpoint}` (the prefix
-is `/fc` by default); its name matches `[a-z0-9][a-z0-9._-]{0,63}`. A subscription's target is that
-path, resolved against `flowcatalyst.subscription-target-base-url`. The target of a job (or a
-durable timer) to an endpoint of your own is what `Platform.DispatchTarget` (Java
-`Receivers.dispatchTarget`) returns: that base, the prefix and the name, or the default endpoint
-for an empty name. Ask for it once where the application is wired and give the use case the value;
-do not build the string yourself. It fails without the base URL, and nothing checks that a handler
-is registered on the name. In Go `d` is what `flowcatalyst.Declare(app)` returned and `fc` what
-`flowcatalyst.Build` returned.
+A named endpoint is `POST {flowcatalyst.receivers.path}/dispatch/{endpoint}` (prefix `/fc` by
+default); its name matches `[a-z0-9][a-z0-9._-]{0,63}`. A subscription's target is that path,
+resolved against `flowcatalyst.subscription-target-base-url`. The target of a job (or a durable
+timer) to an endpoint of your own is what `Platform.DispatchTarget` (Java `Receivers.dispatchTarget`,
+Rust `Receivers::dispatch_target`) returns. Ask for it once during wiring and pass the string to the
+use case; do not build the URL yourself. In Go `d` is `flowcatalyst.Declare(app)` and `fc` is
+`flowcatalyst.Build`.
 
 ## Answering a delivery
 
-| The handler | Go | Java | The platform then |
-|---|---|---|---|
-| did the work, or found nothing left to do | `Ack{}` | `DispatchResult.ack()` | completes the job |
-| cannot take it yet, and the wait will end | `Defer{Delay: d}` | `DispatchResult.defer(d)` | tries later; no attempt is spent |
-| can never succeed (bad payload, record gone) | `Reject{Reason: r}` | `DispatchResult.reject(r)` | fails the job for good |
-| hit a failure that may pass | returns an error | throws | retries with a backoff until the attempts run out |
+| The handler | Go | Java | Rust (`DispatchResult`) | The platform then |
+|---|---|---|---|---|
+| did the work, or nothing left to do | `Ack{}` | `DispatchResult.ack()` | `DispatchResult::Ack` | completes the job |
+| cannot take it yet; wait will end | `Defer{Delay: d}` | `DispatchResult.defer(d)` | `DispatchResult::Defer(d)` | tries later; no attempt spent |
+| can never succeed (bad payload, gone) | `Reject{Reason: r}` | `DispatchResult.reject(r)` | `DispatchResult::Reject(r)` | fails the job for good |
+| hit a failure that may pass | returns error | throws | `Err(msg)` | retries with backoff |
 
 A handler that writes runs its use case inside `once`, so the record of the job and the use case's
 rows commit together and a repeat is skipped. From the framework's tests (in a handler the first
@@ -83,23 +80,26 @@ res, err := flowcatalyst.Once(t.Context(), deliveryMeta("dj_1"), r.db, "mark-pai
 })
 ```
 
-In Java the same is `d.once(db, name, work)`, and the work calls
-`useCases.run(useCase, context, command, Tx.of(connection))`.
+In Java use `d.once(db, name, work)` with `useCases.run(useCase, context, command, Tx.of(connection))`.
+In Rust use `fw_flowcatalyst::claim_once(&mut tx, job_id, name)` and `use_cases.run_joined(&uc, &ctx, cmd, &mut tx)` in one `db.begin_read_committed()` transaction.
 
 ## Durable timers
 
 A deadline, a reminder or a process manager's timeout is a dispatch job to your own named endpoint
 that the platform holds until it is due, added to the plan so that it commits with the change that
-needs it. From the framework's tests; `due` comes from the injected clock (Java `InstantSource`):
+needs it. `due` comes from the injected clock (Java `InstantSource`, Rust `Clock`):
 
 ```go
 j, err := usecase.NewDispatchJob("test:things:remind", "https://hooks.example.com/n",
 	usecase.IdempotencyKey("remind:ord_1"), usecase.ExpiresAt(due.Add(time.Hour)), usecase.ScheduledFor(due))
 ```
-```java
-DispatchJob.builder("orders:sales:payment-reminder", reminders).scheduledFor(due)
-    .expiresAt(due.plus(Duration.ofHours(24))).idempotencyKey("remind:" + cmd.id()).build();
+```rust
+let job = DispatchJob::builder("orders:sales:payment-reminder", &reminders)
+    .scheduled_for(due).expires_at(due + SignedDuration::from_hours(24))
+    .idempotency_key(&format!("remind:{}", cmd.id)).build()?;
 ```
+
+In Java: `DispatchJob.builder(...).scheduledFor(due).expiresAt(due.plus(Duration.ofHours(24))).idempotencyKey(...).build()`.
 
 ## Rules
 
@@ -109,42 +109,42 @@ DispatchJob.builder("orders:sales:payment-reminder", reminders).scheduledFor(due
   timeout and one ordering lane, so a failure in one repeats or blocks the other.
 - **Every handler is safe to repeat.** The platform learns the outcome only from your answer, so a
   lost answer means a second delivery. Use `once`, or a use case that decides from the stored state.
-- **A repeat that finds nothing to do is no change and an ack.** The use case returns Go
-  `usecase.NoChange[E]()` or Java `Decision.noChange()`, never a business-rule error: that pollutes
-  the error metrics and fails a redelivery that should be acknowledged.
+- **A repeat that finds nothing to do is no change and an ack.** Return Go `usecase.NoChange[E]()`,
+  Java `Decision.noChange()`, or Rust `Plan::no_change()`, never a business-rule error: that
+  pollutes the error metrics and fails a redelivery that should be acknowledged.
 - **Give each step in a handler its own `once` name.** The record is keyed by the name and the job
   id, so a second step under the same name is skipped.
 - **A call made inside the work is not undone by a rollback.** Send the job id as the idempotency
   key to the other system.
 - **Reject only what can never succeed, and fail only what may pass.** An error for a bad payload
   spends every attempt; a reject for a database blip needs an operator to requeue the job.
-- **A use case run by a receiver admits the service principal** (Go `usecase.RequireService(cx)`)
-  and sets a retry conflict policy. A handler has no user and no session.
-- **Declare every event type, subscription and dispatch pool in code, and run the application's
-  `sync` command as a deploy step** (`app sync`; `app sync --dry-run` validates and sends nothing).
-  The platform delivers only types it knows. A change made in the platform's console is overwritten
-  by the next sync, and a definition removed from code is not deleted there.
+- **A use case run by a receiver admits the service principal** (Go `usecase.RequireService(cx)`,
+  Rust `Grant::require_service(ctx)`) and sets a retry conflict policy. A handler has no user.
+- **Declare every event type, subscription and dispatch pool in code, and run `sync` as a deploy
+  step** (`app sync`; `app sync --dry-run` validates and sends nothing). The platform delivers only
+  types it knows, overwrites console edits on sync, and does not delete removed definitions.
 - **Do not deliver the outbox yourself, and do not write to `outbox_messages`.** Ordering, retries
   and delivery are the relay's and the platform's.
 - **Keep credentials out of events and job payloads.** They are stored in the outbox and copied to
   every subscriber.
 - **A timer cannot be taken back.** Its handler loads the record, decides from the state it finds,
   and answers no change and an ack when nothing is left to do.
-- **A timer names an idempotency key** (`usecase.IdempotencyKey`, Java `idempotencyKey`), so a use
-  case that runs twice sets one timer. Add `usecase.ExpiresAt(t)` (Java `expiresAt`) when a late
-  delivery is worse than none.
-- **No in-process timer** (`time.AfterFunc`, a goroutine, a scheduled executor), **no loop over a
-  due-date table, no workflow engine.** One is lost on a restart; the other is load needing a lock.
-- **Do not check a client's state in a handler.** With the client lifecycle the receiver holds
-  a held client's deliveries before any handler runs; see the skill `flowcatalyst-client-lifecycle`.
-- In Go, register handlers before `fc.Routes()`; in Java, during build before start-up completes.
-  Registration closes at start-up, and a late one is an error.
+- **A timer names an idempotency key** (Go `usecase.IdempotencyKey`, Java `idempotencyKey`, Rust
+  `DispatchJobBuilder::idempotency_key`), so a retried use case sets one timer. Add an expiry
+  (`usecase.ExpiresAt`, `expiresAt`, `expires_at`) when a late delivery is worse than none.
+- **No in-process timer** (`time.AfterFunc`, a goroutine, a scheduled executor, `tokio::time::sleep`),
+  **no loop over a due-date table, no workflow engine.** One is lost on restart; the other is load needing a lock.
+- **Do not check a client's state in a handler.** With client lifecycle the receiver holds a held
+  client's deliveries before any handler runs; see `flowcatalyst-client-lifecycle`.
+- Register handlers before `fc.Routes()` (Go), before start-up completes (Java), or before
+  `Receivers::mount` (Rust). Registration closes at start-up, and a late one is an error.
 
 ## When you are done
 
-- A test delivers the job the use case wrote, twice, and asserts one effect. Go: `fakeplatform`
-  (`JobFromOutbox`, `JobFromEvent`, `Deliver`). Java: `ReceiverTesting.deliver` with
-  `ReceiverTesting.Delivery.ofJob` or `ofEvent`, in `framework-flowcatalyst`.
+- A test delivers the job the use case wrote, twice, and asserts one effect: Go `fakeplatform`
+  (`JobFromOutbox`, `JobFromEvent`, `Deliver`, `DeliverTo`), Java `ReceiverTesting.deliver` with
+  `ReceiverTesting.Delivery.ofJob` / `ofEvent`, Rust `fw_flowcatalyst::{TestDelivery, deliver, deliver_to}`
+  (`TestDelivery::of_job` / `of_event`).
 - A test covers the handler's reject for data it can never process.
 - The event type, the subscription and its pool are in the application's definitions, and
   `app sync --dry-run` lists them.

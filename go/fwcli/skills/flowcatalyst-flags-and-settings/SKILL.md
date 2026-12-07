@@ -1,6 +1,6 @@
 ---
 name: flowcatalyst-flags-and-settings
-description: Use when adding a value that changes how an application built on the FlowCatalyst framework behaves, and deciding where it belongs; the choices are a feature flag, kill switch or gradual rollout (Go `flags`, Java `framework-core` `Flags`), a per-client business setting (Go `clientsettings`, Java `framework-data` `ClientSettingsStore`), a configuration setting or an application secret (Go `config`, Java `framework-core`), or a client's credential (Go `secrets`, Java `framework-core`). Covers which one to use and the rules of each.
+description: Use when adding a value that changes how an application built on the FlowCatalyst framework behaves, and deciding where it belongs; the choices are a feature flag, kill switch or gradual rollout (Go `flags`, Java `framework-core` `Flags`, Rust `fw-flags` `Flags`), a per-client business setting (Go `clientsettings`, Java `framework-data` `ClientSettingsStore`, Rust `fw-client-settings` `ClientSetting`), a configuration setting or an application secret (Go `config`, Java `framework-core`, Rust `fw-core`), or a client's credential (Go `secrets`, Java `framework-core`, Rust `fw-secrets` `SecretsResolver`). Covers which one to use and the rules of each.
 ---
 
 # Flags, client settings, configuration and secrets
@@ -38,15 +38,15 @@ flags, and you do not add one.
 
 ## Feature flags
 
-| Step | Go | Java |
-|---|---|---|
-| declare | `flags.Bool(key, default)`, `flags.Enum(key, default, allowed...)` | `BoolFlag.of(key, default)`, `EnumFlag.ofEnum(...)`, `EnumFlag.ofStrings(...)` |
-| register | `flags.Declare(app, flag.Definition(), ...)`, then `flags.Build` with `flags.WithDriver` | `Flags.declare(app).flag(...)`, then `Flags.build(boot, decl, driver)` |
-| evaluate | `appFlags.Enabled(cx, flag)`, `flags.Variant(appFlags, cx, flag)` | `appFlags.enabled(ctx, flag)`, `appFlags.variant(ctx, flag)` |
-| evaluate with attributes | `flags.FromContext(cx).WithAttr(k, v)`, then `EvalBool` or `flags.EvalEnum` | `EvalContext.from(ctx).withAttr(k, v)`, then `evalBool` or `evalEnum` |
-| test | `flags.NewFakeFlags(defs...)`, change the fake, then `Refresh` | `FakeFlags` with `Flags.memory(fake)`, then `refresh()` |
+| Step | Go | Java | Rust (`fw-flags`) |
+|---|---|---|---|
+| declare | `flags.Bool(key, default)`, `flags.Enum(key, default, allowed...)` | `BoolFlag.of(key, default)`, `EnumFlag.ofEnum(...)` | `FlagDefinition::bool_flag`, `FlagDefinition::enum_flag` |
+| register | `flags.Declare(app, defs...)`, `flags.Build` with `WithDriver` | `Flags.declare(app).flag(...)`, `Flags.build(boot, decl, driver)` | `Flags` backed by `FlagStore` (`PostgresFlagStore`, `RedisFlagStore`, `MemoryFlagStore`) |
+| evaluate | `appFlags.Enabled(cx, flag)`, `flags.Variant(appFlags, cx, flag)` | `appFlags.enabled(ctx, flag)`, `appFlags.variant(ctx, flag)` | `flags.is_enabled(key, cx)`, `flags.evaluate(key, &eval_ctx)` |
+| attributes | `flags.FromContext(cx).WithAttr(k, v)`, `EvalBool`/`EvalEnum` | `EvalContext.from(ctx).withAttr(k, v)`, `evalBool`/`evalEnum` | `EvalContext` passed to `Flags::evaluate` |
+| test | `flags.NewFakeFlags(defs...)`, then `Refresh` | `FakeFlags` with `Flags.memory(fake)`, then `refresh()` | `MemoryFlagStore::with_snapshot` |
 
-Two flags from the framework's tests, one for operators and one a client's administrator may switch:
+Two Go flags from the framework's tests, one for operators and one client-managed:
 
 ```go
 flagSamples := flags.Bool("samples.enabled", false).
@@ -67,44 +67,38 @@ flagHaulLink := flags.Bool("haul-link.auto-dispatch", false).
   otherwise plan half of a delivery one way and half the other.
 - **Never bypass a permission with a flag.** Check the permission first; the flag only decides
   whether the capability is active for that client.
-- **Keep governance operators-only**, the default. `CLIENT_MANAGED` is for a flag a client's own
-  administrator should switch for their client. The permission `{app}:admin:flags:manage` is for
-  operators: start-up and sync refuse a role that clients manage when it grants that permission,
-  through a wildcard too. Give client administrators `view` and `manage-client` only.
-- **Do not declare the key `tracing-capture`.** The flags module declares it
-  (`flags.TracingCapture`, Java `Flags.TRACING_CAPTURE`), for operators only, and a second
-  declaration is refused. Do not build another capture switch.
-- **Name the driver.** The platform driver (`flowcatalyst.PlatformFlags`, Java
-  `PlatformFlags.driver(fc.client())`) for a service on FlowCatalyst, else `flagsdb.Driver` or
-  `flagsredis.Driver` (Java `DatabaseFlagStores.driver(db)`, `RedisFlagStores.driver(redis)`). The
-  memory driver is for tests: no replica shares it and it forgets every change at restart.
+- **Keep governance operators-only**, the default (`Governance::OperatorsOnly`). `CLIENT_MANAGED` is
+  for a flag a client's own administrator should switch for their client. `{app}:admin:flags:manage`
+  is for operators: start-up and sync refuse a client-managed role granting it (including via
+  wildcards). Give client administrators `view` and `manage-client` only.
+- **Do not declare the key `tracing-capture`.** The flags module declares it (`flags.TracingCapture`,
+  Java `Flags.TRACING_CAPTURE`, Rust `fw_flags::TRACING_CAPTURE_KEY` / `tracing_capture()`), for
+  operators only, and a second declaration is refused. Do not build another capture switch.
+- **Name the driver.** The platform driver (`flowcatalyst.PlatformFlags`, `PlatformFlags.driver`)
+  for a service on FlowCatalyst, else database or Redis (`flagsdb.Driver`, `flagsredis.Driver`,
+  `DatabaseFlagStores`, `RedisFlagStores`, `PostgresFlagStore`, `RedisFlagStore`). Memory is for
+  tests only.
 - **Remove a `RELEASE` or `EXPERIMENT` flag once it is settled**, and do not remove an `ENUM`
   variant that is still stored: evaluation then falls back to the code default.
 
 ## Client settings
 
-A setting is a constant with a key, a type, a default and a rule: Go `clientsettings.NewSetting` or
-`MustSetting` with `WithRule`, Java `ClientSetting.of(key, type, default).rule(...)`. Reading is
-`clientsettings.Read(ctx, store, client, setting)`, Java `store.get(client, setting)`. Writing is a
-use case of your own, as in the tickets example in the framework's repository:
+A setting has a key, a type, a default and a rule: Go `clientsettings.NewSetting` / `MustSetting`
+with `WithRule`, Java `ClientSetting.of(key, type, default).rule(...)`, Rust `ClientSetting::new(key, default)?.with_rule(...)`
+(`fw-client-settings`). Reading is Go `clientsettings.Read(ctx, store, client, setting)`, Java
+`store.get(client, setting)`, Rust `ClientSettingsStore::get(&client, &setting)`. Writing is a use
+case of your own (Rust uses `ClientSettingsRepository` + `ClientSettings::with` in a `Plan::save`):
 
 ```go
 current, err := u.Settings.ForClient(ctx, db, cx.Client())
-if err != nil {
-	return nil, err
-}
 saved, err := clientsettings.With(current.Settings(), SLA, m)
-if err != nil {
-	return nil, err
-}
+// plan: usecase.NewPlan(ev, u.Settings.Step(cx, current, saved))
 ```
-
-The plan then saves it with the event: `usecase.NewPlan(ev, u.Settings.Step(cx, current, saved))`.
 
 - **Write a setting only through a use case**, so the change is authorized, versioned and audited.
   The framework supplies no endpoint and no page for it.
-- **Check the rule in the validate phase** (`Setting.Check`, Java `setting.check(value)`), so a
-  person gets a validation error with the rule's message and not a failure from `With`.
+- **Check the rule in the validate phase** (`Setting.Check`, Java `setting.check(value)`, Rust
+  `ClientSetting::check`), so callers get a validation error with the rule's message.
 - **Never put a secret in a setting**: settings are stored as plain JSON. Store the reference.
 - **Read once per request or job.** There is no cache, so every read is a query. When a later change
   must not move work in progress, record the value on your own record when the work starts.
@@ -113,25 +107,25 @@ The plan then saves it with the event: `usecase.NewPlan(ev, u.Settings.Step(cx, 
 
 ## Configuration and secrets
 
-- **Declare each setting once, in the code that reads it**: Go `config.Declare` with
-  `config.String`, `config.Duration` and the others, Java `Setting.string(key)` and the others given
-  to `app.module(id).declare`. Values are fixed at start-up; there is no hot reload.
-- **Claim your component** (Go `Declarer.ClaimComponent`, Java `Declarer.claimComponent`), so a
-  misspelt key under it fails start-up instead of being ignored.
+- **Declare each setting once, in the code that reads it**: Go `config.Declare`, Java
+  `Setting.string(key)` on `app.module(id).declare`, Rust `fw_core::config::Setting::new` on
+  `Declarations::setting`. Values are fixed at start-up; there is no hot reload.
+- **Claim your component** (Go `Declarer.ClaimComponent`, Java `Declarer.claimComponent`, Rust
+  `Declarations::claim_component`), so a misspelt key under it fails start-up instead of being ignored.
 - **No secret in the repository**: no password, token or key in code, configuration, tests or
-  documents. A secret is a setting of type secret (Go `config.SecretValue`, Java `Setting.secret`)
-  with no default, set by its environment variable. `config/secrets.local.yaml` is git-ignored and
-  read only when `APP_ENV` is `local` or `test`.
+  documents. A secret is a setting of type secret (Go `config.SecretValue`, Java `Setting.secret`,
+  Rust `fw_core::Secret`) with no default, set by its environment variable. `config/secrets.local.yaml`
+  is git-ignored and read only when `APP_ENV` is `local` or `test`.
 - **Reveal a secret only where you hand it to the library that needs it**, and never log the
-  revealed string. Compare a presented credential with `Matches` (Java `matches`), not with `==`.
-- **Resolve a client's secret for the client of the `Context`**: Go
-  `resolver.Require(ctx, cx.Client(), ref)`, Java `resolver.require(ctx.client(), ref)`. The client
-  never comes from the reference, so an edited reference cannot reach another client's secret.
+  revealed string. Compare a presented credential with `Matches` / `matches` (constant time), not `==`.
+- **Resolve a client's secret for the client of the `Context`**: Go `resolver.Require(ctx, cx.Client(), ref)`,
+  Java `resolver.require(ctx.client(), ref)`, Rust `SecretsResolver::resolve(cx.client(), &ref)` (`fw-secrets`).
+  The client never comes from the reference, so an edited reference cannot reach another client's secret.
 - **Do not write a client's credential from application code.** An operator sets it in the store.
 
 ## When you are done
 
-- A test evaluates the flag on and off for a client with the fake, refreshing after each change.
+- A test evaluates the flag on and off for a client with the fake/memory store, refreshing after each change.
 - A long-running aggregate reads the pinned value, and a test toggles the flag half-way to show it.
 - The setting's use case is tested for the change, for a value the rule refuses and for a caller
   without the permission.
