@@ -2,12 +2,14 @@
 
 use std::fmt;
 
-use fw_core::{BoxFuture, ClientId};
+use fw_core::{BoxFuture, ClientId, Context};
 use fw_db::{DbError, Tx};
 
 use crate::aggregate::{Aggregate, Loaded, Version, VersionCheck, Write};
 use crate::dispatch::DispatchJob;
+use crate::error::UseCaseError;
 use crate::event::{DomainEvent, ErasedEvent};
+use crate::outbox::OutboxItem;
 use crate::push::Push;
 use crate::repository::Repository;
 
@@ -124,6 +126,131 @@ impl<R: Send + Sync, A: Appender<R>> Persist for Append<'_, R, A> {
     }
 }
 
+/// A framework module's transactional write executed inside a use case's attempt transaction.
+pub type StatementWrite<'a> =
+    Box<dyn for<'t> Fn(&'t mut Tx) -> BoxFuture<'t, Result<(), UseCaseError>> + Send + Sync + 'a>;
+
+/// A step a framework module adds to a [`Plan`] via [`Plan::and_step`] (write-path contract
+/// section 7, amendments 2026-12-04): an outbox row of a module-owned type, a module-owned
+/// transactional statement, an after-commit callback, or a group of these.
+///
+/// None of these is an aggregate step or an append: a module step is never the audit subject and
+/// never triggers `APPEND_ONLY_PLAN`. Applications call the owning framework module
+/// (`fw-metering`, `fw-mail`, `fw-doclinks`, `fw-longrun`) rather than constructing these
+/// directly.
+pub enum ModuleStep<'a> {
+    /// Writes an [`OutboxItem`] in plan order in the attempt's transaction for the `Context`'s
+    /// client, then calls `on_written` (if present) before commit.
+    Item {
+        /// The outbox item to write.
+        item: OutboxItem,
+        /// Optional callback invoked once the row is written in the attempt's transaction.
+        on_written: Option<Box<dyn FnOnce() + Send + 'a>>,
+    },
+    /// Runs a framework module's own SQL statement in plan order inside the attempt's
+    /// transaction, bound to `client`.
+    Statement {
+        /// Client the statement was made for; mismatch with the run's context fails as
+        /// `INTERNAL / CROSS_CLIENT_WRITE`.
+        client: ClientId,
+        /// Transactional write function.
+        write: StatementWrite<'a>,
+    },
+    /// Runs a callback once after the transaction commits (or after the savepoint releases in a
+    /// joined run), in plan order. Panics are caught and logged; the run stays committed.
+    AfterCommit(Box<dyn FnOnce() + Send + 'a>),
+    /// Several module steps bundled as one value, flattened in order by [`Plan::and_step`].
+    Group(Vec<ModuleStep<'a>>),
+}
+
+impl fmt::Debug for ModuleStep<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Item { item, on_written } => f
+                .debug_struct("ModuleStep::Item")
+                .field("item", item)
+                .field("has_callback", &on_written.is_some())
+                .finish(),
+            Self::Statement { client, .. } => f
+                .debug_struct("ModuleStep::Statement")
+                .field("client", client)
+                .finish_non_exhaustive(),
+            Self::AfterCommit(_) => f.write_str("ModuleStep::AfterCommit(..)"),
+            Self::Group(steps) => f.debug_tuple("ModuleStep::Group").field(steps).finish(),
+        }
+    }
+}
+
+impl<'a> ModuleStep<'a> {
+    /// A step that writes `item` to `outbox_messages` in plan order.
+    #[must_use]
+    pub fn item(item: OutboxItem) -> Self {
+        Self::Item {
+            item,
+            on_written: None,
+        }
+    }
+
+    /// A step that writes `item` to `outbox_messages` in plan order and calls `on_written` once
+    /// the row is written inside the attempt's transaction (before commit).
+    #[must_use]
+    pub fn item_with_callback(item: OutboxItem, on_written: impl FnOnce() + Send + 'a) -> Self {
+        Self::Item {
+            item,
+            on_written: Some(Box::new(on_written)),
+        }
+    }
+
+    /// A step that runs a module's own SQL statement inside the attempt's transaction, bound to
+    /// `ctx.client()`.
+    #[must_use]
+    pub fn statement(
+        ctx: &Context,
+        write: impl for<'t> Fn(&'t mut Tx) -> BoxFuture<'t, Result<(), UseCaseError>> + Send + Sync + 'a,
+    ) -> Self {
+        Self::Statement {
+            client: ctx.client().clone(),
+            write: Box::new(write),
+        }
+    }
+
+    /// A step that writes nothing and runs `f` once after the transaction commits (or after the
+    /// savepoint releases in a joined run), in plan order.
+    #[must_use]
+    pub fn after_commit(f: impl FnOnce() + Send + 'a) -> Self {
+        Self::AfterCommit(Box::new(f))
+    }
+
+    /// One step that stands for several steps in order, flattened into place by
+    /// [`Plan::and_step`].
+    #[must_use]
+    pub fn steps(steps: impl IntoIterator<Item = Self>) -> Self {
+        Self::Group(steps.into_iter().collect())
+    }
+
+    fn flatten_into(self, out: &mut Vec<Step<'a>>) {
+        match self {
+            Self::Item { item, on_written } => out.push(Step {
+                action: StepAction::Item { item, on_written },
+                event: StepEvent::None,
+            }),
+            Self::Statement { client, write } => out.push(Step {
+                action: StepAction::Statement { client, write },
+                event: StepEvent::None,
+            }),
+            Self::AfterCommit(f) => out.push(Step {
+                action: StepAction::AfterCommit(Some(f)),
+                event: StepEvent::None,
+            }),
+            Self::Group(steps) => {
+                for step in steps {
+                    step.flatten_into(out);
+                }
+            }
+        }
+    }
+}
+
 pub(crate) enum StepEvent<'a> {
     /// The plan's result event.
     Result,
@@ -131,8 +258,22 @@ pub(crate) enum StepEvent<'a> {
     None,
 }
 
+pub(crate) enum StepAction<'a> {
+    None,
+    Persist(Box<dyn Persist + 'a>),
+    Item {
+        item: OutboxItem,
+        on_written: Option<Box<dyn FnOnce() + Send + 'a>>,
+    },
+    Statement {
+        client: ClientId,
+        write: StatementWrite<'a>,
+    },
+    AfterCommit(Option<Box<dyn FnOnce() + Send + 'a>>),
+}
+
 pub(crate) struct Step<'a> {
-    pub(crate) write: Option<Box<dyn Persist + 'a>>,
+    pub(crate) action: StepAction<'a>,
     pub(crate) event: StepEvent<'a>,
 }
 
@@ -195,7 +336,7 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
             result: Some(event),
             no_change_reason: None,
             steps: vec![Step {
-                write: Some(Box::new(Save {
+                action: StepAction::Persist(Box::new(Save {
                     write: write.into(),
                     repo,
                 })),
@@ -216,7 +357,7 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
             result: Some(event),
             no_change_reason: None,
             steps: vec![Step {
-                write: Some(Box::new(Delete {
+                action: StepAction::Persist(Box::new(Delete {
                     loaded: aggregate,
                     repo,
                 })),
@@ -233,7 +374,7 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
             result: Some(event),
             no_change_reason: None,
             steps: vec![Step {
-                write: None,
+                action: StepAction::None,
                 event: StepEvent::Result,
             }],
             jobs: Vec::new(),
@@ -254,7 +395,7 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         R: Repository<A>,
     {
         self.steps.push(Step {
-            write: Some(Box::new(Save {
+            action: StepAction::Persist(Box::new(Save {
                 write: write.into(),
                 repo,
             })),
@@ -276,7 +417,7 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         R: Repository<A>,
     {
         self.steps.push(Step {
-            write: Some(Box::new(Delete {
+            action: StepAction::Persist(Box::new(Delete {
                 loaded: aggregate,
                 repo,
             })),
@@ -294,7 +435,7 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
         A: Appender<R>,
     {
         self.steps.push(Step {
-            write: Some(Box::new(Append { row, appender })),
+            action: StepAction::Persist(Box::new(Append { row, appender })),
             event: StepEvent::None,
         });
         self
@@ -304,9 +445,17 @@ impl<'a, E: DomainEvent + 'a> Plan<'a, E> {
     #[must_use]
     pub fn and_emit(mut self, event: impl DomainEvent + 'a) -> Self {
         self.steps.push(Step {
-            write: None,
+            action: StepAction::None,
             event: StepEvent::Other(Box::new(event)),
         });
+        self
+    }
+
+    /// Adds a framework module's step (or group of steps) in plan order (write-path contract
+    /// section 7, amendments 2026-12-04).
+    #[must_use]
+    pub fn and_step(mut self, step: ModuleStep<'a>) -> Self {
+        step.flatten_into(&mut self.steps);
         self
     }
 

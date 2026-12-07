@@ -15,10 +15,11 @@ use fw_db::{Db, DbError, Tx, migrations};
 use fw_usecase::{
     Aggregate, AuditData, AuditEntry, Authorized, ConflictPolicy, DispatchJob, DomainEvent,
     ErasedEvent, ErrorCode, ErrorKind, EventMetadata, EventType, Events, Fresh, Grant, Loaded,
-    OutboxWriter, Plan, Repository, Sink, SinkError, UseCase, UseCaseError, UseCaseName, UseCases,
-    Valid, Version, VersionCheck, migration_set,
+    ModuleStep, OutboxItem, OutboxItemType, OutboxWriter, Plan, Repository, Sink, SinkError,
+    UseCase, UseCaseError, UseCaseName, UseCases, Valid, Version, VersionCheck, migration_set,
 };
 use serde::Serialize;
+use serde_json::json;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
@@ -971,4 +972,513 @@ fn retry_policy_and_writer_types_are_usable_as_constants() {
     assert!(matches!(POLICY, ConflictPolicy::Retry { .. }));
     let writer = OutboxWriter::new(Ids::new(clock()), clock());
     assert_eq!(format!("{writer:?}"), "OutboxWriter");
+}
+
+// ---- ModuleStep & OutboxWriter::write_item integration tests --------------------------------
+
+#[tokio::test]
+async fn module_step_item_writes_in_plan_order_with_optional_headers_and_refuses_malformed() {
+    let h = harness().await;
+    let written = Arc::new(AtomicU32::new(0));
+    let written_ref = Arc::clone(&written);
+
+    struct ItemUc {
+        events: Events,
+        item: OutboxItem,
+        written: Option<Arc<AtomicU32>>,
+    }
+    impl UseCase for ItemUc {
+        const NAME: UseCaseName = UseCaseName::of("record-usage");
+        type Command = ();
+        type Event = ThingNoted;
+        async fn authorize(
+            &self,
+            _ctx: &Context,
+            _cmd: Valid<'_, ()>,
+        ) -> Result<Grant, UseCaseError> {
+            Ok(Grant::public())
+        }
+        async fn execute<'a>(
+            &'a self,
+            ctx: &'a Context,
+            _cmd: Authorized<'a, ()>,
+            _db: &'a Db,
+        ) -> Result<Plan<'a, ThingNoted>, UseCaseError> {
+            let ev = ThingNoted {
+                meta: self.events.metadata::<ThingNoted>(ctx, "thg_item"),
+                note: "used".into(),
+            };
+            // No aggregate step: an item is not an append, so not APPEND_ONLY_PLAN.
+            let step = match &self.written {
+                Some(counter) => {
+                    let c = Arc::clone(counter);
+                    ModuleStep::item_with_callback(self.item.clone(), move || {
+                        c.fetch_add(1, Ordering::SeqCst);
+                    })
+                }
+                None => ModuleStep::item(self.item.clone()),
+            };
+            Ok(Plan::emit(ev).and_step(step))
+        }
+    }
+
+    let trace_headers = json!({
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "tracestate": "fc=2026-10-08T10:15:30Z"
+    });
+    let item = OutboxItem::new(
+        OutboxItemType::Usage,
+        "0ABCDEFGHJKMT",
+        r#"{"id":"0ABCDEFGHJKMT"}"#,
+    )
+    .with_headers(trace_headers.clone());
+
+    h.runner
+        .run(
+            &ItemUc {
+                events: h.events.clone(),
+                item,
+                written: Some(written_ref),
+            },
+            &h.ctx,
+            (),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(written.load(Ordering::SeqCst), 1);
+    let row: (String, Option<String>, String, String, Option<serde_json::Value>) = sqlx::query_as(
+        "SELECT type, message_group, client_id, payload, headers FROM outbox_messages WHERE id = '0ABCDEFGHJKMT'",
+    )
+    .fetch_one(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(row.0, "USAGE");
+    assert_eq!(row.1, None);
+    assert_eq!(row.2, "acme");
+    assert_eq!(row.3, r#"{"id":"0ABCDEFGHJKMT"}"#);
+    assert_eq!(row.4, Some(trace_headers));
+
+    // Malformed items are refused at step 3 with INVALID_OUTBOX_ITEM, writing nothing.
+    let before_count: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox_messages")
+        .fetch_one(&h.pool)
+        .await
+        .unwrap();
+    for bad in [
+        OutboxItem::new(OutboxItemType::Usage, "", "{}"),
+        OutboxItem::new(OutboxItemType::Usage, "a".repeat(27), "{}"),
+        OutboxItem::new(OutboxItemType::Mail, "mail-1", ""),
+    ] {
+        assert_error(
+            h.runner
+                .run(
+                    &ItemUc {
+                        events: h.events.clone(),
+                        item: bad,
+                        written: None,
+                    },
+                    &h.ctx,
+                    (),
+                )
+                .await,
+            ErrorKind::Internal,
+            "INVALID_OUTBOX_ITEM",
+        );
+    }
+    let after_count: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox_messages")
+        .fetch_one(&h.pool)
+        .await
+        .unwrap();
+    assert_eq!(before_count, after_count);
+
+    // Duplicate id across two items in one plan fails with UNIQUE_VIOLATION and rolls back.
+    struct DupItemUc {
+        events: Events,
+    }
+    impl UseCase for DupItemUc {
+        const NAME: UseCaseName = UseCaseName::of("dup-item");
+        type Command = ();
+        type Event = ThingNoted;
+        async fn authorize(
+            &self,
+            _ctx: &Context,
+            _cmd: Valid<'_, ()>,
+        ) -> Result<Grant, UseCaseError> {
+            Ok(Grant::public())
+        }
+        async fn execute<'a>(
+            &'a self,
+            ctx: &'a Context,
+            _cmd: Authorized<'a, ()>,
+            _db: &'a Db,
+        ) -> Result<Plan<'a, ThingNoted>, UseCaseError> {
+            let ev = ThingNoted {
+                meta: self.events.metadata::<ThingNoted>(ctx, "thg_dup"),
+                note: "dup".into(),
+            };
+            let item = OutboxItem::new(OutboxItemType::Usage, "dup-id", "{}");
+            Ok(Plan::emit(ev)
+                .and_step(ModuleStep::item(item.clone()))
+                .and_step(ModuleStep::item(item)))
+        }
+    }
+    assert_error(
+        h.runner
+            .run(
+                &DupItemUc {
+                    events: h.events.clone(),
+                },
+                &h.ctx,
+                (),
+            )
+            .await,
+        ErrorKind::Conflict,
+        "UNIQUE_VIOLATION",
+    );
+    let final_count: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox_messages")
+        .fetch_one(&h.pool)
+        .await
+        .unwrap();
+    assert_eq!(before_count, final_count);
+}
+
+#[tokio::test]
+async fn outbox_writer_write_item_writes_outside_a_use_case_and_rejects_malformed() {
+    let h = harness().await;
+    let writer = OutboxWriter::new(Ids::seeded(clock(), 1), clock());
+    let headers = json!({"traceparent": "00-11111111111111111111111111111111-2222222222222222-01"});
+    let item = OutboxItem::new(
+        OutboxItemType::Mail,
+        "0ABCDEFGHJKMW",
+        r#"{"id":"0ABCDEFGHJKMW"}"#,
+    )
+    .with_headers(headers.clone());
+
+    let mut tx = h.runner.db().begin_read_committed().await.unwrap();
+    writer.write_item(&mut tx, &h.ctx, &item).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let row: (String, Option<String>, String, Option<serde_json::Value>) = sqlx::query_as(
+        "SELECT type, message_group, client_id, headers FROM outbox_messages WHERE id = '0ABCDEFGHJKMW'",
+    )
+    .fetch_one(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(row.0, "MAIL");
+    assert_eq!(row.1, None);
+    assert_eq!(row.2, "acme");
+    assert_eq!(row.3, Some(headers));
+
+    // Malformed items return Err and write nothing
+    let mut tx = h.runner.db().begin_read_committed().await.unwrap();
+    for bad in [
+        OutboxItem::new(OutboxItemType::Mail, "", "{}"),
+        OutboxItem::new(OutboxItemType::Mail, "x2", ""),
+    ] {
+        assert!(writer.write_item(&mut tx, &h.ctx, &bad).await.is_err());
+    }
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn module_step_statement_runs_in_plan_order_checks_client_and_classifies_errors() {
+    let h = harness().await;
+    let saw_after = Arc::new(AtomicU32::new(0));
+    let saw_after_ref = Arc::clone(&saw_after);
+
+    struct StmtUc {
+        repo: Arc<Things>,
+        events: Events,
+        saw_after: Arc<AtomicU32>,
+    }
+    impl UseCase for StmtUc {
+        const NAME: UseCaseName = UseCaseName::of("stmt-order");
+        type Command = ();
+        type Event = ThingSaved;
+        async fn authorize(
+            &self,
+            _ctx: &Context,
+            _cmd: Valid<'_, ()>,
+        ) -> Result<Grant, UseCaseError> {
+            Ok(Grant::public())
+        }
+        async fn execute<'a>(
+            &'a self,
+            ctx: &'a Context,
+            _cmd: Authorized<'a, ()>,
+            _db: &'a Db,
+        ) -> Result<Plan<'a, ThingSaved>, UseCaseError> {
+            let t = Thing {
+                id: "thg_stmt".into(),
+                name: "first".into(),
+            };
+            let ev = ThingSaved {
+                meta: self.events.metadata::<ThingSaved>(ctx, "thg_stmt"),
+                thing_id: "thg_stmt".into(),
+                name: "first".into(),
+            };
+            let client_str = ctx.client().as_str().to_owned();
+            let saw = Arc::clone(&self.saw_after);
+            Ok(Plan::save(Fresh::new(ctx, t), self.repo.as_ref(), ev).and_step(
+                ModuleStep::statement(ctx, move |tx| {
+                    let client_str = client_str.clone();
+                    let saw = Arc::clone(&saw);
+                    Box::pin(async move {
+                        let res = sqlx::query(
+                            "UPDATE things SET name = 'renamed' WHERE id = 'thg_stmt' AND client_id = $1",
+                        )
+                        .bind(&client_str)
+                        .execute(tx.conn())
+                        .await?;
+                        saw.store(u32::try_from(res.rows_affected()).unwrap(), Ordering::SeqCst);
+                        Ok(())
+                    })
+                }),
+            ))
+        }
+    }
+
+    h.runner
+        .run(
+            &StmtUc {
+                repo: Arc::clone(&h.repo),
+                events: h.events.clone(),
+                saw_after: saw_after_ref,
+            },
+            &h.ctx,
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(saw_after.load(Ordering::SeqCst), 1);
+    let name: String = sqlx::query_scalar("SELECT name FROM things WHERE id = 'thg_stmt'")
+        .fetch_one(&h.pool)
+        .await
+        .unwrap();
+    assert_eq!(name, "renamed");
+
+    // Cross-client statement fails at step 3 with CROSS_CLIENT_WRITE without executing.
+    struct CrossClientStmtUc {
+        events: Events,
+        ran: Arc<AtomicU32>,
+    }
+    impl UseCase for CrossClientStmtUc {
+        const NAME: UseCaseName = UseCaseName::of("cross-stmt");
+        type Command = ();
+        type Event = ThingNoted;
+        async fn authorize(
+            &self,
+            _ctx: &Context,
+            _cmd: Valid<'_, ()>,
+        ) -> Result<Grant, UseCaseError> {
+            Ok(Grant::public())
+        }
+        async fn execute<'a>(
+            &'a self,
+            ctx: &'a Context,
+            _cmd: Authorized<'a, ()>,
+            _db: &'a Db,
+        ) -> Result<Plan<'a, ThingNoted>, UseCaseError> {
+            let other = Context::new(ClientId::new("other").unwrap());
+            let ran = Arc::clone(&self.ran);
+            let ev = ThingNoted {
+                meta: self.events.metadata::<ThingNoted>(ctx, "thg_x"),
+                note: "x".into(),
+            };
+            Ok(
+                Plan::emit(ev).and_step(ModuleStep::statement(&other, move |_tx| {
+                    let ran = Arc::clone(&ran);
+                    Box::pin(async move {
+                        ran.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    })
+                })),
+            )
+        }
+    }
+    let ran = Arc::new(AtomicU32::new(0));
+    assert_error(
+        h.runner
+            .run(
+                &CrossClientStmtUc {
+                    events: h.events.clone(),
+                    ran: Arc::clone(&ran),
+                },
+                &h.ctx,
+                (),
+            )
+            .await,
+        ErrorKind::Internal,
+        "CROSS_CLIENT_WRITE",
+    );
+    assert_eq!(ran.load(Ordering::SeqCst), 0);
+
+    // Expected refusal from a statement (e.g. LONG_RUN_LIMIT under lock) returns that error directly.
+    struct RefusingStmtUc {
+        events: Events,
+    }
+    impl UseCase for RefusingStmtUc {
+        const NAME: UseCaseName = UseCaseName::of("refuse-stmt");
+        type Command = ();
+        type Event = ThingNoted;
+        async fn authorize(
+            &self,
+            _ctx: &Context,
+            _cmd: Valid<'_, ()>,
+        ) -> Result<Grant, UseCaseError> {
+            Ok(Grant::public())
+        }
+        async fn execute<'a>(
+            &'a self,
+            ctx: &'a Context,
+            _cmd: Authorized<'a, ()>,
+            _db: &'a Db,
+        ) -> Result<Plan<'a, ThingNoted>, UseCaseError> {
+            let ev = ThingNoted {
+                meta: self.events.metadata::<ThingNoted>(ctx, "thg_lim"),
+                note: "lim".into(),
+            };
+            Ok(Plan::emit(ev).and_step(ModuleStep::statement(ctx, |_tx| {
+                Box::pin(async {
+                    Err(UseCaseError::business_rule(
+                        ErrorCode::of("LONG_RUN_LIMIT"),
+                        "Too many concurrent runs.",
+                    ))
+                })
+            })))
+        }
+    }
+    assert_error(
+        h.runner
+            .run(
+                &RefusingStmtUc {
+                    events: h.events.clone(),
+                },
+                &h.ctx,
+                (),
+            )
+            .await,
+        ErrorKind::BusinessRule,
+        "LONG_RUN_LIMIT",
+    );
+}
+
+#[tokio::test]
+async fn module_step_after_commit_and_groups_run_only_on_commit_and_survive_panics() {
+    let h = harness().await;
+    let order: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+
+    struct GroupUc {
+        repo: Arc<Things>,
+        events: Events,
+        order: Arc<Mutex<Vec<String>>>,
+        panic_mid: bool,
+    }
+    impl UseCase for GroupUc {
+        const NAME: UseCaseName = UseCaseName::of("group-after");
+        type Command = Create;
+        type Event = ThingSaved;
+        async fn authorize(
+            &self,
+            _ctx: &Context,
+            _cmd: Valid<'_, Create>,
+        ) -> Result<Grant, UseCaseError> {
+            Ok(Grant::public())
+        }
+        async fn execute<'a>(
+            &'a self,
+            ctx: &'a Context,
+            cmd: Authorized<'a, Create>,
+            _db: &'a Db,
+        ) -> Result<Plan<'a, ThingSaved>, UseCaseError> {
+            let t = Thing {
+                id: cmd.id.clone(),
+                name: cmd.name.clone(),
+            };
+            let ev = ThingSaved {
+                meta: self.events.metadata::<ThingSaved>(ctx, &cmd.id),
+                thing_id: cmd.id.clone(),
+                name: cmd.name.clone(),
+            };
+            let note = |label: &'static str| {
+                let order = Arc::clone(&self.order);
+                ModuleStep::after_commit(move || {
+                    order.lock().unwrap().push(label.to_owned());
+                })
+            };
+            let mail_id = format!("m_{}", cmd.id);
+            let group = ModuleStep::steps([
+                ModuleStep::item(OutboxItem::new(OutboxItemType::Mail, mail_id, "{}")),
+                ModuleStep::steps([
+                    note("b"),
+                    if self.panic_mid {
+                        ModuleStep::after_commit(|| panic!("after-commit boom"))
+                    } else {
+                        note("c")
+                    },
+                ]),
+            ]);
+            Ok(Plan::save(Fresh::new(ctx, t), self.repo.as_ref(), ev)
+                .and_step(note("a"))
+                .and_step(group)
+                .and_step(note("d")))
+        }
+    }
+
+    // Normal run: after-commit callbacks run in flattened plan order; MAIL row written.
+    h.runner
+        .run(
+            &GroupUc {
+                repo: Arc::clone(&h.repo),
+                events: h.events.clone(),
+                order: Arc::clone(&order),
+                panic_mid: false,
+            },
+            &h.ctx,
+            create("thg_g1", "alpha"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(*order.lock().unwrap(), vec!["a", "b", "c", "d"]);
+
+    // Rollback (unique violation on name "alpha"): after-commit callbacks must NOT run.
+    order.lock().unwrap().clear();
+    assert_error(
+        h.runner
+            .run(
+                &GroupUc {
+                    repo: Arc::clone(&h.repo),
+                    events: h.events.clone(),
+                    order: Arc::clone(&order),
+                    panic_mid: false,
+                },
+                &h.ctx,
+                create("thg_g2", "alpha"),
+            )
+            .await,
+        ErrorKind::Conflict,
+        "UNIQUE_VIOLATION",
+    );
+    assert!(order.lock().unwrap().is_empty());
+
+    // Panic in one after-commit callback is caught, later callbacks still run, run stays committed.
+    h.runner
+        .run(
+            &GroupUc {
+                repo: Arc::clone(&h.repo),
+                events: h.events.clone(),
+                order: Arc::clone(&order),
+                panic_mid: true,
+            },
+            &h.ctx,
+            create("thg_g3", "beta"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(*order.lock().unwrap(), vec!["a", "b", "d"]);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM things WHERE id = 'thg_g3'")
+        .fetch_one(&h.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
 }

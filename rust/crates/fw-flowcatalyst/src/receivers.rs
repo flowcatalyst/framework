@@ -1,19 +1,20 @@
 //! Signed webhook receivers for FlowCatalyst dispatch jobs and scheduled jobs (contract sections 4, 4a, 4b).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::body::Body;
+use bytes::Bytes;
 use fw_core::{
     ApplicationCode, BoxFuture, CausationId, ClientId, Context, CorrelationId, ExecutionId,
     PrincipalId, PrincipalKind,
 };
-use fw_http::{HttpError, Request, RouteOptions, Router};
+use fw_http::{HttpError, Request, RouteOptions, Router, TestClient, TestResponse};
 use fw_locks::{Acquire, LeaseLength, Lock, LockKey, LockName};
-use http::{HeaderMap, HeaderValue, Method, Response, StatusCode, header};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode, header};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::de::{Error as DeError, MapAccess, Visitor};
@@ -24,7 +25,7 @@ use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::client::PlatformClient;
-use crate::gate::SignatureGate;
+use crate::gate::{SIGNATURE_HEADER, SignatureGate, TIMESTAMP_HEADER, hmac_hex};
 
 const JOB_ID_HEADER: &str = "x-dispatch-job-id";
 const EVENT_TYPE_HEADER: &str = "x-event-type";
@@ -275,6 +276,9 @@ struct RegisteredJob {
 pub struct ReceiverConfig {
     /// Route prefix (`"/fc"` by default).
     pub prefix: String,
+    /// `flowcatalyst.subscription-target-base-url` (optional): the public base URL the platform
+    /// reaches this service at, used by [`Receivers::dispatch_target`].
+    pub subscription_target_base_url: Option<String>,
     /// Owning application code.
     pub application: ApplicationCode,
     /// Signature + optional bearer gate.
@@ -293,6 +297,317 @@ pub struct ReceiverConfig {
     pub lock: Option<Lock>,
     /// Completion reporter (defaults to platform client callback).
     pub completion_reporter: Option<CompletionReporter>,
+}
+
+/// Validates a named dispatch endpoint name against `[a-z0-9][a-z0-9._-]{0,63}`.
+fn validate_endpoint(endpoint: &str) -> Result<(), String> {
+    if !endpoint_re().is_match(endpoint) {
+        return Err(format!(
+            "dispatch endpoint '{}' is malformed: use [a-z0-9][a-z0-9._-]{{0,63}}",
+            clean_utf16(endpoint, 200)
+        ));
+    }
+    Ok(())
+}
+
+/// Resolves the absolute URL of a dispatch endpoint of this service:
+/// `{subscription_target_base_url}{receivers_path}/dispatch/{endpoint}` for a named endpoint
+/// (with trailing slashes trimmed from the base and prefix), or `.../dispatch` for the default
+/// endpoint when `endpoint` is empty (flowcatalyst contract section 4, named dispatch endpoints).
+///
+/// Works whether or not the FlowCatalyst module or receivers are enabled, and does not check
+/// whether a handler is registered on `endpoint` (owner ruling 2026-12-03).
+///
+/// # Errors
+///
+/// Returns an error when `endpoint` is non-empty and does not match `[a-z0-9][a-z0-9._-]{0,63}`,
+/// or when `subscription_target_base_url` is absent or blank.
+pub fn resolve_dispatch_target(
+    subscription_target_base_url: Option<&str>,
+    receivers_path: &str,
+    endpoint: &str,
+) -> Result<String, String> {
+    if !endpoint.is_empty() {
+        validate_endpoint(endpoint)?;
+    }
+    let base = subscription_target_base_url
+        .map(str::trim)
+        .map(|s| s.trim_end_matches('/'))
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            "flowcatalyst.subscription-target-base-url is not set: a dispatch job's target must be an absolute URL, so set it to the address the platform reaches this service at".to_owned()
+        })?;
+    let prefix = receivers_path.trim().trim_end_matches('/');
+    let mut target = format!("{base}{prefix}/dispatch");
+    if !endpoint.is_empty() {
+        target.push('/');
+        target.push_str(endpoint);
+    }
+    Ok(target)
+}
+
+/// One dispatch job as the platform delivers it to a receiver endpoint, for tests (Java
+/// `ReceiverTesting.Delivery`, Go `fakeplatform.Job`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestDelivery {
+    /// `X-Dispatch-Job-Id`.
+    pub job_id: String,
+    /// `X-Event-Type` (the job's code or event type).
+    pub event_type: String,
+    /// `X-FlowCatalyst-Client` (`{id}:{code}`), or `None` for a platform-scoped delivery.
+    pub client_header: Option<String>,
+    /// The JSON envelope, or the raw payload for a data-only job.
+    pub body: String,
+}
+
+impl TestDelivery {
+    /// Builds a delivery from a `DISPATCH_JOB` outbox row's payload JSON (batch item).
+    ///
+    /// Resolves `clientCode` to `clt_{code}:{code}` just like Java `ReceiverTesting.Delivery.ofJob`
+    /// and Go `fakeplatform.JobFromOutbox`; platform-scoped jobs (no `clientCode`) carry no
+    /// `X-FlowCatalyst-Client` header.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `batch_item_json` is not a JSON object with string `id` and `code`.
+    pub fn of_job(batch_item_json: &str) -> Result<Self, String> {
+        let item: Value =
+            serde_json::from_str(batch_item_json).map_err(|e| format!("not JSON: {e}"))?;
+        let obj = item
+            .as_object()
+            .ok_or_else(|| "not a JSON object".to_owned())?;
+        let id = obj
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "no id".to_owned())?
+            .to_owned();
+        let code = obj
+            .get("code")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "no code".to_owned())?
+            .to_owned();
+        let client_code = obj
+            .get("clientCode")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let client_id = obj
+            .get("clientId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(|| client_code.as_ref().map(|c| format!("clt_{c}")));
+        let client_header = match (&client_id, &client_code) {
+            (Some(cid), Some(cc)) => Some(format!("{cid}:{cc}")),
+            (Some(_) | None, None) | (None, Some(_)) => None,
+        };
+        let payload = obj.get("payload").and_then(Value::as_str).unwrap_or("{}");
+        if obj
+            .get("dataOnly")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            return Ok(Self {
+                job_id: id,
+                event_type: code,
+                client_header,
+                body: payload.to_owned(),
+            });
+        }
+        let mut env: BTreeMap<&'static str, Value> = BTreeMap::new();
+        env.insert("id", Value::String(id.clone()));
+        env.insert("type", Value::String(code.clone()));
+        env.insert("attemptNumber", Value::from(1_u32));
+        for (src, dst) in [
+            ("payloadContentType", "dataContentType"),
+            ("source", "source"),
+            ("subject", "subject"),
+            ("correlationId", "correlationId"),
+            ("messageGroup", "messageGroup"),
+        ] {
+            if let Some(v) = obj
+                .get(src)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                env.insert(dst, Value::String(v.to_owned()));
+            }
+        }
+        if let Some(cid) = client_id {
+            env.insert("clientId", Value::String(cid));
+        }
+        if let Some(cc) = client_code {
+            env.insert("clientCode", Value::String(cc));
+        }
+        let data_val = serde_json::from_str::<Value>(payload)
+            .unwrap_or_else(|_| Value::String(payload.to_owned()));
+        env.insert("data", data_val);
+        let body = serde_json::to_string(&env).map_err(|e| format!("marshal envelope: {e}"))?;
+        Ok(Self {
+            job_id: id,
+            event_type: code,
+            client_header,
+            body,
+        })
+    }
+
+    /// Builds a delivery from an `EVENT` outbox row's payload JSON, under `job_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `event_row_json` is not a JSON object with a string `type`, or when
+    /// `job_id` is empty.
+    pub fn of_event(event_row_json: &str, job_id: &str) -> Result<Self, String> {
+        if job_id.is_empty() {
+            return Err("no jobId".to_owned());
+        }
+        let item: Value =
+            serde_json::from_str(event_row_json).map_err(|e| format!("not JSON: {e}"))?;
+        let obj = item
+            .as_object()
+            .ok_or_else(|| "not a JSON object".to_owned())?;
+        let event_type = obj
+            .get("type")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "no type".to_owned())?
+            .to_owned();
+        let client_code = obj
+            .get("clientCode")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && *s != ClientId::platform().as_str())
+            .map(ToOwned::to_owned);
+        let client_id = client_code.as_ref().map(|c| format!("clt_{c}"));
+        let client_header = match (&client_id, &client_code) {
+            (Some(cid), Some(cc)) => Some(format!("{cid}:{cc}")),
+            (Some(_) | None, None) | (None, Some(_)) => None,
+        };
+        let mut env: BTreeMap<&'static str, Value> = BTreeMap::new();
+        env.insert("id", Value::String(job_id.to_owned()));
+        env.insert("type", Value::String(event_type.clone()));
+        env.insert("attemptNumber", Value::from(1_u32));
+        env.insert(
+            "dataContentType",
+            Value::String("application/json".to_owned()),
+        );
+        for key in ["source", "subject", "correlationId", "messageGroup"] {
+            if let Some(v) = obj
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                env.insert(key, Value::String(v.to_owned()));
+            }
+        }
+        if let Some(cid) = client_id {
+            env.insert("clientId", Value::String(cid));
+        }
+        if let Some(cc) = client_code {
+            env.insert("clientCode", Value::String(cc));
+        }
+        let data_raw = obj.get("data").and_then(Value::as_str).unwrap_or("{}");
+        let data_val = serde_json::from_str::<Value>(data_raw)
+            .unwrap_or_else(|_| Value::String(data_raw.to_owned()));
+        env.insert("data", data_val);
+        let body = serde_json::to_string(&env).map_err(|e| format!("marshal envelope: {e}"))?;
+        Ok(Self {
+            job_id: job_id.to_owned(),
+            event_type,
+            client_header,
+            body,
+        })
+    }
+
+    /// Builds a signed `POST` [`Request`] targeting `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if any header value is invalid HTTP header bytes.
+    pub fn signed_request(
+        &self,
+        path: &str,
+        secret: &str,
+        now: Timestamp,
+    ) -> Result<Request, String> {
+        let ts = now.as_second().to_string();
+        let sig = hmac_hex(secret, &ts, self.body.as_bytes());
+        let mut req = Request::new(Method::POST, path);
+        let mut insert_hdr = |name: &str, value: &str| -> Result<(), String> {
+            let hn = HeaderName::from_bytes(name.as_bytes())
+                .map_err(|e| format!("invalid header name '{name}': {e}"))?;
+            let hv = HeaderValue::from_str(value)
+                .map_err(|e| format!("invalid header value for '{name}': {e}"))?;
+            req.headers.insert(hn, hv);
+            Ok(())
+        };
+        insert_hdr("content-type", "application/json")?;
+        insert_hdr(JOB_ID_HEADER, &self.job_id)?;
+        insert_hdr(EVENT_TYPE_HEADER, &self.event_type)?;
+        if let Some(client_hdr) = &self.client_header {
+            insert_hdr(CLIENT_HEADER, client_hdr)?;
+        }
+        insert_hdr(TIMESTAMP_HEADER, &ts)?;
+        insert_hdr(SIGNATURE_HEADER, &sig)?;
+        req.body = Bytes::from(self.body.clone().into_bytes());
+        Ok(req)
+    }
+}
+
+/// Signs and delivers `delivery` to the default dispatch endpoint (`POST /fc/dispatch`).
+///
+/// # Errors
+///
+/// Returns an error if the request cannot be signed.
+pub async fn deliver(
+    client: &TestClient,
+    secret: &str,
+    now: Timestamp,
+    delivery: &TestDelivery,
+) -> Result<TestResponse, String> {
+    deliver_to(client, secret, now, "", delivery).await
+}
+
+/// Signs and delivers `delivery` to a named dispatch endpoint (`POST /fc/dispatch/{endpoint}`),
+/// or the default endpoint (`POST /fc/dispatch`) when `endpoint` is empty.
+///
+/// # Errors
+///
+/// Returns an error when `endpoint` is non-empty and malformed, or if the request cannot be signed.
+pub async fn deliver_to(
+    client: &TestClient,
+    secret: &str,
+    now: Timestamp,
+    endpoint: &str,
+    delivery: &TestDelivery,
+) -> Result<TestResponse, String> {
+    deliver_to_path(client, "/fc", endpoint, secret, now, delivery).await
+}
+
+/// Signs and delivers `delivery` to `{prefix}/dispatch/{endpoint}` (or `{prefix}/dispatch` when
+/// `endpoint` is empty).
+///
+/// # Errors
+///
+/// Returns an error when `endpoint` is non-empty and malformed, or if the request cannot be signed.
+pub async fn deliver_to_path(
+    client: &TestClient,
+    prefix: &str,
+    endpoint: &str,
+    secret: &str,
+    now: Timestamp,
+    delivery: &TestDelivery,
+) -> Result<TestResponse, String> {
+    let base_prefix = prefix.trim().trim_end_matches('/');
+    let mut path = format!("{base_prefix}/dispatch");
+    if !endpoint.is_empty() {
+        validate_endpoint(endpoint)?;
+        path.push('/');
+        path.push_str(endpoint);
+    }
+    let req = delivery.signed_request(&path, secret, now)?;
+    Ok(client.send(req).await)
 }
 
 /// Registry and runtime for FlowCatalyst dispatch and scheduled-job receivers.
@@ -353,6 +668,27 @@ impl Receivers {
         self.ready.store(ready, Ordering::Release);
     }
 
+    /// Returns the absolute URL of a dispatch endpoint of this service:
+    /// `{flowcatalyst.subscription-target-base-url}{flowcatalyst.receivers.path}/dispatch/{endpoint}`
+    /// for a named endpoint, or `.../dispatch` for the default endpoint when `endpoint` is empty
+    /// (flowcatalyst contract section 4, named dispatch endpoints).
+    ///
+    /// Ask for it once during application wiring and pass the URL as a value to the use case
+    /// building a `DispatchJob` or durable timer. Does not check whether a handler
+    /// is registered on `endpoint` (owner ruling 2026-12-03).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `endpoint` is non-empty and malformed, or when
+    /// `subscription_target_base_url` is not set.
+    pub fn dispatch_target(&self, endpoint: &str) -> Result<String, String> {
+        resolve_dispatch_target(
+            self.cfg.subscription_target_base_url.as_deref(),
+            &self.cfg.prefix,
+            endpoint,
+        )
+    }
+
     /// Registers a dispatch handler on the default endpoint (`POST {prefix}/dispatch`).
     ///
     /// # Errors
@@ -377,11 +713,7 @@ impl Receivers {
         pattern: &str,
         handler: DispatchHandler,
     ) -> Result<(), String> {
-        if !endpoint_re().is_match(endpoint) {
-            return Err(format!(
-                "dispatch endpoint '{endpoint}' is malformed: use [a-z0-9][a-z0-9._-]{{0,63}}"
-            ));
-        }
+        validate_endpoint(endpoint)?;
         let mut named = self
             .named
             .lock()
@@ -1253,4 +1585,328 @@ fn json_response(status: StatusCode, body: &str) -> Response<Body> {
         HeaderValue::from_static("application/json"),
     );
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str;
+
+    use fw_core::{FixedClock, Secret};
+    use fw_http::DispatcherConfig;
+
+    use super::*;
+
+    const SECRET: &str = "whsec-test-only";
+
+    fn test_now() -> Timestamp {
+        "2026-12-04T10:15:30Z".parse().unwrap()
+    }
+
+    fn make_receivers(base_url: Option<&str>, prefix: &str) -> Arc<Receivers> {
+        let cfg = ReceiverConfig {
+            prefix: prefix.to_owned(),
+            subscription_target_base_url: base_url.map(ToOwned::to_owned),
+            application: ApplicationCode::try_from("orders").unwrap(),
+            gate: SignatureGate::new(
+                Some(Secret::new(SECRET.to_owned())),
+                None,
+                true,
+                Arc::new(FixedClock::at(test_now())),
+            ),
+            principal: Arc::new(|| {
+                Box::pin(async { Ok(PrincipalId::try_from("prn_0FAKEAPPSVC01").unwrap()) })
+            }),
+            dispatch_timeout: Duration::from_secs(2),
+            job_default_timeout: Duration::from_secs(2),
+            job_lock_lease: Duration::from_secs(10),
+            completion_retry_delay: Duration::from_millis(5),
+            lock: None,
+            completion_reporter: None,
+        };
+        Arc::new(Receivers::new(cfg))
+    }
+
+    fn ack_handler() -> DispatchHandler {
+        Arc::new(|_ctx, _d| Box::pin(async { Ok(DispatchResult::Ack) }))
+    }
+
+    #[test]
+    fn dispatch_target_follows_settings() {
+        let longest = format!("a{}z", "-".repeat(62));
+        let cases = [
+            (
+                "named endpoint",
+                Some("https://orders.example.com"),
+                "/fc",
+                "reminders",
+                "https://orders.example.com/fc/dispatch/reminders",
+            ),
+            (
+                "default endpoint",
+                Some("https://orders.example.com"),
+                "/fc",
+                "",
+                "https://orders.example.com/fc/dispatch",
+            ),
+            (
+                "base with trailing slash",
+                Some("https://orders.example.com/"),
+                "/fc",
+                "reminders",
+                "https://orders.example.com/fc/dispatch/reminders",
+            ),
+            (
+                "base with path and trailing slash, default endpoint",
+                Some("https://gateway.example.com/orders/"),
+                "/fc",
+                "",
+                "https://gateway.example.com/orders/fc/dispatch",
+            ),
+            (
+                "custom receivers path",
+                Some("https://orders.example.com"),
+                "/hooks/platform",
+                "reminders",
+                "https://orders.example.com/hooks/platform/dispatch/reminders",
+            ),
+            (
+                "longest valid name (64 chars)",
+                Some("https://orders.example.com"),
+                "/fc",
+                longest.as_str(),
+                &format!("https://orders.example.com/fc/dispatch/{longest}"),
+            ),
+        ];
+        for (name, base, prefix, endpoint, want) in cases {
+            let recv = make_receivers(base, prefix);
+            let got = recv.dispatch_target(endpoint).expect(name);
+            assert_eq!(got, want, "{name}");
+            // Standalone helper agrees without constructing Receivers
+            let standalone = resolve_dispatch_target(base, prefix, endpoint).expect(name);
+            assert_eq!(standalone, want, "{name}: standalone");
+        }
+    }
+
+    #[test]
+    fn dispatch_target_refuses_malformed_name_and_missing_base_url() {
+        let recv = make_receivers(Some("https://orders.example.com"), "/fc");
+        let too_long = "a".repeat(65);
+        for bad in [
+            "BadName",
+            "a/b",
+            "-reminders",
+            "a b",
+            "../scheduled-jobs",
+            too_long.as_str(),
+        ] {
+            let err = recv.dispatch_target(bad).expect_err(bad);
+            assert!(
+                err.contains("is malformed: use [a-z0-9][a-z0-9._-]{0,63}"),
+                "{bad}: {err}"
+            );
+        }
+
+        // Exact same error wording as on_dispatch_named
+        let target_err = recv.dispatch_target("BadName").unwrap_err();
+        let reg_err = recv
+            .on_dispatch_named("BadName", "orders:billing:invoice:created", ack_handler())
+            .unwrap_err();
+        assert_eq!(target_err, reg_err);
+
+        // Missing or blank base URL fails for both named and default endpoints
+        for base in [None, Some(""), Some("   ")] {
+            let no_base = make_receivers(base, "/fc");
+            for endpoint in ["reminders", ""] {
+                let err = no_base.dispatch_target(endpoint).unwrap_err();
+                assert!(
+                    err.contains("flowcatalyst.subscription-target-base-url is not set")
+                        && err.contains("must be an absolute URL"),
+                    "base={base:?} endpoint={endpoint:?}: {err}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn named_dispatch_endpoints_and_deliver_to_route_independently() {
+        let recv = make_receivers(Some("https://orders.example.com"), "/fc");
+        let evt = "orders:billing:invoice:created";
+
+        // Malformed names (including empty) are rejected on on_dispatch_named
+        for bad in ["BadName", "a/b", ""] {
+            assert!(recv.on_dispatch_named(bad, evt, ack_handler()).is_err());
+        }
+
+        let seen: Arc<Mutex<Vec<(String, String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+        let rec = |who: &'static str, result: DispatchResult| -> DispatchHandler {
+            let seen = Arc::clone(&seen);
+            Arc::new(move |ctx, d| {
+                let seen = Arc::clone(&seen);
+                let result = result.clone();
+                Box::pin(async move {
+                    seen.lock().unwrap().push((
+                        who.to_owned(),
+                        d.meta.job_id,
+                        ctx.client().as_str().to_owned(),
+                    ));
+                    Ok(result)
+                })
+            })
+        };
+
+        recv.on_dispatch(evt, rec("default", DispatchResult::Ack))
+            .unwrap();
+        recv.on_dispatch_named("notices", evt, rec("notices", DispatchResult::Ack))
+            .unwrap();
+        recv.on_dispatch_named(
+            "registers",
+            "orders:billing:*",
+            rec("registers", DispatchResult::Defer(Duration::from_secs(30))),
+        )
+        .unwrap();
+        // Duplicate on same named endpoint is rejected
+        assert!(
+            recv.on_dispatch_named("notices", evt, ack_handler())
+                .is_err()
+        );
+
+        let mut router = Router::new();
+        recv.mount(&mut router);
+        let client = TestClient::new(router.build(DispatcherConfig::default()).unwrap());
+
+        let make_job = |id: &str| {
+            let batch_item = serde_json::json!({
+                "id": id,
+                "kind": "TASK",
+                "code": evt,
+                "source": "orders",
+                "targetUrl": "https://orders.example.com/fc/dispatch/notices",
+                "payload": r#"{"invoiceId":"inv_1"}"#,
+                "payloadContentType": "application/json",
+                "dataOnly": false,
+                "correlationId": "corr-1",
+                "clientCode": "acme"
+            })
+            .to_string();
+            TestDelivery::of_job(&batch_item).unwrap()
+        };
+
+        let r_def = deliver(&client, SECRET, test_now(), &make_job("dj_default"))
+            .await
+            .unwrap();
+        assert_eq!(r_def.status, 200);
+        assert!(
+            str::from_utf8(&r_def.body)
+                .unwrap()
+                .contains(r#""ack":true"#)
+        );
+
+        let r_notices = deliver_to(
+            &client,
+            SECRET,
+            test_now(),
+            "notices",
+            &make_job("dj_notices"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r_notices.status, 200);
+        assert!(
+            str::from_utf8(&r_notices.body)
+                .unwrap()
+                .contains(r#""ack":true"#)
+        );
+
+        let r_reg = deliver_to(
+            &client,
+            SECRET,
+            test_now(),
+            "registers",
+            &make_job("dj_registers"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r_reg.status, 200);
+        assert!(
+            str::from_utf8(&r_reg.body)
+                .unwrap()
+                .contains(r#""ack":false"#)
+        );
+
+        let r_unknown = deliver_to(
+            &client,
+            SECRET,
+            test_now(),
+            "unknown",
+            &make_job("dj_unknown"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r_unknown.status, 404);
+
+        // Malformed endpoint name is refused by deliver_to
+        assert!(
+            deliver_to(&client, SECRET, test_now(), "BadName", &make_job("dj_bad"))
+                .await
+                .is_err()
+        );
+
+        let recorded = seen.lock().unwrap().clone();
+        assert_eq!(
+            recorded,
+            vec![
+                (
+                    "default".to_owned(),
+                    "dj_default".to_owned(),
+                    "acme".to_owned()
+                ),
+                (
+                    "notices".to_owned(),
+                    "dj_notices".to_owned(),
+                    "acme".to_owned()
+                ),
+                (
+                    "registers".to_owned(),
+                    "dj_registers".to_owned(),
+                    "acme".to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn named_only_receivers_returns_404_on_default_and_serves_named() {
+        let recv = make_receivers(Some("https://orders.example.com"), "/fc");
+        let evt = "orders:reminders:due";
+        recv.on_dispatch_named("pm", evt, ack_handler()).unwrap();
+
+        let mut router = Router::new();
+        recv.mount(&mut router);
+        let client = TestClient::new(router.build(DispatcherConfig::default()).unwrap());
+
+        let event_row = serde_json::json!({
+            "specVersion": "1.0",
+            "type": evt,
+            "source": "orders:reminders",
+            "subject": "reminders.order.ord_1",
+            "data": r#"{"orderId":"ord_1"}"#,
+            "correlationId": "corr-1"
+        })
+        .to_string();
+        let d = TestDelivery::of_event(&event_row, "dj_pm").unwrap();
+        assert_eq!(d.client_header, None);
+
+        // Default route is not mounted -> 404 before signature checks
+        let r_def = deliver(&client, SECRET, test_now(), &d).await.unwrap();
+        assert_eq!(r_def.status, 404);
+
+        // Named route requires signature (401 unsigned) and accepts signed delivery (200)
+        let unsigned = Request::new(Method::POST, "/fc/dispatch/pm");
+        assert_eq!(client.send(unsigned).await.status, 401);
+
+        let r_pm = deliver_to(&client, SECRET, test_now(), "pm", &d)
+            .await
+            .unwrap();
+        assert_eq!(r_pm.status, 200);
+    }
 }

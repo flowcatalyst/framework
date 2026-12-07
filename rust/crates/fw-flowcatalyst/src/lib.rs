@@ -34,5 +34,6 @@ pub use once::{FLOWCATALYST_MODULE_ID, claim_once, migration_set, purge_once_bef
 pub use receivers::{
     CompletionReporter, Delivery, DeliveryClient, DeliveryMeta, DispatchHandler, DispatchResult,
     Firing, JobHandler, JobOptions, JobResult, ReceiverConfig, Receivers, ServicePrincipalProvider,
+    TestDelivery, deliver, deliver_to, deliver_to_path, resolve_dispatch_target,
 };
 pub use secrets::{DEFAULT_SECRETS_SECTION, PlatformSecretStore};

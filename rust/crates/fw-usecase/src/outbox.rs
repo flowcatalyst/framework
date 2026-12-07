@@ -32,6 +32,101 @@ const TYPE_AUDIT_LOG: &str = "AUDIT_LOG";
 const TYPE_DISPATCH_JOB: &str = "DISPATCH_JOB";
 const TYPE_PUSH: &str = "PUSH";
 
+/// The longest `outbox_messages.id` (`VARCHAR(26)`).
+pub const MAX_OUTBOX_ITEM_ID: usize = 26;
+
+/// The outbox row types a framework module may write via [`crate::ModuleStep::item`] or
+/// [`OutboxWriter::write_item`]. The set is closed (write-path contract section 7, amendments
+/// 2026-12-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OutboxItemType {
+    /// A usage record (metering contract section 4), delivered to `POST /api/usage/batch`.
+    Usage,
+    /// An outbound mail (mail contract section 5), delivered to `POST /api/mail/batch`.
+    Mail,
+}
+
+impl OutboxItemType {
+    /// The `outbox_messages.type` column value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Usage => "USAGE",
+            Self::Mail => "MAIL",
+        }
+    }
+}
+
+/// One row of `outbox_messages` written by a framework module as a plan step
+/// ([`crate::ModuleStep::item`]) or outside a use case ([`OutboxWriter::write_item`])
+/// (write-path contract section 7, amendments 2026-12-04).
+///
+/// The row has no message group unless set via [`Self::with_message_group`]; its `client_id`
+/// is the `Context`'s client. Optional JSONB `headers` carry trace context
+/// (`{"traceparent","tracestate"}`) when present. An application never constructs one directly:
+/// it calls the owning framework module (`fw-metering`, `fw-mail`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxItem {
+    /// The row type, from the closed set (`USAGE`, `MAIL`).
+    pub item_type: OutboxItemType,
+    /// The row id, 1 to [`MAX_OUTBOX_ITEM_ID`] characters (`outbox_messages.id` is `VARCHAR(26)`).
+    pub id: String,
+    /// The batch item JSON payload, written unchanged.
+    pub payload: String,
+    /// Optional message group (`None` by default, per contract).
+    pub message_group: Option<String>,
+    /// Optional JSONB headers map (for example W3C trace context `{"traceparent","tracestate"}`).
+    pub headers: Option<Value>,
+}
+
+impl OutboxItem {
+    /// Creates an outbox item with no message group and no headers.
+    #[must_use]
+    pub fn new(
+        item_type: OutboxItemType,
+        id: impl Into<String>,
+        payload: impl Into<String>,
+    ) -> Self {
+        Self {
+            item_type,
+            id: id.into(),
+            payload: payload.into(),
+            message_group: None,
+            headers: None,
+        }
+    }
+
+    /// Sets an explicit `message_group` for the outbox row.
+    #[must_use]
+    pub fn with_message_group(mut self, group: impl Into<String>) -> Self {
+        self.message_group = Some(group.into());
+        self
+    }
+
+    /// Sets the JSONB `headers` column (for example trace context `{"traceparent","tracestate"}`).
+    #[must_use]
+    pub fn with_headers(mut self, headers: Value) -> Self {
+        self.headers = Some(headers);
+        self
+    }
+
+    /// Describes why this item cannot be written, or returns `None` when it is valid:
+    /// an id of 1 to [`MAX_OUTBOX_ITEM_ID`] characters and a non-empty payload.
+    #[must_use]
+    pub fn problem(&self) -> Option<String> {
+        let id_len = self.id.chars().count();
+        if id_len == 0 || id_len > MAX_OUTBOX_ITEM_ID {
+            return Some(format!(
+                "an outbox item id is 1 to {MAX_OUTBOX_ITEM_ID} characters, not {id_len}"
+            ));
+        }
+        if self.payload.is_empty() {
+            return Some("an outbox item without a payload".to_owned());
+        }
+        None
+    }
+}
+
 /// The migration set of the outbox table, recorded under the Java module id `outbox`: `V0001` is
 /// the FlowCatalyst Java SDK's `001_create_outbox_messages.sql` byte for byte, `V0002` widens
 /// `client_id` to 100 characters.
@@ -132,6 +227,18 @@ pub trait Sink: Send + Sync {
         Box::pin(async { Err::<(), SinkError>("this sink does not write push rows".into()) })
     }
 
+    /// Writes a framework module's outbox item (`USAGE`, `MAIL`) in the transaction
+    /// (write-path contract section 7, amendments 2026-12-04). A sink that does not support
+    /// items fails the attempt at step `OUTBOX`.
+    fn write_item<'a>(
+        &'a self,
+        _tx: &'a mut Tx,
+        _ctx: &'a Context,
+        _item: &'a OutboxItem,
+    ) -> BoxFuture<'a, Result<(), SinkError>> {
+        Box::pin(async { Err::<(), SinkError>("this sink does not write outbox items".into()) })
+    }
+
     /// Writes the audit row.
     fn write_audit<'a>(
         &'a self,
@@ -160,6 +267,7 @@ struct Row {
     group: Option<String>,
     payload: String,
     client_id: String,
+    headers: Option<JsonValue>,
 }
 
 #[derive(Serialize)]
@@ -265,6 +373,7 @@ impl OutboxWriter {
             group: Some(meta.message_group().to_owned()),
             payload,
             client_id: ctx.client().as_str().to_owned(),
+            headers: None,
         })
     }
 
@@ -283,6 +392,33 @@ impl OutboxWriter {
         })
     }
 
+    /// Writes a framework module's [`OutboxItem`] (`USAGE`, `MAIL`) inside a caller-owned
+    /// transaction for `ctx.client()` (write-path contract section 7, amendment 2026-12-04).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error without writing anything when `item` is malformed
+    /// ([`OutboxItem::problem`]), or on database failure.
+    pub async fn write_item(
+        &self,
+        tx: &mut Tx,
+        ctx: &Context,
+        item: &OutboxItem,
+    ) -> Result<(), SinkError> {
+        if let Some(problem) = item.problem() {
+            return Err(format!("usecase: {problem}").into());
+        }
+        let row = Row {
+            id: item.id.clone(),
+            kind: item.item_type.as_str(),
+            group: item.message_group.clone(),
+            payload: item.payload.clone(),
+            client_id: ctx.client().as_str().to_owned(),
+            headers: item.headers.clone(),
+        };
+        self.insert(tx, vec![row]).await
+    }
+
     async fn insert(&self, tx: &mut Tx, rows: Vec<Row>) -> Result<(), SinkError> {
         let now = PgTimestamptz(self.clock.now());
         for row in rows {
@@ -297,7 +433,7 @@ impl OutboxWriter {
                 .bind(now)
                 .bind(&row.client_id)
                 .bind(size)
-                .bind(None::<JsonValue>)
+                .bind(row.headers.as_ref())
                 .execute(tx.conn())
                 .await?;
         }
@@ -341,6 +477,7 @@ impl Sink for OutboxWriter {
                     kind: TYPE_DISPATCH_JOB,
                     group: job.message_group().map(str::to_owned),
                     client_id: ctx.client().as_str().to_owned(),
+                    headers: None,
                 });
             }
             self.insert(tx, rows).await
@@ -367,6 +504,7 @@ impl Sink for OutboxWriter {
                     group: push.effective_message_group().map(str::to_owned),
                     payload,
                     client_id: ctx.client().as_str().to_owned(),
+                    headers: None,
                 });
             }
             self.insert(tx, rows).await?;
@@ -375,6 +513,15 @@ impl Sink for OutboxWriter {
                 .await?;
             Ok(())
         })
+    }
+
+    fn write_item<'a>(
+        &'a self,
+        tx: &'a mut Tx,
+        ctx: &'a Context,
+        item: &'a OutboxItem,
+    ) -> BoxFuture<'a, Result<(), SinkError>> {
+        Box::pin(async move { Self::write_item(self, tx, ctx, item).await })
     }
 
     fn write_audit<'a>(
@@ -389,6 +536,7 @@ impl Sink for OutboxWriter {
                 group: None,
                 payload: Self::audit_payload(entry)?,
                 client_id: entry.client.as_str().to_owned(),
+                headers: None,
             };
             self.insert(tx, vec![row]).await
         })

@@ -29,8 +29,11 @@ pub use error::{ErrorCode, ErrorKind, UseCaseError};
 pub use event::{DomainEvent, ErasedEvent, EventMetadata, EventType, Events};
 /// The Java `Instant.toString()`, as the outbox payloads carry it (re-exported from `fw-core`).
 pub use fw_core::instant_text;
-pub use outbox::{AuditData, AuditEntry, INSERT_SQL, OutboxWriter, Sink, SinkError, migration_set};
-pub use plan::{Appender, Plan};
+pub use outbox::{
+    AuditData, AuditEntry, INSERT_SQL, MAX_OUTBOX_ITEM_ID, OutboxItem, OutboxItemType,
+    OutboxWriter, Sink, SinkError, migration_set,
+};
+pub use plan::{Appender, ModuleStep, Plan, StatementWrite};
 pub use push::{Push, PushValidationError};
 pub use repository::Repository;
 pub use usecase::{

@@ -16,7 +16,8 @@ use fw_db::{Db, migrations};
 use fw_usecase::push::DEFAULT_MAX_DATA_BYTES;
 use fw_usecase::{
     AuditData, AuditEntry, DispatchJob, DispatchKind, DispatchMode, DispatchQueue, DomainEvent,
-    ErasedEvent, EventMetadata, EventType, OutboxWriter, Push, Sink, migration_set,
+    ErasedEvent, EventMetadata, EventType, OutboxItem, OutboxItemType, OutboxWriter, Push, Sink,
+    migration_set,
 };
 use jiff::Timestamp;
 use serde::Serialize;
@@ -221,6 +222,12 @@ fn dispatch_job(j: &Value) -> Result<DispatchJob, String> {
     }
     if let Some(v) = opt("idempotencyKey") {
         b = b.idempotency_key(v);
+    }
+    if let Some(v) = opt("scheduledFor") {
+        b = b.scheduled_for(parse_instant(v).unwrap());
+    }
+    if let Some(v) = opt("expiresAt") {
+        b = b.expires_at(parse_instant(v).unwrap());
     }
     b.build().map_err(|e| e.to_string())
 }
@@ -514,5 +521,108 @@ fn invalid_pushes_are_refused_with_expected_codes() {
             .validate(DEFAULT_MAX_DATA_BYTES, true)
             .expect_err(&format!("expected failure for {case}"));
         assert_eq!(err.reason, case["code"].as_str().unwrap(), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn timer_outbox_rows_match_java_byte_for_byte() {
+    let doc = json("outbox/outbox-timers.json");
+    for case in doc["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let pool = common::fresh().await;
+        migrations::apply("main", &pool, &[migration_set()])
+            .await
+            .unwrap();
+        let now = parse_instant(case["now"].as_str().unwrap()).unwrap();
+        let ctx = context(&case["context"]);
+        let events: Vec<Box<dyn ErasedEvent>> = case["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| event(&ctx, now, e))
+            .collect();
+        let refs: Vec<&dyn ErasedEvent> = events.iter().map(AsRef::as_ref).collect();
+        let jobs: Vec<DispatchJob> = case["dispatchJobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|j| dispatch_job(j).unwrap())
+            .collect();
+        let entry = audit(&ctx, now, &case["audit"]);
+        let clock = Arc::new(FixedClock::at(now));
+        let writer = OutboxWriter::new(Ids::new(clock.clone()), clock);
+        let db = Db::from_pool("main", pool.clone(), true);
+        let mut tx = db.begin_read_committed().await.unwrap();
+        writer.write_events(&mut tx, &ctx, &refs).await.unwrap();
+        if !jobs.is_empty() {
+            writer
+                .write_dispatch_jobs(&mut tx, &ctx, &jobs)
+                .await
+                .unwrap();
+        }
+        writer.write_audit(&mut tx, &entry).await.unwrap();
+        tx.commit().await.unwrap();
+        let got = rows(&pool).await;
+        let expected = case["rows"].as_array().unwrap();
+        assert_eq!(got.len(), expected.len(), "{name}");
+        for (g, e) in got.iter().zip(expected) {
+            assert_eq!(g["payloadText"], e["payloadText"], "{name}: payload bytes");
+            assert_eq!(g, e, "{name}");
+        }
+    }
+}
+
+#[test]
+fn invalid_timer_dispatch_jobs_are_refused_with_the_java_messages() {
+    for case in json("outbox/outbox-timers.json")["invalidDispatchJobs"]
+        .as_array()
+        .unwrap()
+    {
+        let got = dispatch_job(case).err();
+        assert_eq!(got.as_deref(), case["error"].as_str(), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn usage_outbox_items_roundtrip_via_write_item() {
+    let doc = json("outbox/outbox-usage.json");
+    for case in doc["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let pool = common::fresh().await;
+        migrations::apply("main", &pool, &[migration_set()])
+            .await
+            .unwrap();
+        let now = parse_instant(case["now"].as_str().unwrap()).unwrap();
+        let writer_client = case["writerClientCode"].as_str().unwrap();
+        let ctx = Context::new(ClientId::new(writer_client).unwrap());
+        let expected_row = &case["row"];
+        let mut item = OutboxItem::new(
+            OutboxItemType::Usage,
+            expected_row["id"].as_str().unwrap(),
+            expected_row["payload"].as_str().unwrap(),
+        );
+        if let Some(group) = expected_row["messageGroup"].as_str() {
+            item = item.with_message_group(group);
+        }
+        let clock = Arc::new(FixedClock::at(now));
+        let writer = OutboxWriter::new(Ids::new(clock.clone()), clock);
+        let db = Db::from_pool("main", pool.clone(), true);
+        let mut tx = db.begin_read_committed().await.unwrap();
+        writer.write_item(&mut tx, &ctx, &item).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let got = rows(&pool).await;
+        assert_eq!(got.len(), 1, "{name}");
+        assert_eq!(got[0]["id"], expected_row["id"], "{name}: id");
+        assert_eq!(got[0]["type"], expected_row["type"], "{name}: type");
+        assert_eq!(
+            got[0]["message_group"], expected_row["messageGroup"],
+            "{name}: messageGroup"
+        );
+        assert_eq!(
+            got[0]["payloadText"], expected_row["payload"],
+            "{name}: payload"
+        );
+        assert_eq!(got[0]["client_id"], writer_client, "{name}: client_id");
     }
 }

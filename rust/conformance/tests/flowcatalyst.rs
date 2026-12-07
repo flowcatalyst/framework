@@ -28,12 +28,13 @@ use fw_core::{
 };
 use fw_flowcatalyst::{
     Delivery, DispatchResult, Firing, JobOptions, JobResult, JobTargetConfig, PlatformClient,
-    PlatformConfig, ReceiverConfig, Receivers, ScheduledJobDef, SignatureGate, hmac_hex,
-    register_activity_section, register_catalog_sections, register_users_section,
-    resolve_job_targets,
+    PlatformConfig, ReceiverConfig, Receivers, ScheduledJobDef, SignatureGate, TestDelivery,
+    deliver_to, hmac_hex, register_activity_section, register_catalog_sections,
+    register_users_section, resolve_job_targets,
 };
 use fw_http::{DispatcherConfig, HttpError, Request, Router, TestClient};
 use fw_locks::{LeaseLength, Lock, LockKey, LockName, LockStore, LockStoreError, MemoryLockStore};
+use fw_usecase::DispatchJob;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use jiff::Timestamp;
 use serde_json::{Value, json as json_val};
@@ -214,6 +215,7 @@ async fn receiver_context_conformance() {
 
         let cfg = ReceiverConfig {
             prefix: "/fc".to_owned(),
+            subscription_target_base_url: None,
             application: app.clone(),
             gate: SignatureGate::new(Some(Secret::new(signing.clone())), None, true, clock),
             principal: principal_provider,
@@ -349,6 +351,7 @@ async fn receiver_dispatch_conformance() {
         let clock = Arc::new(FixedClock::at(now));
         let cfg = ReceiverConfig {
             prefix: "/fc".to_owned(),
+            subscription_target_base_url: None,
             application: ApplicationCode::try_from("orders").unwrap(),
             gate: SignatureGate::new(
                 Some(Secret::new("whsec-test-only".to_owned())),
@@ -599,6 +602,7 @@ async fn receiver_scheduled_jobs_conformance() {
 
         let cfg = ReceiverConfig {
             prefix: "/fc".to_owned(),
+            subscription_target_base_url: None,
             application: ApplicationCode::try_from("orders").unwrap(),
             gate: SignatureGate::new(
                 Some(Secret::new("whsec-test-only".to_owned())),
@@ -1114,4 +1118,93 @@ async fn admin_activity_conformance() {
             assert_eq!(&body, exp_body, "{name}: body");
         }
     }
+}
+
+#[tokio::test]
+async fn dispatch_target_wires_into_durable_timer_job_and_deliver_to() {
+    let now: Timestamp = "2026-12-04T10:15:30Z".parse().unwrap();
+    let due: Timestamp = "2026-12-06T09:30:00Z".parse().unwrap();
+    let exp: Timestamp = "2026-12-07T09:30:00Z".parse().unwrap();
+    let secret = "whsec-timer-test";
+    let cfg = ReceiverConfig {
+        prefix: "/fc".to_owned(),
+        subscription_target_base_url: Some("https://orders.example.com".to_owned()),
+        application: ApplicationCode::try_from("orders").unwrap(),
+        gate: SignatureGate::new(
+            Some(Secret::new(secret.to_owned())),
+            None,
+            true,
+            Arc::new(FixedClock::at(now)),
+        ),
+        principal: Arc::new(|| {
+            Box::pin(async { Ok(PrincipalId::try_from("prn_0FAKEAPPSVC01").unwrap()) })
+        }),
+        dispatch_timeout: Duration::from_secs(2),
+        job_default_timeout: Duration::from_secs(2),
+        job_lock_lease: Duration::from_secs(10),
+        completion_retry_delay: Duration::from_millis(5),
+        lock: None,
+        completion_reporter: None,
+    };
+    let recv = Arc::new(Receivers::new(cfg));
+    let seen: Arc<Mutex<Option<(String, Value)>>> = Arc::new(Mutex::new(None));
+    let seen_ref = Arc::clone(&seen);
+    recv.on_dispatch_named(
+        "reminders",
+        "orders:reminders:*",
+        Arc::new(move |ctx, d| {
+            let seen_ref = Arc::clone(&seen_ref);
+            Box::pin(async move {
+                *seen_ref.lock().unwrap() = Some((
+                    ctx.client().as_str().to_owned(),
+                    d.data.unwrap_or(Value::Null),
+                ));
+                Ok(DispatchResult::Ack)
+            })
+        }),
+    )
+    .unwrap();
+
+    // Target from Receivers::dispatch_target is accepted directly by DispatchJob::builder
+    let target = recv.dispatch_target("reminders").unwrap();
+    assert_eq!(target, "https://orders.example.com/fc/dispatch/reminders");
+    let job = DispatchJob::builder("orders:reminders:payment-due", &target)
+        .id("job-remind-1")
+        .json_payload(&json_val!({ "orderId": "ord_42" }))
+        .idempotency_key("remind:ord_42")
+        .scheduled_for(due)
+        .expires_at(exp)
+        .build()
+        .unwrap();
+    assert_eq!(job.scheduled_for(), Some(due));
+    assert_eq!(job.expires_at(), Some(exp));
+
+    // Deliver a matching outbox batch item to the named endpoint via deliver_to
+    let mut router = Router::new();
+    recv.mount(&mut router);
+    let client = TestClient::new(router.build(DispatcherConfig::default()).unwrap());
+    let batch_item = json_val!({
+        "id": "job-remind-1",
+        "kind": "TASK",
+        "code": "orders:reminders:payment-due",
+        "source": "orders",
+        "targetUrl": target,
+        "payload": r#"{"orderId":"ord_42"}"#,
+        "payloadContentType": "application/json",
+        "dataOnly": false,
+        "correlationId": "corr-42",
+        "clientCode": "acme",
+        "idempotencyKey": "remind:ord_42",
+        "scheduledFor": "2026-12-06T09:30:00Z",
+        "expiresAt": "2026-12-07T09:30:00Z"
+    })
+    .to_string();
+    let delivery = TestDelivery::of_job(&batch_item).unwrap();
+    let resp = deliver_to(&client, secret, now, "reminders", &delivery)
+        .await
+        .unwrap();
+    assert_eq!(resp.status, 200);
+    let (got_client, got_data) = seen.lock().unwrap().clone().expect("handler ran");
+    assert_eq!(got_client, "acme");
+    assert_eq!(got_data, json_val!({ "orderId": "ord_42" }));
 }

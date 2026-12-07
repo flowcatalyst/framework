@@ -4,6 +4,8 @@
 //! Every rule the platform would enforce by refusing the whole batch is checked when the job is
 //! built, with the Java builder's messages, so a job that could never be accepted is never written.
 
+use fw_core::instant_text;
+use jiff::Timestamp;
 use serde::Serialize;
 
 /// The platform's job kinds.
@@ -104,6 +106,8 @@ pub struct DispatchJob {
     descriptor: Option<String>,
     connection_id: Option<String>,
     idempotency_key: Option<String>,
+    scheduled_for: Option<Timestamp>,
+    expires_at: Option<Timestamp>,
 }
 
 /// Builds a [`DispatchJob`]; [`DispatchJobBuilder::build`] validates.
@@ -205,6 +209,8 @@ impl DispatchJob {
                 descriptor: None,
                 connection_id: None,
                 idempotency_key: None,
+                scheduled_for: None,
+                expires_at: None,
             },
             source_set: false,
             payload_error: None,
@@ -221,6 +227,18 @@ impl DispatchJob {
     #[must_use]
     pub fn message_group(&self) -> Option<&str> {
         self.message_group.as_deref()
+    }
+
+    /// When the platform may first deliver the job, if delayed (durable timer).
+    #[must_use]
+    pub fn scheduled_for(&self) -> Option<Timestamp> {
+        self.scheduled_for
+    }
+
+    /// When the platform stops attempting delivery and marks the job `EXPIRED`, if bounded.
+    #[must_use]
+    pub fn expires_at(&self) -> Option<Timestamp> {
+        self.expires_at
     }
 
     fn validate(&self) -> Result<(), DispatchJobError> {
@@ -278,6 +296,11 @@ impl DispatchJob {
             return e(format!(
                 "idempotencyKey must not be blank and at most {IDEMPOTENCY_KEY_MAX} bytes (UTF-8)"
             ));
+        }
+        if let (Some(scheduled_for), Some(expires_at)) = (self.scheduled_for, self.expires_at)
+            && expires_at <= scheduled_for
+        {
+            return e("expiresAt must be after scheduledFor".to_owned());
         }
         for (field, v) in [
             ("sequence", self.sequence),
@@ -363,6 +386,10 @@ impl DispatchJob {
             connection_id: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
             idempotency_key: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            scheduled_for: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            expires_at: Option<String>,
         }
         serde_json::to_string(&Item {
             id,
@@ -398,6 +425,8 @@ impl DispatchJob {
             descriptor: self.descriptor.as_deref(),
             connection_id: self.connection_id.as_deref(),
             idempotency_key: self.idempotency_key.as_deref(),
+            scheduled_for: self.scheduled_for.map(instant_text),
+            expires_at: self.expires_at.map(instant_text),
         })
     }
 }
@@ -582,6 +611,28 @@ impl DispatchJobBuilder {
         self
     }
 
+    /// Delays delivery until `at` (write-path contract section 7a, durable timers).
+    ///
+    /// The platform does not deliver the job before this instant. Take `at` from the injected
+    /// clock, never the wall clock. A timer cannot be taken back: its handler inspects current
+    /// state and returns `NoChange` / `Ack` when nothing remains to do; pair with
+    /// [`Self::idempotency_key`] so a repeated use case sets one timer.
+    #[must_use]
+    pub fn scheduled_for(mut self, at: Timestamp) -> Self {
+        self.job.scheduled_for = Some(at);
+        self
+    }
+
+    /// Bounds delivery at `at`: the platform does not deliver the job after this instant, and a
+    /// job still undelivered then becomes `EXPIRED` (write-path contract section 7a).
+    ///
+    /// When [`Self::scheduled_for`] is also set, `expires_at` must be strictly after it.
+    #[must_use]
+    pub fn expires_at(mut self, at: Timestamp) -> Self {
+        self.job.expires_at = Some(at);
+        self
+    }
+
     /// Validates and builds.
     ///
     /// # Errors
@@ -600,5 +651,111 @@ impl DispatchJobBuilder {
         }
         job.validate()?;
         Ok(job)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fw_core::parse_instant;
+    use jiff::SignedDuration;
+    use serde_json::Value;
+
+    use super::*;
+
+    fn payload_map(job: &DispatchJob) -> serde_json::Map<String, Value> {
+        let text = job.payload_json("job-1", "corr-1", "acme").unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn a_job_is_scheduled_and_bounded_only_when_asked() {
+        let plain = DispatchJob::builder("test:things:remind", "https://hooks.example.com/n")
+            .build()
+            .unwrap();
+        assert_eq!(plain.scheduled_for(), None);
+        assert_eq!(plain.expires_at(), None);
+        let plain_map = payload_map(&plain);
+        assert!(!plain_map.contains_key("scheduledFor"), "{plain_map:?}");
+        assert!(!plain_map.contains_key("expiresAt"), "{plain_map:?}");
+
+        let due = parse_instant("2026-12-06T09:30:00Z").unwrap();
+        let exp = due.checked_add(SignedDuration::from_hours(24)).unwrap();
+        let timed = DispatchJob::builder("test:things:remind", "https://hooks.example.com/n")
+            .scheduled_for(due)
+            .expires_at(exp)
+            .build()
+            .unwrap();
+        assert_eq!(timed.scheduled_for(), Some(due));
+        assert_eq!(timed.expires_at(), Some(exp));
+        let timed_map = payload_map(&timed);
+        assert_eq!(timed_map["scheduledFor"], "2026-12-06T09:30:00Z");
+        assert_eq!(timed_map["expiresAt"], "2026-12-07T09:30:00Z");
+    }
+
+    #[test]
+    fn timer_instants_are_written_in_utc_with_javas_fraction() {
+        let due_sast = parse_instant("2026-12-06T11:30:00.481+02:00").unwrap();
+        let job = DispatchJob::builder("test:things:remind", "https://hooks.example.com/n")
+            .scheduled_for(due_sast)
+            .build()
+            .unwrap();
+        let m = payload_map(&job);
+        assert_eq!(m["scheduledFor"], "2026-12-06T09:30:00.481Z");
+        assert!(!m.contains_key("expiresAt"));
+
+        // Microseconds and nanoseconds keep Java's 3/6/9-digit grouping
+        let sched_ns = parse_instant("2026-12-05T00:00:00.123456789Z").unwrap();
+        let exp_ns = parse_instant("2026-12-05T00:00:00.12345679Z").unwrap();
+        let job_ns = DispatchJob::builder("test:things:remind", "https://hooks.example.com/n")
+            .scheduled_for(sched_ns)
+            .expires_at(exp_ns)
+            .build()
+            .unwrap();
+        let m_ns = payload_map(&job_ns);
+        assert_eq!(m_ns["scheduledFor"], "2026-12-05T00:00:00.123456789Z");
+        assert_eq!(m_ns["expiresAt"], "2026-12-05T00:00:00.123456790Z");
+    }
+
+    #[test]
+    fn timer_fields_are_written_last_after_idempotency_key() {
+        let due = parse_instant("2026-12-06T09:30:00Z").unwrap();
+        let exp = due.checked_add(SignedDuration::from_hours(1)).unwrap();
+        let job = DispatchJob::builder("test:things:remind", "https://hooks.example.com/n")
+            .idempotency_key("remind:ord_1")
+            .expires_at(exp)
+            .scheduled_for(due)
+            .build()
+            .unwrap();
+        let got = job.payload_json("job-1", "corr-1", "acme").unwrap();
+        let want = r#""idempotencyKey":"remind:ord_1","scheduledFor":"2026-12-06T09:30:00Z","expiresAt":"2026-12-06T10:30:00Z"}"#;
+        assert!(got.ends_with(want), "got {got}\nwant suffix {want}");
+    }
+
+    #[test]
+    fn timer_fields_are_validated() {
+        let due = parse_instant("2026-12-06T09:30:00Z").unwrap();
+        let earlier = due.checked_sub(SignedDuration::from_secs(1)).unwrap();
+        let same_other_tz = parse_instant("2026-12-06T11:30:00+02:00").unwrap();
+        for (name, exp) in [
+            ("expiry at due instant", due),
+            ("expiry before due", earlier),
+            ("same instant in another offset", same_other_tz),
+        ] {
+            let err = DispatchJob::builder("test:things:remind", "https://hooks.example.com/n")
+                .scheduled_for(due)
+                .expires_at(exp)
+                .build()
+                .expect_err(name);
+            assert_eq!(
+                err.to_string(),
+                "expiresAt must be after scheduledFor",
+                "{name}"
+            );
+        }
+        // Expiry alone is allowed
+        DispatchJob::builder("test:things:remind", "https://hooks.example.com/n")
+            .expires_at(due)
+            .build()
+            .unwrap();
     }
 }

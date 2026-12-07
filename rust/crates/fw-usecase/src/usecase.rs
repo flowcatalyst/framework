@@ -18,7 +18,7 @@ use tokio::time::{self, Instant};
 use crate::error::{ErrorCode, ErrorKind, UseCaseError};
 use crate::event::{DomainEvent, ErasedEvent};
 use crate::outbox::{AuditData, AuditEntry, OutboxWriter, Sink, SinkError};
-use crate::plan::{Applied, Plan, StepEvent};
+use crate::plan::{Applied, Plan, Step, StepAction, StepEvent};
 use crate::push::{DEFAULT_MAX_DATA_BYTES, insert_hosted_push};
 
 /// A use-case name, `[a-z][a-z0-9-]*`, for logs, metrics and the audit row; checked during
@@ -769,31 +769,65 @@ impl UseCases {
         name: &str,
         ctx: &Context,
         audit_data: Option<AuditData>,
-        plan: Plan<'_, E>,
+        mut plan: Plan<'_, E>,
         joined: Option<&mut Tx>,
     ) -> Attempt<E> {
         // Idempotent no-op: no transaction, nothing written.
-        let Some(ref result_event) = plan.result else {
+        let Some(result_event) = plan.result.take() else {
+            if !plan.steps.is_empty() || !plan.jobs.is_empty() || !plan.pushes.is_empty() {
+                tracing::error!(
+                    use_case = name,
+                    "BUG: a NoChange plan must not carry steps, dispatch jobs or pushes"
+                );
+                return fail(UseCaseError::internal(ErrorCode::of("EXECUTE")));
+            }
             return Attempt::Done(Ok(Committed::no_change(plan.no_change_reason)));
         };
 
-        // Append-only plan check: appends must accompany at least one aggregate write.
+        // Step 3 checks before opening a transaction: aggregate client scoping, append-only
+        // refusal, outbox item validity, and module statement client scoping.
         let mut has_aggregate = false;
         let mut has_append = false;
         for step in &plan.steps {
-            if let Some(write) = &step.write {
-                if let Some((client, _, _)) = write.aggregate() {
-                    has_aggregate = true;
+            match &step.action {
+                StepAction::None | StepAction::AfterCommit(_) => {}
+                StepAction::Persist(write) => {
+                    if let Some((client, _, _)) = write.aggregate() {
+                        has_aggregate = true;
+                        if client != ctx.client() {
+                            tracing::error!(
+                                use_case = name,
+                                client = %ctx.client(),
+                                "BUG: use case planned a write for an aggregate of another client"
+                            );
+                            return fail(UseCaseError::internal(ErrorCode::of(
+                                "CROSS_CLIENT_WRITE",
+                            )));
+                        }
+                    } else {
+                        has_append = true;
+                    }
+                }
+                StepAction::Item { item, .. } => {
+                    if let Some(problem) = item.problem() {
+                        tracing::error!(
+                            use_case = name,
+                            problem,
+                            "BUG: use case planned a malformed outbox item"
+                        );
+                        return fail(UseCaseError::internal(ErrorCode::of("INVALID_OUTBOX_ITEM")));
+                    }
+                }
+                StepAction::Statement { client, .. } => {
                     if client != ctx.client() {
                         tracing::error!(
                             use_case = name,
                             client = %ctx.client(),
-                            "BUG: use case planned a write for an aggregate of another client"
+                            statement_client = %client,
+                            "BUG: use case planned a statement for another client"
                         );
                         return fail(UseCaseError::internal(ErrorCode::of("CROSS_CLIENT_WRITE")));
                     }
-                } else {
-                    has_append = true;
                 }
             }
         }
@@ -813,7 +847,7 @@ impl UseCases {
             }
         }
 
-        let audit = self.audit_entry(name, ctx, audit_data, result_event, &plan);
+        let audit = self.audit_entry(name, ctx, audit_data, &result_event, &plan);
 
         if let Some(tx) = joined {
             let sp = format!(
@@ -823,7 +857,7 @@ impl UseCases {
             if let Err(e) = tx.savepoint(&sp).await {
                 return self.failure(name, "BEGIN", UseCaseError::failure(e));
             }
-            match AssertUnwindSafe(self.persist(ctx, result_event, &plan, &audit, tx))
+            match AssertUnwindSafe(self.persist(ctx, &result_event, &mut plan, &audit, tx))
                 .catch_unwind()
                 .await
             {
@@ -831,10 +865,8 @@ impl UseCases {
                     if let Err(e) = tx.release_savepoint(&sp).await {
                         return self.failure(name, "COMMIT", UseCaseError::failure(e));
                     }
-                    let Some(ev) = plan.result else {
-                        return Attempt::Done(Ok(Committed::no_change(None)));
-                    };
-                    Attempt::Done(Ok(Committed::changed(ev)))
+                    run_after_commit(name, &mut plan.steps);
+                    Attempt::Done(Ok(Committed::changed(result_event)))
                 }
                 Ok(Ok(Persisted::Stale)) => {
                     rollback_savepoint(tx, &sp).await;
@@ -854,7 +886,7 @@ impl UseCases {
                 Ok(tx) => tx,
                 Err(e) => return self.failure(name, "BEGIN", UseCaseError::failure(e)),
             };
-            match AssertUnwindSafe(self.persist(ctx, result_event, &plan, &audit, &mut tx))
+            match AssertUnwindSafe(self.persist(ctx, &result_event, &mut plan, &audit, &mut tx))
                 .catch_unwind()
                 .await
             {
@@ -871,10 +903,8 @@ impl UseCases {
             }
             match tx.commit().await {
                 Ok(()) => {
-                    let Some(ev) = plan.result else {
-                        return Attempt::Done(Ok(Committed::no_change(None)));
-                    };
-                    Attempt::Done(Ok(Committed::changed(ev)))
+                    run_after_commit(name, &mut plan.steps);
+                    Attempt::Done(Ok(Committed::changed(result_event)))
                 }
                 Err(e) => self.failure(name, "COMMIT", UseCaseError::failure(e)),
             }
@@ -885,28 +915,42 @@ impl UseCases {
         &self,
         ctx: &Context,
         result_event: &E,
-        plan: &Plan<'_, E>,
+        plan: &mut Plan<'_, E>,
         audit: &AuditEntry,
         tx: &mut Tx,
     ) -> Result<Persisted, (&'static str, UseCaseError)> {
-        for step in &plan.steps {
-            let Some(write) = &step.write else { continue };
-            match write.apply(tx).await {
-                Ok(Applied::Done) => {}
-                Ok(Applied::Stale) => return Ok(Persisted::Stale),
-                Ok(Applied::TooMany(n)) => {
-                    let (entity, id) = write
-                        .aggregate()
-                        .map_or(("append", ""), |(_, t, id)| (t, id));
-                    tracing::error!(
-                        entity,
-                        id,
-                        rows = n,
-                        "BUG: a repository write affected more than one row"
-                    );
-                    return Err(("PERSIST", UseCaseError::internal(ErrorCode::of("PERSIST"))));
+        let sink = &self.0.sink;
+        for step in &mut plan.steps {
+            match &mut step.action {
+                StepAction::None | StepAction::AfterCommit(_) => {}
+                StepAction::Persist(write) => match write.apply(tx).await {
+                    Ok(Applied::Done) => {}
+                    Ok(Applied::Stale) => return Ok(Persisted::Stale),
+                    Ok(Applied::TooMany(n)) => {
+                        let (entity, id) = write
+                            .aggregate()
+                            .map_or(("append", ""), |(_, t, id)| (t, id));
+                        tracing::error!(
+                            entity,
+                            id,
+                            rows = n,
+                            "BUG: a repository write affected more than one row"
+                        );
+                        return Err(("PERSIST", UseCaseError::internal(ErrorCode::of("PERSIST"))));
+                    }
+                    Err(e) => return Err(("PERSIST", UseCaseError::failure(e))),
+                },
+                StepAction::Item { item, on_written } => {
+                    sink.write_item(tx, ctx, item)
+                        .await
+                        .map_err(|e| ("OUTBOX", sink_failure(e)))?;
+                    if let Some(cb) = on_written.take() {
+                        cb();
+                    }
                 }
-                Err(e) => return Err(("PERSIST", UseCaseError::failure(e))),
+                StepAction::Statement { write, .. } => {
+                    write(tx).await.map_err(|e| ("PERSIST", e))?;
+                }
             }
         }
         let events: Vec<&dyn ErasedEvent> = plan
@@ -918,7 +962,6 @@ impl UseCases {
                 StepEvent::None => None,
             })
             .collect();
-        let sink = &self.0.sink;
         sink.write_events(tx, ctx, &events)
             .await
             .map_err(|e| ("OUTBOX", sink_failure(e)))?;
@@ -963,12 +1006,13 @@ impl UseCases {
         plan: &Plan<'_, E>,
     ) -> AuditEntry {
         let first = DomainEvent::metadata(result_event);
-        let (entity_type, entity_id) = match plan
-            .steps
-            .iter()
-            .filter_map(|s| s.write.as_ref())
-            .find_map(|w| w.aggregate())
-        {
+        let (entity_type, entity_id) = match plan.steps.iter().find_map(|s| match &s.action {
+            StepAction::Persist(w) => w.aggregate(),
+            StepAction::None
+            | StepAction::Item { .. }
+            | StepAction::Statement { .. }
+            | StepAction::AfterCommit(_) => None,
+        }) {
             Some((_, t, id)) => (t.to_owned(), id.to_owned()),
             None => {
                 // domain.aggregate.id, where the id may itself contain dots
@@ -1041,6 +1085,20 @@ impl UseCases {
     fn panicked<E>(&self, name: &str, step: &'static str) -> Attempt<E> {
         tracing::error!(use_case = name, step, "use case panicked");
         fail(internal(step))
+    }
+}
+
+fn run_after_commit(name: &str, steps: &mut [Step<'_>]) {
+    for step in steps {
+        if let StepAction::AfterCommit(cb) = &mut step.action
+            && let Some(f) = cb.take()
+            && panic::catch_unwind(AssertUnwindSafe(f)).is_err()
+        {
+            tracing::error!(
+                use_case = name,
+                "an after-commit function panicked; the run stays committed"
+            );
+        }
     }
 }
 
