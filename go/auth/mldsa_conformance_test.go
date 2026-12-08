@@ -70,8 +70,10 @@ func TestMLDSATokenVectors(t *testing.T) {
 				p.keys[kid] = k
 			}
 			p.fetchedAt = &now
-			got := "valid"
+			var got string
 			switch r := (&PlatformTokens{platform: p, clock: clock}).Verify(t.Context(), c.Token).(type) {
+			case Valid:
+				got = "valid"
 			case Invalid:
 				got = r.Reason
 			case Unavailable:

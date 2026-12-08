@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -513,7 +514,7 @@ func resize(sig []byte, how Signing) []byte {
 	if how == SigningShortSignature {
 		return sig[:len(sig)-1]
 	}
-	return append(sig[:len(sig):len(sig)], 0)
+	return append(slices.Clip(sig), 0)
 }
 
 // signPQ is the ML-DSA-65 counterpart of the RS256 signing modes: pure ML-DSA-65, empty context,
@@ -540,6 +541,7 @@ func signPQ(header, claims map[string]any, key *mldsa.PrivateKey, how Signing) s
 		return part(header) + "." + part(changed) + "." + b64.EncodeToString(sig)
 	case SigningShortSignature, SigningLongSignature:
 		sig = resize(sig, how)
+	case SigningNormal, SigningNone, SigningHS256WithPublicKey, SigningOtherKey:
 	}
 	return signed + "." + b64.EncodeToString(sig)
 }
