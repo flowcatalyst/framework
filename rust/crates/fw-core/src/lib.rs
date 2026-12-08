@@ -27,6 +27,7 @@ pub mod background;
 mod clock;
 pub mod config;
 pub mod context;
+pub mod errlog;
 pub mod health;
 mod ids;
 mod instant;
@@ -44,14 +45,19 @@ pub use app::{
     launch, settings,
 };
 pub use clock::{Clock, FixedClock, ManualClock, SystemClock};
+pub use config::{ConfigSchemaOutput, SectionSchema, SettingSchema};
 pub use context::{
     Actor, ApplicationCode, CausationId, ClientId, ClientResult, ClientTaskError, Context,
     CorrelationId, ExecutionId, IdTextError, Permission, PrincipalId, PrincipalKind, TIER_ANCHOR,
     each_client,
 };
+pub use errlog::{ErrorFields, ErrorOrigin, Fielder, Reported, ReportedBox, ReportedError};
 pub use ids::{Id, IdError, IdKind, IdPrefix, IdPrefixError, Ids};
 pub use instant::{instant_serde, instant_text, parse_instant};
-pub use module::{DeclarationCommand, Declarations, MigrationFile, MigrationSet, Module, ModuleId};
+pub use module::{
+    CommandInfo, DeclarationCommand, Declarations, DeclaredSnapshot, MigrationFile, MigrationSet,
+    Module, ModuleId,
+};
 pub use problem::{Problem, StartupError};
 pub use secret::Secret;
 pub use service_error::{

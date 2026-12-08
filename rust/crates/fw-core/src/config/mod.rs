@@ -12,6 +12,7 @@ mod instances;
 mod key;
 mod keyrules;
 mod raw;
+mod schema;
 mod setting;
 mod status;
 mod types;
@@ -29,12 +30,17 @@ pub use instances::{
 };
 pub use key::{Key, KeyError, env_name};
 pub use keyrules::{ComponentClaim, KeyRules, RemovedKey, framework_removed_keys};
+pub use schema::{ConfigSchemaOutput, SectionSchema, SettingSchema};
 pub use setting::{Optional, Present, Setting, SettingHandle};
 pub use status::{
     ConfigUri, SettingState, SettingStatus, duration_iso8601, is_credential_key, strip_url,
 };
 pub use types::{ConfigEnum, NoDefault, SettingType};
 
+pub(crate) use schema::{
+    format_aligned_table, render_config_schema_json, render_config_schema_table,
+    render_config_schema_yaml, section_schema_of, setting_schema_of, write_json_string,
+};
 pub(crate) use setting::{ErasedSetting, Resolved};
 
 use crate::problem::Problem;

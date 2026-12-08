@@ -2,6 +2,7 @@
 //! resilience contract section 1.8 & 10), so the HTTP crate does not depend on the use-case or
 //! HTTP-client crates.
 
+use std::any;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
@@ -9,6 +10,8 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
+
+use crate::errlog::{ErrorOrigin, ReportedError};
 
 /// An error with an HTTP status, an `UPPER_SNAKE` code, a message safe to show a caller, and
 /// details.
@@ -21,6 +24,50 @@ pub trait ServiceError {
     fn message(&self) -> &str;
     /// Details (a string map; empty when there are none).
     fn details(&self) -> &BTreeMap<String, String>;
+
+    /// Optional error kind for structured logging (e.g. a use-case kind such as `"internal"`).
+    fn error_kind(&self) -> Option<&str> {
+        None
+    }
+
+    /// The Rust type name of this error for structured logging (`error_type`).
+    fn error_type(&self) -> &'static str {
+        any::type_name::<Self>()
+    }
+
+    /// Where the error was made, for structured logging (tracing contract section 9 rule 7).
+    /// Never included in the caller-facing message, details, or HTTP envelope.
+    fn origin(&self) -> Option<ErrorOrigin> {
+        None
+    }
+
+    /// Underlying internal cause for structured logging, kept out of the caller-facing message.
+    fn error_cause(&self) -> Option<&(dyn Error + 'static)> {
+        None
+    }
+
+    /// Whether the framework already logged this failure at `ERROR` (tracing contract section 9
+    /// rule 8).
+    fn reported(&self) -> bool {
+        false
+    }
+
+    /// Alias for [`ServiceError::reported`].
+    fn is_reported(&self) -> bool {
+        self.reported()
+    }
+
+    /// Marks this error as already reported, when supported by the concrete error type.
+    fn mark_reported(&mut self) {}
+
+    /// Wraps this error in a [`ReportedError`] marked as already reported so outer boundaries do
+    /// not log a second `ERROR` line.
+    fn with_reported(self) -> ReportedError<Self>
+    where
+        Self: Sized,
+    {
+        ReportedError::new(self)
+    }
 }
 
 /// Information returned when an error represents a temporarily unavailable dependency (such as an

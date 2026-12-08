@@ -23,12 +23,16 @@ use crate::BoxFuture;
 use crate::background::Background;
 use crate::clock::{Clock, SystemClock};
 use crate::config::{
-    self, Config, ConfigEnum, Environment, Key, KeyRules, Present, Setting, SettingHandle,
+    self, Config, ConfigEnum, Environment, Key, KeyRules, Present, SectionSchema, Setting,
+    SettingHandle, SettingSchema,
 };
 use crate::health::Health;
 use crate::ids::Ids;
 use crate::metrics::{MAX_SERIES_LIMIT, Metrics};
-use crate::module::{DeclState, Declarations, MigrationSet, Module, ModuleId, is_lower_code};
+use crate::module::{
+    CommandInfo, DeclState, DeclarationCommand, Declarations, DeclaredSnapshot, MigrationSet,
+    Module, ModuleId, is_lower_code,
+};
 use crate::problem::{Problem, StartupError};
 use crate::service_error::{DrainSignal, Unavailability};
 
@@ -118,7 +122,103 @@ pub mod settings {
         Key::of("app.metrics.max-series"),
         "Most series one metric may hold (1 to 100000); further label combinations are dropped.",
     )
-    .default(1000);
+    .default(1000)
+    .with_range("1..=100000");
+}
+
+enum OutputFormat {
+    Table,
+    Json,
+    Yaml,
+}
+
+fn parse_format_args(args: &[String]) -> Option<OutputFormat> {
+    match args {
+        [] => Some(OutputFormat::Table),
+        [flag] if flag == "--json" || flag == "--format=json" => Some(OutputFormat::Json),
+        [flag] if flag == "--yaml" || flag == "--format=yaml" => Some(OutputFormat::Yaml),
+        [flag, value] if flag == "--format" && value == "json" => Some(OutputFormat::Json),
+        [flag, value] if flag == "--format" && value == "yaml" => Some(OutputFormat::Yaml),
+        _ => None,
+    }
+}
+
+struct ListCommand;
+
+impl DeclarationCommand for ListCommand {
+    fn name(&self) -> &'static str {
+        "list"
+    }
+
+    fn description(&self) -> &'static str {
+        "List every declared command of this application."
+    }
+
+    fn run(&self, _args: Vec<String>, _out: &mut dyn Write) -> ExitCode {
+        ExitCode::SUCCESS
+    }
+
+    fn run_with_snapshot(
+        &self,
+        snapshot: &DeclaredSnapshot,
+        args: Vec<String>,
+        out: &mut dyn Write,
+    ) -> ExitCode {
+        let Some(format) = parse_format_args(&args) else {
+            if writeln!(out, "usage: list [--json | --yaml]").is_err() {
+                return ExitCode::FAILURE;
+            }
+            return ExitCode::from(2);
+        };
+        let rendered = match format {
+            OutputFormat::Table => snapshot.commands_table(),
+            OutputFormat::Json => format!("{}\n", snapshot.commands_json()),
+            OutputFormat::Yaml => snapshot.commands_yaml(),
+        };
+        if out.write_all(rendered.as_bytes()).is_err() {
+            return ExitCode::FAILURE;
+        }
+        ExitCode::SUCCESS
+    }
+}
+
+struct ConfigSchemaCommand;
+
+impl DeclarationCommand for ConfigSchemaCommand {
+    fn name(&self) -> &'static str {
+        "config-schema"
+    }
+
+    fn description(&self) -> &'static str {
+        "Print every declared configuration setting, its type, default, and environment variable."
+    }
+
+    fn run(&self, _args: Vec<String>, _out: &mut dyn Write) -> ExitCode {
+        ExitCode::SUCCESS
+    }
+
+    fn run_with_snapshot(
+        &self,
+        snapshot: &DeclaredSnapshot,
+        args: Vec<String>,
+        out: &mut dyn Write,
+    ) -> ExitCode {
+        let Some(format) = parse_format_args(&args) else {
+            if writeln!(out, "usage: config-schema [--json | --yaml]").is_err() {
+                return ExitCode::FAILURE;
+            }
+            return ExitCode::from(2);
+        };
+        let rendered = match format {
+            OutputFormat::Table => snapshot.config_schema_table(),
+            OutputFormat::Json => format!("{}\n", snapshot.config_schema_json()),
+            OutputFormat::Yaml => snapshot.config_schema_yaml(),
+        };
+        if out.write_all(rendered.as_bytes()).is_err() {
+            return ExitCode::FAILURE;
+        }
+        ExitCode::SUCCESS
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -161,6 +261,8 @@ impl AppBuilder {
         let core = {
             let mut d = Declarations::new(CORE, &mut decl);
             d.claim_component("app");
+            d.declaration_command(ListCommand);
+            d.declaration_command(ConfigSchemaCommand);
             CoreHandles {
                 drain: d.setting(settings::SHUTDOWN_DRAIN),
                 health_timeout: d.setting(settings::HEALTH_TIMEOUT),
@@ -189,20 +291,41 @@ impl AppBuilder {
         self
     }
 
-    /// Runs a declaration-phase command (e.g. `openapi`) without loading config or building
-    /// services. Returns `None` when no module declared a command with `name`.
+    /// Returns a read-only snapshot of every declared module, command, setting schema, instance
+    /// section schema, and claimed configuration component.
+    #[must_use]
+    pub fn declared_snapshot(&self) -> DeclaredSnapshot {
+        self.decl.snapshot()
+    }
+
+    /// Returns introspectable schemas for every declared top-level setting, sorted by key.
+    #[must_use]
+    pub fn setting_schemas(&self) -> Vec<SettingSchema> {
+        self.decl.setting_schemas()
+    }
+
+    /// Returns introspectable schemas for every declared instance section, sorted by path.
+    #[must_use]
+    pub fn section_schemas(&self) -> Vec<SectionSchema> {
+        self.decl.section_schemas()
+    }
+
+    /// Runs a declaration-phase command (e.g. `list`, `config-schema`, `openapi`, `mcp-tools`)
+    /// without loading config or building services. Returns `None` when no module declared a
+    /// command with `name`.
     pub fn run_declaration_command(
         &self,
         name: &str,
         args: Vec<String>,
         out: &mut dyn Write,
     ) -> Option<ExitCode> {
-        let cmd = self
+        let (_, cmd) = self
             .decl
             .declaration_commands
             .iter()
-            .find(|c| c.name() == name)?;
-        Some(cmd.run(args, out))
+            .find(|(_, c)| c.name() == name)?;
+        let snapshot = self.declared_snapshot();
+        Some(cmd.run_with_snapshot(&snapshot, args, out))
     }
 
     /// The environment variables to read (tests: a fixed map).
@@ -269,6 +392,7 @@ impl AppBuilder {
             mut decl,
             core,
         } = self;
+        let snapshot = decl.snapshot();
         let dir = config_dir.unwrap_or_else(|| PathBuf::from("config"));
         let mut problems = mem::take(&mut decl.problems);
         let rules = if apply_key_rules {
@@ -345,6 +469,7 @@ impl AppBuilder {
             health,
             background,
             migrations: decl.migrations,
+            snapshot,
         })
     }
 }
@@ -365,6 +490,7 @@ pub struct Configured {
     health: Health,
     background: Background,
     migrations: Vec<MigrationSet>,
+    snapshot: DeclaredSnapshot,
 }
 
 impl fmt::Debug for Configured {
@@ -404,6 +530,7 @@ impl Configured {
             health: self.health,
             background: self.background,
             migrations: self.migrations,
+            snapshot: self.snapshot,
             started: Vec::new(),
             shutdown: Vec::new(),
             commands: Vec::new(),
@@ -417,6 +544,13 @@ impl Configured {
         if let Err(e) = result {
             problems.extend(e.problems().iter().cloned());
         }
+        let declaration_names: HashSet<&str> = boot
+            .snapshot
+            .commands
+            .iter()
+            .filter(|c| c.phase == "declaration")
+            .map(|c| c.name.as_str())
+            .collect();
         let mut names = HashSet::new();
         for c in &boot.commands {
             let name = c.name();
@@ -426,7 +560,7 @@ impl Configured {
                     Some(name),
                     "command name must match [a-z][a-z0-9-]*",
                 ));
-            } else if !names.insert(name) {
+            } else if declaration_names.contains(name) || !names.insert(name) {
                 problems.push(Problem::new(None, Some(name), "command claimed twice"));
             }
         }
@@ -450,6 +584,7 @@ pub struct Boot {
     health: Health,
     background: Background,
     migrations: Vec<MigrationSet>,
+    snapshot: DeclaredSnapshot,
     started: Vec<(String, StartedAction)>,
     shutdown: Vec<(String, ShutdownAction)>,
     commands: Vec<Arc<dyn Command>>,
@@ -574,6 +709,11 @@ pub trait Command: Send + Sync {
     /// The name claimed as the first argument, `[a-z][a-z0-9-]*`.
     fn name(&self) -> &'static str;
 
+    /// Short human-readable description shown by command listings.
+    fn description(&self) -> &'static str {
+        ""
+    }
+
     /// Runs with the remaining arguments, writing to `out`.
     fn run<'a>(
         &'a self,
@@ -600,6 +740,27 @@ impl Built {
     #[must_use]
     pub fn has_command(&self, name: &str) -> bool {
         self.boot.commands.iter().any(|c| c.name() == name)
+    }
+
+    /// Every command registered on this application (default `serve`, declaration-phase commands,
+    /// declared boot commands, and any runtime boot commands added directly on [`Boot`]), sorted
+    /// by name.
+    #[must_use]
+    pub fn command_infos(&self) -> Vec<CommandInfo> {
+        let mut cmds = self.boot.snapshot.commands.clone();
+        let existing: HashSet<String> = cmds.iter().map(|c| c.name.clone()).collect();
+        for c in &self.boot.commands {
+            if !existing.contains(c.name()) {
+                cmds.push(CommandInfo {
+                    name: c.name().to_owned(),
+                    module: "boot".to_owned(),
+                    phase: "boot".to_owned(),
+                    description: c.description().to_owned(),
+                });
+            }
+        }
+        cmds.sort_by(|a, b| a.name.cmp(&b.name));
+        cmds
     }
 
     /// Runs a claimed command (no started actions, no loops), then the shutdown actions. `None`

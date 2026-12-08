@@ -6,6 +6,7 @@ use std::marker::PhantomData;
 
 use super::key::Key;
 use super::raw::Raw;
+use super::status::is_credential_key;
 use super::types::SettingType;
 
 /// Presence marker: the setting may have no value; read it with [`super::Config::find`].
@@ -32,6 +33,7 @@ pub struct Setting<T: SettingType, P = Optional> {
     description: &'static str,
     default: Option<T::Const>,
     required: bool,
+    range: Option<&'static str>,
     presence: PhantomData<fn() -> (T, P)>,
 }
 
@@ -62,6 +64,7 @@ impl<T: SettingType> Setting<T, Optional> {
             description,
             default: None,
             required: false,
+            range: None,
             presence: PhantomData,
         }
     }
@@ -75,6 +78,7 @@ impl<T: SettingType> Setting<T, Optional> {
             description: self.description,
             default: Some(value),
             required: self.required,
+            range: self.range,
             presence: PhantomData,
         }
     }
@@ -87,6 +91,7 @@ impl<T: SettingType> Setting<T, Optional> {
             description: self.description,
             default: self.default,
             required: true,
+            range: self.range,
             presence: PhantomData,
         }
     }
@@ -127,6 +132,20 @@ impl<T: SettingType, P> Setting<T, P> {
     #[must_use]
     pub fn is_secret(&self) -> bool {
         T::SECRET
+    }
+
+    /// Annotates the setting with a human-readable range or constraint description for
+    /// `config-schema` (for example `"1..=100000"`).
+    #[must_use]
+    pub const fn with_range(mut self, range: &'static str) -> Self {
+        self.range = Some(range);
+        self
+    }
+
+    /// The declared range or constraint description, if any.
+    #[must_use]
+    pub const fn range(&self) -> Option<&'static str> {
+        self.range
     }
 }
 
@@ -179,6 +198,8 @@ pub(crate) trait ErasedSetting: Send + Sync {
     fn is_required(&self) -> bool;
     fn description(&self) -> &'static str;
     fn describe(&self) -> String;
+    fn default_display(&self) -> Option<String>;
+    fn range(&self) -> Option<&'static str>;
     fn resolve(&self, raw: Option<&Raw>) -> Resolved;
 }
 
@@ -197,6 +218,15 @@ impl<T: SettingType, P: 'static> ErasedSetting for Setting<T, P> {
     }
     fn describe(&self) -> String {
         T::describe()
+    }
+    fn default_display(&self) -> Option<String> {
+        if T::SECRET || is_credential_key(self.key.as_str()) {
+            return None;
+        }
+        self.default.map(|c| T::from_const(c).display_value())
+    }
+    fn range(&self) -> Option<&'static str> {
+        self.range
     }
     fn resolve(&self, raw: Option<&Raw>) -> Resolved {
         match raw {

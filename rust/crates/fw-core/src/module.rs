@@ -9,9 +9,13 @@ use std::marker::PhantomData;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::config::{
-    ComponentClaim, Declared, DeclaredSection, InstanceSection, InstancesHandle, Setting,
-    SettingHandle, SettingType,
+    ComponentClaim, Declared, DeclaredSection, InstanceSection, InstancesHandle, SectionSchema,
+    Setting, SettingHandle, SettingSchema, SettingType, format_aligned_table,
+    render_config_schema_json, render_config_schema_table, render_config_schema_yaml,
+    section_schema_of, setting_schema_of, write_json_string,
 };
 use crate::problem::Problem;
 
@@ -149,14 +153,140 @@ impl MigrationSet {
     }
 }
 
+/// Metadata for one CLI command exposed to introspection commands such as `list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandInfo {
+    /// Command name (`[a-z][a-z0-9-]*`).
+    pub name: String,
+    /// Declaring module id (`"core"`, `"http"`, `"mcp"`, ...).
+    pub module: String,
+    /// Execution phase: `"default"`, `"declaration"`, or `"boot"`.
+    pub phase: String,
+    /// Short human-readable description, possibly empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+}
+
+/// Read-only snapshot of everything modules declared during the declaration phase: registered
+/// module ids, CLI commands, configuration setting schemas, instance section schemas, and claimed
+/// configuration components.
+///
+/// Passed to [`DeclarationCommand::run_with_snapshot`] and returned by
+/// [`crate::AppBuilder::declared_snapshot`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredSnapshot {
+    /// Registered module ids in registration order (`core` first).
+    pub modules: Vec<ModuleId>,
+    /// Declared commands sorted by name, including the default `serve` command.
+    pub commands: Vec<CommandInfo>,
+    /// Declared top-level setting schemas sorted by key.
+    pub settings: Vec<SettingSchema>,
+    /// Declared instance section schemas sorted by section path.
+    pub sections: Vec<SectionSchema>,
+    /// Claimed top-level configuration components sorted by component name.
+    pub claimed_components: Vec<ComponentClaim>,
+}
+
+impl DeclaredSnapshot {
+    /// Formats declared commands as an aligned table (`COMMAND  PHASE  MODULE  DESCRIPTION`).
+    #[must_use]
+    pub fn commands_table(&self) -> String {
+        let mut rows: Vec<[String; 4]> = Vec::with_capacity(self.commands.len() + 1);
+        rows.push([
+            "COMMAND".to_owned(),
+            "PHASE".to_owned(),
+            "MODULE".to_owned(),
+            "DESCRIPTION".to_owned(),
+        ]);
+        for c in &self.commands {
+            rows.push([
+                c.name.clone(),
+                c.phase.clone(),
+                c.module.clone(),
+                c.description.clone(),
+            ]);
+        }
+        format_aligned_table(&rows)
+    }
+
+    /// Formats declared commands as a deterministic JSON array matching Go's `list --json`.
+    #[must_use]
+    pub fn commands_json(&self) -> String {
+        let mut out = String::from("[");
+        for (idx, c) in self.commands.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"name\":");
+            write_json_string(&mut out, &c.name);
+            out.push_str(",\"module\":");
+            write_json_string(&mut out, &c.module);
+            out.push_str(",\"phase\":");
+            write_json_string(&mut out, &c.phase);
+            if !c.description.is_empty() {
+                out.push_str(",\"description\":");
+                write_json_string(&mut out, &c.description);
+            }
+            out.push('}');
+        }
+        out.push(']');
+        out
+    }
+
+    /// Formats declared commands as deterministic YAML.
+    #[must_use]
+    pub fn commands_yaml(&self) -> String {
+        serde_norway::to_string(&self.commands).unwrap_or_default()
+    }
+
+    /// Formats declared settings and sections as an aligned table matching Go & Java
+    /// `config-schema`.
+    #[must_use]
+    pub fn config_schema_table(&self) -> String {
+        render_config_schema_table(&self.settings, &self.sections)
+    }
+
+    /// Formats declared settings and sections as deterministic JSON matching Go's
+    /// `config-schema --json`.
+    #[must_use]
+    pub fn config_schema_json(&self) -> String {
+        render_config_schema_json(&self.settings, &self.sections)
+    }
+
+    /// Formats declared settings and sections as deterministic YAML.
+    #[must_use]
+    pub fn config_schema_yaml(&self) -> String {
+        render_config_schema_yaml(&self.settings, &self.sections)
+    }
+}
+
 /// A command that runs in the declaration phase (no configuration, database, or network needed),
-/// such as `openapi` (OpenAPI contract section 9).
+/// such as `list`, `config-schema`, `openapi`, or `mcp-tools`.
 pub trait DeclarationCommand: Send + Sync {
     /// The name claimed as the first argument, `[a-z][a-z0-9-]*`.
     fn name(&self) -> &'static str;
 
+    /// Short human-readable description shown by the built-in `list` command.
+    fn description(&self) -> &'static str {
+        ""
+    }
+
     /// Runs synchronously with the remaining arguments, writing output to `out`.
     fn run(&self, args: Vec<String>, out: &mut dyn Write) -> ExitCode;
+
+    /// Runs synchronously with access to the application's [`DeclaredSnapshot`].
+    ///
+    /// Defaults to forwarding to [`DeclarationCommand::run`], so commands that do not inspect
+    /// declarations only need to implement `run`.
+    fn run_with_snapshot(
+        &self,
+        _snapshot: &DeclaredSnapshot,
+        args: Vec<String>,
+        out: &mut dyn Write,
+    ) -> ExitCode {
+        self.run(args, out)
+    }
 }
 
 /// Everything modules declared, in declaration order.
@@ -167,8 +297,82 @@ pub(crate) struct DeclState {
     pub(crate) sections: Vec<DeclaredSection>,
     pub(crate) migrations: Vec<MigrationSet>,
     pub(crate) claims: Vec<ComponentClaim>,
-    pub(crate) declaration_commands: Vec<Arc<dyn DeclarationCommand>>,
+    pub(crate) declaration_commands: Vec<(ModuleId, Arc<dyn DeclarationCommand>)>,
+    pub(crate) declared_boot_commands: Vec<CommandInfo>,
     pub(crate) problems: Vec<Problem>,
+}
+
+impl DeclState {
+    pub(crate) fn setting_schemas(&self) -> Vec<SettingSchema> {
+        let mut out: Vec<SettingSchema> = self
+            .settings
+            .iter()
+            .map(|d| setting_schema_of(&d.module, d.setting.as_ref()))
+            .collect();
+        out.sort_by(|a, b| a.key.cmp(&b.key).then_with(|| a.module.cmp(&b.module)));
+        out
+    }
+
+    pub(crate) fn section_schemas(&self) -> Vec<SectionSchema> {
+        let mut out: Vec<SectionSchema> = self
+            .sections
+            .iter()
+            .map(|s| section_schema_of(&s.module, &s.section))
+            .collect();
+        out.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.module.cmp(&b.module)));
+        out
+    }
+
+    pub(crate) fn snapshot(&self) -> DeclaredSnapshot {
+        let mut commands = Vec::with_capacity(
+            1 + self.declaration_commands.len() + self.declared_boot_commands.len(),
+        );
+        commands.push(CommandInfo {
+            name: "serve".to_owned(),
+            module: "core".to_owned(),
+            phase: "default".to_owned(),
+            description: "Start the application.".to_owned(),
+        });
+        for (module, cmd) in &self.declaration_commands {
+            commands.push(CommandInfo {
+                name: cmd.name().to_owned(),
+                module: module.as_str().to_owned(),
+                phase: "declaration".to_owned(),
+                description: cmd.description().to_owned(),
+            });
+        }
+        commands.extend(self.declared_boot_commands.iter().cloned());
+        commands.sort_by(|a, b| a.name.cmp(&b.name));
+
+        let mut claimed_components = self.claims.clone();
+        claimed_components.sort_by(|a, b| {
+            a.component
+                .cmp(&b.component)
+                .then_with(|| a.module.cmp(&b.module))
+        });
+
+        DeclaredSnapshot {
+            modules: self.modules.clone(),
+            commands,
+            settings: self.setting_schemas(),
+            sections: self.section_schemas(),
+            claimed_components,
+        }
+    }
+
+    fn find_claimed_command_module(&self, name: &str) -> Option<&str> {
+        if let Some((m, _)) = self
+            .declaration_commands
+            .iter()
+            .find(|(_, c)| c.name() == name)
+        {
+            return Some(m.as_str());
+        }
+        if let Some(info) = self.declared_boot_commands.iter().find(|c| c.name == name) {
+            return Some(info.module.as_str());
+        }
+        None
+    }
 }
 
 /// What a module declares through, during [`crate::AppBuilder::module`].
@@ -238,8 +442,58 @@ impl<'a> Declarations<'a> {
         });
     }
 
-    /// Registers a declaration-phase command (e.g. `openapi`), runnable before configuration.
+    /// Registers a declaration-phase command (e.g. `openapi`, `mcp-tools`), runnable before
+    /// configuration. Claiming a duplicate or invalid name records a start-up problem.
     pub fn declaration_command(&mut self, command: impl DeclarationCommand + 'static) {
-        self.state.declaration_commands.push(Arc::new(command));
+        let name = command.name();
+        if !is_lower_code(name) {
+            self.state.problems.push(Problem::new(
+                Some(self.module.as_str()),
+                Some(name),
+                "command name must match [a-z][a-z0-9-]*",
+            ));
+            return;
+        }
+        if let Some(first) = self.state.find_claimed_command_module(name) {
+            let first = first.to_owned();
+            self.state.problems.push(Problem::new(
+                Some(self.module.as_str()),
+                Some(name),
+                format!("command claimed twice (first by module '{first}')"),
+            ));
+            return;
+        }
+        self.state
+            .declaration_commands
+            .push((self.module, Arc::new(command)));
+    }
+
+    /// Declares a build/boot-phase CLI command (such as `sync`) so the built-in `list` command
+    /// displays it without loading configuration or starting infrastructure. Bind its handler
+    /// during build via [`crate::Boot::command`].
+    pub fn command(&mut self, name: &'static str, description: &'static str) {
+        if !is_lower_code(name) {
+            self.state.problems.push(Problem::new(
+                Some(self.module.as_str()),
+                Some(name),
+                "command name must match [a-z][a-z0-9-]*",
+            ));
+            return;
+        }
+        if let Some(first) = self.state.find_claimed_command_module(name) {
+            let first = first.to_owned();
+            self.state.problems.push(Problem::new(
+                Some(self.module.as_str()),
+                Some(name),
+                format!("command claimed twice (first by module '{first}')"),
+            ));
+            return;
+        }
+        self.state.declared_boot_commands.push(CommandInfo {
+            name: name.to_owned(),
+            module: self.module.as_str().to_owned(),
+            phase: "boot".to_owned(),
+            description: description.to_owned(),
+        });
     }
 }

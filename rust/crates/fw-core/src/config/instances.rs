@@ -33,6 +33,26 @@ pub enum KeyType {
     StringList,
 }
 
+impl KeyType {
+    /// Human-readable description of the accepted type, matching [`super::SettingType`].
+    #[must_use]
+    pub const fn describe(self) -> &'static str {
+        match self {
+            Self::String | Self::Secret => "a string",
+            Self::Integer => "an integer",
+            Self::Boolean => "true or false",
+            Self::Duration => "a duration such as 500ms, 30s, 5m, 2h, 1d or PT30S",
+            Self::StringList => "a list of strings (YAML list, or comma-separated text)",
+        }
+    }
+
+    /// Whether values of this key type are secrets.
+    #[must_use]
+    pub const fn is_secret(self) -> bool {
+        matches!(self, Self::Secret)
+    }
+}
+
 /// One key a driver reads from its instance section, as a path below the instance
 /// (`url`, `pool.max`).
 #[derive(Debug, Clone, Copy)]
@@ -59,6 +79,24 @@ impl KeySpec {
         self.required = true;
         self
     }
+
+    /// The key path relative to the instance (e.g. `"url"`, `"pool.max"`).
+    #[must_use]
+    pub const fn path(&self) -> &'static str {
+        self.path
+    }
+
+    /// The key's type.
+    #[must_use]
+    pub const fn key_type(&self) -> KeyType {
+        self.ty
+    }
+
+    /// Whether the key is required.
+    #[must_use]
+    pub const fn is_required(&self) -> bool {
+        self.required
+    }
 }
 
 /// A driver of a capability and the keys its instances may hold (`driver` itself excluded).
@@ -82,6 +120,12 @@ impl DriverSpec {
     #[must_use]
     pub fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// The keys accepted by this driver.
+    #[must_use]
+    pub fn keys(&self) -> &[KeySpec] {
+        &self.keys
     }
 }
 
@@ -135,6 +179,24 @@ impl InstanceSection {
     #[must_use]
     pub fn section(&self) -> &'static str {
         self.section
+    }
+
+    /// The capability name shown in diagnostics and `config-schema`.
+    #[must_use]
+    pub fn capability(&self) -> &'static str {
+        self.capability
+    }
+
+    /// The default driver name, when one is configured.
+    #[must_use]
+    pub fn default_driver_name(&self) -> Option<&'static str> {
+        self.default_driver
+    }
+
+    /// The registered drivers of this section.
+    #[must_use]
+    pub fn drivers(&self) -> &[DriverSpec] {
+        &self.drivers
     }
 }
 
