@@ -501,7 +501,12 @@ func rustModuleSet() map[string]string {
 			continue
 		}
 		if _, after, ok := strings.Cut(trimmed, `git = "`); ok {
-			if url, _, ok := strings.Cut(after, `"`); ok && url != "" {
+			if url, rest, ok := strings.Cut(after, `"`); ok && url != "" {
+				if _, afterTag, ok := strings.Cut(rest, `tag = "`); ok {
+					if tag, _, ok := strings.Cut(afterTag, `"`); ok && tag != "" {
+						return map[string]string{rustFrameworkCrate: "git:" + url + "@" + tag}
+					}
+				}
 				return map[string]string{rustFrameworkCrate: "git:" + url}
 			}
 		}

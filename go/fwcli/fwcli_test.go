@@ -898,7 +898,8 @@ func TestNewRustService(t *testing.T) {
 
 func TestRustTemplatePinsFrameworkGitSource(t *testing.T) {
 	set := rustModuleSet()
-	if set[rustFrameworkCrate] != "git:https://github.com/flowcatalyst/framework" {
-		t.Errorf("rust framework source = %q, want git:https://github.com/flowcatalyst/framework", set[rustFrameworkCrate])
+	want := "git:https://github.com/flowcatalyst/framework@rust-v0.1.0"
+	if set[rustFrameworkCrate] != want {
+		t.Errorf("rust framework source = %q, want %s", set[rustFrameworkCrate], want)
 	}
 }
