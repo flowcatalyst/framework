@@ -599,8 +599,9 @@ It is the service of section 4 with Rust names, in one crate:
   dry-run sync, and the OpenAPI document.
 
 Where it differs from the Go service: it depends on the framework by git
-(`{ git = "https://github.com/flowcatalyst/framework" }`, with `tag = "rust-vX.Y.Z"` on every line
-once a release exists; [Rust build contract](rust-build.md) section 7).
+(`{ git = "https://github.com/flowcatalyst/framework", tag = "rust-vX.Y.Z" }`, the same tag on
+every line and on the `cargo-fw` install, `rust-v0.1.0` since 2026-12-08;
+[Rust build contract](rust-build.md) section 7).
 
 It is checked as section 11 says, by `TestRustTemplateCheck`: `make -C go rust-template-check`
 (against this checkout, in the `rust` workflow's `template` job), `rust-template-git-check REV=..`

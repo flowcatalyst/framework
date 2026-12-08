@@ -1,6 +1,6 @@
 # Rust framework: design (draft 1, 2026-10-11)
 
-**UN-PARKED (owner, 2026-12-07; reverses the 2026-10-13 parking).** R0 to R5 are built and on `main` (rows R0 to R5 of [`../STATUS.md`](../STATUS.md), which also lists what Rust does not have yet); the Rust CI runs on every push that touches `rust/` or `conformance/`. The crates are released by git tag (`rust-vX.Y.Z`), not to crates.io, and keep the names `fw-*` (owner, 2026-12-07; the [Rust build contract](../contracts/rust-build.md) section 7, which replaces what this page says about crates.io); no tag exists yet.
+**UN-PARKED (owner, 2026-12-07; reverses the 2026-10-13 parking).** R0 to R5 are built and on `main` (rows R0 to R5 of [`../STATUS.md`](../STATUS.md), which also lists what Rust does not have yet); the Rust CI runs on every push that touches `rust/` or `conformance/`. The crates are released by git tag (`rust-vX.Y.Z`), not to crates.io, and keep the names `fw-*` (owner, 2026-12-07; the [Rust build contract](../contracts/rust-build.md) section 7, which replaces what this page says about crates.io); the first tag is `rust-v0.1.0` (2026-12-08).
 
 Status (original draft): a design. Nothing is built. Names are placeholders (implementation plan, open question 6);
 crate names below use the prefix `fw-` for readability only.

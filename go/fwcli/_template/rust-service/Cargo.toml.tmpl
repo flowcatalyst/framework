@@ -5,20 +5,22 @@ edition = "2024"
 rust-version = "1.98"
 publish = false
 
-# The FlowCatalyst framework crates are referenced via git while `publish = false` on the
-# framework workspace. To develop against a local checkout of flowcatalyst-framework, add a
+# The FlowCatalyst framework crates are released as git tags (`rust-vX.Y.Z`), one version for all
+# of them: every `fw-*` line names the same tag, and an upgrade moves them together (and the
+# `cargo-fw` install in README.md and the CI workflow). To develop against a local checkout of
+# flowcatalyst-framework, add a
 # `[patch."https://github.com/flowcatalyst/framework"]` section here or in `.cargo/config.toml`
 # mapping each `fw-*` crate to `{ path = "../flowcatalyst-framework/rust/crates/fw-..." }`.
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-fw-admin = { git = "https://github.com/flowcatalyst/framework" }
-fw-auth = { git = "https://github.com/flowcatalyst/framework", features = ["postgres"] }
-fw-core = { git = "https://github.com/flowcatalyst/framework", features = ["sqlx"] }
-fw-db = { git = "https://github.com/flowcatalyst/framework" }
-fw-flowcatalyst = { git = "https://github.com/flowcatalyst/framework", features = ["postgres"] }
-fw-http = { git = "https://github.com/flowcatalyst/framework" }
-fw-ui = { git = "https://github.com/flowcatalyst/framework" }
-fw-usecase = { git = "https://github.com/flowcatalyst/framework" }
+fw-admin = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.1.0" }
+fw-auth = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.1.0", features = ["postgres"] }
+fw-core = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.1.0", features = ["sqlx"] }
+fw-db = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.1.0" }
+fw-flowcatalyst = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.1.0", features = ["postgres"] }
+fw-http = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.1.0" }
+fw-ui = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.1.0" }
+fw-usecase = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.1.0" }
 http = "1"
 jiff = { version = "1.0.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -29,7 +31,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 
 [dev-dependencies]
-fw-test = { git = "https://github.com/flowcatalyst/framework" }
+fw-test = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.1.0" }
 
 [lints.rust]
 unsafe_code = "deny"
