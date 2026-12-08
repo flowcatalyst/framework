@@ -5,12 +5,11 @@ edition = "2024"
 rust-version = "1.98"
 publish = false
 
-# The FlowCatalyst framework crates are released as git tags (`rust-vX.Y.Z`), one version for all
-# of them: every `fw-*` line names the same tag, and an upgrade moves them together (and the
-# `cargo-fw` install in README.md and the CI workflow). To develop against a local checkout of
-# flowcatalyst-framework, add a
-# `[patch."https://github.com/flowcatalyst/framework"]` section here or in `.cargo/config.toml`
-# mapping each `fw-*` crate to `{ path = "../flowcatalyst-framework/rust/crates/fw-..." }`.
+# The FlowCatalyst framework crates are consumed via git tag (`rust-vX.Y.Z`). To develop against a
+# local checkout of flowcatalyst-framework, add a `[patch."https://github.com/flowcatalyst/framework"]`
+# section here or in `.cargo/config.toml` mapping each `fw-*` crate to
+# `{ path = "../flowcatalyst-framework/rust/crates/fw-..." }`. Every `fw-*` line names the same tag;
+# an upgrade moves them together, with the `cargo-fw` install in README.md and the CI workflow.
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 fw-admin = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.1.0" }
