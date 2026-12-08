@@ -665,3 +665,20 @@ func TestTheSubjectNameIsOnTheContext(t *testing.T) {
 		t.Fatalf("a token without a name: %d %s", unnamed.status, unnamed.body)
 	}
 }
+
+func TestFieldTokenSignedWithMLDSA65IsAccepted(t *testing.T) {
+	f := startField(t, config{}, auth.MapFieldPermissions(auth.FieldPermissionsAll("orders:thing:create")))
+	f.provider.SignWithMLDSA(true)
+	r := f.call("GET", "/api/me", auth.FieldPrincipal{WorkerID: "fwu_pq", ClientIdentifier: "acme"})
+	if r.status != 200 || r.str("principal") != "fwu_pq" || r.str("source") != "FIELD" {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	// a token naming the RSA key's kid under the ML-DSA algorithm is refused
+	bad := f.provider.FieldTokenFor(f.device, nil)
+	parts := strings.Split(bad, ".")
+	forged := b64Header(`{"alg":"ML-DSA-65","typ":"fc-field+jwt","kid":"`+f.provider.RSAKeyID()+`"}`) + "." + parts[1] + "." + parts[2]
+	proof := f.device.Proof("POST", f.url("/api/echo"), f.nonce(), forged)
+	refused(t, "ml-dsa token with the rsa kid", f.raw("POST", "/api/echo", forged, proof))
+}
+
+func b64Header(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }

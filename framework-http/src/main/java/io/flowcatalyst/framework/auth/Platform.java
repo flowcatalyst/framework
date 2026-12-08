@@ -11,13 +11,16 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
+import java.security.PublicKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.RSAPublicKeySpec;
+import java.security.spec.X509EncodedKeySpec;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -62,7 +65,7 @@ final class Platform implements Jwt.KeySource {
   private final ReentrantLock fetching = new ReentrantLock();
 
   private volatile @Nullable Discovery discovery;
-  private volatile Map<String, RSAPublicKey> keys = Map.of();
+  private volatile Map<String, Jwt.Key> keys = Map.of();
   private volatile @Nullable Instant keysFetchedAt;
   private volatile @Nullable Instant keysAttemptedAt;
 
@@ -238,7 +241,7 @@ final class Platform implements Jwt.KeySource {
    * @throws PlatformUnavailableException when no keys have ever been read and they cannot be
    */
   @Override
-  public Optional<RSAPublicKey> key(String kid) throws PlatformUnavailableException {
+  public Optional<Jwt.Key> key(String kid) throws PlatformUnavailableException {
     Instant now = clock.instant();
     Instant fetched = keysFetchedAt;
     if (fetched == null) {
@@ -281,9 +284,9 @@ final class Platform implements Jwt.KeySource {
       keysAttemptedAt = now;
       Discovery d = discoveryUnlocked();
       JsonNode set = getJson(d.jwksUri());
-      Map<String, RSAPublicKey> read = new HashMap<>();
+      Map<String, Jwt.Key> read = new HashMap<>();
       for (JsonNode jwk : set.path("keys")) {
-        RSAPublicKey key = rsaKey(jwk);
+        Jwt.Key key = signingKey(jwk);
         if (key != null) {
           read.put(jwk.path("kid").asString(""), key);
         }
@@ -302,6 +305,63 @@ final class Platform implements Jwt.KeySource {
       discovery = known;
     }
     return known;
+  }
+
+  /** One JWK of either kind (contract section 5.2), null when it is not kept. */
+  static Jwt.@Nullable Key signingKey(JsonNode jwk) {
+    switch (jwk.path("kty").asString("")) {
+      case "RSA" -> {
+        RSAPublicKey rsa = rsaKey(jwk);
+        return rsa == null ? null : new Jwt.Key(Jwt.RS256, rsa);
+      }
+      case "AKP" -> {
+        PublicKey pq = mlDsaKey(jwk);
+        return pq == null ? null : new Jwt.Key(Jwt.ML_DSA_65, pq);
+      }
+      default -> {
+        return null;
+      }
+    }
+  }
+
+  // SubjectPublicKeyInfo header of an ML-DSA-65 public key (OID 2.16.840.1.101.3.4.3.18), followed
+  // by the 1952 raw key bytes: JDK 25 builds the key from the encoded form only.
+  private static final byte[] ML_DSA_65_SPKI_PREFIX =
+      HexFormat.of().parseHex("308207b2300b0609608648016503040312038207a100");
+
+  /**
+   * One AKP JWK: {@code alg} exactly ML-DSA-65 (required, never assumed), {@code use} absent or
+   * sig, a non-empty kid, {@code pub} the base64url of exactly 1952 bytes, and no {@code priv}.
+   */
+  static @Nullable PublicKey mlDsaKey(JsonNode jwk) {
+    JsonNode alg = jwk.path("alg");
+    if (!alg.isString() || !alg.asString().equals(Jwt.ML_DSA_65)) {
+      return null;
+    }
+    String use = jwk.path("use").asString("sig");
+    String kid = jwk.path("kid").asString("");
+    if (!use.equals("sig") || kid.isEmpty()) {
+      return null;
+    }
+    if (jwk.has("priv")) {
+      LOG.warn("ignored the platform key {}: it carries a private member", kid);
+      return null;
+    }
+    try {
+      String pub = jwk.path("pub").asString("");
+      byte[] raw = pub.indexOf('=') >= 0 ? new byte[0] : Base64.getUrlDecoder().decode(pub);
+      if (raw.length != Jwt.ML_DSA_65_PUBLIC_KEY_BYTES) {
+        LOG.warn("ignored the platform key {}: it cannot be read", kid);
+        return null;
+      }
+      byte[] spki = new byte[ML_DSA_65_SPKI_PREFIX.length + raw.length];
+      System.arraycopy(ML_DSA_65_SPKI_PREFIX, 0, spki, 0, ML_DSA_65_SPKI_PREFIX.length);
+      System.arraycopy(raw, 0, spki, ML_DSA_65_SPKI_PREFIX.length, raw.length);
+      return KeyFactory.getInstance("ML-DSA-65").generatePublic(new X509EncodedKeySpec(spki));
+    } catch (GeneralSecurityException | IllegalArgumentException ex) {
+      LOG.warn("ignored the platform key {}: it cannot be read", kid);
+      return null;
+    }
   }
 
   static @Nullable RSAPublicKey rsaKey(JsonNode jwk) {

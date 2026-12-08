@@ -88,7 +88,7 @@ func fixedPlatform(t testing.TB, issuer string, clock *fwtest.Clock, jwks []map[
 	}
 	for _, k := range jwks {
 		kid, _ := k["kid"].(string)
-		p.keys[kid] = p.rsaKey(k)
+		p.keys[kid] = p.signingKey(k)
 		if p.keys[kid] == nil {
 			t.Fatalf("key %s cannot be read", kid)
 		}

@@ -305,8 +305,15 @@ omitted. Reading discovery and keys is never cancelled by the request that trigg
 
 ### 5.2 Keys (JWKS)
 
-- Read from `jwks_uri`. Only keys with `kty` `RSA`, `use` absent or `sig`, `alg` absent or `RS256`,
-  a non-empty `kid` and a modulus of at least 2048 bits are kept; others are ignored.
+- Read from `jwks_uri`. Two kinds of key are kept; every other key is ignored:
+  - **RSA**: `kty` `RSA`, `use` absent or `sig`, `alg` absent or `RS256`, a non-empty `kid` and a
+    modulus of at least 2048 bits.
+  - **ML-DSA-65** (FIPS 204, the JWK form of RFC 9964): `kty` `AKP`, `alg` exactly `ML-DSA-65`
+    (it is required on an `AKP` key, never assumed), `use` absent or `sig`, a non-empty `kid`, and
+    `pub` the base64url (no padding) of exactly 1 952 bytes. A key with a `priv` member is ignored.
+  A key is kept under its `kid` together with its algorithm. When two kept keys name the same
+  `kid`, the later one in the document wins, as before. *Amended 2026-12-03 (post-quantum
+  signatures): the ML-DSA-65 kind is new; the RSA rule is unchanged.*
 - Kept for **1 hour**; then read again on next use, keeping the old keys if the read fails.
 - A token naming a `kid` not held triggers one read, **at most once a minute** counting every
   read, the first included (made-up `kid`s cannot turn every request into a platform call); still
@@ -365,16 +372,27 @@ In this order; the name in brackets is the `details.reason` of `INVALID_ID_TOKEN
 
 1. At most 16 384 characters, three base64url parts without padding, the first two non-empty
    [`malformed`]. (An empty signature part, as `alg: none` produces, gets as far as step 2 and is
-   refused there; an empty signature with `RS256` fails step 3.) *Amended by the build.*
-   *Amended 2026-11-19 ([token spelling](token-spelling.md)):* every part is canonical base64url
-   (no other last character for the same bytes, no `=`, `+`, `/`, whitespace or line break); a header
-   that is not is [`malformed`], a signature that is not is [`signature`]. The token is checked as
-   received, never trimmed.
-2. The header is a JSON object; `alg` is exactly `RS256` [`alg`] (so `none`, `HS256` and every other
-   value are refused before any key is looked at: no algorithm confusion); `crit` is absent
-   [`crit`]; `kid` is a non-empty string [`kid`].
-3. The key for `kid` (section 5.2) [`unknown_kid`]; the RS256 signature over the first two parts as
-   sent verifies with it [`signature`].
+   refused there; an empty signature with `RS256` or `ML-DSA-65` fails step 3.) *Amended by the
+   build.* *Amended 2026-11-19 ([token spelling](token-spelling.md)):* every part is canonical
+   base64url (no other last character for the same bytes, no `=`, `+`, `/`, whitespace or line
+   break); a header that is not is [`malformed`], a signature that is not is [`signature`]. The
+   token is checked as received, never trimmed.
+2. The header is a JSON object; `alg` is exactly `RS256` or exactly `ML-DSA-65` [`alg`] (so `none`,
+   `HS256`, `EdDSA`, `ES256` and every other value are refused before any key is looked at: no
+   algorithm confusion); `crit` is absent [`crit`]; `kid` is a non-empty string [`kid`].
+3. The key for `kid` (section 5.2) [`unknown_kid`]. The key must be of the token's algorithm: an
+   RSA key for `RS256`, an ML-DSA-65 key for `ML-DSA-65`. A key of the other kind is never tried:
+   the token is refused [`signature`]. The signature over the ASCII bytes of the first two parts
+   as sent (with the dot between them) verifies with the key [`signature`]:
+   - `RS256`: RSASSA-PKCS1-v1_5 with SHA-256, as before.
+   - `ML-DSA-65`: pure ML-DSA-65 (FIPS 204 `ML-DSA.Verify`, not the pre-hash form) with the
+     **empty context**. The signature part decodes to exactly 3 309 bytes; any other length is
+     refused [`signature`] without calling the verifier.
+
+   Which algorithm the platform signs with is the platform's choice, per OAuth client; the
+   framework accepts both and has no setting for it. A token of about 5 000 characters (ML-DSA-65)
+   is inside the limit of step 1. *Amended 2026-12-03 (post-quantum signatures): `ML-DSA-65` is
+   accepted beside `RS256`. Nothing else is: in particular no elliptic-curve algorithm.*
 4. The payload is a JSON object [`malformed`].
 5. `iss` equals `auth.issuer` exactly [`iss`].
 6. `aud` is a string equal to `auth.client-id`, or an array containing it [`aud`].
@@ -833,7 +851,7 @@ bearer tokens), and a `401` is never turned into a redirect (7.4: the request ca
 
 ### 15.2 Verifying the field access token
 
-The parse, header, key and signature rules of 5.5 steps 1 to 4 (RS256 only, keys from the
+The parse, header, key and signature rules of 5.5 steps 1 to 4 (`RS256` or `ML-DSA-65`, keys from the
 platform's JWKS, the same cache), then:
 
 | Check | Refusal reason |

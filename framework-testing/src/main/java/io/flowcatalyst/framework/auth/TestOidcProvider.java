@@ -53,7 +53,11 @@ public final class TestOidcProvider implements AutoCloseable {
     /** RS256, then one signature byte flipped. */
     TAMPERED_SIGNATURE,
     /** RS256, then the payload replaced by another one (signature of the original). */
-    TAMPERED_PAYLOAD
+    TAMPERED_PAYLOAD,
+    /** the normal algorithm, then the last signature byte dropped (3308 bytes with ML-DSA-65) */
+    SHORT_SIGNATURE,
+    /** the normal algorithm, then one zero byte appended (3310 bytes with ML-DSA-65) */
+    LONG_SIGNATURE
   }
 
   private record Client(String id, String secret, String redirectUri) {}
@@ -71,6 +75,10 @@ public final class TestOidcProvider implements AutoCloseable {
 
   private volatile KeyPair keys = newKeys();
   private volatile String keyId = "key-1";
+  private volatile @org.jspecify.annotations.Nullable KeyPair pqKeys;
+  private volatile String pqKeyId = "";
+  private volatile boolean pqSigning;
+  private volatile List<Map<String, Object>> extraKeys = List.of();
   private volatile boolean down;
   private volatile long keysDelayMillis;
   private volatile Map<String, Object> user = defaultUser();
@@ -210,6 +218,57 @@ public final class TestOidcProvider implements AutoCloseable {
   public void rotateKey() {
     keys = newKeys();
     keyId = "key-" + System.nanoTime();
+  }
+
+  /**
+   * Makes the provider also hold an ML-DSA-65 (FIPS 204) key and publish it in its key set as an AKP
+   * key, under a kid distinct from the RSA key's ({@link #mlDsaKeyId()}). Tokens stay RS256 until
+   * {@link #signWithMlDsa(boolean)} says otherwise, so existing tests are not affected. Call it before
+   * the application first reads the keys.
+   */
+  public synchronized void enableMlDsa() {
+    if (pqKeys == null) {
+      try {
+        pqKeys = KeyPairGenerator.getInstance("ML-DSA-65").generateKeyPair();
+      } catch (GeneralSecurityException e) {
+        throw new IllegalStateException(e);
+      }
+      pqKeyId = "key-mldsa-1";
+    }
+  }
+
+  /**
+   * Makes the next id_tokens, access tokens and field tokens ML-DSA-65 signed with the provider's
+   * post-quantum key (header {@code alg} {@code ML-DSA-65}, its kid), or RS256 again when false.
+   * Calls {@link #enableMlDsa()} first when needed.
+   *
+   * @param value true for ML-DSA-65
+   */
+  public void signWithMlDsa(boolean value) {
+    if (value) {
+      enableMlDsa();
+    }
+    pqSigning = value;
+  }
+
+  /** The kid of the ML-DSA-65 key, empty until {@link #enableMlDsa()}. @return the kid */
+  public String mlDsaKeyId() {
+    return pqKeyId;
+  }
+
+  /** The kid of the RSA key. @return the kid */
+  public String rsaKeyId() {
+    return keyId;
+  }
+
+  /**
+   * Adds raw JWKs to the published key set (for example malformed ones, to see them ignored).
+   *
+   * @param jwks the keys; none removes them
+   */
+  @SafeVarargs
+  public final void extraKeys(Map<String, Object>... jwks) {
+    extraKeys = List.of(jwks);
   }
 
   /**
@@ -397,16 +456,22 @@ public final class TestOidcProvider implements AutoCloseable {
       }
     }
     RSAPublicKey key = (RSAPublicKey) keys.getPublic();
-    json(
-        e,
-        200,
+    List<Object> set = new ArrayList<>();
+    set.add(
         Map.of(
-            "keys",
-            List.of(
-                Map.of(
-                    "kty", "RSA", "use", "sig", "alg", "RS256", "kid", keyId,
-                    "n", B64.encodeToString(unsigned(key.getModulus())),
-                    "e", B64.encodeToString(unsigned(key.getPublicExponent()))))));
+            "kty", "RSA", "use", "sig", "alg", "RS256", "kid", keyId,
+            "n", B64.encodeToString(unsigned(key.getModulus())),
+            "e", B64.encodeToString(unsigned(key.getPublicExponent()))));
+    KeyPair pq = pqKeys;
+    if (pq != null) {
+      byte[] spki = pq.getPublic().getEncoded();
+      set.add(
+          Map.of(
+              "kty", "AKP", "use", "sig", "alg", "ML-DSA-65", "kid", pqKeyId,
+              "pub", B64.encodeToString(Arrays.copyOfRange(spki, spki.length - 1952, spki.length))));
+    }
+    set.addAll(extraKeys);
+    json(e, 200, Map.of("keys", set));
   }
 
   private void authorize(HttpExchange e) throws IOException {
@@ -510,14 +575,19 @@ public final class TestOidcProvider implements AutoCloseable {
 
   private Map<String, Object> header() {
     Map<String, Object> h = new LinkedHashMap<>();
-    h.put("alg", "RS256");
+    KeyPair pq = pqKeys;
+    boolean post = pqSigning && pq != null;
+    h.put("alg", post ? "ML-DSA-65" : "RS256");
     h.put("typ", "JWT");
-    h.put("kid", keyId);
+    h.put("kid", post ? pqKeyId : keyId);
     return h;
   }
 
   private String sign(Map<String, Object> header, Map<String, Object> claims, Signing how) {
     try {
+      if (pqSigning && pqKeys != null && how != Signing.NONE && how != Signing.HS256_WITH_PUBLIC_KEY) {
+        return signMlDsa(header, claims, how);
+      }
       switch (how) {
         case NONE -> {
           Map<String, Object> h = new LinkedHashMap<>(header);
@@ -549,6 +619,10 @@ public final class TestOidcProvider implements AutoCloseable {
           changed.put("roles", List.of("platform:admin"));
           return p[0] + "." + part(changed) + "." + p[2];
         }
+        case SHORT_SIGNATURE, LONG_SIGNATURE -> {
+          String[] p = rs256(header, claims, keys).split("\\.");
+          return p[0] + "." + p[1] + "." + B64.encodeToString(resize(Base64.getUrlDecoder().decode(p[2]), how));
+        }
         default -> {
           return rs256(header, claims, keys);
         }
@@ -556,6 +630,31 @@ public final class TestOidcProvider implements AutoCloseable {
     } catch (GeneralSecurityException ex) {
       throw new IllegalStateException(ex);
     }
+  }
+
+  private static byte[] resize(byte[] signature, Signing how) {
+    return how == Signing.SHORT_SIGNATURE ? Arrays.copyOf(signature, signature.length - 1) : Arrays.copyOf(signature, signature.length + 1);
+  }
+
+  /** The ML-DSA-65 counterpart of the RS256 modes: pure ML-DSA-65, empty context, over header.payload. */
+  private String signMlDsa(Map<String, Object> header, Map<String, Object> claims, Signing how) throws GeneralSecurityException {
+    KeyPair pair = how == Signing.OTHER_KEY ? KeyPairGenerator.getInstance("ML-DSA-65").generateKeyPair() : pqKeys;
+    String signed = part(header) + "." + part(claims);
+    Signature signature = Signature.getInstance("ML-DSA-65");
+    signature.initSign(pair.getPrivate());
+    signature.update(signed.getBytes(StandardCharsets.US_ASCII));
+    byte[] bytes = signature.sign();
+    switch (how) {
+      case TAMPERED_SIGNATURE -> bytes[bytes.length / 2] ^= 1;
+      case TAMPERED_PAYLOAD -> {
+        Map<String, Object> changed = new LinkedHashMap<>(claims);
+        changed.put("roles", List.of("platform:admin"));
+        return part(header) + "." + part(changed) + "." + B64.encodeToString(bytes);
+      }
+      case SHORT_SIGNATURE, LONG_SIGNATURE -> bytes = resize(bytes, how);
+      default -> {}
+    }
+    return signed + "." + B64.encodeToString(bytes);
   }
 
   private String rs256(Map<String, Object> header, Map<String, Object> claims, KeyPair pair) throws GeneralSecurityException {

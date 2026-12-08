@@ -237,4 +237,111 @@ class PlatformTokensTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("forEnvironment");
   }
+
+  // ---- ML-DSA-65 beside RS256 (contract 5.2, 5.5) ----------------------------------------------
+
+  @Test
+  void anAccessTokenSignedWithMlDsa65IsAcceptedBesideRs256() {
+    provider.signWithMlDsa(true);
+    assertThat(tokens.verify(provider.accessToken(Map.of("sub", "prn_PQ")))).isInstanceOfSatisfying(TokenResult.Valid.class, v -> assertThat(v.token().principal().id().value()).isEqualTo("prn_PQ"));
+    provider.signWithMlDsa(false);
+    assertThat(tokens.verify(provider.accessToken(Map.of()))).isInstanceOf(TokenResult.Valid.class);
+  }
+
+  @Test
+  void anMlDsa65SignatureIs3309BytesAndAnyOtherLengthIsRefused() {
+    provider.signWithMlDsa(true);
+    String good = provider.accessToken(Map.of());
+    String[] p = good.split("\\.");
+    byte[] sig = java.util.Base64.getUrlDecoder().decode(p[2]);
+    assertThat(sig).hasSize(3309);
+    for (byte[] bad : List.of(java.util.Arrays.copyOf(sig, 3308), java.util.Arrays.copyOf(sig, 3310))) {
+      assertThat(invalid(p[0] + "." + p[1] + "." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bad))).isEqualTo("signature");
+    }
+    assertThat(invalid(p[0] + "." + p[1] + ".")).isEqualTo("signature");
+  }
+
+  @Test
+  void headerAlgorithmsOtherThanRs256AndMlDsa65AreRefusedBeforeTheKey() {
+    provider.signWithMlDsa(true);
+    for (String alg : List.of("EdDSA", "ES256", "ML-DSA-44", "ML-DSA-87", "HS256", "none")) {
+      String token = tokenWithHeader(provider.accessToken(Map.of()), "{\"alg\":\"" + alg + "\",\"typ\":\"JWT\",\"kid\":\"" + provider.mlDsaKeyId() + "\"}");
+      assertThat(invalid(token)).as(alg).isEqualTo("alg");
+    }
+  }
+
+  @Test
+  void aTokenOfOneAlgorithmNamingAKeyOfTheOtherKindIsRefusedAsSignature() {
+    provider.signWithMlDsa(true);
+    String pq = provider.accessToken(Map.of());
+    assertThat(invalid(tokenWithHeader(pq, "{\"alg\":\"ML-DSA-65\",\"kid\":\"" + provider.rsaKeyId() + "\"}"))).isEqualTo("signature");
+    provider.signWithMlDsa(false);
+    String rs = provider.accessToken(Map.of());
+    assertThat(invalid(tokenWithHeader(rs, "{\"alg\":\"RS256\",\"kid\":\"" + provider.mlDsaKeyId() + "\"}"))).isEqualTo("signature");
+  }
+
+  @Test
+  void aTamperedMlDsaPayloadIsRefused() {
+    provider.signWithMlDsa(true);
+    String[] p = provider.accessToken(Map.of()).split("\\.");
+    String payload = new String(java.util.Base64.getUrlDecoder().decode(p[1]), java.nio.charset.StandardCharsets.UTF_8).replace("prn_SERVICE1", "prn_SERVICE2");
+    String changed = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    assertThat(invalid(p[0] + "." + changed + "." + p[2])).isEqualTo("signature");
+  }
+
+  @Test
+  void anAkpKeyThatBreaksTheContractIsIgnoredSoATokenNamingItIsUnknownKid() throws Exception {
+    java.security.KeyPair pair = java.security.KeyPairGenerator.getInstance("ML-DSA-65").generateKeyPair();
+    byte[] spki = pair.getPublic().getEncoded();
+    byte[] raw = java.util.Arrays.copyOfRange(spki, spki.length - 1952, spki.length);
+    java.util.Base64.Encoder enc = java.util.Base64.getUrlEncoder().withoutPadding();
+    Map<String, Map<String, Object>> broken = new java.util.LinkedHashMap<>();
+    broken.put("alg absent", Map.of("kty", "AKP", "use", "sig", "kid", "pq-x", "pub", enc.encodeToString(raw)));
+    broken.put("alg ML-DSA-44", Map.of("kty", "AKP", "alg", "ML-DSA-44", "use", "sig", "kid", "pq-x", "pub", enc.encodeToString(raw)));
+    broken.put("pub 1951 bytes", Map.of("kty", "AKP", "alg", "ML-DSA-65", "kid", "pq-x", "pub", enc.encodeToString(java.util.Arrays.copyOf(raw, 1951))));
+    broken.put("pub 1953 bytes", Map.of("kty", "AKP", "alg", "ML-DSA-65", "kid", "pq-x", "pub", enc.encodeToString(java.util.Arrays.copyOf(raw, 1953))));
+    broken.put("priv member", Map.of("kty", "AKP", "alg", "ML-DSA-65", "kid", "pq-x", "pub", enc.encodeToString(raw), "priv", "AAAA"));
+    broken.put("use enc", Map.of("kty", "AKP", "alg", "ML-DSA-65", "use", "enc", "kid", "pq-x", "pub", enc.encodeToString(raw)));
+    broken.put("no kid", Map.of("kty", "AKP", "alg", "ML-DSA-65", "pub", enc.encodeToString(raw)));
+    Map<String, Object> claims = Map.of("iss", provider.issuer().toString(), "aud", provider.issuer().toString(), "sub", "prn_X", "token_use", "api", "exp", clock.instant().getEpochSecond() + 3600);
+    for (var e : broken.entrySet()) {
+      TestOidcProvider own = TestOidcProvider.start(clock);
+      try {
+        own.extraKeys(e.getValue());
+        PlatformTokens pt = PlatformTokens.createAllowingPlainHttp(own.issuer(), Duration.ofSeconds(5), clock);
+        TokenResult r = pt.verify(resign(pair, claims, own, enc));
+        assertThat(r).as(e.getKey()).isInstanceOf(TokenResult.Invalid.class);
+        assertThat(((TokenResult.Invalid) r).reason()).as(e.getKey()).isEqualTo("unknown_kid");
+      } finally {
+        own.close();
+      }
+    }
+    // the same key, well formed, is kept
+    TestOidcProvider good = TestOidcProvider.start(clock);
+    try {
+      good.extraKeys(Map.of("kty", "AKP", "alg", "ML-DSA-65", "kid", "pq-x", "pub", enc.encodeToString(raw)));
+      PlatformTokens pt = PlatformTokens.createAllowingPlainHttp(good.issuer(), Duration.ofSeconds(5), clock);
+      assertThat(pt.verify(resign(pair, claims, good, enc))).isInstanceOf(TokenResult.Valid.class);
+    } finally {
+      good.close();
+    }
+  }
+
+  private String resign(java.security.KeyPair pair, Map<String, Object> claims, TestOidcProvider on, java.util.Base64.Encoder enc) throws Exception {
+    Map<String, Object> mine = new java.util.LinkedHashMap<>(claims);
+    mine.put("iss", on.issuer().toString());
+    mine.put("aud", on.issuer().toString());
+    String header = enc.encodeToString("{\"alg\":\"ML-DSA-65\",\"kid\":\"pq-x\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    String body = enc.encodeToString(new tools.jackson.databind.json.JsonMapper().writeValueAsBytes(mine));
+    java.security.Signature signer = java.security.Signature.getInstance("ML-DSA-65");
+    signer.initSign(pair.getPrivate());
+    signer.update((header + "." + body).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    return header + "." + body + "." + enc.encodeToString(signer.sign());
+  }
+
+  /** The same payload and signature under another header (the signature then no longer matches). */
+  private static String tokenWithHeader(String token, String header) {
+    String[] p = token.split("\\.");
+    return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(header.getBytes(java.nio.charset.StandardCharsets.UTF_8)) + "." + p[1] + "." + p[2];
+  }
 }

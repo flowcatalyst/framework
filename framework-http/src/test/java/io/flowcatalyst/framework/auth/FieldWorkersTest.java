@@ -743,4 +743,18 @@ class FieldWorkersTest {
     t.provider.down(true);
     // keys already read stay usable, so force a restart to see unavailable
   }
+
+  @Test
+  void aFieldTokenSignedWithMlDsa65IsAcceptedAndAKeyOfTheOtherKindIsNot() {
+    start();
+    t.provider.signWithMlDsa(true);
+    TestResponse r = get("/api/me", token(Map.of()));
+    assertThat(r.status()).isEqualTo(200);
+    assertThat(r.tree().path("principal").asString()).isEqualTo("fwu_0TESTWORKER");
+    // an ML-DSA-65 header naming the RSA key's kid: the key is of the other kind, never tried
+    String[] p = token(Map.of()).split("\\.");
+    String header = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+        ("{\"alg\":\"ML-DSA-65\",\"typ\":\"fc-field+jwt\",\"kid\":\"" + t.provider.rsaKeyId() + "\"}").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    assertInvalidToken(get("/api/me", header + "." + p[1] + "." + p[2]));
+  }
 }

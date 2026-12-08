@@ -210,4 +210,53 @@ class IdTokenVerificationTest {
     Browser c = t.browser();
     assertThat(c.signIn("/").status()).isEqualTo(302);
   }
+
+  // ---- ML-DSA-65 beside RS256 (contract 5.2, 5.5) ----------------------------------------------
+
+  @Test
+  void anIdTokenSignedWithMlDsa65IsAccepted() {
+    t.provider.signWithMlDsa(true);
+    Browser b = t.browser();
+    assertThat(b.signIn("/").status()).isEqualTo(302);
+    assertThat(b.get("/auth/session").tree().path("principal").path("id").asString()).isEqualTo("prn_USER1");
+  }
+
+  @Test
+  void otherAlgorithmsAreRefusedBeforeAnyKeyIsLookedAtWithMlDsa65Around() {
+    t.provider.signWithMlDsa(true);
+    for (String alg : List.of("EdDSA", "ES256", "ML-DSA-44", "ML-DSA-87", "ml-dsa-65", "HS256")) {
+      t.provider.idTokenHeaderChanges(Map.of("alg", alg));
+      refused("alg");
+    }
+    t.provider.idTokenHeaderChanges(Map.of());
+    t.provider.idTokenSigning(TestOidcProvider.Signing.NONE);
+    refused("alg");
+    t.provider.idTokenSigning(TestOidcProvider.Signing.HS256_WITH_PUBLIC_KEY);
+    refused("alg");
+  }
+
+  @Test
+  void aKeyOfTheOtherKindIsNeverTried() {
+    t.provider.signWithMlDsa(true);
+    t.provider.idTokenHeaderChanges(Map.of("kid", t.provider.rsaKeyId()));
+    refused("signature");
+    t.provider.signWithMlDsa(false);
+    t.provider.idTokenHeaderChanges(Map.of("kid", t.provider.mlDsaKeyId()));
+    refused("signature");
+  }
+
+  @Test
+  void anMlDsaSignatureOfTheWrongLengthOrTamperedIsRefused() {
+    t.provider.signWithMlDsa(true);
+    t.provider.idTokenSigning(TestOidcProvider.Signing.SHORT_SIGNATURE);
+    refused("signature");
+    t.provider.idTokenSigning(TestOidcProvider.Signing.LONG_SIGNATURE);
+    refused("signature");
+    t.provider.idTokenSigning(TestOidcProvider.Signing.TAMPERED_PAYLOAD);
+    refused("signature");
+    t.provider.idTokenSigning(TestOidcProvider.Signing.TAMPERED_SIGNATURE);
+    refused("signature");
+    t.provider.idTokenSigning(TestOidcProvider.Signing.OTHER_KEY);
+    refused("signature");
+  }
 }

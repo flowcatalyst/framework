@@ -3,7 +3,7 @@ package io.flowcatalyst.framework.auth;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.Signature;
-import java.security.interfaces.RSAPublicKey;
+import java.security.PublicKey;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -15,7 +15,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * Compact JWS checks shared by id_tokens and access tokens (contract section 5.5, steps 1 to 4):
- * RS256 only, decided before any key is looked at; the key from the platform's own key set by
+ * RS256 or ML-DSA-65 only, decided before any key is looked at; the key from the platform's own key set by
  * {@code kid}; nothing in the header is fetched.
  */
 final class Jwt {
@@ -32,6 +32,19 @@ final class Jwt {
     record Refused(String reason) implements Checked {}
   }
 
+  /** The signing algorithms accepted (contract section 5.5 step 2). */
+  static final String RS256 = "RS256";
+
+  static final String ML_DSA_65 = "ML-DSA-65";
+
+  /** The raw public key size and signature size of ML-DSA-65 (FIPS 204). */
+  static final int ML_DSA_65_PUBLIC_KEY_BYTES = 1952;
+
+  static final int ML_DSA_65_SIGNATURE_BYTES = 3309;
+
+  /** A signing key of the platform with its algorithm: an RSA key for RS256, an ML-DSA key for ML-DSA-65. */
+  record Key(String alg, PublicKey key) {}
+
   /** Where the platform's signing keys come from: the live key set, or a fixed one in tests. */
   interface KeySource {
     /**
@@ -41,7 +54,7 @@ final class Jwt {
      * @return the key, or empty when the platform does not publish it
      * @throws PlatformUnavailableException when no keys can be read
      */
-    Optional<RSAPublicKey> key(String kid) throws PlatformUnavailableException;
+    Optional<Key> key(String kid) throws PlatformUnavailableException;
   }
 
   private Jwt() {}
@@ -59,7 +72,7 @@ final class Jwt {
       return new Checked.Refused("malformed");
     }
     JsonNode alg = header.get("alg");
-    if (alg == null || !alg.isString() || !alg.asString().equals("RS256")) {
+    if (alg == null || !alg.isString() || !(alg.asString().equals(RS256) || alg.asString().equals(ML_DSA_65))) {
       return new Checked.Refused("alg");
     }
     if (header.has("crit")) {
@@ -69,12 +82,15 @@ final class Jwt {
     if (kidNode == null || !kidNode.isString() || kidNode.asString().isEmpty()) {
       return new Checked.Refused("kid");
     }
-    Optional<RSAPublicKey> key = platform.key(kidNode.asString());
+    Optional<Key> key = platform.key(kidNode.asString());
     if (key.isEmpty()) {
       return new Checked.Refused("unknown_kid");
     }
     byte[] signature = decode(parts[2]);
-    if (signature == null || signature.length == 0 || !signatureMatches(key.get(), parts[0] + "." + parts[1], signature)) {
+    if (signature == null
+        || signature.length == 0
+        || !key.get().alg().equals(alg.asString())
+        || !signatureMatches(key.get(), alg.asString(), parts[0] + "." + parts[1], signature)) {
       return new Checked.Refused("signature");
     }
     JsonNode claims = object(parts[1]);
@@ -84,10 +100,17 @@ final class Jwt {
     return new Checked.Ok(claims, header);
   }
 
-  private static boolean signatureMatches(RSAPublicKey key, String signedPart, byte[] signature) {
+  /**
+   * Verifies with the token's algorithm (the caller has checked the key is of that algorithm): RSASSA-PKCS1-v1_5 with SHA-256, or pure ML-DSA-65 with the
+   * empty context (a signature of any other length is refused without calling the verifier).
+   */
+  private static boolean signatureMatches(Key key, String alg, String signedPart, byte[] signature) {
+    if (alg.equals(ML_DSA_65) && signature.length != ML_DSA_65_SIGNATURE_BYTES) {
+      return false;
+    }
     try {
-      Signature check = Signature.getInstance("SHA256withRSA");
-      check.initVerify(key);
+      Signature check = Signature.getInstance(alg.equals(ML_DSA_65) ? "ML-DSA-65" : "SHA256withRSA");
+      check.initVerify(key.key());
       check.update(signedPart.getBytes(StandardCharsets.US_ASCII));
       return check.verify(signature);
     } catch (GeneralSecurityException e) {

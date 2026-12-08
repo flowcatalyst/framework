@@ -69,7 +69,7 @@ func TestFieldConformance(t *testing.T) {
 			}
 			for _, k := range jwks.Keys { // the keys are "already read": nothing is fetched
 				kid, _ := k["kid"].(string)
-				p.keys[kid] = p.rsaKey(k)
+				p.keys[kid] = p.signingKey(k)
 			}
 			p.fetchedAt = &now
 			tokens := &FieldTokens{

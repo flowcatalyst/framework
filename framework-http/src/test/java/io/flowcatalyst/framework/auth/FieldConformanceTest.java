@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.flowcatalyst.framework.conformance.Conformance;
 import io.flowcatalyst.framework.context.ApplicationCode;
 import java.net.URI;
-import java.security.interfaces.RSAPublicKey;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -31,9 +30,9 @@ class FieldConformanceTest {
   void everyCaseGivesTheExpectedAnswer() {
     JsonNode cases = JSON.readTree(Conformance.read("field/cases.json"));
     JsonNode jwks = JSON.readTree(Conformance.read("field/jwks.json"));
-    Map<String, RSAPublicKey> keys = new HashMap<>();
+    Map<String, Jwt.Key> keys = new HashMap<>();
     for (JsonNode jwk : jwks.path("keys")) {
-      RSAPublicKey key = Platform.rsaKey(jwk);
+      Jwt.Key key = Platform.signingKey(jwk);
       assertThat(key).as("key " + jwk.path("kid").asString()).isNotNull();
       keys.put(jwk.path("kid").asString(), key);
     }

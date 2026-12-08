@@ -7,6 +7,7 @@ package authtest
 import (
 	"crypto"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -44,6 +45,12 @@ const (
 	// SigningTamperedPayload is RS256, then the payload replaced by another one (the signature of
 	// the original).
 	SigningTamperedPayload
+	// SigningShortSignature is the normal algorithm, then the last signature byte dropped (an
+	// ML-DSA-65 signature of 3308 bytes when the provider signs with ML-DSA-65).
+	SigningShortSignature
+	// SigningLongSignature is the normal algorithm, then one zero byte appended (an ML-DSA-65
+	// signature of 3310 bytes when the provider signs with ML-DSA-65).
+	SigningLongSignature
 )
 
 var b64 = base64.RawURLEncoding
@@ -64,6 +71,10 @@ type Provider struct {
 	codes            map[string]grant
 	key              *rsa.PrivateKey
 	keyID            string
+	pqKey            *mldsa.PrivateKey // nil until EnableMLDSA
+	pqKeyID          string
+	pqSigning        bool // sign with the ML-DSA-65 key instead of the RSA one
+	extraKeys        []any
 	down             bool
 	user             map[string]any
 	idTokenChanges   map[string]any
@@ -152,6 +163,58 @@ func (p *Provider) RotateKey() {
 	k := newKey()
 	n := p.rotations.Add(1)
 	p.set(func() { p.key, p.keyID = k, fmt.Sprintf("key-r%d", n) })
+}
+
+// EnableMLDSA makes the provider also hold an ML-DSA-65 (FIPS 204) key and publish it in its key
+// set as an AKP key, under a kid distinct from the RSA key's (see [Provider.MLDSAKeyID]). Tokens
+// are still signed RS256 until [Provider.SignWithMLDSA] says otherwise, so existing tests are not
+// affected. Call it before the application first reads the keys.
+func (p *Provider) EnableMLDSA() {
+	k, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		panic(err)
+	}
+	p.set(func() {
+		if p.pqKey == nil {
+			p.pqKey, p.pqKeyID = k, "key-mldsa-1"
+		}
+	})
+}
+
+// SignWithMLDSA makes the next id_tokens, access tokens and field tokens ML-DSA-65 signed with the
+// provider's post-quantum key (header alg ML-DSA-65, its kid), or RS256 again when false. It calls
+// [Provider.EnableMLDSA] first when needed.
+func (p *Provider) SignWithMLDSA(v bool) {
+	if v {
+		p.EnableMLDSA()
+	}
+	p.set(func() { p.pqSigning = v })
+}
+
+// MLDSAKeyID is the kid of the ML-DSA-65 key, "" until [Provider.EnableMLDSA]. The RSA key's kid
+// is "key-1" (and key-r<n> after [Provider.RotateKey]).
+func (p *Provider) MLDSAKeyID() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.pqKeyID
+}
+
+// RSAKeyID is the kid of the RSA key.
+func (p *Provider) RSAKeyID() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.keyID
+}
+
+// ExtraKeys adds raw JWKs to the published key set (for example malformed ones, to see them
+// ignored); nil removes them.
+func (p *Provider) ExtraKeys(keys ...map[string]any) {
+	p.set(func() {
+		p.extraKeys = nil
+		for _, k := range keys {
+			p.extraKeys = append(p.extraKeys, k)
+		}
+	})
 }
 
 // Down makes every endpoint answer 503, or work again.
@@ -249,11 +312,19 @@ func (p *Provider) jwks(w http.ResponseWriter, _ *http.Request) {
 	p.keyFetches.Add(1)
 	p.mu.Lock()
 	pub, kid := p.key.PublicKey, p.keyID
-	p.mu.Unlock()
-	p.writeJSON(w, http.StatusOK, map[string]any{"keys": []any{map[string]any{
+	keys := []any{map[string]any{
 		"kty": "RSA", "use": "sig", "alg": "RS256", "kid": kid,
 		"n": b64.EncodeToString(pub.N.Bytes()), "e": b64.EncodeToString(bigE(pub.E)),
-	}}})
+	}}
+	if p.pqKey != nil {
+		keys = append(keys, map[string]any{
+			"kty": "AKP", "use": "sig", "alg": "ML-DSA-65", "kid": p.pqKeyID,
+			"pub": b64.EncodeToString(p.pqKey.PublicKey().Bytes()),
+		})
+	}
+	keys = append(keys, p.extraKeys...)
+	p.mu.Unlock()
+	p.writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
 }
 
 func bigE(e int) []byte {
@@ -381,13 +452,23 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 func (p *Provider) header() map[string]any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.pqSigning && p.pqKey != nil {
+		return map[string]any{"alg": "ML-DSA-65", "typ": "JWT", "kid": p.pqKeyID}
+	}
 	return map[string]any{"alg": "RS256", "typ": "JWT", "kid": p.keyID}
 }
 
 func (p *Provider) sign(header, claims map[string]any, how Signing) string {
 	p.mu.Lock()
-	key := p.key
+	key, pq := p.key, p.pqKey
+	if !p.pqSigning {
+		pq = nil
+	}
 	p.mu.Unlock()
+	if pq != nil && (how == SigningNormal || how == SigningOtherKey || how == SigningTamperedSignature ||
+		how == SigningTamperedPayload || how == SigningShortSignature || how == SigningLongSignature) {
+		return signPQ(header, claims, pq, how)
+	}
 	switch how {
 	case SigningNone:
 		h := copyMap(header)
@@ -419,9 +500,48 @@ func (p *Provider) sign(header, claims map[string]any, how Signing) string {
 		changed := copyMap(claims)
 		changed["roles"] = []any{"platform:admin"}
 		return parts[0] + "." + part(changed) + "." + parts[2]
+	case SigningShortSignature, SigningLongSignature:
+		parts := strings.Split(rs256(header, claims, key), ".")
+		sig, _ := b64.DecodeString(parts[2])
+		return parts[0] + "." + parts[1] + "." + b64.EncodeToString(resize(sig, how))
 	case SigningNormal:
 	}
 	return rs256(header, claims, key)
+}
+
+func resize(sig []byte, how Signing) []byte {
+	if how == SigningShortSignature {
+		return sig[:len(sig)-1]
+	}
+	return append(sig[:len(sig):len(sig)], 0)
+}
+
+// signPQ is the ML-DSA-65 counterpart of the RS256 signing modes: pure ML-DSA-65, empty context,
+// over the ASCII bytes of header.payload.
+func signPQ(header, claims map[string]any, key *mldsa.PrivateKey, how Signing) string {
+	if how == SigningOtherKey {
+		other, err := mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			panic(err)
+		}
+		key = other
+	}
+	signed := part(header) + "." + part(claims)
+	sig, err := key.Sign(nil, []byte(signed), nil)
+	if err != nil {
+		panic(err)
+	}
+	switch how {
+	case SigningTamperedSignature:
+		sig[len(sig)/2] ^= 1
+	case SigningTamperedPayload:
+		changed := copyMap(claims)
+		changed["roles"] = []any{"platform:admin"}
+		return part(header) + "." + part(changed) + "." + b64.EncodeToString(sig)
+	case SigningShortSignature, SigningLongSignature:
+		sig = resize(sig, how)
+	}
+	return signed + "." + b64.EncodeToString(sig)
 }
 
 func rs256(header, claims map[string]any, key *rsa.PrivateKey) string {

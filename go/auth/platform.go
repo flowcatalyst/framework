@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"encoding/json/v2"
 	"errors"
@@ -58,7 +59,7 @@ type platform struct {
 
 	mu          sync.Mutex // guards the fields below; never held across a network call
 	disc        *discovery
-	keys        map[string]*rsa.PublicKey
+	keys        map[string]*platformKey
 	fetchedAt   *time.Time
 	attemptedAt *time.Time
 }
@@ -79,7 +80,7 @@ func newPlatform(issuer string, timeout time.Duration, clock fw.Clock, log *slog
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &platform{
-		issuer: issuer, issuerURL: u, allowHTTP: allowHTTP, timeout: timeout, clock: clock, log: log, keys: map[string]*rsa.PublicKey{},
+		issuer: issuer, issuerURL: u, allowHTTP: allowHTTP, timeout: timeout, clock: clock, log: log, keys: map[string]*platformKey{},
 		http: &http.Client{
 			Timeout:       timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -205,7 +206,7 @@ func (p *platform) refused(format string, args ...any) error {
 // when a token names an unknown key, at most once a minute; keys already read stay usable when a
 // later read fails. It returns nil when the platform does not publish the key, and an error when
 // no keys have ever been read and they cannot be.
-func (p *platform) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
+func (p *platform) key(ctx context.Context, kid string) (*platformKey, error) {
 	now := p.clock.Now()
 	p.mu.Lock()
 	fetched, attempted, known := p.fetchedAt, p.attemptedAt, p.keys[kid] != nil
@@ -268,14 +269,14 @@ func (p *platform) refresh(ctx context.Context, firstTime bool) error {
 	if err != nil {
 		return forgive(err)
 	}
-	read := map[string]*rsa.PublicKey{}
+	read := map[string]*platformKey{}
 	list, _ := set["keys"].([]any)
 	for _, e := range list {
 		jwk, ok := e.(map[string]any)
 		if !ok {
 			continue
 		}
-		if k := p.rsaKey(jwk); k != nil {
+		if k := p.signingKey(jwk); k != nil {
 			kid, _ := jwk["kid"].(string)
 			read[kid] = k
 		}
@@ -284,6 +285,67 @@ func (p *platform) refresh(ctx context.Context, firstTime bool) error {
 	p.keys, p.fetchedAt = read, &now
 	p.mu.Unlock()
 	return nil
+}
+
+// Signing algorithms the verifier accepts (contract section 5.5 step 2).
+const (
+	algRS256   = "RS256"
+	algMLDSA65 = "ML-DSA-65"
+)
+
+// platformKey is a signing key of the platform with its algorithm (contract section 5.2): exactly
+// one of rsa and mldsa is set, matching alg.
+type platformKey struct {
+	alg   string
+	rsa   *rsa.PublicKey
+	mldsa *mldsa.PublicKey
+}
+
+// signingKey reads one JWK of either kind, nil when it is not kept.
+func (p *platform) signingKey(jwk map[string]any) *platformKey {
+	switch kty, _ := jwk["kty"].(string); kty {
+	case "RSA":
+		if k := p.rsaKey(jwk); k != nil {
+			return &platformKey{alg: algRS256, rsa: k}
+		}
+	case "AKP":
+		if k := p.mldsaKey(jwk); k != nil {
+			return &platformKey{alg: algMLDSA65, mldsa: k}
+		}
+	}
+	return nil
+}
+
+// mldsaKey reads one AKP JWK: alg exactly ML-DSA-65 (required, never assumed), use absent or sig,
+// a non-empty kid, pub the base64url of exactly 1952 bytes, and no priv member.
+func (p *platform) mldsaKey(jwk map[string]any) *mldsa.PublicKey {
+	alg, _ := jwk["alg"].(string)
+	if alg != algMLDSA65 {
+		return nil
+	}
+	use := "sig"
+	if v, ok := jwk["use"]; ok {
+		use, _ = v.(string)
+	}
+	kid, _ := jwk["kid"].(string)
+	if use != "sig" || kid == "" {
+		return nil
+	}
+	if _, has := jwk["priv"]; has {
+		p.log.Warn("ignored the platform key " + kid + ": it carries a private member")
+		return nil
+	}
+	raw, ok := decodeB64(strField(jwk, "pub"))
+	if !ok || len(raw) != mldsa.MLDSA65().PublicKeySize() {
+		p.log.Warn("ignored the platform key " + kid + ": it cannot be read")
+		return nil
+	}
+	k, err := mldsa.NewPublicKey(mldsa.MLDSA65(), raw)
+	if err != nil {
+		p.log.Warn("ignored the platform key " + kid + ": it cannot be read")
+		return nil
+	}
+	return k
 }
 
 // rsaKey reads one JWK: only RSA, use absent or sig, alg absent or RS256, a non-empty kid and a

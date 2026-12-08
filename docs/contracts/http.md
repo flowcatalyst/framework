@@ -518,3 +518,24 @@ handler flushed before it returned, through `http.ResponseController` or `http.F
 
 Difference that remains: Go's timings are code options, Java's are settings of the database module
 (or `Options` in code).
+
+## 14. Addition of 2026-12-03 (request header size; owner-approved)
+
+The server accepts a request whose request line and headers together are up to **32 KiB**. An
+application behind it must not count on more. A larger one is refused with `431` by the server
+itself, before routing, and the connection is closed.
+
+| Framework | Limit | Where |
+|---|---|---|
+| Java | 32 KiB (Vert.x's default is 8 KiB) | `HttpServer.MAX_REQUEST_HEADER_BYTES`; not a setting |
+| Go | 1 MiB | the `net/http` default (`http.DefaultMaxHeaderBytes`); not changed |
+
+Why: a platform access token signed with ML-DSA-65
+([sessions and login](sessions-and-login.md)) is about 5.5 KiB for a caller with a handful of roles
+and 8 KiB with forty, where the same RS256 token is 1.4 KiB and 4 KiB. Vert.x's default left such a
+caller's request refused. In front of the application, an AWS Application Load Balancer allows 16 KiB
+for one header and 64 KiB for all of them, so 32 KiB never makes the application the tighter limit
+for a single bearer token.
+
+Test requirement (Java): a request with a 20 KiB header is answered by its route; one with a 40 KiB
+header is `431`.

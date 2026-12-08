@@ -137,7 +137,7 @@ class SpellingConformanceTest {
 
   /** The access-token answer: "valid" or the refusal reason (contract 5.5 steps 1 to 4, 5.6). */
   static String verifyAccessToken(String token) {
-    RSAPublicKey key = publicKey();
+    Jwt.Key key = new Jwt.Key(Jwt.RS256, publicKey());
     try {
       return switch (Jwt.verify(token, kid -> kid.equals(KID) ? Optional.of(key) : Optional.empty())) {
         case Jwt.Checked.Refused r -> r.reason();
@@ -155,9 +155,9 @@ class SpellingConformanceTest {
   static FieldCase fieldCase() {
     JsonNode cases = JsonVectors.mapper().readTree(Conformance.read("field/cases.json"));
     JsonNode jwks = JsonVectors.mapper().readTree(Conformance.read("field/jwks.json"));
-    java.util.Map<String, RSAPublicKey> keys = new java.util.HashMap<>();
+    java.util.Map<String, Jwt.Key> keys = new java.util.HashMap<>();
     for (JsonNode jwk : jwks.path("keys")) {
-      keys.put(jwk.path("kid").asString(), Platform.rsaKey(jwk));
+      keys.put(jwk.path("kid").asString(), Platform.signingKey(jwk));
     }
     for (JsonNode c : cases.path("cases")) {
       if (c.path("name").asString().equals("valid")) {

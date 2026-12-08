@@ -56,6 +56,13 @@ public final class HttpServer implements io.flowcatalyst.framework.http.HttpServ
       "{\"error\":\"UNAVAILABLE\",\"message\":\"the server is shutting down\"}"
           .getBytes(StandardCharsets.UTF_8);
 
+  /**
+   * The request line and headers together (HTTP contract section 14). Vert.x's default of 8 KiB is
+   * too small for a bearer token signed with ML-DSA-65: the signature alone is 4.4 KiB, and the
+   * token grows with the caller's roles.
+   */
+  static final int MAX_REQUEST_HEADER_BYTES = 32 * 1024;
+
   private final String host;
   private final int requestedPort;
   private final long maxBodyBytes;
@@ -163,6 +170,7 @@ public final class HttpServer implements io.flowcatalyst.framework.http.HttpServ
             .setHost(host)
             .setPort(requestedPort)
             .setHttp2ClearTextEnabled(false)
+            .setMaxHeaderSize(MAX_REQUEST_HEADER_BYTES)
             .setIdleTimeout(idleMillis)
             .setIdleTimeoutUnit(TimeUnit.MILLISECONDS);
     io.vertx.core.http.HttpServer s = v.createHttpServer(options);

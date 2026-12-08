@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
@@ -29,7 +30,7 @@ type checked struct {
 }
 
 // verifyJWT is the compact JWS checks shared by id_tokens and access tokens (contract section
-// 5.5, steps 1 to 4): RS256 only, decided before any key is looked at; the key from the
+// 5.5, steps 1 to 4): RS256 or ML-DSA-65 only, decided before any key is looked at; the key from the
 // platform's own key set by kid; nothing in the header is fetched. It returns an error only when
 // the platform's keys cannot be read.
 func verifyJWT(ctx context.Context, token string, p *platform) (checked, error) {
@@ -44,7 +45,8 @@ func verifyJWT(ctx context.Context, token string, p *platform) (checked, error) 
 	if header == nil {
 		return checked{reason: "malformed"}, nil
 	}
-	if alg, ok := header["alg"].(string); !ok || alg != "RS256" {
+	alg, ok := header["alg"].(string)
+	if !ok || (alg != algRS256 && alg != algMLDSA65) {
 		return checked{reason: "alg"}, nil
 	}
 	if _, has := header["crit"]; has {
@@ -62,7 +64,7 @@ func verifyJWT(ctx context.Context, token string, p *platform) (checked, error) 
 		return checked{reason: "unknown_kid"}, nil
 	}
 	signature, ok := decodeB64(parts[2])
-	if !ok || len(signature) == 0 || !signatureMatches(key, parts[0]+"."+parts[1], signature) {
+	if !ok || len(signature) == 0 || key.alg != alg || !signatureMatches(key, alg, parts[0]+"."+parts[1], signature) {
 		return checked{reason: "signature"}, nil
 	}
 	claims := object(parts[1])
@@ -84,9 +86,21 @@ func splitDots(s string) []string {
 	return append(out, s[start:])
 }
 
-func signatureMatches(key *rsa.PublicKey, signed string, signature []byte) bool {
-	sum := sha256.Sum256([]byte(signed))
-	return rsa.VerifyPKCS1v15(key, crypto.SHA256, sum[:], signature) == nil
+// signatureMatches verifies the signature with the token's algorithm: RSASSA-PKCS1-v1_5 with
+// SHA-256, or pure ML-DSA-65 with the empty context (a signature of any other length is refused
+// without calling the verifier). The caller has checked that the key is of that algorithm.
+func signatureMatches(key *platformKey, alg, signed string, signature []byte) bool {
+	switch alg {
+	case algRS256:
+		sum := sha256.Sum256([]byte(signed))
+		return rsa.VerifyPKCS1v15(key.rsa, crypto.SHA256, sum[:], signature) == nil
+	case algMLDSA65:
+		if len(signature) != mldsa.MLDSA65().SignatureSize() {
+			return false
+		}
+		return mldsa.Verify(key.mldsa, []byte(signed), signature, nil) == nil
+	}
+	return false
 }
 
 // times applies the time rules: exp required, now before it plus the allowance; nbf optional, now
