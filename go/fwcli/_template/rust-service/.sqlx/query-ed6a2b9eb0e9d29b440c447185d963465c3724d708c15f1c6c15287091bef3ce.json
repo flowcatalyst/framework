@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sample_items\n                SET version = $1, title = $2, status = $3, flagged = $4, updated_at = $5\n              WHERE id = $6 AND client_id = $7 AND version = $8",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Text",
+        "Text",
+        "Bool",
+        "Timestamptz",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ed6a2b9eb0e9d29b440c447185d963465c3724d708c15f1c6c15287091bef3ce"
+}

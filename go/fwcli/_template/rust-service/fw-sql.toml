@@ -1,0 +1,7 @@
+# The migration sets `cargo fw sql prepare|check` applies, in this order, to a throwaway PostgreSQL
+# before sqlx describes every checked query of this service.
+# Each set is recorded under its module id, as the application's runner records it.
+
+[[migrations]]
+module = "sample-items"
+dir = "migrations"

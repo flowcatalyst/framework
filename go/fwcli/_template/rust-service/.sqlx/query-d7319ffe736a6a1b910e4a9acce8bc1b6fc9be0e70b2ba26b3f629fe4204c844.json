@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id AS \"id: SampleItemId\",\n                      client_id AS \"client_id: ClientId\",\n                      version,\n                      title AS \"title: SampleItemTitle\",\n                      status AS \"status: SampleItemStatus\",\n                      flagged,\n                      created_at AS \"created_at: PgTimestamptz\",\n                      updated_at AS \"updated_at: PgTimestamptz\"\n                 FROM sample_items\n                WHERE id = $1 AND client_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: SampleItemId",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "client_id: ClientId",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "version",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "title: SampleItemTitle",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "status: SampleItemStatus",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "flagged",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at: PgTimestamptz",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 7,
+        "name": "updated_at: PgTimestamptz",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d7319ffe736a6a1b910e4a9acce8bc1b6fc9be0e70b2ba26b3f629fe4204c844"
+}

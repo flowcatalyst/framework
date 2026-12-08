@@ -1,14 +1,16 @@
 # Sample Title. `make check` runs what CI runs; run it before every commit.
 #
-#   make check     format check, clippy (-D warnings), tests (including OpenAPI drift), CLAUDE.md check
-#   make fmt       format all Rust sources with rustfmt
-#   make lint      run clippy on all targets with warnings denied
-#   make test      run all unit and integration tests
-#   make openapi   regenerate web/openapi.json from the declared HTTP operations
-#   make run       start the service with APP_ENV=local (fcdev start, then fcdev init --framework)
-#   make sync      sync event types and roles with the FlowCatalyst platform
+#   make check       format check, clippy (-D warnings), tests (including OpenAPI drift), CLAUDE.md check
+#   make fmt         format all Rust sources with rustfmt
+#   make lint        run clippy on all targets with warnings denied
+#   make test        run all unit and integration tests
+#   make sql-prepare regenerate .sqlx/ checked-SQL cache against PostgreSQL 18 (needs cargo-fw + sqlx-cli)
+#   make sql-check   verify .sqlx/ matches the migrated schema (needs cargo-fw + sqlx-cli)
+#   make openapi     regenerate web/openapi.json from the declared HTTP operations
+#   make run         start the service with APP_ENV=local (fcdev start, then fcdev init --framework)
+#   make sync        sync event types and roles with the FlowCatalyst platform
 
-.PHONY: check fmt fmt-check lint test run openapi sync rules-check
+.PHONY: check fmt fmt-check lint test sql-prepare sql-check run openapi sync rules-check
 
 check: rules-check fmt-check lint test
 
@@ -23,6 +25,12 @@ lint:
 
 test:
 	cargo test
+
+sql-prepare:
+	cargo fw sql prepare
+
+sql-check:
+	cargo fw sql check
 
 openapi:
 	cargo run -- openapi > web/openapi.json

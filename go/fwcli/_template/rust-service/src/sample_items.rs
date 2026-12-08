@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
 use sqlx::postgres::{PgArgumentBuffer, PgTypeInfo, PgValueRef};
-use sqlx::{Decode, Encode, Postgres, Row, Type};
+use sqlx::{Decode, Encode, Postgres, Type};
 
 /// Permission required to list and read sample items.
 pub const READ_PERMISSION: &str = "sample-app:sample-domain:sample-item:read";
@@ -322,12 +322,40 @@ impl DomainEvent for SampleItemFlagged {
 
 // ---- repository --------------------------------------------------------------------------------
 
-/// PostgreSQL repository for `SampleItem`.
+/// PostgreSQL repository for `SampleItem`, in checked SQL (`sqlx::query!` / `sqlx::query_as!`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SampleItemRepository;
 
 fn corrupt(e: impl Display) -> DbError {
     DbError::Decode(format!("corrupt sample item row: {e}").into())
+}
+
+struct SampleItemRow {
+    id: SampleItemId,
+    client_id: ClientId,
+    version: i64,
+    title: SampleItemTitle,
+    status: SampleItemStatus,
+    flagged: bool,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+impl SampleItemRow {
+    fn into_loaded(self) -> Result<Loaded<SampleItem>, DbError> {
+        Ok(Loaded::new(
+            self.client_id,
+            Version::stored(self.version).map_err(corrupt)?,
+            SampleItem {
+                id: self.id,
+                title: self.title,
+                status: self.status,
+                flagged: self.flagged,
+                created_at: self.created_at,
+                updated_at: self.updated_at,
+            },
+        ))
+    }
 }
 
 /// Loaded list alias returned by [`SampleItemRepository::list`].
@@ -340,45 +368,26 @@ impl SampleItemRepository {
     ///
     /// Returns [`DbError`] on query or decoding failure.
     pub async fn list(&self, db: &Db, client: &ClientId) -> Result<LoadedList, DbError> {
-        let rows = sqlx::query(
-            "SELECT id, client_id, version, title, status, flagged, created_at, updated_at
-               FROM sample_items
-              WHERE client_id = $1
-              ORDER BY id",
+        let rows = sqlx::query_as!(
+            SampleItemRow,
+            r#"SELECT id AS "id: SampleItemId",
+                      client_id AS "client_id: ClientId",
+                      version,
+                      title AS "title: SampleItemTitle",
+                      status AS "status: SampleItemStatus",
+                      flagged,
+                      created_at AS "created_at: PgTimestamptz",
+                      updated_at AS "updated_at: PgTimestamptz"
+                 FROM sample_items
+                WHERE client_id = $1
+                ORDER BY id"#,
+            client as &ClientId,
         )
-        .bind(client)
         .fetch_all(db.pool())
         .await?;
 
-        let mut items = Vec::with_capacity(rows.len());
-        for row in rows {
-            items.push(decode_loaded_row(&row)?);
-        }
-        Ok(items)
+        rows.into_iter().map(SampleItemRow::into_loaded).collect()
     }
-}
-
-fn decode_loaded_row(row: &sqlx::postgres::PgRow) -> Result<Loaded<SampleItem>, DbError> {
-    let id: SampleItemId = row.try_get("id")?;
-    let client_id: ClientId = row.try_get("client_id")?;
-    let version: i64 = row.try_get("version")?;
-    let title: SampleItemTitle = row.try_get("title")?;
-    let status: SampleItemStatus = row.try_get("status")?;
-    let flagged: bool = row.try_get("flagged")?;
-    let created_at: PgTimestamptz = row.try_get("created_at")?;
-    let updated_at: PgTimestamptz = row.try_get("updated_at")?;
-    Ok(Loaded::new(
-        client_id,
-        Version::stored(version).map_err(corrupt)?,
-        SampleItem {
-            id,
-            title,
-            status,
-            flagged,
-            created_at: created_at.into(),
-            updated_at: updated_at.into(),
-        },
-    ))
 }
 
 impl Repository<SampleItem> for SampleItemRepository {
@@ -388,32 +397,40 @@ impl Repository<SampleItem> for SampleItemRepository {
         client: &ClientId,
         id: &SampleItemId,
     ) -> Result<Option<Loaded<SampleItem>>, DbError> {
-        let maybe_row = sqlx::query(
-            "SELECT id, client_id, version, title, status, flagged, created_at, updated_at
-               FROM sample_items
-              WHERE id = $1 AND client_id = $2",
+        let maybe_row = sqlx::query_as!(
+            SampleItemRow,
+            r#"SELECT id AS "id: SampleItemId",
+                      client_id AS "client_id: ClientId",
+                      version,
+                      title AS "title: SampleItemTitle",
+                      status AS "status: SampleItemStatus",
+                      flagged,
+                      created_at AS "created_at: PgTimestamptz",
+                      updated_at AS "updated_at: PgTimestamptz"
+                 FROM sample_items
+                WHERE id = $1 AND client_id = $2"#,
+            id as &SampleItemId,
+            client as &ClientId,
         )
-        .bind(id)
-        .bind(client)
         .fetch_optional(db.pool())
         .await?;
 
-        maybe_row.as_ref().map(decode_loaded_row).transpose()
+        maybe_row.map(SampleItemRow::into_loaded).transpose()
     }
 
     async fn insert(&self, tx: &mut Tx, c: &ClientId, item: &SampleItem) -> Result<(), DbError> {
-        sqlx::query(
+        sqlx::query!(
             "INSERT INTO sample_items
                     (id, client_id, version, title, status, flagged, created_at, updated_at)
              VALUES ($1, $2, 1, $3, $4, $5, $6, $7)",
+            &item.id as &SampleItemId,
+            c as &ClientId,
+            &item.title as &SampleItemTitle,
+            item.status as SampleItemStatus,
+            item.flagged,
+            PgTimestamptz(item.created_at) as PgTimestamptz,
+            PgTimestamptz(item.updated_at) as PgTimestamptz,
         )
-        .bind(&item.id)
-        .bind(c)
-        .bind(&item.title)
-        .bind(item.status)
-        .bind(item.flagged)
-        .bind(PgTimestamptz(item.created_at))
-        .bind(PgTimestamptz(item.updated_at))
         .execute(tx.conn())
         .await?;
         Ok(())
@@ -426,19 +443,19 @@ impl Repository<SampleItem> for SampleItemRepository {
         item: &SampleItem,
         v: VersionCheck,
     ) -> Result<u64, DbError> {
-        let rows = sqlx::query(
+        let rows = sqlx::query!(
             "UPDATE sample_items
                 SET version = $1, title = $2, status = $3, flagged = $4, updated_at = $5
               WHERE id = $6 AND client_id = $7 AND version = $8",
+            v.next.get(),
+            &item.title as &SampleItemTitle,
+            item.status as SampleItemStatus,
+            item.flagged,
+            PgTimestamptz(item.updated_at) as PgTimestamptz,
+            &item.id as &SampleItemId,
+            client as &ClientId,
+            v.expected.get(),
         )
-        .bind(v.next.get())
-        .bind(&item.title)
-        .bind(item.status)
-        .bind(item.flagged)
-        .bind(PgTimestamptz(item.updated_at))
-        .bind(&item.id)
-        .bind(client)
-        .bind(v.expected.get())
         .execute(tx.conn())
         .await?
         .rows_affected();
@@ -452,14 +469,15 @@ impl Repository<SampleItem> for SampleItemRepository {
         item: &SampleItem,
         v: VersionCheck,
     ) -> Result<u64, DbError> {
-        let sql = "DELETE FROM sample_items WHERE id = $1 AND client_id = $2 AND version = $3";
-        let rows = sqlx::query(sql)
-            .bind(&item.id)
-            .bind(client)
-            .bind(v.expected.get())
-            .execute(tx.conn())
-            .await?
-            .rows_affected();
+        let rows = sqlx::query!(
+            "DELETE FROM sample_items WHERE id = $1 AND client_id = $2 AND version = $3",
+            &item.id as &SampleItemId,
+            client as &ClientId,
+            v.expected.get(),
+        )
+        .execute(tx.conn())
+        .await?
+        .rows_affected();
         Ok(rows)
     }
 }

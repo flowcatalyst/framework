@@ -10,13 +10,17 @@ framework, made by `fw new --lang rust`. Where code lives:
   timer's receiver, typed HTTP operations, admin overview and server-rendered UI page (`fw-ui`). A
   second aggregate is a second module beside it, declared and built in `src/app.rs` (skill
   `flowcatalyst-application-layout`).
-- `migrations/` holds SQL migrations; `config/` holds settings; `web/openapi.json` is generated and
-  committed; `tests/service.rs` holds integration and contract tests.
+- `migrations/` holds SQL migrations; `fw-sql.toml` and `.sqlx/` hold the checked-SQL offline cache
+  (`.cargo/config.toml` sets `SQLX_OFFLINE = "true"`); `config/` holds settings; `web/openapi.json`
+  is generated and committed; `tests/service.rs` holds integration and contract tests.
 
 ## Commands
 
 - `make check` before every commit: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test` (including OpenAPI drift), and `cmp AGENTS.md CLAUDE.md`.
+- `make sql-prepare` after changing a migration or a `sqlx::query!` / `sqlx::query_as!` query;
+  commit `.sqlx/`. `make sql-check` verifies `.sqlx/` against PostgreSQL 18 (needs `cargo-fw` and
+  `sqlx-cli` 0.8.6).
 - `make openapi` after changing an HTTP operation; commit `web/openapi.json`.
 - `make run` starts the service with `APP_ENV=local` on port `18091` (never use 8080 or 15432:
   they belong to `fcdev`).
@@ -39,7 +43,9 @@ framework, made by `fw new --lang rust`. Where code lives:
   claims the delivery with `claim_once` and runs a use case with `run_joined` in one transaction.
 - No secret in the repository: values come from environment variables or `config/secrets.local.yaml`
   (read only when `APP_ENV` is `local` or `test`).
-- Never edit `web/openapi.json` by hand; regenerate it with `make openapi`.
+- Never edit `web/openapi.json` or `.sqlx/` by hand; regenerate them with `make openapi` and
+  `make sql-prepare`. Write fixed-shape queries as checked SQL (`sqlx::query!` / `sqlx::query_as!`,
+  with `fw_db::PgTimestamptz` for `TIMESTAMPTZ` columns).
 - Database tests run against real PostgreSQL via `fw-test`; do not mock the database or repository.
 - A no-op returns `Plan::no_change`, never a business-rule error.
 - Keep `unsafe` forbidden (`unsafe_code = "deny"`) and avoid `unwrap`/`expect`/`panic` in non-test

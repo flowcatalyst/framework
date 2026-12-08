@@ -2,6 +2,8 @@ package fwcli
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -685,14 +687,31 @@ func TestNoRustTemplateWordSurvives(t *testing.T) {
 
 func TestTheGeneratedRustFilesMatchTheListing(t *testing.T) {
 	rep := replacer(twoWordsRust)
-	var b strings.Builder
-	b.WriteString("# fw new --lang rust files for twoWordsRust (fwcli_test.go), and the tokens each template file holds.\n")
+	type entry struct {
+		path string
+		held string
+	}
+	var entries []entry
 	err := walkEmbed(rustTemplateFS, rustTemplateRoot, func(rel string, data []byte) {
 		held := tokensInFor(sampleRust, string(data))
-		b.WriteString(rep.Replace(strings.TrimSuffix(rel, ".tmpl")) + "\t" + strings.Join(held, ",") + "\n")
+		outPath := rep.Replace(strings.TrimSuffix(rel, ".tmpl"))
+		if isSQLXQueryFile(rel) {
+			var rwErr error
+			outPath, _, rwErr = rewriteSQLX(rel, rep.Replace(string(data)))
+			if rwErr != nil {
+				t.Fatal(rwErr)
+			}
+		}
+		entries = append(entries, entry{outPath, strings.Join(held, ",")})
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	slices.SortFunc(entries, func(a, b entry) int { return strings.Compare(a.path, b.path) })
+	var b strings.Builder
+	b.WriteString("# fw new --lang rust files for twoWordsRust (fwcli_test.go), and the tokens each template file holds.\n")
+	for _, e := range entries {
+		b.WriteString(e.path + "\t" + e.held + "\n")
 	}
 	b.WriteString("# and from elsewhere\n")
 	for _, p := range slices.Sorted(maps.Keys(rendered(t, twoWordsRust))) {
@@ -780,7 +799,9 @@ func TestNewRustService(t *testing.T) {
 		t.Fatalf("fw new --lang rust: %d %s", code, stderr.String())
 	}
 	wantFiles := []string{
+		".cargo/config.toml",
 		"Cargo.toml",
+		"fw-sql.toml",
 		"rust-toolchain.toml",
 		"clippy.toml",
 		"Makefile",
@@ -836,6 +857,38 @@ func TestNewRustService(t *testing.T) {
 	}
 	if r.Template != "rust-service" || r.Answers.App != "field-people" || r.Modules[rustFrameworkCrate] == "" {
 		t.Errorf("record %+v", r)
+	}
+	// .sqlx/ holds the offline cache with hashes recomputed for repair_people.
+	sqlxEntries, err := os.ReadDir(filepath.Join(target, ".sqlx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sqlxEntries) != 5 {
+		t.Fatalf(".sqlx/ has %d entries, want 5", len(sqlxEntries))
+	}
+	for _, e := range sqlxEntries {
+		raw, err := os.ReadFile(filepath.Join(target, ".sqlx", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Query string `json:"query"`
+			Hash  string `json:"hash"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("%s: %v", e.Name(), err)
+		}
+		sum := sha256.Sum256([]byte(doc.Query))
+		wantHash := hex.EncodeToString(sum[:])
+		if doc.Hash != wantHash {
+			t.Errorf("%s: hash = %q, want %q", e.Name(), doc.Hash, wantHash)
+		}
+		if e.Name() != "query-"+wantHash+".json" {
+			t.Errorf("filename %q, want query-%s.json", e.Name(), wantHash)
+		}
+		if !strings.Contains(doc.Query, "repair_people") {
+			t.Errorf("%s: query does not target repair_people: %q", e.Name(), doc.Query)
+		}
 	}
 	// fw skills update works on a Rust repository without go.mod.
 	if _, err := UpdateSkills(target, false); err != nil {

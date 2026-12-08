@@ -1,7 +1,9 @@
 package fwcli
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -205,7 +207,15 @@ func renderRust(a Answers) ([]file, error) {
 		if rel == openAPIPath {
 			text = sortOpenAPI(text)
 		}
-		out = append(out, file{rep.Replace(rel), []byte(text), 0o644})
+		outPath := rep.Replace(rel)
+		if isSQLXQueryFile(rel) {
+			var err error
+			outPath, text, err = rewriteSQLX(rel, text)
+			if err != nil {
+				return err
+			}
+		}
+		out = append(out, file{outPath, []byte(text), 0o644})
 		return nil
 	})
 	if err != nil {
@@ -225,6 +235,36 @@ func renderRust(a Answers) ([]file, error) {
 	out = append(out, file{recordPath, append(record, '\n'), 0o644})
 	slices.SortFunc(out, func(x, y file) int { return strings.Compare(x.path, y.path) })
 	return out, nil
+}
+
+// isSQLXQueryFile reports whether rel is an sqlx offline query cache file (.sqlx/query-<sha256>.json).
+func isSQLXQueryFile(rel string) bool {
+	return strings.HasPrefix(rel, ".sqlx/query-") && strings.HasSuffix(rel, ".json")
+}
+
+// rewriteSQLX updates an sqlx offline query file after token replacement: it parses the replaced
+// "query" string, computes its SHA-256 hex digest, updates the "hash" field in place (preserving
+// sqlx's exact JSON formatting), and returns the new .sqlx/query-<hash>.json path and content.
+func rewriteSQLX(rel, text string) (string, string, error) {
+	var meta struct {
+		Query string `json:"query"`
+		Hash  string `json:"hash"`
+	}
+	if err := json.Unmarshal([]byte(text), &meta); err != nil {
+		return "", "", fmt.Errorf("fw: cannot parse %s: %w", rel, err)
+	}
+	if meta.Query == "" || meta.Hash == "" {
+		return "", "", fmt.Errorf("fw: %s is missing query or hash", rel)
+	}
+	sum := sha256.Sum256([]byte(meta.Query))
+	newHash := hex.EncodeToString(sum[:])
+	oldField := `"hash": "` + meta.Hash + `"`
+	newField := `"hash": "` + newHash + `"`
+	if strings.Count(text, oldField) != 1 {
+		return "", "", fmt.Errorf("fw: %s does not have a unique hash field", rel)
+	}
+	updated := strings.Replace(text, oldField, newField, 1)
+	return ".sqlx/query-" + newHash + ".json", updated, nil
 }
 
 // lintFiles are tools/lint/go.mod and go.sum: the framework's pinned lint tools (go/tools), under

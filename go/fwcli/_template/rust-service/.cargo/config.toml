@@ -1,0 +1,4 @@
+[env]
+# The `sqlx::query!` family reads the committed `.sqlx/` instead of asking a database, so an
+# ordinary build never needs one. `cargo fw sql prepare` overrides it to regenerate `.sqlx/`.
+SQLX_OFFLINE = "true"
