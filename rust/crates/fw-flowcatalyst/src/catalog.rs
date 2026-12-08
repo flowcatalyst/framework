@@ -8,11 +8,13 @@ use std::slice;
 
 use fw_admin::AdminSection;
 use fw_core::{ApplicationCode, Problem};
+use serde_json::Value;
 use url::Url;
 
 use crate::definitions::{
-    ConnectionDef, DispatchPoolDef, DocDef, EventTypeDef, JobTargetConfig, PermissionDef,
-    ProcessDef, RoleDef, ScheduledJobDef, SubscriptionDef, check_client_managed_role_conflicts,
+    ConnectionDef, DispatchPoolDef, DocDef, EventTypeDef, FlagDef, FlagValueType, JobTargetConfig,
+    MailTypeDef, MeterDef, PermissionDef, ProcessDef, PushSyncDef, ResourceDef, RoleDef,
+    ScheduledJobDef, SubscriptionDef, canonical_resource_uri, check_client_managed_role_conflicts,
     resolve_job_targets,
 };
 
@@ -25,6 +27,7 @@ const ADMIN_ROLE: &str = "admin";
 #[derive(Debug, Clone)]
 enum Def {
     EventType(EventTypeDef),
+    MailType(MailTypeDef),
     Permission(PermissionDef),
     Role(RoleDef),
     Connection(ConnectionDef),
@@ -33,6 +36,10 @@ enum Def {
     ScheduledJob(ScheduledJobDef),
     Process(ProcessDef),
     Doc(DocDef),
+    Push(PushSyncDef),
+    Flag(FlagDef),
+    Meter(MeterDef),
+    Resource(ResourceDef),
 }
 
 #[derive(Debug, Clone)]
@@ -94,12 +101,17 @@ impl Definitions {
                 }
                 Def::Role(_)
                 | Def::EventType(_)
+                | Def::MailType(_)
                 | Def::Connection(_)
                 | Def::Subscription(_)
                 | Def::DispatchPool(_)
                 | Def::ScheduledJob(_)
                 | Def::Process(_)
-                | Def::Doc(_) => {}
+                | Def::Doc(_)
+                | Def::Push(_)
+                | Def::Flag(_)
+                | Def::Meter(_)
+                | Def::Resource(_) => {}
             }
         }
         let mut codes = BTreeSet::new();
@@ -165,6 +177,7 @@ impl Definitions {
             cat: Catalog {
                 application: application.clone(),
                 event_types: Vec::new(),
+                mail_types: Vec::new(),
                 permissions: Vec::new(),
                 roles: Vec::new(),
                 connections: Vec::new(),
@@ -173,6 +186,10 @@ impl Definitions {
                 scheduled_jobs: Vec::new(),
                 processes: Vec::new(),
                 docs: Vec::new(),
+                push: None,
+                flags: Vec::new(),
+                meters: Vec::new(),
+                resources: Vec::new(),
             },
         };
         for c in &self.list {
@@ -265,6 +282,33 @@ impl ModuleDefinitions<'_> {
             title: String::new(),
         }))
     }
+
+    /// Declares a mail message type (mail contract sections 2 and 15).
+    pub fn mail_type(self, mail_type: MailTypeDef) -> Self {
+        self.with(Def::MailType(mail_type))
+    }
+
+    /// Declares the push gateway's topic rules and public ticket JWKS
+    /// (push contract amendment 17.17).
+    pub fn push(self, push: PushSyncDef) -> Self {
+        self.with(Def::Push(push))
+    }
+
+    /// Declares a feature flag (flags contract sections 2 and 5).
+    pub fn flag(self, flag: FlagDef) -> Self {
+        self.with(Def::Flag(flag))
+    }
+
+    /// Declares a usage meter (metering contract section 2).
+    pub fn meter(self, meter: MeterDef) -> Self {
+        self.with(Def::Meter(meter))
+    }
+
+    /// Declares a protected resource, typically the application's MCP endpoint
+    /// (MCP contract section 4.4).
+    pub fn resource(self, resource: ResourceDef) -> Self {
+        self.with(Def::Resource(resource))
+    }
 }
 
 /// What [`Definitions::catalog`] needs beside the application code.
@@ -303,6 +347,7 @@ pub struct CatalogJob {
 pub struct Catalog {
     application: ApplicationCode,
     event_types: Vec<EventTypeDef>,
+    mail_types: Vec<MailTypeDef>,
     permissions: Vec<PermissionDef>,
     roles: Vec<RoleDef>,
     connections: Vec<ConnectionDef>,
@@ -311,6 +356,10 @@ pub struct Catalog {
     scheduled_jobs: Vec<CatalogJob>,
     processes: Vec<ProcessDef>,
     docs: Vec<DocDef>,
+    push: Option<PushSyncDef>,
+    flags: Vec<FlagDef>,
+    meters: Vec<MeterDef>,
+    resources: Vec<ResourceDef>,
 }
 
 impl Catalog {
@@ -324,6 +373,12 @@ impl Catalog {
     #[must_use]
     pub fn event_types(&self) -> &[EventTypeDef] {
         &self.event_types
+    }
+
+    /// The mail message types.
+    #[must_use]
+    pub fn mail_types(&self) -> &[MailTypeDef] {
+        &self.mail_types
     }
 
     /// The permissions.
@@ -374,6 +429,30 @@ impl Catalog {
         &self.docs
     }
 
+    /// The push gateway sync definition (rules and public JWKS), if declared.
+    #[must_use]
+    pub const fn push(&self) -> Option<&PushSyncDef> {
+        self.push.as_ref()
+    }
+
+    /// The feature flags.
+    #[must_use]
+    pub fn flags(&self) -> &[FlagDef] {
+        &self.flags
+    }
+
+    /// The usage meters.
+    #[must_use]
+    pub fn meters(&self) -> &[MeterDef] {
+        &self.meters
+    }
+
+    /// The protected resources (canonicalized RFC 8707 URIs).
+    #[must_use]
+    pub fn resources(&self) -> &[ResourceDef] {
+        &self.resources
+    }
+
     /// The declared permissions no role grants. Permissions reach the platform only through
     /// roles, so these are not sent; the sync logs a warning for each.
     #[must_use]
@@ -421,6 +500,49 @@ fn is_slug(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// `[a-z][a-z0-9-]*`.
+fn is_lower_hyphen(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// `[a-z][a-z0-9._-]{0,99}`.
+fn is_flag_key(s: &str) -> bool {
+    let mut chars = s.chars();
+    !s.is_empty()
+        && s.len() <= 100
+        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+}
+
+/// `[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}`.
+fn is_flag_enum_value(s: &str) -> bool {
+    let mut chars = s.chars();
+    !s.is_empty()
+        && s.len() <= 64
+        && chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// `[0-9A-Za-z_.-]+`.
+fn is_push_segment(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+/// `{[a-z][A-Za-z0-9]*}`.
+fn is_push_placeholder(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() < 3 || b[0] != b'{' || b[b.len() - 1] != b'}' {
+        return false;
+    }
+    let inner = &b[1..b.len() - 1];
+    inner[0].is_ascii_lowercase() && inner[1..].iter().all(u8::is_ascii_alphanumeric)
+}
+
 fn absolute_http(value: &str) -> bool {
     Url::parse(value).is_ok_and(|u| {
         (u.scheme() == "http" || u.scheme() == "https")
@@ -431,6 +553,13 @@ fn absolute_http(value: &str) -> bool {
 const SEGMENT_PATTERN: &str = "^[a-z0-9][a-z0-9_-]*$";
 const CODE_PATTERN: &str = "^[a-z][a-z0-9_-]*$";
 const SLUG_PATTERN: &str = "^[a-z0-9][a-z0-9-]*$";
+const MAX_MAIL_REPEAT_WINDOW_SECONDS: i64 = 24 * 60 * 60;
+const MAX_FLAG_DESCRIPTION_CHARS: usize = 500;
+const MAX_METER_CODE_LEN: usize = 255;
+const MAX_METER_UNIT_LEN: usize = 32;
+const MAX_METER_NAME_CHARS: usize = 100;
+const MAX_METER_DESCRIPTION_CHARS: usize = 1000;
+const MAX_PUSH_PATTERN_LEN: usize = 255;
 
 struct Validation<'a> {
     app: String,
@@ -523,6 +652,7 @@ impl Validation<'_> {
                     self.cat.event_types.push(d.clone());
                 }
             }
+            Def::MailType(d) => self.mail_type(module, d),
             Def::Permission(d) => {
                 self.four_part(module, "permission", &d.code, true);
                 if self.unique(module, "permission", &d.code) {
@@ -579,6 +709,10 @@ impl Validation<'_> {
                     self.cat.docs.push(d.clone());
                 }
             }
+            Def::Push(d) => self.push(module, d),
+            Def::Flag(d) => self.flag(module, d),
+            Def::Meter(d) => self.meter(module, d),
+            Def::Resource(d) => self.resource(module, d),
         }
     }
 
@@ -691,6 +825,251 @@ impl Validation<'_> {
                 job: j.clone(),
                 target_url,
             });
+        }
+    }
+
+    fn mail_type(&mut self, module: &str, m: &MailTypeDef) {
+        let parts: Vec<&str> = m.code.split(':').collect();
+        if parts.len() != 4 || !parts.iter().all(|p| is_lower_hyphen(p)) {
+            self.problem(
+                module,
+                &m.code,
+                "mail type code must be {application}:{subdomain}:{aggregate}:{message}, four segments matching [a-z][a-z0-9-]*",
+            );
+        } else if parts.first().copied() != Some(self.app.as_str()) {
+            let message = format!(
+                "mail type code must start with the application '{}'",
+                self.app
+            );
+            self.problem(module, &m.code, message);
+        }
+        self.non_blank(module, &m.code, "name", &m.name);
+        if !(0..=MAX_MAIL_REPEAT_WINDOW_SECONDS).contains(&m.repeat_window_seconds) {
+            self.problem(
+                module,
+                &m.code,
+                format!(
+                    "repeatWindowSeconds must be 0 (off) to {MAX_MAIL_REPEAT_WINDOW_SECONDS} (24h)"
+                ),
+            );
+        }
+        if self.unique(module, "mail type", &m.code) {
+            self.cat.mail_types.push(m.clone());
+        }
+    }
+
+    fn push(&mut self, module: &str, p: &PushSyncDef) {
+        match p.keys.as_object().and_then(|obj| obj.get("keys")) {
+            Some(Value::Array(keys)) => {
+                for (i, entry) in keys.iter().enumerate() {
+                    let Some(obj) = entry.as_object() else {
+                        self.problem(
+                            module,
+                            "push.keys",
+                            format!("push JWKS keys[{i}] must be a JSON object"),
+                        );
+                        continue;
+                    };
+                    if obj.contains_key("d") {
+                        self.problem(
+                            module,
+                            "push.keys",
+                            format!(
+                                "push JWKS keys[{i}] contains private key material ('d'); only public keys may be synced"
+                            ),
+                        );
+                    }
+                }
+            }
+            Some(_) | None => {
+                self.problem(
+                    module,
+                    "push.keys",
+                    "push JWKS must be a JSON object with a 'keys' array",
+                );
+            }
+        }
+        for rule in &p.rules {
+            let pat = &rule.pattern;
+            if pat.len() > MAX_PUSH_PATTERN_LEN {
+                self.problem(
+                    module,
+                    pat,
+                    format!("push rule pattern is at most {MAX_PUSH_PATTERN_LEN} characters"),
+                );
+            } else {
+                let parts: Vec<&str> = pat.split(':').collect();
+                if parts.len() < 2 || !is_lower_hyphen(parts[0]) {
+                    self.problem(
+                        module,
+                        pat,
+                        "push rule pattern must be {application}:{segment}(:{segment})* with a literal application",
+                    );
+                } else if parts[0] != self.app {
+                    let message = format!(
+                        "push rule pattern must start with the application '{}'",
+                        self.app
+                    );
+                    self.problem(module, pat, message);
+                } else if !parts[1..]
+                    .iter()
+                    .all(|s| is_push_segment(s) || is_push_placeholder(s))
+                {
+                    self.problem(
+                        module,
+                        pat,
+                        "push rule pattern segment must match [0-9A-Za-z_.-]+ or {name}",
+                    );
+                } else if rule.public {
+                    if !rule.requires.is_empty() {
+                        self.problem(
+                            module,
+                            pat,
+                            "a public push rule must not require permissions",
+                        );
+                    }
+                } else if rule.requires.is_empty() && !parts[1..].contains(&"{principal}") {
+                    self.problem(
+                        module,
+                        pat,
+                        "a protected push rule needs a {principal} placeholder or at least one required permission",
+                    );
+                }
+            }
+            self.unique(module, "push rule", pat);
+        }
+        if self.unique(module, "push sync", "push") {
+            self.cat.push = Some(p.clone());
+        }
+    }
+
+    fn flag(&mut self, module: &str, f: &FlagDef) {
+        if !is_flag_key(&f.key) {
+            self.problem(
+                module,
+                &f.key,
+                "feature flag key must match ^[a-z][a-z0-9._-]{0,99}$",
+            );
+        }
+        if f.description.chars().count() > MAX_FLAG_DESCRIPTION_CHARS {
+            self.problem(
+                module,
+                &f.key,
+                format!("description is at most {MAX_FLAG_DESCRIPTION_CHARS} characters"),
+            );
+        }
+        match f.value_type {
+            FlagValueType::Bool => {
+                if !f.default_value.is_boolean() {
+                    self.problem(
+                        module,
+                        &f.key,
+                        "BOOL feature flag defaultValue must be a boolean",
+                    );
+                }
+                if !f.allowed_values.is_empty() {
+                    self.problem(
+                        module,
+                        &f.key,
+                        "BOOL feature flag must not declare allowedValues",
+                    );
+                }
+            }
+            FlagValueType::Enum => {
+                if f.allowed_values.is_empty() {
+                    self.problem(
+                        module,
+                        &f.key,
+                        "ENUM feature flag must declare at least one allowed value",
+                    );
+                } else {
+                    for v in &f.allowed_values {
+                        if !is_flag_enum_value(v) {
+                            self.problem(
+                                module,
+                                &f.key,
+                                format!(
+                                    "ENUM feature flag allowed value '{v}' must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{{0,63}}$"
+                                ),
+                            );
+                        }
+                    }
+                    let valid_default = f
+                        .default_value
+                        .as_str()
+                        .is_some_and(|s| f.allowed_values.iter().any(|v| v == s));
+                    if !valid_default {
+                        self.problem(
+                            module,
+                            &f.key,
+                            "ENUM feature flag defaultValue must be one of allowedValues",
+                        );
+                    }
+                }
+            }
+        }
+        if self.unique(module, "feature flag", &f.key) {
+            self.cat.flags.push(f.clone());
+        }
+    }
+
+    fn meter(&mut self, module: &str, m: &MeterDef) {
+        let parts: Vec<&str> = m.code.split(':').collect();
+        if m.code.len() > MAX_METER_CODE_LEN
+            || parts.len() != 4
+            || !parts.iter().all(|p| is_lower_hyphen(p))
+        {
+            self.problem(
+                module,
+                &m.code,
+                format!(
+                    "meter code must be {{application}}:{{subdomain}}:{{aggregate}}:{{meter}}, each segment [a-z][a-z0-9-]*, at most {MAX_METER_CODE_LEN} characters"
+                ),
+            );
+        } else if parts.first().copied() != Some(self.app.as_str()) {
+            let message = format!("meter code must start with the application '{}'", self.app);
+            self.problem(module, &m.code, message);
+        }
+        if m.unit.len() > MAX_METER_UNIT_LEN || !is_lower_hyphen(&m.unit) {
+            self.problem(
+                module,
+                &m.code,
+                format!("meter unit '{}' must match [a-z][a-z0-9-]{{0,31}}", m.unit),
+            );
+        }
+        if m.name.trim().is_empty() || m.name.chars().count() > MAX_METER_NAME_CHARS {
+            self.problem(
+                module,
+                &m.code,
+                format!("name must be 1 to {MAX_METER_NAME_CHARS} characters"),
+            );
+        }
+        if m.description.chars().count() > MAX_METER_DESCRIPTION_CHARS {
+            self.problem(
+                module,
+                &m.code,
+                format!("description is at most {MAX_METER_DESCRIPTION_CHARS} characters"),
+            );
+        }
+        if self.unique(module, "meter", &m.code) {
+            self.cat.meters.push(m.clone());
+        }
+    }
+
+    fn resource(&mut self, module: &str, r: &ResourceDef) {
+        self.non_blank(module, &r.uri, "name", &r.name);
+        match canonical_resource_uri(&r.uri) {
+            Ok(canonical) => {
+                if self.unique(module, "protected resource", &canonical) {
+                    self.cat.resources.push(ResourceDef {
+                        uri: canonical,
+                        name: r.name.clone(),
+                    });
+                }
+            }
+            Err(reason) => {
+                self.problem(module, &r.uri, format!("protected resource URI {reason}"));
+            }
         }
     }
 }

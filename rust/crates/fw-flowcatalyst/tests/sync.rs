@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // helpers of a test crate, as tests (clippy.toml)
 
 use std::collections::HashMap;
+use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,11 +13,17 @@ use axum::body::{Body, to_bytes};
 use axum::extract::State;
 use axum::response::Response;
 use fw_admin::AdminSection;
-use fw_core::{ApplicationCode, FixedClock, PrincipalId, Problem, Secret};
+use fw_core::config::{Environment, Present, SettingHandle};
+use fw_core::{
+    AppBuilder, AppName, ApplicationCode, Boot, Built, Declarations, FixedClock, Module, ModuleId,
+    PrincipalId, Problem, Secret,
+};
 use fw_flowcatalyst::{
-    Catalog, CatalogConfig, Category, Definitions, DeliveryMode, DispatchPoolDef, JobTargetConfig,
-    Outcome, PlatformClient, PlatformConfig, ProcessDef, RoleDef, ScheduledJobDef, SubscriptionDef,
-    SyncCommand, SyncError, SyncMode, sync,
+    Catalog, CatalogConfig, Category, Definitions, DeliveryMode, DispatchPoolDef, FlagDef,
+    FlagGovernance, FlagLifecycle, JobTargetConfig, MailTypeDef, MeterDef, Outcome, PlatformClient,
+    PlatformConfig, ProcessDef, PushRuleDef, PushSyncDef, ResourceDef, RoleDef, ScheduledJobDef,
+    SubscriptionDef, SyncCommand, SyncError, SyncMode, SyncOnBoot, register_sync_on_boot, settings,
+    sync,
 };
 use http::{Request, StatusCode, header};
 use serde_json::{Value, json};
@@ -338,6 +345,15 @@ async fn apply_sends_one_request_per_category_in_order_with_the_sdk_bodies() {
     let jobs = report.of(Category::ScheduledJobs).unwrap();
     assert_eq!((jobs.created, jobs.updated, jobs.deleted), (1, 0, 0));
     assert_eq!(jobs.codes, ["nightly-close"]);
+    for extra in [
+        Category::MailTypes,
+        Category::Push,
+        Category::Flags,
+        Category::Meters,
+        Category::Resources,
+    ] {
+        assert_eq!(report.of(extra).unwrap().outcome, Outcome::Skipped);
+    }
 }
 
 #[tokio::test]
@@ -349,7 +365,7 @@ async fn a_category_with_nothing_declared_is_skipped_and_not_sent() {
         .await
         .unwrap();
     assert_eq!(fake.paths(), [sync_path("event-types")]);
-    assert_eq!(report.categories.len(), 8);
+    assert_eq!(report.categories.len(), Category::ALL.len());
     for c in &report.categories {
         let expected = if c.category == Category::EventTypes {
             Outcome::Synced
@@ -372,7 +388,22 @@ async fn a_dry_run_makes_no_request_and_reports_the_codes() {
     let report = sync(&platform, &cat, SyncMode::DryRun).await.unwrap();
     assert!(fake.calls().is_empty());
     for c in &report.categories {
-        assert_eq!(c.outcome, Outcome::WouldSync, "{}", c.category);
+        let expected = match c.category {
+            Category::MailTypes
+            | Category::Push
+            | Category::Flags
+            | Category::Meters
+            | Category::Resources => Outcome::Skipped,
+            Category::Roles
+            | Category::EventTypes
+            | Category::Connections
+            | Category::DispatchPools
+            | Category::Subscriptions
+            | Category::Processes
+            | Category::ScheduledJobs
+            | Category::Docs => Outcome::WouldSync,
+        };
+        assert_eq!(c.outcome, expected, "{}", c.category);
     }
     let events = report.of(Category::EventTypes).unwrap();
     assert_eq!(events.sent, 2);
@@ -686,4 +717,630 @@ fn targets_resolve_against_the_base_only_when_they_are_paths() {
     ));
     let cat = defs.catalog(&app(), &CatalogConfig::default()).unwrap();
     assert_eq!(cat.scheduled_jobs()[0].target_url, None);
+}
+
+fn public_push_jwks() -> Value {
+    json!({
+        "keys": [{
+            "kty": "OKP",
+            "crv": "Ed25519",
+            "kid": "test-2026-a",
+            "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+            "alg": "EdDSA",
+            "use": "sig"
+        }]
+    })
+}
+
+/// One definition of every single category (all 13: the 8 core categories plus mail types, push,
+/// feature flags, meters, and MCP protected resource).
+fn all_categories_definitions() -> Definitions {
+    let mut defs = full_definitions();
+    defs.module("mail")
+        .mail_type(
+            MailTypeDef::new("orders:billing:invoice:issued", "Invoice issued")
+                .with_description("Sent to the customer when an invoice is issued.")
+                .with_repeat_window_seconds(3600),
+        )
+        .mail_type(MailTypeDef::new(
+            "orders:auth:session:sign-in-code",
+            "Sign-in code",
+        ));
+    defs.module("push").push(PushSyncDef::new(
+        [
+            PushRuleDef::new("orders:order:{id}", ["orders:order:view"]),
+            PushRuleDef::new("orders:user:{principal}", [""; 0]),
+            PushRuleDef::public("orders:public"),
+        ],
+        public_push_jwks(),
+    ));
+    defs.module("flags")
+        .flag(
+            FlagDef::bool_flag("locating.enabled", false)
+                .with_description("Resolve addresses via Pinpoint")
+                .with_governance(FlagGovernance::ClientManaged)
+                .expose_to_client(true),
+        )
+        .flag(
+            FlagDef::enum_flag("routing.solver", ["standard", "integral"], "standard")
+                .with_description("Routing backend")
+                .with_lifecycle(FlagLifecycle::Release)
+                .with_review_after("2027-06-01"),
+        );
+    defs.module("metering")
+        .meter(MeterDef::new(
+            "orders:fulfilment:shipment:dispatched",
+            "count",
+            "Shipments dispatched",
+            "One per shipment.",
+        ))
+        .meter(MeterDef::new(
+            "orders:documents:document:pages-rendered",
+            "pages",
+            "Pages rendered",
+            "",
+        ));
+    defs.module("mcp").resource(ResourceDef::mcp_endpoint(
+        "HTTPS://Orders.Example.com:443/mcp",
+        "orders",
+    ));
+    defs
+}
+
+#[tokio::test]
+async fn all_13_categories_sync_in_exact_order_in_one_report_with_expected_payloads() {
+    let (base, fake) = start_fake().await;
+    fake.answer(
+        &sync_path("mail-types"),
+        200,
+        json!({
+            "applicationCode": "orders",
+            "created": 2,
+            "updated": 0,
+            "deleted": 0,
+            "syncedCodes": ["orders:billing:invoice:issued", "orders:auth:session:sign-in-code"]
+        }),
+    );
+    fake.answer(
+        &sync_path("push"),
+        200,
+        json!({
+            "applicationCode": "orders",
+            "rules": {"created": 3, "updated": 0, "deleted": 0},
+            "keys": {"created": 1, "updated": 0, "deleted": 0},
+            "syncedPatterns": ["orders:order:{id}", "orders:user:{principal}", "orders:public"],
+            "syncedKids": ["test-2026-a"]
+        }),
+    );
+    fake.answer(
+        &sync_path("flags"),
+        200,
+        json!({
+            "applicationCode": "orders",
+            "created": 2,
+            "updated": 0,
+            "orphaned": 1,
+            "syncedKeys": ["locating.enabled", "routing.solver"],
+            "revision": "1"
+        }),
+    );
+    fake.answer(
+        &sync_path("meters"),
+        200,
+        json!({
+            "applicationCode": "orders",
+            "created": 2,
+            "updated": 0,
+            "deleted": 0,
+            "syncedCodes": [
+                "orders:fulfilment:shipment:dispatched",
+                "orders:documents:document:pages-rendered"
+            ]
+        }),
+    );
+    fake.answer(
+        &sync_path("resources"),
+        200,
+        json!({
+            "applicationCode": "orders",
+            "created": 1,
+            "updated": 0,
+            "deleted": 0,
+            "syncedCodes": []
+        }),
+    );
+
+    let cat = catalog(&all_categories_definitions());
+    let report = sync(&client(&base, true), &cat, SyncMode::Apply)
+        .await
+        .unwrap();
+
+    // Exact category and HTTP request order: MAIL_TYPES right after EVENT_TYPES, RESOURCES last.
+    assert_eq!(
+        fake.paths(),
+        [
+            "roles",
+            "event-types",
+            "mail-types",
+            "connections",
+            "dispatch-pools",
+            "subscriptions",
+            "processes",
+            "scheduled-jobs",
+            "docs",
+            "push",
+            "flags",
+            "meters",
+            "resources",
+        ]
+        .map(sync_path)
+    );
+    assert_eq!(
+        report
+            .categories
+            .iter()
+            .map(|c| c.category)
+            .collect::<Vec<_>>(),
+        Category::ALL
+    );
+    assert_eq!(
+        report.categories.last().unwrap().category,
+        Category::Resources
+    );
+    for c in &report.categories {
+        assert_eq!(c.outcome, Outcome::Synced, "{}", c.category);
+    }
+
+    // Mail types payload: empty description omitted, repeatWindowSeconds: 0 preserved.
+    assert_eq!(
+        fake.body_of(&sync_path("mail-types")),
+        json!({
+            "mailTypes": [
+                {
+                    "code": "orders:billing:invoice:issued",
+                    "name": "Invoice issued",
+                    "description": "Sent to the customer when an invoice is issued.",
+                    "repeatWindowSeconds": 3600
+                },
+                {
+                    "code": "orders:auth:session:sign-in-code",
+                    "name": "Sign-in code",
+                    "repeatWindowSeconds": 0
+                }
+            ]
+        })
+    );
+    let mail = report.of(Category::MailTypes).unwrap();
+    assert_eq!((mail.sent, mail.created), (2, 2));
+    assert!(mail.describe().starts_with("MAIL_TYPES"));
+
+    // Push payload: rules + public JWKS, never private key material.
+    let push_body = fake.body_of(&sync_path("push"));
+    assert_eq!(
+        push_body,
+        json!({
+            "rules": [
+                {"pattern": "orders:order:{id}", "requires": ["orders:order:view"]},
+                {"pattern": "orders:user:{principal}"},
+                {"pattern": "orders:public", "public": true}
+            ],
+            "keys": public_push_jwks()
+        })
+    );
+    let push = report.of(Category::Push).unwrap();
+    assert_eq!((push.sent, push.created), (3, 3));
+    assert_eq!(
+        push.codes,
+        [
+            "orders:order:{id}",
+            "orders:user:{principal}",
+            "orders:public"
+        ]
+    );
+    assert!(push.describe().starts_with("PUSH"));
+
+    // Flags payload: defaultValue: false preserved, exposeToClient omitted when false, orphaned reported.
+    assert_eq!(
+        fake.body_of(&sync_path("flags")),
+        json!({
+            "flags": [
+                {
+                    "key": "locating.enabled",
+                    "valueType": "BOOL",
+                    "defaultValue": false,
+                    "description": "Resolve addresses via Pinpoint",
+                    "lifecycle": "RELEASE",
+                    "governance": "CLIENT_MANAGED",
+                    "exposeToClient": true
+                },
+                {
+                    "key": "routing.solver",
+                    "valueType": "ENUM",
+                    "allowedValues": ["standard", "integral"],
+                    "defaultValue": "standard",
+                    "description": "Routing backend",
+                    "lifecycle": "RELEASE",
+                    "governance": "OPERATORS_ONLY",
+                    "reviewAfter": "2027-06-01"
+                }
+            ]
+        })
+    );
+    let flags = report.of(Category::Flags).unwrap();
+    assert_eq!((flags.sent, flags.created), (2, 2));
+    assert_eq!(flags.message, "1 orphaned");
+    assert_eq!(flags.codes, ["locating.enabled", "routing.solver"]);
+    assert!(
+        flags.describe().contains("1 orphaned"),
+        "{}",
+        flags.describe()
+    );
+
+    // Meters payload: description always present (even empty), matching Go & fw-metering.
+    assert_eq!(
+        fake.body_of(&sync_path("meters")),
+        json!({
+            "meters": [
+                {
+                    "code": "orders:fulfilment:shipment:dispatched",
+                    "name": "Shipments dispatched",
+                    "description": "One per shipment.",
+                    "unit": "count"
+                },
+                {
+                    "code": "orders:documents:document:pages-rendered",
+                    "name": "Pages rendered",
+                    "description": "",
+                    "unit": "pages"
+                }
+            ]
+        })
+    );
+    let meters = report.of(Category::Meters).unwrap();
+    assert_eq!((meters.sent, meters.created), (2, 2));
+
+    // Resources payload: URI canonicalized (lowercase scheme/host, :443 dropped), syncedCodes fallback keeps URI.
+    assert_eq!(
+        fake.body_of(&sync_path("resources")),
+        json!({
+            "resources": [
+                {"uri": "https://orders.example.com/mcp", "name": "orders tools"}
+            ]
+        })
+    );
+    let resources = report.of(Category::Resources).unwrap();
+    assert_eq!((resources.sent, resources.created), (1, 1));
+    assert_eq!(resources.codes, ["https://orders.example.com/mcp"]);
+    assert!(resources.describe().starts_with("RESOURCES"));
+}
+
+#[tokio::test]
+async fn dry_run_covers_all_13_categories_with_zero_requests() {
+    let (base, fake) = start_fake().await;
+    let cat = catalog(&all_categories_definitions());
+    let report = sync(&client(&base, true), &cat, SyncMode::DryRun)
+        .await
+        .unwrap();
+    assert!(fake.calls().is_empty());
+    assert_eq!(report.categories.len(), 13);
+    for c in &report.categories {
+        assert_eq!(c.outcome, Outcome::WouldSync, "{}", c.category);
+    }
+    assert_eq!(
+        report.of(Category::MailTypes).unwrap().codes,
+        [
+            "orders:billing:invoice:issued",
+            "orders:auth:session:sign-in-code"
+        ]
+    );
+    assert_eq!(
+        report.of(Category::Push).unwrap().codes,
+        [
+            "orders:order:{id}",
+            "orders:user:{principal}",
+            "orders:public"
+        ]
+    );
+    assert_eq!(
+        report.of(Category::Flags).unwrap().codes,
+        ["locating.enabled", "routing.solver"]
+    );
+    assert_eq!(
+        report.of(Category::Meters).unwrap().codes,
+        [
+            "orders:fulfilment:shipment:dispatched",
+            "orders:documents:document:pages-rendered"
+        ]
+    );
+    assert_eq!(
+        report.of(Category::Resources).unwrap().codes,
+        ["https://orders.example.com/mcp"]
+    );
+}
+
+#[tokio::test]
+async fn resource_taken_and_resource_reserved_explain_what_to_do_without_stopping_other_categories()
+{
+    let cases = [
+        (
+            "RESOURCE_TAKEN",
+            409,
+            "the platform refused the MCP endpoint https://orders.example.com/mcp as a resource: RESOURCE_TAKEN, another application holds it (the platform says: held by billing). Set mcp.public-url to this application's own address",
+        ),
+        (
+            "RESOURCE_RESERVED",
+            400,
+            "the platform refused the MCP endpoint https://orders.example.com/mcp as a resource: RESOURCE_RESERVED, it is on the platform's own origin (the platform says: held by billing). Serve the endpoint at this application's own address",
+        ),
+        (
+            "RESOURCE_URI_INVALID",
+            400,
+            "the platform refused the MCP endpoint https://orders.example.com/mcp as a resource: RESOURCE_URI_INVALID (the platform says: held by billing)",
+        ),
+    ];
+
+    for (code, status, want) in cases {
+        let (base, fake) = start_fake().await;
+        fake.answer(
+            &sync_path("resources"),
+            status,
+            json!({"error": code, "message": "held by billing"}),
+        );
+        let cat = catalog(&all_categories_definitions());
+        let err = sync(&client(&base, true), &cat, SyncMode::Apply)
+            .await
+            .unwrap_err();
+        let SyncError::Failed(report) = &err else {
+            panic!("{code}: expected SyncError::Failed, got {err:?}");
+        };
+        let res = report.of(Category::Resources).unwrap();
+        assert_eq!(res.outcome, Outcome::Failed, "{code}");
+        assert!(
+            res.message.contains(want),
+            "{code}: message {:?} did not contain {:?}",
+            res.message,
+            want
+        );
+        assert!(
+            err.to_string().contains("RESOURCES ("),
+            "{code}: error {err}"
+        );
+        // Every preceding category was still synced.
+        assert_eq!(report.of(Category::Roles).unwrap().outcome, Outcome::Synced);
+        assert_eq!(
+            report.of(Category::Meters).unwrap().outcome,
+            Outcome::Synced
+        );
+    }
+}
+
+#[test]
+fn catalog_validates_mail_types_push_flags_meters_and_resources() {
+    let mut defs = Definitions::new();
+    defs.module("mail")
+        .mail_type(MailTypeDef::new("billing:a:b:c", "Foreign"))
+        .mail_type(MailTypeDef::new("orders:bad_seg:b:c", "Bad seg"))
+        .mail_type(MailTypeDef::new("orders:a:b:c", " ").with_repeat_window_seconds(90_000));
+    defs.module("push").push(PushSyncDef::new(
+        [
+            PushRuleDef::new("billing:order:{id}", ["billing:order:view"]),
+            PushRuleDef::new("orders:open", [""; 0]),
+            PushRuleDef {
+                pattern: "orders:pub".to_owned(),
+                requires: vec!["orders:a:b:c".to_owned()],
+                public: true,
+            },
+        ],
+        json!({"keys": [{"kty": "OKP", "kid": "k1", "d": "secret-private-key"}]}),
+    ));
+    defs.module("flags")
+        .flag(FlagDef::bool_flag("BadKey", true))
+        .flag(FlagDef::enum_flag("bad.enum", ["a", "b"], "missing"));
+    defs.module("metering")
+        .meter(MeterDef::new("billing:a:b:c", "count", "Foreign", ""))
+        .meter(MeterDef::new("orders:a:b:c", "BAD_UNIT", " ", ""));
+    defs.module("mcp")
+        .resource(ResourceDef::new(
+            "http://orders.example.com/mcp",
+            "orders tools",
+        ))
+        .resource(ResourceDef::new(
+            "https://orders.example.com/mcp",
+            "orders tools",
+        ))
+        .resource(ResourceDef::new(
+            "HTTPS://Orders.Example.com:443/mcp",
+            "dup",
+        ));
+
+    let found = problems(&defs, &CatalogConfig::default());
+    let expect = [
+        "mail: billing:a:b:c: mail type code must start with the application 'orders'",
+        "mail: orders:bad_seg:b:c: mail type code must be {application}:{subdomain}:{aggregate}:{message}",
+        "mail: orders:a:b:c: name is blank",
+        "mail: orders:a:b:c: repeatWindowSeconds must be 0 (off) to 86400",
+        "push: push.keys: push JWKS keys[0] contains private key material ('d')",
+        "push: billing:order:{id}: push rule pattern must start with the application 'orders'",
+        "push: orders:open: a protected push rule needs a {principal} placeholder or at least one required permission",
+        "push: orders:pub: a public push rule must not require permissions",
+        "flags: BadKey: feature flag key must match",
+        "flags: bad.enum: ENUM feature flag defaultValue must be one of allowedValues",
+        "metering: billing:a:b:c: meter code must start with the application 'orders'",
+        "metering: orders:a:b:c: meter unit 'BAD_UNIT' must match",
+        "metering: orders:a:b:c: name must be 1 to 100 characters",
+        "mcp: http://orders.example.com/mcp: protected resource URI must use https",
+        "mcp: https://orders.example.com/mcp: duplicate protected resource",
+    ];
+    for want in expect {
+        assert!(
+            found.iter().any(|p| p.contains(want)),
+            "missing problem containing {want:?} in {found:#?}"
+        );
+    }
+    assert_eq!(found.len(), expect.len(), "{found:#?}");
+}
+
+struct SyncOnBootTestModule;
+
+impl Module for SyncOnBootTestModule {
+    type Declared = SettingHandle<bool, Present>;
+
+    fn id(&self) -> ModuleId {
+        ModuleId::of("flowcatalyst")
+    }
+
+    fn declare(self, d: &mut Declarations<'_>) -> Self::Declared {
+        d.claim_component("flowcatalyst");
+        d.setting(settings::SYNC_ON_BOOT)
+    }
+}
+
+async fn boot_with_sync_on_boot(
+    env_pairs: &[(&str, &str)],
+    platform: Arc<PlatformClient>,
+    cat: Catalog,
+) -> (Built, SettingHandle<bool, Present>) {
+    let mut app = AppBuilder::new(AppName::of("orders"))
+        .environment(Environment::from_pairs(env_pairs.iter().copied()));
+    let sync_on_boot = app.module(SyncOnBootTestModule);
+    let configured = app.configure().await.unwrap();
+    let shared_cat = Arc::new(cat);
+    let built = configured
+        .build(async move |boot: &mut Boot| {
+            boot.command(SyncCommand::from_shared(
+                Arc::clone(&platform),
+                Arc::clone(&shared_cat),
+            ));
+            register_sync_on_boot(boot, sync_on_boot, platform, shared_cat);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    (built, sync_on_boot)
+}
+
+#[tokio::test]
+async fn sync_on_boot_runs_all_categories_in_started_and_never_stops_startup_on_failure() {
+    // 1. Enabled + platform healthy -> runs full sync synchronously during start().
+    let (base, fake) = start_fake().await;
+    let (built, _) = boot_with_sync_on_boot(
+        &[("FLOWCATALYST_SYNC_ON_BOOT", "true")],
+        client(&base, true),
+        catalog(&all_categories_definitions()),
+    )
+    .await;
+    assert!(
+        fake.calls().is_empty(),
+        "sync on boot must not run before start()"
+    );
+    let running = built.start().await.unwrap();
+    assert_eq!(
+        fake.paths(),
+        [
+            "roles",
+            "event-types",
+            "mail-types",
+            "connections",
+            "dispatch-pools",
+            "subscriptions",
+            "processes",
+            "scheduled-jobs",
+            "docs",
+            "push",
+            "flags",
+            "meters",
+            "resources",
+        ]
+        .map(sync_path)
+    );
+    running.shutdown().await;
+
+    // 2. Enabled + sync failure -> every category attempted, error logged, start-up STILL succeeds
+    // (flowcatalyst contract section 4a, matching Go & Java).
+    let (base, fake) = start_fake().await;
+    fake.answer(
+        &sync_path("event-types"),
+        500,
+        json!({"code": "INTERNAL", "message": "platform down"}),
+    );
+    let platform = client(&base, true);
+    let cat = catalog(&all_categories_definitions());
+    let (built, _) = boot_with_sync_on_boot(
+        &[("FLOWCATALYST_SYNC_ON_BOOT", "true")],
+        Arc::clone(&platform),
+        cat.clone(),
+    )
+    .await;
+    let running = built
+        .start()
+        .await
+        .expect("failed sync on boot must never stop start-up");
+    assert_eq!(fake.paths().len(), 13, "all 13 categories attempted");
+    running.shutdown().await;
+
+    // Direct SyncOnBoot::run surfaces the SyncError while still logging non-fatally.
+    let hook = SyncOnBoot::new(platform, Arc::new(cat), true);
+    assert!(hook.is_active());
+    let res = hook.run().await.unwrap();
+    assert!(matches!(res, Err(SyncError::Failed(_))));
+}
+
+#[tokio::test]
+async fn sync_on_boot_skips_when_off_by_default_or_platform_disabled_or_running_command() {
+    // 1. Default (flowcatalyst.sync.on-boot unset -> false): zero requests.
+    let (base, fake) = start_fake().await;
+    let (built, _) = boot_with_sync_on_boot(
+        &[],
+        client(&base, true),
+        catalog(&all_categories_definitions()),
+    )
+    .await;
+    let running = built.start().await.unwrap();
+    assert!(fake.calls().is_empty(), "sync on boot is off by default");
+    running.shutdown().await;
+
+    // 2. flowcatalyst.sync.on-boot=true, flowcatalyst.enabled=false: skipped cleanly.
+    let (base, fake) = start_fake().await;
+    let disabled = client(&base, false);
+    let cat = catalog(&all_categories_definitions());
+    let hook = SyncOnBoot::new(Arc::clone(&disabled), Arc::new(cat.clone()), true);
+    assert!(!hook.is_active());
+    assert!(hook.run().await.is_none());
+    let (built, _) = boot_with_sync_on_boot(
+        &[("FLOWCATALYST_SYNC_ON_BOOT", "true")],
+        disabled,
+        cat.clone(),
+    )
+    .await;
+    let running = built.start().await.unwrap();
+    assert!(
+        fake.calls().is_empty(),
+        "disabled platform must skip sync on boot"
+    );
+    running.shutdown().await;
+
+    // 3. Running the `sync` CLI command with FLOWCATALYST_SYNC_ON_BOOT=true does not double-sync.
+    let (base, fake) = start_fake().await;
+    let (built, _) = boot_with_sync_on_boot(
+        &[("FLOWCATALYST_SYNC_ON_BOOT", "true")],
+        client(&base, true),
+        cat,
+    )
+    .await;
+    let mut out = Vec::new();
+    let exit = built.run_command("sync", Vec::new(), &mut out).await;
+    assert_eq!(exit, Some(ExitCode::SUCCESS));
+    assert_eq!(
+        fake.paths().len(),
+        13,
+        "command runs sync once; started actions do not run for a command"
+    );
+
+    // 4. Malformed FLOWCATALYST_SYNC_ON_BOOT fails configuration.
+    let mut app = AppBuilder::new(AppName::of("orders")).environment(Environment::from_pairs([(
+        "FLOWCATALYST_SYNC_ON_BOOT",
+        "maybe",
+    )]));
+    let _ = app.module(SyncOnBootTestModule);
+    assert!(app.configure().await.is_err());
 }

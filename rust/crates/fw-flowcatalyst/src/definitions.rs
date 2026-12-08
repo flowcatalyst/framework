@@ -1,6 +1,7 @@
 //! Application definitions (event types, roles, subscriptions, scheduled jobs) and target URL resolution.
 
 use std::collections::BTreeSet;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use fw_admin::{AdminSection, operators_only_conflicts};
 use serde::{Deserialize, Serialize};
@@ -454,6 +455,535 @@ pub struct DocDef {
     pub content: String,
     /// Title; empty lets the platform take the content's first heading.
     pub title: String,
+}
+
+/// A message type for mail-type definition sync (`POST /api/applications/{app}/mail-types/sync`,
+/// mail contract sections 2 and 15).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailTypeDef {
+    /// Four-segment code `{application}:{subdomain}:{aggregate}:{message}`.
+    pub code: String,
+    /// Operator-facing display name.
+    pub name: String,
+    /// Optional description; empty is omitted from the sync body.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Default repeat suppression window in whole seconds (`0` for off, up to `86400` / 24 h).
+    #[serde(default)]
+    pub repeat_window_seconds: i64,
+}
+
+impl MailTypeDef {
+    /// Starts a mail type definition with an empty description and repeat suppression off (`0`).
+    #[must_use]
+    pub fn new(code: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            name: name.into(),
+            description: String::new(),
+            repeat_window_seconds: 0,
+        }
+    }
+
+    /// Sets the operator-facing description.
+    #[must_use]
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = description.into();
+        self
+    }
+
+    /// Sets the default repeat suppression window in whole seconds (`0` to `86400`).
+    #[must_use]
+    pub const fn with_repeat_window_seconds(mut self, seconds: i64) -> Self {
+        self.repeat_window_seconds = seconds;
+        self
+    }
+}
+
+/// A declarative push topic rule synced to the platform's push gateway
+/// (`POST /api/applications/{app}/push/sync`, push contract amendment 17.17).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushRuleDef {
+    /// Topic pattern `{application}:{segment|{placeholder}}...`.
+    pub pattern: String,
+    /// Permissions required to subscribe; empty is omitted from JSON.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
+    /// Whether unauthenticated subscribers are permitted; `false` is omitted from JSON.
+    #[serde(default)]
+    pub public: bool,
+}
+
+impl PushRuleDef {
+    /// Creates a protected topic rule requiring `{principal}` in `pattern` and/or the listed
+    /// `requires` permissions.
+    #[must_use]
+    pub fn new<I, S>(pattern: impl Into<String>, requires: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            pattern: pattern.into(),
+            requires: requires.into_iter().map(Into::into).collect(),
+            public: false,
+        }
+    }
+
+    /// Creates a deliberately public topic rule (permits unauthenticated subscribers).
+    #[must_use]
+    pub fn public(pattern: impl Into<String>) -> Self {
+        Self {
+            pattern: pattern.into(),
+            requires: Vec::new(),
+            public: true,
+        }
+    }
+}
+
+/// Push gateway sync payload: declarative topic rules and the public JWKS of ticket signing keys
+/// (`POST /api/applications/{app}/push/sync`, push contract amendment 17.17).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushSyncDef {
+    /// Topic subscription rules in declaration order.
+    pub rules: Vec<PushRuleDef>,
+    /// Public JWKS JSON object (`{"keys": [...]}`) for verifying push tickets; must never contain
+    /// private key material (`"d"`).
+    pub keys: Value,
+}
+
+impl PushSyncDef {
+    /// Creates a push gateway sync definition from `rules` and the public JWKS `keys`.
+    #[must_use]
+    pub fn new(rules: impl IntoIterator<Item = PushRuleDef>, keys: Value) -> Self {
+        Self {
+            rules: rules.into_iter().collect(),
+            keys,
+        }
+    }
+
+    /// Appends a topic rule.
+    #[must_use]
+    pub fn with_rule(mut self, rule: PushRuleDef) -> Self {
+        self.rules.push(rule);
+        self
+    }
+}
+
+/// Value type of a feature flag (`BOOL` or closed `ENUM`, flags contract section 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum FlagValueType {
+    /// Boolean flag.
+    Bool,
+    /// Closed string enum flag.
+    Enum,
+}
+
+impl FlagValueType {
+    /// The value type as the platform spells it (`"BOOL"` or `"ENUM"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Bool => "BOOL",
+            Self::Enum => "ENUM",
+        }
+    }
+}
+
+/// Expected lifetime of a feature flag (flags contract section 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum FlagLifecycle {
+    /// Short-lived release toggle.
+    Release,
+    /// Time-boxed experiment.
+    Experiment,
+    /// Permanent operational kill switch.
+    KillSwitch,
+    /// Permanent capability flag.
+    Permanent,
+}
+
+impl FlagLifecycle {
+    /// The lifecycle as the platform spells it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Release => "RELEASE",
+            Self::Experiment => "EXPERIMENT",
+            Self::KillSwitch => "KILL_SWITCH",
+            Self::Permanent => "PERMANENT",
+        }
+    }
+}
+
+/// Who may mutate per-client overrides of a feature flag (flags contract section 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum FlagGovernance {
+    /// Restricted to platform operators (default).
+    #[default]
+    OperatorsOnly,
+    /// Client administrators may toggle unlocked overrides for their own client.
+    ClientManaged,
+}
+
+impl FlagGovernance {
+    /// The governance policy as the platform spells it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OperatorsOnly => "OPERATORS_ONLY",
+            Self::ClientManaged => "CLIENT_MANAGED",
+        }
+    }
+}
+
+/// A code-declared feature flag for platform sync (`POST /api/applications/{app}/flags/sync`,
+/// flags contract sections 2 and 5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlagDef {
+    /// Flag key (`^[a-z][a-z0-9._-]{0,99}$`).
+    pub key: String,
+    /// `BOOL` or closed `ENUM`.
+    pub value_type: FlagValueType,
+    /// Allowed variants for an `ENUM` flag (empty for `BOOL`).
+    pub allowed_values: Vec<String>,
+    /// Code-declared default value (`Value::Bool` for `BOOL`, `Value::String` for `ENUM`).
+    pub default_value: Value,
+    /// Human-readable description (at most 500 characters; empty is omitted from JSON).
+    pub description: String,
+    /// Optional lifecycle (`RELEASE`, `EXPERIMENT`, `KILL_SWITCH`, `PERMANENT`).
+    pub lifecycle: Option<FlagLifecycle>,
+    /// Optional governance policy (`OPERATORS_ONLY`, `CLIENT_MANAGED`).
+    pub governance: Option<FlagGovernance>,
+    /// Whether the flag is exposed to client UIs (`false` is omitted from JSON).
+    pub expose_to_client: bool,
+    /// Optional `YYYY-MM-DD` review date; empty/`None` is omitted from JSON.
+    pub review_after: Option<String>,
+}
+
+impl FlagDef {
+    /// Starts a `BOOL` feature flag definition.
+    #[must_use]
+    pub fn bool_flag(key: impl Into<String>, default_value: bool) -> Self {
+        Self {
+            key: key.into(),
+            value_type: FlagValueType::Bool,
+            allowed_values: Vec::new(),
+            default_value: Value::Bool(default_value),
+            description: String::new(),
+            lifecycle: Some(FlagLifecycle::Release),
+            governance: Some(FlagGovernance::OperatorsOnly),
+            expose_to_client: false,
+            review_after: None,
+        }
+    }
+
+    /// Starts a closed `ENUM` feature flag definition.
+    #[must_use]
+    pub fn enum_flag<I, S>(
+        key: impl Into<String>,
+        allowed_values: I,
+        default_value: impl Into<String>,
+    ) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            key: key.into(),
+            value_type: FlagValueType::Enum,
+            allowed_values: allowed_values.into_iter().map(Into::into).collect(),
+            default_value: Value::String(default_value.into()),
+            description: String::new(),
+            lifecycle: Some(FlagLifecycle::Release),
+            governance: Some(FlagGovernance::OperatorsOnly),
+            expose_to_client: false,
+            review_after: None,
+        }
+    }
+
+    /// Sets the description.
+    #[must_use]
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = description.into();
+        self
+    }
+
+    /// Sets the lifecycle.
+    #[must_use]
+    pub const fn with_lifecycle(mut self, lifecycle: FlagLifecycle) -> Self {
+        self.lifecycle = Some(lifecycle);
+        self
+    }
+
+    /// Sets the governance policy.
+    #[must_use]
+    pub const fn with_governance(mut self, governance: FlagGovernance) -> Self {
+        self.governance = Some(governance);
+        self
+    }
+
+    /// Sets whether the flag is exposed to client-facing UIs.
+    #[must_use]
+    pub const fn expose_to_client(mut self, expose: bool) -> Self {
+        self.expose_to_client = expose;
+        self
+    }
+
+    /// Sets the optional review date (`YYYY-MM-DD`).
+    #[must_use]
+    pub fn with_review_after(mut self, date: impl Into<String>) -> Self {
+        self.review_after = Some(date.into());
+        self
+    }
+}
+
+/// A declared usage meter for platform sync (`POST /api/applications/{app}/meters/sync`,
+/// metering contract section 2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeterDef {
+    /// Four-segment code `{application}:{subdomain}:{aggregate}:{meter}`.
+    pub code: String,
+    /// Human-readable display name (1 to 100 characters).
+    pub name: String,
+    /// Human-readable description (at most 1000 characters; always serialized, even when empty).
+    pub description: String,
+    /// Unit label (`[a-z][a-z0-9-]{0,31}`, e.g. `"count"`, `"bytes"`, `"pages"`).
+    pub unit: String,
+}
+
+impl MeterDef {
+    /// Creates a meter definition.
+    #[must_use]
+    pub fn new(
+        code: impl Into<String>,
+        unit: impl Into<String>,
+        name: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Self {
+        Self {
+            code: code.into(),
+            name: name.into(),
+            description: description.into(),
+            unit: unit.into(),
+        }
+    }
+}
+
+/// A protected resource (typically the application's MCP endpoint) for platform sync
+/// (`POST /api/applications/{app}/resources/sync`, MCP contract section 4.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceDef {
+    /// Resource URI (canonicalized according to RFC 8707 during [`crate::Definitions::catalog`]).
+    pub uri: String,
+    /// Human-readable display name shown when approving an agent (e.g. `"{app} tools"`).
+    pub name: String,
+}
+
+impl ResourceDef {
+    /// Creates a protected resource definition.
+    #[must_use]
+    pub fn new(uri: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            uri: uri.into(),
+            name: name.into(),
+        }
+    }
+
+    /// Creates the standard MCP endpoint resource definition with display name `"{application} tools"`.
+    #[must_use]
+    pub fn mcp_endpoint(uri: impl Into<String>, application: &str) -> Self {
+        Self {
+            uri: uri.into(),
+            name: format!("{application} tools"),
+        }
+    }
+}
+
+/// Maximum length of a canonical RFC 8707 resource URI accepted by the platform.
+pub const MAX_RESOURCE_URI_LENGTH: usize = 500;
+
+const RESOURCE_PATH_EXTRA: &[u8] = b"-._~!$&'()*+,;=:@/";
+
+/// Canonicalizes an RFC 8707 protected resource URI (MCP contract section 4.4).
+///
+/// Lower-cases scheme and host, drops default ports (`:443` for `https`, `:80` for `http`) and a
+/// path of exactly `"/"`, and preserves any other path verbatim. Accepts `https` (or `http` on
+/// loopback hosts `localhost`, `127.0.0.0/8`, `[::1]`) with printable ASCII only, no userinfo,
+/// query or fragment, valid percent-escapes, and canonical length at most
+/// [`MAX_RESOURCE_URI_LENGTH`].
+///
+/// # Errors
+///
+/// Returns a human-readable reason why `raw` is not a valid protected resource URI.
+pub fn canonical_resource_uri(raw: &str) -> Result<String, String> {
+    if raw.is_empty() {
+        return Err("is empty".to_owned());
+    }
+    if raw.len() > 2 * MAX_RESOURCE_URI_LENGTH {
+        return Err("is too long".to_owned());
+    }
+    for b in raw.bytes() {
+        if b <= 0x20 || b >= 0x7f || b == b'\\' {
+            return Err(
+                "contains a space, a control character, a backslash or a character outside ASCII"
+                    .to_owned(),
+            );
+        }
+    }
+    if raw.contains('#') {
+        return Err("has a fragment".to_owned());
+    }
+    if raw.contains('?') {
+        return Err("has a query".to_owned());
+    }
+    let Some((raw_scheme, rest)) = raw.split_once("://") else {
+        return Err("is not an absolute URI with a host".to_owned());
+    };
+    if raw_scheme.is_empty() || !raw_scheme.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return Err("is not an absolute URI with a host".to_owned());
+    }
+    let scheme = raw_scheme.to_ascii_lowercase();
+    let (authority, path) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    if authority.contains('@') {
+        return Err("has user information".to_owned());
+    }
+    let (raw_host, raw_port, ipv6) = split_resource_authority(authority)?;
+    check_resource_path(path)?;
+
+    let host = raw_host.to_ascii_lowercase();
+    match scheme.as_str() {
+        "https" => {}
+        "http" => {
+            if !is_loopback_host(&host, ipv6) {
+                return Err(
+                    "must use https (http only on localhost, 127.0.0.1 or [::1])".to_owned(),
+                );
+            }
+        }
+        _ => return Err("must use https".to_owned()),
+    }
+
+    let port = if (scheme == "https" && raw_port == "443") || (scheme == "http" && raw_port == "80")
+    {
+        ""
+    } else {
+        raw_port
+    };
+
+    let mut out = String::with_capacity(raw.len());
+    out.push_str(&scheme);
+    out.push_str("://");
+    if ipv6 {
+        out.push('[');
+        out.push_str(&host);
+        out.push(']');
+    } else {
+        out.push_str(&host);
+    }
+    if !port.is_empty() {
+        out.push(':');
+        out.push_str(port);
+    }
+    if path != "/" {
+        out.push_str(path);
+    }
+    if out.len() > MAX_RESOURCE_URI_LENGTH {
+        return Err(format!(
+            "is longer than {MAX_RESOURCE_URI_LENGTH} characters"
+        ));
+    }
+    Ok(out)
+}
+
+fn split_resource_authority(authority: &str) -> Result<(&str, &str, bool), String> {
+    const NO_HOST: &str = "has no usable host";
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some(end) = rest.find(']') else {
+            return Err(NO_HOST.to_owned());
+        };
+        let host = &rest[..end];
+        let after = &rest[end + 1..];
+        if !host.contains(':')
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
+            || host.parse::<Ipv6Addr>().is_err()
+        {
+            return Err(NO_HOST.to_owned());
+        }
+        let port = if after.is_empty() {
+            ""
+        } else if let Some(p) = after.strip_prefix(':') {
+            if !p.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("has a malformed port".to_owned());
+            }
+            p
+        } else {
+            return Err("has a malformed port".to_owned());
+        };
+        return Ok((host, port, true));
+    }
+
+    let (host, port, has_port) = match authority.split_once(':') {
+        Some((h, p)) => (h, p, true),
+        None => (authority, "", false),
+    };
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_')
+    {
+        return Err(NO_HOST.to_owned());
+    }
+    if has_port && !port.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("has a malformed port".to_owned());
+    }
+    Ok((host, port, false))
+}
+
+fn check_resource_path(path: &str) -> Result<(), String> {
+    let bytes = path.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_alphanumeric() || RESOURCE_PATH_EXTRA.contains(&b) {
+            i += 1;
+        } else if b == b'%' {
+            if i + 2 < bytes.len()
+                && bytes[i + 1].is_ascii_hexdigit()
+                && bytes[i + 2].is_ascii_hexdigit()
+            {
+                i += 3;
+            } else {
+                return Err("has a malformed percent-escape".to_owned());
+            }
+        } else {
+            return Err("has a character in its path that must be percent-encoded".to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn is_loopback_host(host: &str, ipv6: bool) -> bool {
+    if ipv6 {
+        return host.parse::<Ipv6Addr>().is_ok_and(|ip| {
+            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        });
+    }
+    if host == "localhost" {
+        return true;
+    }
+    host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Configuration inputs controlling scheduled-job target URL resolution (contract section 4c).

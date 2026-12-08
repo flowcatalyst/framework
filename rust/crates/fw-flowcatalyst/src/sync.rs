@@ -6,15 +6,34 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use fw_core::{BoxFuture, Command};
+use fw_core::config::{Present, SettingHandle};
+use fw_core::{Boot, BoxFuture, Command};
 use http::Method;
 use serde_json::{Map, Value, json};
 
 use crate::catalog::{Catalog, CatalogJob};
-use crate::client::PlatformClient;
+use crate::client::{PlatformClient, PlatformError};
 use crate::definitions::{
-    ConnectionDef, DispatchPoolDef, DocDef, EventTypeDef, ProcessDef, RoleDef, SubscriptionDef,
+    ConnectionDef, DispatchPoolDef, DocDef, EventTypeDef, FlagDef, MailTypeDef, MeterDef,
+    ProcessDef, PushRuleDef, PushSyncDef, ResourceDef, RoleDef, SubscriptionDef,
 };
+
+/// Settings declared for FlowCatalyst definition sync.
+pub mod settings {
+    use fw_core::config::{Key, Present, Setting};
+
+    /// `flowcatalyst.sync.on-boot` (boolean, default `false`, env `FLOWCATALYST_SYNC_ON_BOOT`):
+    /// sync definitions to the platform at start-up in the `started` phase. Normally the deploy
+    /// runs `sync` instead.
+    pub const SYNC_ON_BOOT: Setting<bool, Present> = Setting::new(
+        Key::of("flowcatalyst.sync.on-boot"),
+        "Sync definitions to the platform at start-up. Normally the deploy runs 'sync' instead.",
+    )
+    .default(false);
+}
+
+/// Name of the [`Boot::on_started`] action registered by [`register_sync_on_boot`].
+pub const SYNC_ON_BOOT_ACTION: &str = "flowcatalyst:sync-on-boot";
 
 /// Whether a sync sends anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,15 +44,18 @@ pub enum SyncMode {
     DryRun,
 }
 
-/// A kind of definition, in the order the sync sends them: roles, event types, connections,
-/// dispatch pools, subscriptions, processes, scheduled jobs and documentation (pools before
-/// subscriptions, so a first deploy works).
+/// A kind of definition, in the order the sync sends them: roles, event types, mail types,
+/// connections, dispatch pools, subscriptions, processes, scheduled jobs, documentation, push
+/// gateway rules and keys, feature flags, usage meters, and protected resources last (pools
+/// before subscriptions, so a first deploy works).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
     /// The application's roles, with the permissions they grant.
     Roles,
     /// The event types the application publishes.
     EventTypes,
+    /// The application's mail message types (mail contract sections 2 and 15).
+    MailTypes,
     /// The application's connections.
     Connections,
     /// The dispatch pools.
@@ -46,19 +68,33 @@ pub enum Category {
     ScheduledJobs,
     /// The documentation pages.
     Docs,
+    /// The push gateway's topic rules and public ticket JWKS (push contract amendment 17.17).
+    Push,
+    /// The application's code-declared feature flags (flags contract sections 2 and 5).
+    Flags,
+    /// The application's usage meters (metering contract section 2).
+    Meters,
+    /// The application's protected resources, typically its MCP endpoint (MCP contract section 4.4);
+    /// synced last.
+    Resources,
 }
 
 impl Category {
     /// Every category, in sync order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 13] = [
         Self::Roles,
         Self::EventTypes,
+        Self::MailTypes,
         Self::Connections,
         Self::DispatchPools,
         Self::Subscriptions,
         Self::Processes,
         Self::ScheduledJobs,
         Self::Docs,
+        Self::Push,
+        Self::Flags,
+        Self::Meters,
+        Self::Resources,
     ];
 
     /// The category as reports spell it (`ROLES`, `EVENT_TYPES`, ...).
@@ -67,12 +103,17 @@ impl Category {
         match self {
             Self::Roles => "ROLES",
             Self::EventTypes => "EVENT_TYPES",
+            Self::MailTypes => "MAIL_TYPES",
             Self::Connections => "CONNECTIONS",
             Self::DispatchPools => "DISPATCH_POOLS",
             Self::Subscriptions => "SUBSCRIPTIONS",
             Self::Processes => "PROCESSES",
             Self::ScheduledJobs => "SCHEDULED_JOBS",
             Self::Docs => "DOCS",
+            Self::Push => "PUSH",
+            Self::Flags => "FLAGS",
+            Self::Meters => "METERS",
+            Self::Resources => "RESOURCES",
         }
     }
 
@@ -81,12 +122,17 @@ impl Category {
         match self {
             Self::Roles => "roles",
             Self::EventTypes => "event-types",
+            Self::MailTypes => "mail-types",
             Self::Connections => "connections",
             Self::DispatchPools => "dispatch-pools",
             Self::Subscriptions => "subscriptions",
             Self::Processes => "processes",
             Self::ScheduledJobs => "scheduled-jobs",
             Self::Docs => "docs",
+            Self::Push => "push",
+            Self::Flags => "flags",
+            Self::Meters => "meters",
+            Self::Resources => "resources",
         }
     }
 }
@@ -182,11 +228,15 @@ impl CategoryResult {
                 ));
             }
             Outcome::WouldSync => {
-                line.push_str(&format!(
-                    " would send {}: {}",
-                    self.sent,
-                    self.codes.join(", ")
-                ));
+                if self.codes.is_empty() {
+                    line.push_str(" would send 0");
+                } else {
+                    line.push_str(&format!(
+                        " would send {}: {}",
+                        self.sent,
+                        self.codes.join(", ")
+                    ));
+                }
             }
             Outcome::Skipped | Outcome::Failed => {}
         }
@@ -285,7 +335,22 @@ pub async fn sync(
     };
     for category in Category::ALL {
         let codes = declared_codes(catalog, category);
-        let result = if codes.is_empty() {
+        let has_items = match category {
+            Category::Push => catalog.push().is_some(),
+            Category::Roles
+            | Category::EventTypes
+            | Category::MailTypes
+            | Category::Connections
+            | Category::DispatchPools
+            | Category::Subscriptions
+            | Category::Processes
+            | Category::ScheduledJobs
+            | Category::Docs
+            | Category::Flags
+            | Category::Meters
+            | Category::Resources => !codes.is_empty(),
+        };
+        let result = if !has_items {
             CategoryResult::skipped(category)
         } else if mode == SyncMode::DryRun {
             CategoryResult {
@@ -295,7 +360,7 @@ pub async fn sync(
                 ..CategoryResult::skipped(category)
             }
         } else {
-            send(client, catalog, category, codes.len()).await
+            send(client, catalog, category, codes).await
         };
         tracing::info!(category = category.as_str(), "sync {}", result.describe());
         report.categories.push(result);
@@ -314,6 +379,11 @@ fn declared_codes(catalog: &Catalog, category: Category) -> Vec<String> {
             .event_types()
             .iter()
             .map(|e| e.code.clone())
+            .collect(),
+        Category::MailTypes => catalog
+            .mail_types()
+            .iter()
+            .map(|m| m.code.clone())
             .collect(),
         Category::Connections => catalog
             .connections()
@@ -337,6 +407,12 @@ fn declared_codes(catalog: &Catalog, category: Category) -> Vec<String> {
             .map(|j| j.job.code.clone())
             .collect(),
         Category::Docs => catalog.docs().iter().map(|d| d.slug.clone()).collect(),
+        Category::Push => catalog.push().map_or_else(Vec::new, |p| {
+            p.rules.iter().map(|r| r.pattern.clone()).collect()
+        }),
+        Category::Flags => catalog.flags().iter().map(|f| f.key.clone()).collect(),
+        Category::Meters => catalog.meters().iter().map(|m| m.code.clone()).collect(),
+        Category::Resources => catalog.resources().iter().map(|r| r.uri.clone()).collect(),
     }
 }
 
@@ -348,6 +424,9 @@ fn body(catalog: &Catalog, category: Category) -> Value {
         Category::EventTypes => {
             json!({ "eventTypes": list(catalog.event_types(), event_type_item) })
         }
+        Category::MailTypes => {
+            json!({ "mailTypes": list(catalog.mail_types(), mail_type_item) })
+        }
         Category::Connections => {
             json!({ "connections": list(catalog.connections(), connection_item) })
         }
@@ -358,6 +437,12 @@ fn body(catalog: &Catalog, category: Category) -> Value {
         Category::Processes => json!({ "processes": list(catalog.processes(), process_item) }),
         Category::ScheduledJobs => json!({ "jobs": list(catalog.scheduled_jobs(), job_item) }),
         Category::Docs => json!({ "docs": list(catalog.docs(), doc_item) }),
+        Category::Push => catalog
+            .push()
+            .map_or_else(|| json!({ "rules": [], "keys": { "keys": [] } }), push_body),
+        Category::Flags => json!({ "flags": list(catalog.flags(), flag_item) }),
+        Category::Meters => json!({ "meters": list(catalog.meters(), meter_item) }),
+        Category::Resources => json!({ "resources": list(catalog.resources(), resource_item) }),
     }
 }
 
@@ -479,11 +564,87 @@ fn doc_item(d: &DocDef) -> Value {
     Value::Object(map)
 }
 
+fn mail_type_item(m: &MailTypeDef) -> Value {
+    let mut map = named("code", &m.code, &m.name, &m.description);
+    map.insert(
+        "repeatWindowSeconds".to_owned(),
+        Value::from(m.repeat_window_seconds),
+    );
+    Value::Object(map)
+}
+
+fn push_rule_item(r: &PushRuleDef) -> Value {
+    let mut map = Map::new();
+    map.insert("pattern".to_owned(), Value::String(r.pattern.clone()));
+    if !r.requires.is_empty() {
+        map.insert("requires".to_owned(), json!(r.requires));
+    }
+    put_true(&mut map, "public", r.public);
+    Value::Object(map)
+}
+
+fn push_body(p: &PushSyncDef) -> Value {
+    json!({
+        "rules": list(&p.rules, push_rule_item),
+        "keys": p.keys,
+    })
+}
+
+fn flag_item(f: &FlagDef) -> Value {
+    let mut map = Map::new();
+    map.insert("key".to_owned(), Value::String(f.key.clone()));
+    map.insert(
+        "valueType".to_owned(),
+        Value::String(f.value_type.as_str().to_owned()),
+    );
+    if !f.allowed_values.is_empty() {
+        map.insert("allowedValues".to_owned(), json!(f.allowed_values));
+    }
+    map.insert("defaultValue".to_owned(), f.default_value.clone());
+    put_text(&mut map, "description", &f.description);
+    if let Some(lifecycle) = f.lifecycle {
+        map.insert(
+            "lifecycle".to_owned(),
+            Value::String(lifecycle.as_str().to_owned()),
+        );
+    }
+    if let Some(governance) = f.governance {
+        map.insert(
+            "governance".to_owned(),
+            Value::String(governance.as_str().to_owned()),
+        );
+    }
+    put_true(&mut map, "exposeToClient", f.expose_to_client);
+    if let Some(review_after) = &f.review_after {
+        put_text(&mut map, "reviewAfter", review_after);
+    }
+    Value::Object(map)
+}
+
+fn meter_item(m: &MeterDef) -> Value {
+    let mut map = Map::new();
+    map.insert("code".to_owned(), Value::String(m.code.clone()));
+    map.insert("name".to_owned(), Value::String(m.name.clone()));
+    map.insert(
+        "description".to_owned(),
+        Value::String(m.description.clone()),
+    );
+    map.insert("unit".to_owned(), Value::String(m.unit.clone()));
+    Value::Object(map)
+}
+
+fn resource_item(r: &ResourceDef) -> Value {
+    json!({
+        "uri": r.uri,
+        "name": r.name,
+    })
+}
+
 async fn send(
     client: &PlatformClient,
     catalog: &Catalog,
     category: Category,
-    sent: usize,
+    declared: Vec<String>,
 ) -> CategoryResult {
     let path = format!(
         "/api/applications/{}/{}/sync",
@@ -492,7 +653,7 @@ async fn send(
     );
     let request = body(catalog, category);
     let mut result = CategoryResult {
-        sent,
+        sent: declared.len(),
         ..CategoryResult::skipped(category)
     };
     match client
@@ -501,27 +662,105 @@ async fn send(
     {
         Ok(answer) => {
             result.outcome = Outcome::Synced;
-            if category == Category::ScheduledJobs {
-                // The scheduled-job sync answers per-code lists, not counts.
-                let created = text_list(&answer, "created");
-                let updated = text_list(&answer, "updated");
-                result.created = created.len() as u64;
-                result.updated = updated.len() as u64;
-                result.deleted = text_list(&answer, "archived").len() as u64;
-                result.codes = created.into_iter().chain(updated).collect();
-            } else {
-                result.created = count(&answer, "created");
-                result.updated = count(&answer, "updated");
-                result.deleted = count(&answer, "deleted");
-                result.codes = text_list(&answer, "syncedCodes");
+            match category {
+                Category::ScheduledJobs => {
+                    // The scheduled-job sync answers per-code lists, not counts.
+                    let created = text_list(&answer, "created");
+                    let updated = text_list(&answer, "updated");
+                    result.created = created.len() as u64;
+                    result.updated = updated.len() as u64;
+                    result.deleted = text_list(&answer, "archived").len() as u64;
+                    result.codes = created.into_iter().chain(updated).collect();
+                }
+                Category::Push => {
+                    let rules = answer.get("rules");
+                    result.created =
+                        rules.map_or_else(|| count(&answer, "created"), |r| count(r, "created"));
+                    result.updated =
+                        rules.map_or_else(|| count(&answer, "updated"), |r| count(r, "updated"));
+                    result.deleted =
+                        rules.map_or_else(|| count(&answer, "deleted"), |r| count(r, "deleted"));
+                    let synced = text_list(&answer, "syncedPatterns");
+                    result.codes = if synced.is_empty() { declared } else { synced };
+                }
+                Category::Flags => {
+                    result.created = count(&answer, "created");
+                    result.updated = count(&answer, "updated");
+                    let orphaned = count(&answer, "orphaned");
+                    if orphaned > 0 {
+                        result.message = format!("{orphaned} orphaned");
+                    }
+                    let synced = text_list(&answer, "syncedKeys");
+                    result.codes = if synced.is_empty() { declared } else { synced };
+                }
+                Category::MailTypes | Category::Meters | Category::Resources => {
+                    result.created = count(&answer, "created");
+                    result.updated = count(&answer, "updated");
+                    result.deleted = count(&answer, "deleted");
+                    let synced = text_list(&answer, "syncedCodes");
+                    result.codes = if synced.is_empty() { declared } else { synced };
+                }
+                Category::Roles
+                | Category::EventTypes
+                | Category::Connections
+                | Category::DispatchPools
+                | Category::Subscriptions
+                | Category::Processes
+                | Category::Docs => {
+                    result.created = count(&answer, "created");
+                    result.updated = count(&answer, "updated");
+                    result.deleted = count(&answer, "deleted");
+                    result.codes = text_list(&answer, "syncedCodes");
+                }
             }
         }
         Err(err) => {
             result.outcome = Outcome::Failed;
-            result.message = err.to_string();
+            result.message = if category == Category::Resources {
+                resource_refusal(&declared, &err)
+            } else {
+                err.to_string()
+            };
+            if category == Category::Push
+                || category == Category::Flags
+                || category == Category::MailTypes
+                || category == Category::Meters
+                || category == Category::Resources
+            {
+                result.codes = declared;
+            }
         }
     }
     result
+}
+
+/// Explains why the platform refused an MCP protected resource and what to do
+/// (MCP authorization specification section 2.1).
+fn resource_refusal(uris: &[String], err: &PlatformError) -> String {
+    let uri = uris.join(", ");
+    let said = if err.server_message.is_empty() {
+        String::new()
+    } else {
+        format!(" (the platform says: {})", err.server_message)
+    };
+    match err.code.as_str() {
+        "RESOURCE_TAKEN" => format!(
+            "the platform refused the MCP endpoint {uri} as a resource: RESOURCE_TAKEN, another application holds it{said}. Set mcp.public-url to this application's own address, or have an operator resolve it; until then agents cannot get a token for the endpoint"
+        ),
+        "RESOURCE_RESERVED" => format!(
+            "the platform refused the MCP endpoint {uri} as a resource: RESOURCE_RESERVED, it is on the platform's own origin{said}. Serve the endpoint at this application's own address (mcp.public-url)"
+        ),
+        "RESOURCE_URI_INVALID" => format!(
+            "the platform refused the MCP endpoint {uri} as a resource: RESOURCE_URI_INVALID{said}"
+        ),
+        _ => {
+            if err.server_message.is_empty() {
+                err.to_string()
+            } else {
+                format!("{err}{said}")
+            }
+        }
+    }
 }
 
 fn count(answer: &Value, key: &str) -> u64 {
@@ -556,10 +795,14 @@ impl SyncCommand {
     /// The command for a platform client and the application's validated catalog.
     #[must_use]
     pub fn new(platform: Arc<PlatformClient>, catalog: Catalog) -> Self {
-        Self {
-            platform,
-            catalog: Arc::new(catalog),
-        }
+        Self::from_shared(platform, Arc::new(catalog))
+    }
+
+    /// The command sharing an existing [`Arc<Catalog>`] (for example alongside
+    /// [`register_sync_on_boot`]).
+    #[must_use]
+    pub const fn from_shared(platform: Arc<PlatformClient>, catalog: Arc<Catalog>) -> Self {
+        Self { platform, catalog }
     }
 }
 
@@ -621,4 +864,108 @@ impl Command for SyncCommand {
     ) -> BoxFuture<'a, ExitCode> {
         Box::pin(async move { ExitCode::from(self.execute(&args, out).await) })
     }
+}
+
+/// Runs [`sync`] synchronously during the application's `started` phase when both
+/// `flowcatalyst.enabled` and `flowcatalyst.sync.on-boot` are true (flowcatalyst contract
+/// sections 2 and 4a).
+///
+/// Matches the Go and Java contract rule: the platform is not on the request path, so a failed
+/// sync on boot is logged at `ERROR` and **never stops start-up** (every category is still
+/// attempted). When `flowcatalyst.sync.on-boot` is `false` (the default) or
+/// `flowcatalyst.enabled` is `false`, nothing is sent.
+#[derive(Clone)]
+pub struct SyncOnBoot {
+    platform: Arc<PlatformClient>,
+    catalog: Arc<Catalog>,
+    enabled: bool,
+}
+
+impl SyncOnBoot {
+    /// Creates a [`SyncOnBoot`] hook from an explicit boolean (for example read from
+    /// [`settings::SYNC_ON_BOOT`]).
+    #[must_use]
+    pub const fn new(platform: Arc<PlatformClient>, catalog: Arc<Catalog>, enabled: bool) -> Self {
+        Self {
+            platform,
+            catalog,
+            enabled,
+        }
+    }
+
+    /// Creates a [`SyncOnBoot`] hook reading [`settings::SYNC_ON_BOOT`] from `boot.config()`.
+    #[must_use]
+    pub fn from_config(
+        boot: &Boot,
+        sync_on_boot: SettingHandle<bool, Present>,
+        platform: Arc<PlatformClient>,
+        catalog: Arc<Catalog>,
+    ) -> Self {
+        let enabled = boot.config().get(sync_on_boot);
+        Self::new(platform, catalog, enabled)
+    }
+
+    /// Reports whether this hook will run a sync on boot (both `flowcatalyst.sync.on-boot` and
+    /// `flowcatalyst.enabled` are true).
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.enabled && self.platform.enabled()
+    }
+
+    /// Registers a `started` action ([`SYNC_ON_BOOT_ACTION`]) on `boot` when [`Self::is_active`]
+    /// is true; skips cleanly without registering anything when disabled.
+    ///
+    /// Runs synchronously in `started` before background loops start (and never during a CLI
+    /// command such as `sync`). A sync failure is logged at `ERROR` and does not fail start-up.
+    pub fn register(self, boot: &mut Boot) {
+        if !self.is_active() {
+            return;
+        }
+        boot.on_started(SYNC_ON_BOOT_ACTION, move || async move {
+            let _ = self.run().await;
+            Ok(())
+        });
+    }
+
+    /// Runs the sync once immediately if [`Self::is_active`], returning `None` when disabled.
+    ///
+    /// Logs an `ERROR` message if the sync fails, matching the contract's non-fatal boot rule.
+    pub async fn run(&self) -> Option<Result<SyncReport, SyncError>> {
+        if !self.is_active() {
+            return None;
+        }
+        let res = sync(&self.platform, &self.catalog, SyncMode::Apply).await;
+        if let Err(ref err) = res {
+            tracing::error!(
+                error = %err,
+                "flowcatalyst: sync on boot failed; the application continues"
+            );
+        }
+        Some(res)
+    }
+}
+
+impl fmt::Debug for SyncOnBoot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SyncOnBoot")
+            .field("application", &self.catalog.application().as_str())
+            .field("enabled", &self.enabled)
+            .field("platform_enabled", &self.platform.enabled())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Registers FlowCatalyst sync-on-boot on `boot` using the declared [`settings::SYNC_ON_BOOT`]
+/// handle (flowcatalyst contract sections 2 and 4a).
+///
+/// When both `flowcatalyst.enabled` and `flowcatalyst.sync.on-boot` are true, runs the full
+/// [`sync`] (all categories in one report) synchronously during `started`; a failed sync is
+/// logged at `ERROR` and never stops start-up. Skips cleanly when either setting is false.
+pub fn register_sync_on_boot(
+    boot: &mut Boot,
+    sync_on_boot: SettingHandle<bool, Present>,
+    platform: Arc<PlatformClient>,
+    catalog: Arc<Catalog>,
+) {
+    SyncOnBoot::from_config(boot, sync_on_boot, platform, catalog).register(boot);
 }

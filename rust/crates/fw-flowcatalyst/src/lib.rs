@@ -25,9 +25,11 @@ pub use client::{
     UserInfo, UserPageInfo,
 };
 pub use definitions::{
-    ConnectionDef, DeliveryMode, DispatchPoolDef, DocDef, EventTypeDef, JobTargetConfig,
-    PermissionDef, ProcessDef, RoleDef, ScheduledJobDef, SubscriptionDef,
-    check_client_managed_role_conflicts, resolve_job_targets,
+    ConnectionDef, DeliveryMode, DispatchPoolDef, DocDef, EventTypeDef, FlagDef, FlagGovernance,
+    FlagLifecycle, FlagValueType, JobTargetConfig, MAX_RESOURCE_URI_LENGTH, MailTypeDef, MeterDef,
+    PermissionDef, ProcessDef, PushRuleDef, PushSyncDef, ResourceDef, RoleDef, ScheduledJobDef,
+    SubscriptionDef, canonical_resource_uri, check_client_managed_role_conflicts,
+    resolve_job_targets,
 };
 pub use gate::{
     SIGNATURE_HEADER, SignatureFailure, SignatureGate, TIMESTAMP_HEADER, check_bearer, hmac_hex,
@@ -42,5 +44,6 @@ pub use receivers::{
 };
 pub use secrets::{DEFAULT_SECRETS_SECTION, PlatformSecretStore};
 pub use sync::{
-    Category, CategoryResult, Outcome, SyncCommand, SyncError, SyncMode, SyncReport, sync,
+    Category, CategoryResult, Outcome, SYNC_ON_BOOT_ACTION, SyncCommand, SyncError, SyncMode,
+    SyncOnBoot, SyncReport, register_sync_on_boot, settings, sync,
 };
