@@ -57,6 +57,8 @@
     <jedis.version>8.0.2</jedis.version>
     <!-- framework-objectstore-s3: the version Camel's aws2 components use -->
     <awssdk.version>2.59.1</awssdk.version>
+    <!-- framework-filesign-pgp: optional OpenPGP verification module -->
+    <bouncycastle.version>1.80</bouncycastle.version>
     <jackson.version>3.3.0</jackson.version>
     <flowcatalyst-sdk.version>0.0.31</flowcatalyst-sdk.version>
     <vertx.version>5.2.3</vertx.version>
@@ -126,6 +128,26 @@
         <groupId>io.flowcatalyst.framework</groupId>
         <artifactId>framework-objectstore-s3</artifactId>
         <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.flowcatalyst.framework</groupId>
+        <artifactId>framework-filesign-pgp</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcpg-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcprov-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.bouncycastle</groupId>
+        <artifactId>bcutil-jdk18on</artifactId>
+        <version>${bouncycastle.version}</version>
       </dependency>
       <dependency>
         <groupId>io.flowcatalyst.framework</groupId>

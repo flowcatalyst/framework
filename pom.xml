@@ -45,6 +45,7 @@
     <module>framework-http</module>
     <module>framework-data</module>
     <module>framework-objectstore-s3</module>
+    <module>framework-filesign-pgp</module>
     <module>framework-flowcatalyst</module>
     <module>framework-ui</module>
     <module>framework-sql</module>
