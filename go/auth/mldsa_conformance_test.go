@@ -135,6 +135,9 @@ func TestMLDSATokenVectorsWrite(t *testing.T) {
 	}
 	valid := claims(now.Add(time.Hour))
 	pqToken, pqSig := signPQ(hdr("ML-DSA-65", pqKid), valid)
+	if len(pqSig) == 0 {
+		t.Fatal("empty ML-DSA-65 signature")
+	}
 	rsToken := signRS(hdr("RS256", rsaKid), valid)
 	crossPQ, _ := signPQ(hdr("ML-DSA-65", rsaKid), valid)
 	crossRS := signRS(hdr("RS256", pqKid), valid)

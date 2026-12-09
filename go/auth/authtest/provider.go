@@ -503,7 +503,10 @@ func (p *Provider) sign(header, claims map[string]any, how Signing) string {
 		return parts[0] + "." + part(changed) + "." + parts[2]
 	case SigningShortSignature, SigningLongSignature:
 		parts := strings.Split(rs256(header, claims, key), ".")
-		sig, _ := b64.DecodeString(parts[2])
+		sig, err := b64.DecodeString(parts[2])
+		if err != nil || len(sig) == 0 {
+			panic("authtest: failed to decode RS256 signature")
+		}
 		return parts[0] + "." + parts[1] + "." + b64.EncodeToString(resize(sig, how))
 	case SigningNormal:
 	}
@@ -511,7 +514,7 @@ func (p *Provider) sign(header, claims map[string]any, how Signing) string {
 }
 
 func resize(sig []byte, how Signing) []byte {
-	if how == SigningShortSignature {
+	if how == SigningShortSignature && len(sig) > 0 {
 		return sig[:len(sig)-1]
 	}
 	return append(slices.Clip(sig), 0)
