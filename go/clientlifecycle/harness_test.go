@@ -26,6 +26,7 @@ import (
 	"github.com/flowcatalyst/framework/go/httpfw/idempotency"
 	"github.com/flowcatalyst/framework/go/locks"
 	"github.com/flowcatalyst/framework/go/longrun"
+	"github.com/flowcatalyst/framework/go/metrics"
 	"github.com/flowcatalyst/framework/go/objectstore"
 	"github.com/flowcatalyst/framework/go/partitions"
 	"github.com/flowcatalyst/framework/go/protect"
@@ -96,6 +97,8 @@ type rigOptions struct {
 	noExport bool
 	// prefix replaces the purge prefix of the store "files"
 	prefix func(fw.ClientID) string
+	// serving names clients the platform serves before the module starts: its first listing holds them.
+	serving []fw.ClientID
 }
 
 type rig struct {
@@ -103,6 +106,7 @@ type rig struct {
 	db       *database.DB
 	clock    *fwtest.Clock
 	logs     *logBuf
+	metrics  *metrics.Registry
 	registry *clientlifecycle.Registry
 	runs     *longrun.Runs
 	stores   *objectstore.Stores
@@ -220,9 +224,13 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 		if err := hooks(r); err != nil {
 			return nil, err
 		}
+		r.metrics = b.Metrics()
 		if o.static == nil {
 			if r.platform, err = clientlifecycletest.New(r.registry, r.runs, db, r.clock, "orders"); err != nil {
 				return nil, err
+			}
+			for _, c := range o.serving {
+				r.platform.Serve(c)
 			}
 		}
 		return nil, nil
@@ -231,7 +239,49 @@ func tryRig(t *testing.T, o rigOptions) (*rig, error) {
 		return r, err
 	}
 	t.Cleanup(func() { _ = run.Shutdown() })
+	if r.platform != nil {
+		if err := r.awaitFirstFill(); err != nil {
+			return r, err
+		}
+	}
 	return r, nil
+}
+
+// awaitFirstFill waits for the module's fill loop to finish its first pass, which it starts at
+// once. A test then begins with the registry filled from the platform as it was at start (empty,
+// or the clients of rigOptions.serving), and the loop does nothing more. Without the wait the loop
+// raced the test: it listed a client the test had just served, or filled the registry before the
+// test's own first listing. The pass has ended when the reconcile counter has a done or partial
+// outcome; the registry is marked filled a little before that.
+func (r *rig) awaitFirstFill() error {
+	deadline := time.Now().Add(30 * time.Second)
+	for !r.registry.Filled() || r.reconcilePasses() < 1 {
+		if time.Now().After(deadline) {
+			return errors.New("the client lifecycle's fill loop did not list the platform within 30s")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return nil
+}
+
+// reconcilePasses counts reconcile passes that ended (outcome done or partial), from the
+// application's metrics.
+func (r *rig) reconcilePasses() float64 {
+	if r.metrics == nil {
+		return 0
+	}
+	var n float64
+	for _, f := range r.metrics.Snapshot().Families {
+		if !strings.HasPrefix(f.Name, "fw_client_lifecycle_reconcile") {
+			continue
+		}
+		for _, s := range f.Samples {
+			if len(s.LabelValues) == 1 && (s.LabelValues[0] == "done" || s.LabelValues[0] == "partial") {
+				n += s.Value
+			}
+		}
+	}
+	return n
 }
 
 type none struct{}

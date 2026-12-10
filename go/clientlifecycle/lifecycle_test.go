@@ -503,12 +503,15 @@ func TestClientsNamedInCodeAreOnboardedAtStartUp(t *testing.T) {
 }
 
 func TestAdoptExistingWritesTheFirstListingActive(t *testing.T) {
-	r := newRig(t, rigOptions{adopt: true})
+	// acme exists on the platform before the application starts: the module's first listing (its
+	// fill loop, which newRig waits for) holds it, and adopts it.
+	r := newRig(t, rigOptions{adopt: true, serving: []fw.ClientID{acme}})
 	ctx := t.Context()
-	r.platform.Serve(acme)
 	r.platform.DropAnnouncements()
-	if _, err := r.registry.Reconcile(ctx); err != nil {
+	if out, err := r.registry.Reconcile(ctx); err != nil {
 		t.Fatal(err)
+	} else if out.Differences != 0 {
+		t.Fatalf("the first listing already wrote it: differences=%d", out.Differences)
 	}
 	if err := r.registry.Check(ctx, user(acme), false); err != nil {
 		t.Fatalf("an adopted client is not served at once: %v", err)

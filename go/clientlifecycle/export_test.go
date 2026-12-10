@@ -11,3 +11,6 @@ func (r *Registry) Fresh(ctx context.Context, client fw.ClientID) (Client, bool,
 	c, _, found, err := readRow(ctx, r.db.Pool(), client, false)
 	return c, found, err
 }
+
+// Filled reports whether the registry has been filled from the platform at least once.
+func (r *Registry) Filled() bool { return r.filled.Load() }
