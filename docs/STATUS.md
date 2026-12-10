@@ -1,6 +1,6 @@
 # Status
 
-Last verified against commit c6104f7c (2026-12-10). Update this line, this page and the matching page
+Last verified against commit a676f903 (2026-12-10). Update this line, this page and the matching page
 on the docs site (<https://docs.flowcatalyst.tech/framework/>, repository `flowcatalyst-docs`) with any
 change to public API or behaviour.
 
@@ -241,9 +241,13 @@ row of `implementation-plan.md`) or a milestone.
   Redlock.
 - **No external config stores**, no hot reload: config is read once at start-up.
 - **Docs sync is skipped**: `Definitions.docs(...)` is accepted but the Java SDK cannot sync docs.
-- **The FlowCatalyst Java SDK dependency** (`io.flowcatalyst:flowcatalyst-sdk:0.0.31`) is published
-  to GitHub Packages (`https://maven.pkg.github.com/flowcatalyst/flowcatalyst`), not Maven Central;
-  add that repository, or build the SDK from the tag `java-sdk/v0.0.31`. Exact steps in
+- **The FlowCatalyst Java SDK dependency** (`io.flowcatalyst:flowcatalyst-sdk:0.5.0`, the BOM's
+  `flowcatalyst-sdk.version`) is published to GitHub Packages
+  (`https://maven.pkg.github.com/flowcatalyst/flowcatalyst`), not Maven Central; add that repository,
+  or build the SDK from the tag `java-sdk/v0.5.0`. The Go module `go/flowcatalyst` requires
+  `github.com/flowcatalyst/go-sdk` v0.13.0. Neither the framework's code nor its tests use the SDK
+  calls whose meaning changed in those releases (a subscription's pause now holds its jobs; disable
+  stops them). Exact steps in
   [Getting started](https://docs.flowcatalyst.tech/framework/getting-started/).
 - **No TLS, HTTP/2, WebSockets, multipart or compression** in the HTTP layer. CORS is off unless
   `http.cors.allowed-origins` is set (Java and Go, since 2026-11-07, HTTP contract section 13.4), and

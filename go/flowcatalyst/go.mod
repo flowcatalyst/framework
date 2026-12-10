@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/flowcatalyst/framework/go v0.10.2
-	github.com/flowcatalyst/go-sdk v0.12.1
+	github.com/flowcatalyst/go-sdk v0.13.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
 

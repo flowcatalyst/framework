@@ -60,7 +60,7 @@
     <!-- framework-filesign-pgp: optional OpenPGP verification module -->
     <bouncycastle.version>1.80</bouncycastle.version>
     <jackson.version>3.3.0</jackson.version>
-    <flowcatalyst-sdk.version>0.4.0</flowcatalyst-sdk.version>
+    <flowcatalyst-sdk.version>0.5.0</flowcatalyst-sdk.version>
     <vertx.version>5.2.3</vertx.version>
     <!-- framework-ui (optional, M-UI): precompiled templates; 3.2.4 released 2026-04-29 -->
     <jte.version>3.2.5</jte.version>
