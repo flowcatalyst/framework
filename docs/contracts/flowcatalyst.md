@@ -192,8 +192,9 @@ rejected, which is the intended outcome.
 
 The URL is what the connection/subscription target points at. Body: the platform's envelope
 `{id, type, attemptNumber, source?, subject?, correlationId?, messageGroup?, clientId?,
-clientCode?, data}` or, for `dataOnly`, the raw payload; headers `X-Dispatch-Job-Id`,
-`X-Event-Type`, `X-FlowCatalyst-Client: {id}:{code}` (optional).
+clientCode?, contextData?, data}` or, for `dataOnly`, the raw payload; headers `X-Dispatch-Job-Id`,
+`X-Event-Type`, `X-FlowCatalyst-Client: {id}:{code}` (optional). `contextData` was added on
+2026-12-10 (section 4a, "Context data").
 
 Handlers are registered by event type (exact or `*` suffix on a segment boundary, most specific
 wins; duplicates fail start-up):
@@ -385,6 +386,26 @@ As built in slice 4 (signature check and the dispatch receiver, 2026-10-09):
   another client than the envelope's clientCode" in `conformance/receivers/dispatch.json`.
   Any other body is data-only: `data()` is the body parsed as JSON (empty when it is not JSON),
   `attemptNumber()` is empty.
+- **Context data.** *Amended 2026-12-10 (owner ruling: "Subscribers should receive it").* An event
+  carries `contextData`, a list of `{key, value}` string pairs; the platform copies it onto each
+  dispatch job it makes for a subscription (a job made directly carries the `metadata` its creator
+  gave it), and sends the job's list in the envelope as the member `contextData`:
+  `[{"key":"sourceEventId","value":"01J..."}, ...]`, in the job's order, and only when there is
+  any. A data-only body has none, and a platform from before the change sends none. The receiver
+  hands it to the handler as a list in the envelope's order (Go `DeliveryMeta.ContextData` of
+  `ContextEntry`, with `DeliveryMeta.ContextValue(key)`; Java `DispatchDelivery.contextData()` of
+  `DispatchDelivery.ContextEntry`, with `contextValue(key)`; Rust `DeliveryMeta::context_data` of
+  `ContextEntry`, with `DeliveryMeta::context_value(key)`); the lookup answers the value of the
+  first entry with that key. Absent, `null` or data-only: an empty list. Keys are not unique and
+  not checked (an empty key or value is kept). Each entry must be an object with a string `key`
+  and a string `value`; other members of an entry are ignored, so the platform may add some. Any
+  other value (not an array, an entry that is not an object, a missing, `null` or non-string `key`
+  or `value`) is malformed: `400 VALIDATION`, as for the envelope's other optional members, and no
+  handler runs. The platform builds the member from typed fields and signs the body, so a
+  malformed one is a defect to see at once, not data to guess at; and refusing it, rather than
+  dropping it, keeps a handler that relies on a key from running without it. Scheduled-job
+  firings carry no context data. Vectors: the cases "context data ..." in
+  `conformance/receivers/dispatch.json`, whose `delivery` now records `contextData`.
 - **Context.** Client: the code from `X-FlowCatalyst-Client`, or `Receivers.PLATFORM_CLIENT`
   (`_platform`, which no platform client identifier can equal) for a platform-scoped job.
   Application: `flowcatalyst.application`. Correlation id: the envelope's when it is printable
