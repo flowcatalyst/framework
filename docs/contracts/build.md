@@ -86,4 +86,8 @@ itself (getting started, step 1) until the SDK is published somewhere.
    `v0.1.1`, which published all 27 artifacts. The workflow now runs `verify` (everything built and tested)
    before a separate `deploy -DskipTests`, and a `workflow_dispatch` dry run builds and tests without
    uploading, so a test failure cannot leave a half-published version again.
+   **`v0.10.0` was tagged (2026-12-10) but never published**: both attempts of its publish run failed in
+   `verify` on a race in a test (`LifecycleTest.adoptExistingWritesTheFirstListingActive`, the
+   client-lifecycle fill loop listing the test platform before the test served its client), so nothing was
+   uploaded as 0.10.0. The tag stays where it is; the release is `v0.10.1`.
 4. **Javadoc jars** are not produced (GitHub Packages does not require them; Maven Central would).
