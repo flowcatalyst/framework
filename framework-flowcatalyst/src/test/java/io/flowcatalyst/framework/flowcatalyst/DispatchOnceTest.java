@@ -91,7 +91,7 @@ class DispatchOnceTest {
 
   private static DispatchDelivery delivery(String jobId) {
     return new DispatchDelivery(
-        jobId, TYPE, 1, null, null, null, CorrelationId.generate(), null, false, null, new byte[0]);
+        jobId, TYPE, 1, null, null, null, CorrelationId.generate(), null, java.util.List.of(), false, null, new byte[0]);
   }
 
   private static Integer send(java.sql.Connection tx, String jobId) throws Exception {

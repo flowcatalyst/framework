@@ -6,6 +6,7 @@ import io.flowcatalyst.framework.database.Database;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.regex.Pattern;
@@ -17,8 +18,8 @@ import tools.jackson.databind.JsonNode;
  * signature was checked.
  *
  * <p>The body is either the platform's envelope ({@code {id, type, attemptNumber, source?,
- * subject?, correlationId?, messageGroup?, clientId?, clientCode?, data}}) or, for a subscription
- * with {@code dataOnly}, the raw payload. The job id and type always come from the
+ * subject?, correlationId?, messageGroup?, clientId?, clientCode?, contextData?, data}}) or, for a
+ * subscription with {@code dataOnly}, the raw payload. The job id and type always come from the
  * {@code X-Dispatch-Job-Id} and {@code X-Event-Type} headers; the body is an envelope when it is a
  * JSON object whose {@code id} and {@code type} equal them.
  */
@@ -38,6 +39,14 @@ public final class DispatchDelivery {
    */
   public record Client(String id, ClientId code) {}
 
+  /**
+   * One key and value of the job's context data.
+   *
+   * @param key the key
+   * @param value the value
+   */
+  public record ContextEntry(String key, String value) {}
+
   private final String jobId;
   private final String eventType;
   private final @Nullable Integer attemptNumber;
@@ -46,6 +55,7 @@ public final class DispatchDelivery {
   private final @Nullable String messageGroup;
   private final CorrelationId correlationId;
   private final @Nullable Client client;
+  private final List<ContextEntry> contextData;
   private final boolean dataOnly;
   private final @Nullable JsonNode data;
   private final byte[] rawBody;
@@ -59,6 +69,7 @@ public final class DispatchDelivery {
       @Nullable String messageGroup,
       CorrelationId correlationId,
       @Nullable Client client,
+      List<ContextEntry> contextData,
       boolean dataOnly,
       @Nullable JsonNode data,
       byte[] rawBody) {
@@ -70,6 +81,7 @@ public final class DispatchDelivery {
     this.messageGroup = messageGroup;
     this.correlationId = correlationId;
     this.client = client;
+    this.contextData = List.copyOf(contextData);
     this.dataOnly = dataOnly;
     this.data = data;
     this.rawBody = rawBody.clone();
@@ -146,6 +158,32 @@ public final class DispatchDelivery {
    */
   public Optional<Client> client() {
     return Optional.ofNullable(client);
+  }
+
+  /**
+   * The job's context data: the context data of the event the job was made from, or the metadata
+   * given to a job made directly. Keys may repeat.
+   *
+   * @return the envelope's {@code contextData} in its order, unmodifiable; empty when the envelope
+   *     has none, for a data-only delivery, and from a platform that does not send it
+   */
+  public List<ContextEntry> contextData() {
+    return contextData;
+  }
+
+  /**
+   * One value of the job's context data.
+   *
+   * @param key the key
+   * @return the value of the first entry with the key; empty when no entry has it
+   */
+  public Optional<String> contextValue(String key) {
+    for (ContextEntry e : contextData) {
+      if (e.key().equals(key)) {
+        return Optional.of(e.value());
+      }
+    }
+    return Optional.empty();
   }
 
   /**

@@ -110,6 +110,11 @@ class DispatchVectorConformanceTest {
     return new B(name).std(TYPE, "clt_1:acme");
   }
 
+  /** The full envelope with a contextData member (the platform writes it before data). */
+  static String withContextData(String value) {
+    return ENVELOPE.replace(",\"data\":", ",\"contextData\":" + value + ",\"data\":");
+  }
+
   static String envelopeOf(String type, String tail) {
     return "{\"id\":\"" + JOB + "\",\"type\":\"" + type + "\"" + tail + "}";
   }
@@ -200,6 +205,44 @@ class DispatchVectorConformanceTest {
             ",\"attemptNumber\":1,\"clientId\":1}",
             ",\"attemptNumber\":1,\"attemptNumber\":2}")) {
       c.add(ok("malformed envelope: " + tail).handler("ack", null).body(head + tail).sig().build());
+    }
+    // context data (contract section 4a, "Context data", 2026-12-10): in order, keys may repeat, other
+    // members of an entry ignored; null or empty is none; a data-only body carries none
+    c.add(
+        ok("context data in the envelope's order")
+            .handler("ack", null)
+            .body(withContextData(
+                "[{\"key\":\"sourceEventId\",\"value\":\"01JEVT\"},{\"key\":\"channel\",\"value\":\"web\"},"
+                    + "{\"key\":\"sourceEventId\",\"value\":\"second\"}]"))
+            .sig()
+            .build());
+    c.add(
+        ok("context data: other members of an entry are ignored, an empty key and value are kept")
+            .handler("ack", null)
+            .body(withContextData("[{\"key\":\"k\",\"value\":\"v\",\"kind\":\"tag\"},{\"value\":\"\",\"key\":\"\"}]"))
+            .sig()
+            .build());
+    c.add(ok("context data: an empty array is none").handler("ack", null).body(withContextData("[]")).sig().build());
+    c.add(ok("context data: null is none").handler("ack", null).body(withContextData("null")).sig().build());
+    c.add(
+        ok("context data: a data-only body carries none")
+            .handler("ack", null)
+            .body("{\"invoiceId\":\"42\",\"contextData\":[{\"key\":\"k\",\"value\":\"v\"}]}")
+            .sig()
+            .build());
+    for (String bad :
+        List.of(
+            "\"k=v\"",
+            "{\"key\":\"k\",\"value\":\"v\"}",
+            "[\"k\"]",
+            "[null]",
+            "[[]]",
+            "[{\"key\":\"k\"}]",
+            "[{\"value\":\"v\"}]",
+            "[{\"key\":\"k\",\"value\":null}]",
+            "[{\"key\":1,\"value\":\"v\"}]",
+            "[{\"key\":\"k\",\"value\":2}]")) {
+      c.add(ok("context data malformed: " + bad).handler("ack", null).body(withContextData(bad)).sig().build());
     }
     // X-FlowCatalyst-Client forms; the envelope names the header's client, as the platform sends it
     for (String client :
@@ -320,7 +363,8 @@ class DispatchVectorConformanceTest {
             + " compared: status and error are); handler = the pattern of the registration that ran, or null;"
             + " delivery = what that handler was handed (null when none ran): jobId, eventType, attemptNumber"
             + " (null when data-only), dataOnly, source, subject, messageGroup, data (parsed JSON or null),"
-            + " client {id, code} or null, rawBody; contextClient = the client code in the handler's Context"
+            + " client {id, code} or null, contextData (the entries [{key, value}] in order, [] for none), rawBody;"
+            + " contextClient = the client code in the handler's Context"
             + " ('_platform' when the job is platform scoped). Only a 400 body's error and the status are"
             + " compared for malformed input; 401 bodies are in signature.json.");
     doc.put(
@@ -475,6 +519,10 @@ class DispatchVectorConformanceTest {
       cl.put("code", d.client().get().code().value());
     } else {
       n.putNull("client");
+    }
+    ArrayNode context = n.putArray("contextData");
+    for (DispatchDelivery.ContextEntry e : d.contextData()) {
+      context.addObject().put("key", e.key()).put("value", e.value());
     }
     n.put("rawBody", new String(d.rawBody(), java.nio.charset.StandardCharsets.UTF_8));
     return n;

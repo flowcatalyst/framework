@@ -3,6 +3,7 @@ package io.flowcatalyst.framework.flowcatalyst;
 import static io.flowcatalyst.framework.flowcatalyst.Receiving.NOW;
 import static io.flowcatalyst.framework.flowcatalyst.Receiving.SECRET;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.flowcatalyst.framework.core.Running;
 import io.flowcatalyst.framework.http.TestClient;
@@ -184,6 +185,66 @@ class ReceiverTestingTest {
       assertThat(ReceiverTesting.deliver(client, SECRET, NOW, d).status()).as(event).isEqualTo(200);
       assertThat(seenClient).as(event).hasValue(Receivers.PLATFORM_CLIENT.value());
     }
+  }
+
+  @Test
+  void theContextDataOfAnEventReachesTheHandlerInOrder() {
+    String event =
+        "{\"type\":\"" + TYPE + "\",\"data\":\"{}\",\"clientCode\":\"acme\",\"contextData\":["
+            + "{\"key\":\"sourceEventId\",\"value\":\"01JEVT\"},{\"key\":\"channel\",\"value\":\"web\"},"
+            + "{\"key\":\"sourceEventId\",\"value\":\"second\"}]}";
+    ReceiverTesting.Delivery d = ReceiverTesting.Delivery.ofEvent(event, "dj_9");
+    assertThat(d.body())
+        .contains(
+            "\"contextData\":[{\"key\":\"sourceEventId\",\"value\":\"01JEVT\"},{\"key\":\"channel\",\"value\":\"web\"},"
+                + "{\"key\":\"sourceEventId\",\"value\":\"second\"}]");
+
+    assertThat(ReceiverTesting.deliver(client, SECRET, NOW, d).status()).isEqualTo(200);
+    DispatchDelivery got = seenDelivery.get();
+    assertThat(got.contextData())
+        .containsExactly(
+            new DispatchDelivery.ContextEntry("sourceEventId", "01JEVT"),
+            new DispatchDelivery.ContextEntry("channel", "web"),
+            new DispatchDelivery.ContextEntry("sourceEventId", "second"));
+    assertThat(got.contextValue("sourceEventId")).contains("01JEVT");
+    assertThat(got.contextValue("missing")).isEmpty();
+  }
+
+  @Test
+  void aJobFromTheOutboxCarriesItsMetadataAsContextData() {
+    ReceiverTesting.Delivery d =
+        ReceiverTesting.Delivery.ofJob(ITEM.replace("\"dataOnly\":false", "\"dataOnly\":false,\"metadata\":[{\"key\":\"k\",\"value\":\"v\"}]"));
+
+    assertThat(ReceiverTesting.deliver(client, SECRET, NOW, d).status()).isEqualTo(200);
+    assertThat(seenDelivery.get().contextData()).containsExactly(new DispatchDelivery.ContextEntry("k", "v"));
+
+    assertThat(ReceiverTesting.deliver(client, SECRET, NOW, ReceiverTesting.Delivery.ofJob(ITEM)).status()).isEqualTo(200);
+    assertThat(seenDelivery.get().contextData()).isEmpty();
+    assertThat(seenDelivery.get().contextValue("k")).isEmpty();
+  }
+
+  @Test
+  void aTestGivesADeliveryItsContextData() {
+    ReceiverTesting.Delivery d =
+        ReceiverTesting.Delivery.ofJob(ITEM)
+            .withContextData(new DispatchDelivery.ContextEntry("sourceEventId", "01JEVT"));
+
+    assertThat(ReceiverTesting.deliver(client, SECRET, NOW, d).status()).isEqualTo(200);
+    assertThat(seenDelivery.get().contextValue("sourceEventId")).contains("01JEVT");
+    assertThat(d.withContextData().body()).doesNotContain("contextData");
+
+    ReceiverTesting.Delivery dataOnly = ReceiverTesting.Delivery.ofJob(ITEM.replace("\"dataOnly\":false", "\"dataOnly\":true"));
+    assertThatThrownBy(
+            () -> dataOnly.withContextData(new DispatchDelivery.ContextEntry("k", "v")))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void aDataOnlyDeliveryHasNoContextData() {
+    ReceiverTesting.Delivery d = ReceiverTesting.Delivery.ofJob(ITEM.replace("\"dataOnly\":false", "\"dataOnly\":true"));
+    assertThat(ReceiverTesting.deliver(client, SECRET, NOW, d).status()).isEqualTo(200);
+    assertThat(seenDelivery.get().isDataOnly()).isTrue();
+    assertThat(seenDelivery.get().contextData()).isEmpty();
   }
 
   @Test

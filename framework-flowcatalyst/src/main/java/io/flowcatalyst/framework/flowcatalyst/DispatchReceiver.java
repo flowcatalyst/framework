@@ -17,6 +17,7 @@ import io.flowcatalyst.framework.trace.Kind;
 import io.flowcatalyst.framework.trace.Span;
 import io.flowcatalyst.framework.trace.Trace;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -367,6 +368,7 @@ final class DispatchReceiver implements Handler {
           null,
           CorrelationId.generate(),
           client,
+          List.of(),
           true,
           Envelopes.readTree(body, true),
           body);
@@ -385,6 +387,7 @@ final class DispatchReceiver implements Handler {
     String correlation = optionalString(root, "correlationId");
     optionalString(root, "clientId");
     String clientCode = optionalString(root, "clientCode");
+    List<DispatchDelivery.ContextEntry> contextData = contextData(root);
     if (client != null && clientCode != null && !clientCode.isEmpty() && !clientCode.equals(client.code().value())) {
       throw new ClientMismatch();
     }
@@ -402,9 +405,37 @@ final class DispatchReceiver implements Handler {
         messageGroup,
         correlationId,
         client,
+        contextData,
         false,
         data,
         body);
+  }
+
+  /**
+   * The envelope's optional {@code contextData} (flowcatalyst contract section 4a, "Context data"):
+   * absent or null is none; otherwise an array of objects, each with a string {@code key} and a
+   * string {@code value} (other members of an entry are ignored, so the platform may add some).
+   * Anything else refuses the delivery, as a bad {@code source} or {@code subject} does.
+   */
+  private static List<DispatchDelivery.ContextEntry> contextData(JsonNode root) throws MalformedEnvelope {
+    JsonNode node = root.get("contextData");
+    if (node == null || node.isNull()) {
+      return List.of();
+    }
+    String malformed = "contextData must be an array of objects with a string key and a string value";
+    if (!node.isArray()) {
+      throw new MalformedEnvelope(malformed);
+    }
+    List<DispatchDelivery.ContextEntry> out = new ArrayList<>(node.size());
+    for (JsonNode item : node) {
+      JsonNode key = item.isObject() ? item.get("key") : null;
+      JsonNode value = item.isObject() ? item.get("value") : null;
+      if (key == null || !key.isString() || value == null || !value.isString()) {
+        throw new MalformedEnvelope(malformed);
+      }
+      out.add(new DispatchDelivery.ContextEntry(key.asString(), value.asString()));
+    }
+    return out;
   }
 
   private static @Nullable String optionalString(JsonNode root, String field) throws MalformedEnvelope {

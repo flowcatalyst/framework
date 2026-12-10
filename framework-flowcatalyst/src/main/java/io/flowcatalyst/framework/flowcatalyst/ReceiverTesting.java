@@ -3,7 +3,9 @@ package io.flowcatalyst.framework.flowcatalyst;
 import io.flowcatalyst.framework.http.TestClient;
 import io.flowcatalyst.framework.http.TestResponse;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import org.jspecify.annotations.Nullable;
@@ -65,7 +67,8 @@ public final class ReceiverTesting {
 
     /**
      * A job the application wrote to its outbox, as the platform delivers it: the {@code
-     * DISPATCH_JOB} row's payload (the dispatch-jobs batch item).
+     * DISPATCH_JOB} row's payload (the dispatch-jobs batch item). The item's {@code metadata} is
+     * sent as the envelope's {@code contextData}, as the platform sends a job's metadata.
      *
      * @param batchItem the row's {@code payload} text
      * @return the delivery, as the first attempt
@@ -96,13 +99,15 @@ public final class ReceiverTesting {
       putText(envelope, "messageGroup", text(item, "messageGroup"));
       putText(envelope, "clientId", clientId);
       putText(envelope, "clientCode", clientCode);
+      putContextData(envelope, item.get("metadata"));
       envelope.put("data", dataOf(payload));
       return new Delivery(id, code, header(clientId, clientCode), JSON.writeValueAsString(envelope));
     }
 
     /**
      * An event the application wrote to its outbox, as the platform delivers it to a subscription:
-     * the {@code EVENT} row's payload, under a job id the test chooses.
+     * the {@code EVENT} row's payload, under a job id the test chooses. The event's {@code
+     * contextData} is sent as the envelope's, as the platform copies it onto the job.
      *
      * @param eventRow the row's {@code payload} text
      * @param jobId the dispatch job's id
@@ -128,6 +133,7 @@ public final class ReceiverTesting {
       putText(envelope, "messageGroup", text(event, "messageGroup"));
       putText(envelope, "clientId", clientId);
       putText(envelope, "clientCode", clientCode);
+      putContextData(envelope, event.get("contextData"));
       String data = text(event, "data");
       envelope.put("data", dataOf(data == null ? "{}" : data));
       return new Delivery(jobId, type, header(clientId, clientCode), JSON.writeValueAsString(envelope));
@@ -185,6 +191,69 @@ public final class ReceiverTesting {
       putText(data, "reference", d.reference());
       putText(data, "clientCode", d.clientCode());
       data.put("recipient", d.recipient());
+    }
+
+    /**
+     * This delivery with the job's context data replaced, as the platform sends it in the envelope's
+     * {@code contextData}: for a job made from an event of another application that carries context
+     * data, say. No entries removes the member.
+     *
+     * @param entries the context data, in order
+     * @return a delivery with the same headers and the envelope's {@code contextData} set
+     * @throws IllegalStateException when this is a data-only delivery, whose body is the payload
+     *     alone and carries no context data
+     */
+    public Delivery withContextData(DispatchDelivery.ContextEntry... entries) {
+      JsonNode node;
+      try {
+        node = JSON.readTree(body);
+      } catch (JacksonException e) {
+        node = null;
+      }
+      if (node == null
+          || !node.isObject()
+          || !jobId.equals(text(node, "id"))
+          || !eventType.equals(text(node, "type"))) {
+        throw new IllegalStateException("a data-only delivery carries no context data");
+      }
+      Map<String, Object> envelope = new TreeMap<>();
+      for (Map.Entry<String, JsonNode> member : node.properties()) {
+        envelope.put(member.getKey(), member.getValue());
+      }
+      envelope.remove("contextData");
+      List<Map<String, String>> list = new ArrayList<>();
+      for (DispatchDelivery.ContextEntry e : entries) {
+        list.add(entry(e.key(), e.value()));
+      }
+      if (!list.isEmpty()) {
+        envelope.put("contextData", list);
+      }
+      return new Delivery(jobId, eventType, clientHeader, JSON.writeValueAsString(envelope));
+    }
+
+    /** A {@code [{key, value}]} list of an outbox row, as the envelope's {@code contextData}. */
+    private static void putContextData(Map<String, Object> envelope, @Nullable JsonNode list) {
+      if (list == null || !list.isArray()) {
+        return;
+      }
+      List<Map<String, String>> out = new ArrayList<>();
+      for (JsonNode e : list) {
+        String key = text(e, "key");
+        String value = text(e, "value");
+        if (key != null && value != null) {
+          out.add(entry(key, value));
+        }
+      }
+      if (!out.isEmpty()) {
+        envelope.put("contextData", out);
+      }
+    }
+
+    private static Map<String, String> entry(String key, String value) {
+      Map<String, String> entry = new LinkedHashMap<>(); // the platform writes key, then value
+      entry.put("key", key);
+      entry.put("value", value);
+      return entry;
     }
 
     /**

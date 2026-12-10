@@ -2,7 +2,7 @@
 //! - `conformance/flowcatalyst/job-targets.json`
 //! - `conformance/receivers/signature.json` (42 cases + HMAC vectors)
 //! - `conformance/receivers/context.json` (11 cases)
-//! - `conformance/receivers/dispatch.json` (60 cases)
+//! - `conformance/receivers/dispatch.json` (75 cases)
 //! - `conformance/receivers/scheduled-jobs.json` (64 cases)
 //! - `conformance/admin/platform-reads.json` (27 cases)
 //! - `conformance/admin/users.json` (35 cases)

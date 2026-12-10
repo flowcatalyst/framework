@@ -1,5 +1,5 @@
 {
-  "description" : "POST {prefix}/dispatch (flowcatalyst contract section 4 and 4a slice 4). Setup common to every case: application 'orders', signing secret 'whsec-test-only', require-signature true, clock 2026-10-09T12:00:00Z, dispatch timeout 200 ms, the service principal available. handlers: the registrations in order (pattern; kind = ack | defer (arg = delay in ms) | deferDefault (Defer with no delay) | reject (arg = reason) | throw (arg = message) | throwChecked | hang (blocks until interrupted) | null (returns null)). ready false = the receivers are answering before start-up finished. headers is an ordered list of [name, value]. expect: status; outcome = the FlowCatalyst-Outcome header or null; body = the response body as parsed JSON (messageJava on a 400 is Java's wording and is not compared: status and error are); handler = the pattern of the registration that ran, or null; delivery = what that handler was handed (null when none ran): jobId, eventType, attemptNumber (null when data-only), dataOnly, source, subject, messageGroup, data (parsed JSON or null), client {id, code} or null, rawBody; contextClient = the client code in the handler's Context ('_platform' when the job is platform scoped). Only a 400 body's error and the status are compared for malformed input; 401 bodies are in signature.json.",
+  "description" : "POST {prefix}/dispatch (flowcatalyst contract section 4 and 4a slice 4). Setup common to every case: application 'orders', signing secret 'whsec-test-only', require-signature true, clock 2026-10-09T12:00:00Z, dispatch timeout 200 ms, the service principal available. handlers: the registrations in order (pattern; kind = ack | defer (arg = delay in ms) | deferDefault (Defer with no delay) | reject (arg = reason) | throw (arg = message) | throwChecked | hang (blocks until interrupted) | null (returns null)). ready false = the receivers are answering before start-up finished. headers is an ordered list of [name, value]. expect: status; outcome = the FlowCatalyst-Outcome header or null; body = the response body as parsed JSON (messageJava on a 400 is Java's wording and is not compared: status and error are); handler = the pattern of the registration that ran, or null; delivery = what that handler was handed (null when none ran): jobId, eventType, attemptNumber (null when data-only), dataOnly, source, subject, messageGroup, data (parsed JSON or null), client {id, code} or null, contextData (the entries [{key, value}] in order, [] for none), rawBody; contextClient = the client code in the handler's Context ('_platform' when the job is platform scoped). Only a 400 body's error and the status are compared for malformed input; 401 bodies are in signature.json.",
   "howToRun" : "Per case: start the receiver with the setup above, register the handlers (each kind behaves as described), POST the headers and body, and compare status, outcome, body, handler, delivery and contextClient. Regenerate from Java with -Dconformance.update=true (DispatchVectorConformanceTest).",
   "dispatchTimeoutMs" : 200,
   "cases" : [ {
@@ -34,6 +34,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -72,6 +73,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -110,6 +112,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -147,6 +150,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -185,6 +189,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -223,6 +228,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -261,6 +267,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -299,6 +306,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -337,6 +345,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -374,6 +383,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -411,6 +421,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -515,6 +526,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":1}"
       },
       "contextClient" : "acme"
@@ -562,6 +574,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:paid\",\"attemptNumber\":1}"
       },
       "contextClient" : "acme"
@@ -609,6 +622,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:shipping:parcel:sent\",\"attemptNumber\":1}"
       },
       "contextClient" : "acme"
@@ -656,6 +670,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"ordersx:billing:invoice:paid\",\"attemptNumber\":1}"
       },
       "contextClient" : "acme"
@@ -703,6 +718,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders\",\"attemptNumber\":1}"
       },
       "contextClient" : "acme"
@@ -739,6 +755,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -772,6 +789,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":1}"
       },
       "contextClient" : "acme"
@@ -805,6 +823,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":1,\"source\":null,\"subject\":null,\"data\":null}"
       },
       "contextClient" : "acme"
@@ -840,6 +859,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"invoiceId\":\"42\"}"
       },
       "contextClient" : "acme"
@@ -873,6 +893,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "plain text, not json"
       },
       "contextClient" : "acme"
@@ -906,6 +927,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : ""
       },
       "contextClient" : "acme"
@@ -953,6 +975,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_OTHER\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -986,6 +1009,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "[1,2,3]"
       },
       "contextClient" : "acme"
@@ -1022,6 +1046,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr 1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -1247,6 +1272,409 @@
       "contextClient" : null
     }
   }, {
+    "name" : "context data in the envelope's order",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "b124480a2ec1b5b7de5647b516213f423db2170ae9cea806da9cdc747a5d0cef" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[{\"key\":\"sourceEventId\",\"value\":\"01JEVT\"},{\"key\":\"channel\",\"value\":\"web\"},{\"key\":\"sourceEventId\",\"value\":\"second\"}],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 200,
+      "outcome" : null,
+      "body" : {
+        "ack" : true
+      },
+      "handler" : "orders:billing:invoice:created",
+      "delivery" : {
+        "jobId" : "dj_0HZXEQ5Y8JY5Z",
+        "eventType" : "orders:billing:invoice:created",
+        "attemptNumber" : 2,
+        "dataOnly" : false,
+        "source" : "orders:billing",
+        "subject" : "billing.invoice.42",
+        "messageGroup" : "billing:invoice:42",
+        "data" : {
+          "invoiceId" : "42",
+          "amount" : "10.00"
+        },
+        "client" : {
+          "id" : "clt_1",
+          "code" : "acme"
+        },
+        "contextData" : [ {
+          "key" : "sourceEventId",
+          "value" : "01JEVT"
+        }, {
+          "key" : "channel",
+          "value" : "web"
+        }, {
+          "key" : "sourceEventId",
+          "value" : "second"
+        } ],
+        "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[{\"key\":\"sourceEventId\",\"value\":\"01JEVT\"},{\"key\":\"channel\",\"value\":\"web\"},{\"key\":\"sourceEventId\",\"value\":\"second\"}],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
+      },
+      "contextClient" : "acme"
+    }
+  }, {
+    "name" : "context data: other members of an entry are ignored, an empty key and value are kept",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "28e2a0a7c4158a05b884b5dd1e7fa2a3708e40f0c9ae5c6ff4000823b96fac76" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[{\"key\":\"k\",\"value\":\"v\",\"kind\":\"tag\"},{\"value\":\"\",\"key\":\"\"}],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 200,
+      "outcome" : null,
+      "body" : {
+        "ack" : true
+      },
+      "handler" : "orders:billing:invoice:created",
+      "delivery" : {
+        "jobId" : "dj_0HZXEQ5Y8JY5Z",
+        "eventType" : "orders:billing:invoice:created",
+        "attemptNumber" : 2,
+        "dataOnly" : false,
+        "source" : "orders:billing",
+        "subject" : "billing.invoice.42",
+        "messageGroup" : "billing:invoice:42",
+        "data" : {
+          "invoiceId" : "42",
+          "amount" : "10.00"
+        },
+        "client" : {
+          "id" : "clt_1",
+          "code" : "acme"
+        },
+        "contextData" : [ {
+          "key" : "k",
+          "value" : "v"
+        }, {
+          "key" : "",
+          "value" : ""
+        } ],
+        "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[{\"key\":\"k\",\"value\":\"v\",\"kind\":\"tag\"},{\"value\":\"\",\"key\":\"\"}],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
+      },
+      "contextClient" : "acme"
+    }
+  }, {
+    "name" : "context data: an empty array is none",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "d077088442794ad7e9ee2b04f12cf507ed0af55f8eb091ae2c27ff32cd3c13b6" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 200,
+      "outcome" : null,
+      "body" : {
+        "ack" : true
+      },
+      "handler" : "orders:billing:invoice:created",
+      "delivery" : {
+        "jobId" : "dj_0HZXEQ5Y8JY5Z",
+        "eventType" : "orders:billing:invoice:created",
+        "attemptNumber" : 2,
+        "dataOnly" : false,
+        "source" : "orders:billing",
+        "subject" : "billing.invoice.42",
+        "messageGroup" : "billing:invoice:42",
+        "data" : {
+          "invoiceId" : "42",
+          "amount" : "10.00"
+        },
+        "client" : {
+          "id" : "clt_1",
+          "code" : "acme"
+        },
+        "contextData" : [ ],
+        "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
+      },
+      "contextClient" : "acme"
+    }
+  }, {
+    "name" : "context data: null is none",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "fb44e526b78af177ac254d20664c48e96102799a407b8ba99a6011b3a7f0921a" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":null,\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 200,
+      "outcome" : null,
+      "body" : {
+        "ack" : true
+      },
+      "handler" : "orders:billing:invoice:created",
+      "delivery" : {
+        "jobId" : "dj_0HZXEQ5Y8JY5Z",
+        "eventType" : "orders:billing:invoice:created",
+        "attemptNumber" : 2,
+        "dataOnly" : false,
+        "source" : "orders:billing",
+        "subject" : "billing.invoice.42",
+        "messageGroup" : "billing:invoice:42",
+        "data" : {
+          "invoiceId" : "42",
+          "amount" : "10.00"
+        },
+        "client" : {
+          "id" : "clt_1",
+          "code" : "acme"
+        },
+        "contextData" : [ ],
+        "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":null,\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
+      },
+      "contextClient" : "acme"
+    }
+  }, {
+    "name" : "context data: a data-only body carries none",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "163f3f2a10f5de82d0a4fcd43cad16349c45016b3d4ed563f1e8d9c6372d9a81" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"invoiceId\":\"42\",\"contextData\":[{\"key\":\"k\",\"value\":\"v\"}]}",
+    "expect" : {
+      "status" : 200,
+      "outcome" : null,
+      "body" : {
+        "ack" : true
+      },
+      "handler" : "orders:billing:invoice:created",
+      "delivery" : {
+        "jobId" : "dj_0HZXEQ5Y8JY5Z",
+        "eventType" : "orders:billing:invoice:created",
+        "attemptNumber" : null,
+        "dataOnly" : true,
+        "source" : null,
+        "subject" : null,
+        "messageGroup" : null,
+        "data" : {
+          "invoiceId" : "42",
+          "contextData" : [ {
+            "key" : "k",
+            "value" : "v"
+          } ]
+        },
+        "client" : {
+          "id" : "clt_1",
+          "code" : "acme"
+        },
+        "contextData" : [ ],
+        "rawBody" : "{\"invoiceId\":\"42\",\"contextData\":[{\"key\":\"k\",\"value\":\"v\"}]}"
+      },
+      "contextClient" : "acme"
+    }
+  }, {
+    "name" : "context data malformed: \"k=v\"",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "734ccbba38a84f73132eadeb10e7e66b529507ae5edf736483e10f886d4e6fae" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":\"k=v\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 400,
+      "outcome" : null,
+      "body" : {
+        "error" : "VALIDATION"
+      },
+      "messageJava" : "the dispatch envelope is malformed: contextData must be an array of objects with a string key and a string value",
+      "handler" : null,
+      "delivery" : null,
+      "contextClient" : null
+    }
+  }, {
+    "name" : "context data malformed: {\"key\":\"k\",\"value\":\"v\"}",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "2cc1ffd8683fe47269b321bb28ba80998cc7a21cf887455239c7ea1d71504d01" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":{\"key\":\"k\",\"value\":\"v\"},\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 400,
+      "outcome" : null,
+      "body" : {
+        "error" : "VALIDATION"
+      },
+      "messageJava" : "the dispatch envelope is malformed: contextData must be an array of objects with a string key and a string value",
+      "handler" : null,
+      "delivery" : null,
+      "contextClient" : null
+    }
+  }, {
+    "name" : "context data malformed: [\"k\"]",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "2d03f070d8cbe57802349ffb041c588323e128aff01bb2dfe4568a459162b33d" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[\"k\"],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 400,
+      "outcome" : null,
+      "body" : {
+        "error" : "VALIDATION"
+      },
+      "messageJava" : "the dispatch envelope is malformed: contextData must be an array of objects with a string key and a string value",
+      "handler" : null,
+      "delivery" : null,
+      "contextClient" : null
+    }
+  }, {
+    "name" : "context data malformed: [null]",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "bbf0acfeca48e4fcd46fceb047b5bde2c25caa35ed46b76a0933bbe6ae60ba10" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[null],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 400,
+      "outcome" : null,
+      "body" : {
+        "error" : "VALIDATION"
+      },
+      "messageJava" : "the dispatch envelope is malformed: contextData must be an array of objects with a string key and a string value",
+      "handler" : null,
+      "delivery" : null,
+      "contextClient" : null
+    }
+  }, {
+    "name" : "context data malformed: [[]]",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "f7a28c21315bcf908e6986b06a638db74bd274b4cdb1c18f5519523efc0552cc" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[[]],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 400,
+      "outcome" : null,
+      "body" : {
+        "error" : "VALIDATION"
+      },
+      "messageJava" : "the dispatch envelope is malformed: contextData must be an array of objects with a string key and a string value",
+      "handler" : null,
+      "delivery" : null,
+      "contextClient" : null
+    }
+  }, {
+    "name" : "context data malformed: [{\"key\":\"k\"}]",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "cabd9c51c9033aed1fcfa3566aa4e953f41eb8799a5df6f6b53ea96666c4e284" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[{\"key\":\"k\"}],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 400,
+      "outcome" : null,
+      "body" : {
+        "error" : "VALIDATION"
+      },
+      "messageJava" : "the dispatch envelope is malformed: contextData must be an array of objects with a string key and a string value",
+      "handler" : null,
+      "delivery" : null,
+      "contextClient" : null
+    }
+  }, {
+    "name" : "context data malformed: [{\"value\":\"v\"}]",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "d9a227656cdcca9ef6a7290a259a0877a4ecc5a67af9fcc21eda39c847c31862" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[{\"value\":\"v\"}],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 400,
+      "outcome" : null,
+      "body" : {
+        "error" : "VALIDATION"
+      },
+      "messageJava" : "the dispatch envelope is malformed: contextData must be an array of objects with a string key and a string value",
+      "handler" : null,
+      "delivery" : null,
+      "contextClient" : null
+    }
+  }, {
+    "name" : "context data malformed: [{\"key\":\"k\",\"value\":null}]",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "cbb05ec2ea7b9535f1100c239646f436bfce23698ef2cc44af920d0bd93df0ac" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[{\"key\":\"k\",\"value\":null}],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 400,
+      "outcome" : null,
+      "body" : {
+        "error" : "VALIDATION"
+      },
+      "messageJava" : "the dispatch envelope is malformed: contextData must be an array of objects with a string key and a string value",
+      "handler" : null,
+      "delivery" : null,
+      "contextClient" : null
+    }
+  }, {
+    "name" : "context data malformed: [{\"key\":1,\"value\":\"v\"}]",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "156869552ac5284c880241931433cc391ba42153532df39fc036758d9cd5f348" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[{\"key\":1,\"value\":\"v\"}],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 400,
+      "outcome" : null,
+      "body" : {
+        "error" : "VALIDATION"
+      },
+      "messageJava" : "the dispatch envelope is malformed: contextData must be an array of objects with a string key and a string value",
+      "handler" : null,
+      "delivery" : null,
+      "contextClient" : null
+    }
+  }, {
+    "name" : "context data malformed: [{\"key\":\"k\",\"value\":2}]",
+    "handlers" : [ {
+      "pattern" : "orders:billing:invoice:created",
+      "kind" : "ack"
+    } ],
+    "ready" : true,
+    "headers" : [ [ "Content-Type", "application/json" ], [ "X-Dispatch-Job-Id", "dj_0HZXEQ5Y8JY5Z" ], [ "X-Event-Type", "orders:billing:invoice:created" ], [ "X-FlowCatalyst-Client", "clt_1:acme" ], [ "X-FlowCatalyst-Signature", "8b6ba7b3805bd4231b54a6483ca030754a267a2a4cc60024731656467d644f14" ], [ "X-FlowCatalyst-Timestamp", "2026-10-09T12:00:00.000Z" ] ],
+    "body" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"contextData\":[{\"key\":\"k\",\"value\":2}],\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}",
+    "expect" : {
+      "status" : 400,
+      "outcome" : null,
+      "body" : {
+        "error" : "VALIDATION"
+      },
+      "messageJava" : "the dispatch envelope is malformed: contextData must be an array of objects with a string key and a string value",
+      "handler" : null,
+      "delivery" : null,
+      "contextClient" : null
+    }
+  }, {
     "name" : "client header: clt_1:acme",
     "handlers" : [ {
       "pattern" : "orders:billing:invoice:created",
@@ -1278,6 +1706,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -1414,6 +1843,7 @@
           "id" : "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "code" : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -1487,6 +1917,7 @@
           "amount" : "10.00"
         },
         "client" : null,
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "_platform"
@@ -1663,6 +2094,7 @@
           "id" : "clt_1",
           "code" : "acme"
         },
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "acme"
@@ -1696,6 +2128,7 @@
           "amount" : "10.00"
         },
         "client" : null,
+        "contextData" : [ ],
         "rawBody" : "{\"id\":\"dj_0HZXEQ5Y8JY5Z\",\"type\":\"orders:billing:invoice:created\",\"attemptNumber\":2,\"source\":\"orders:billing\",\"subject\":\"billing.invoice.42\",\"correlationId\":\"corr-1\",\"messageGroup\":\"billing:invoice:42\",\"clientId\":\"clt_1\",\"clientCode\":\"acme\",\"data\":{\"invoiceId\":\"42\",\"amount\":\"10.00\"}}"
       },
       "contextClient" : "_platform"
