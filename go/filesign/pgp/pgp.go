@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/ProtonMail/go-crypto/openpgp/clearsign"
 	pgperrors "github.com/ProtonMail/go-crypto/openpgp/errors"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
@@ -130,16 +131,27 @@ func VerifyDetached(sigBytes []byte, payload io.Reader, opts VerifyOptions) (*Ve
 	cfg := packetConfig(opts)
 	trimmed := bytes.TrimSpace(sigBytes)
 	var (
+		sig    *packet.Signature
 		signer *openpgp.Entity
 		err    error
 	)
 	if bytes.HasPrefix(trimmed, []byte("-----BEGIN PGP SIGNATURE-----")) {
-		signer, err = openpgp.CheckArmoredDetachedSignature(opts.KeyRing, payload, bytes.NewReader(trimmed), cfg)
+		block, decodeErr := armor.Decode(bytes.NewReader(trimmed))
+		if decodeErr != nil {
+			return nil, refuse(ReasonMalformed, "decode armored PGP signature: %v", decodeErr)
+		}
+		if block.Type != openpgp.SignatureType {
+			return nil, refuse(ReasonMalformed, "unexpected PGP armor type %q", block.Type)
+		}
+		sig, signer, err = openpgp.VerifyDetachedSignature(opts.KeyRing, payload, block.Body, cfg)
 	} else {
-		signer, err = openpgp.CheckDetachedSignature(opts.KeyRing, payload, bytes.NewReader(sigBytes), cfg)
+		sig, signer, err = openpgp.VerifyDetachedSignature(opts.KeyRing, payload, bytes.NewReader(sigBytes), cfg)
 	}
 	if err != nil {
 		return nil, classifyPGPError(err)
+	}
+	if err := checkSignatureHash(sig, opts.AllowLegacySHA1); err != nil {
+		return nil, err
 	}
 	return buildVerified(signer, false, opts)
 }
@@ -173,9 +185,12 @@ func VerifyInline(signedBytes []byte, opts VerifyOptions) (*Verified, []byte, er
 		if len(bytes.TrimSpace(rest)) != 0 {
 			return nil, nil, refuse(ReasonMalformed, "unsigned trailing data after clearsigned PGP message")
 		}
-		signer, err := openpgp.CheckDetachedSignature(opts.KeyRing, bytes.NewReader(block.Bytes), block.ArmoredSignature.Body, cfg)
+		sig, signer, err := openpgp.VerifyDetachedSignature(opts.KeyRing, bytes.NewReader(block.Bytes), block.ArmoredSignature.Body, cfg)
 		if err != nil {
 			return nil, nil, classifyPGPError(err)
+		}
+		if err := checkSignatureHash(sig, opts.AllowLegacySHA1); err != nil {
+			return nil, nil, err
 		}
 		v, err := buildVerified(signer, true, opts)
 		if err != nil {
@@ -217,8 +232,8 @@ func finishInlineMessage(md *openpgp.MessageDetails, maxBytes int, opts VerifyOp
 	if md.SignedBy == nil || md.SignedBy.Entity == nil {
 		return nil, nil, refuse(ReasonUntrustedSigner, "PGP signature does not match any key in KeyRing")
 	}
-	if md.Signature != nil && !isAllowedHash(md.Signature.Hash, opts.AllowLegacySHA1) {
-		return nil, nil, refuse(ReasonUnsupportedAlg, "weak PGP hash algorithm %s refused", md.Signature.Hash)
+	if err := checkSignatureHash(md.Signature, opts.AllowLegacySHA1); err != nil {
+		return nil, nil, err
 	}
 	v, err := buildVerified(md.SignedBy.Entity, true, opts)
 	if err != nil {
@@ -227,12 +242,26 @@ func finishInlineMessage(md *openpgp.MessageDetails, maxBytes int, opts VerifyOp
 	return v, plaintext, nil
 }
 
+func checkSignatureHash(sig *packet.Signature, allowSHA1 bool) error {
+	if sig == nil {
+		return refuse(ReasonMalformed, "missing PGP signature packet")
+	}
+	if !isAllowedHash(sig.Hash, allowSHA1) {
+		return refuse(ReasonUnsupportedAlg, "weak PGP hash algorithm %s refused", sig.Hash)
+	}
+	return nil
+}
+
 func packetConfig(opts VerifyOptions) *packet.Config {
 	maxDecomp := int64(DefaultMaxInlineBytes)
 	if opts.MaxInlineBytes > 0 {
 		maxDecomp = int64(opts.MaxInlineBytes)
 	}
-	rejectHashes := map[crypto.Hash]bool{crypto.MD5: true}
+	rejectHashes := map[crypto.Hash]bool{
+		crypto.MD5:       true,
+		crypto.RIPEMD160: true,
+		crypto.SHA224:    true,
+	}
 	if !opts.AllowLegacySHA1 {
 		rejectHashes[crypto.SHA1] = true
 	}

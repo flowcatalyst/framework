@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/sha1" //nolint:gosec // legacy SHA-1 supported only when AllowLegacySHA1 is explicitly enabled
 	"crypto/sha256"
@@ -40,6 +41,7 @@ const (
 	// DefaultMaxAttachedBytes bounds attached .p7m envelopes when VerifyOptions.MaxAttachedBytes is 0 (64 MiB).
 	DefaultMaxAttachedBytes = 64 * 1024 * 1024
 	minRSABits              = 2048
+	minECDSABits            = 256
 )
 
 var (
@@ -53,6 +55,7 @@ var (
 	oidSHA512          = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 3}
 	oidRSAEncryption   = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 1}
 	oidSHA1WithRSA     = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 5}
+	oidMGF1            = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 8}
 	oidRSASSAPSS       = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 10}
 	oidSHA256WithRSA   = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 11}
 	oidSHA384WithRSA   = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 12}
@@ -120,6 +123,12 @@ type VerifyOptions struct {
 	VerifyTime time.Time
 	// UseSigningTime checks certificate validity against the authenticated signingTime attribute
 	// when VerifyTime is zero (useful for verifying historical archives).
+	//
+	// SECURITY WARNING: The CMS signingTime attribute is self-asserted by the signer without an
+	// RFC 3161 Time-Stamp Authority (TSA) counter-signature. An attacker who compromises a
+	// previously valid (now expired) private key can backdate signingTime into the certificate's
+	// historical validity window. Only enable UseSigningTime for trusted historical archives or
+	// when an independent trusted timestamp is also verified.
 	UseSigningTime bool
 	// AllowLegacySHA1 permits SHA-1 digests for legacy SAP ECC systems that cannot use SHA-256.
 	// Off by default.
@@ -262,21 +271,26 @@ type pssParameters struct {
 }
 
 func decodeEnvelopeBytes(in []byte) ([]byte, error) {
+	if len(in) == 0 {
+		return nil, refuse(ReasonMalformed, "empty CMS input")
+	}
+	// 1. Raw DER / BER SEQUENCE (0x30): check before TrimSpace because binary DER
+	// (e.g. a trailing signature byte) can legitimately end in ASCII/UTF-8 whitespace
+	// bytes such as 0x0a, 0x20, or 0xa0.
+	if in[0] == 0x30 {
+		return in, nil
+	}
 	trimmed := bytes.TrimSpace(in)
 	if len(trimmed) == 0 {
 		return nil, refuse(ReasonMalformed, "empty CMS input")
 	}
-	// 1. PEM (-----BEGIN PKCS7----- or -----BEGIN CMS-----)
+	// 2. PEM (-----BEGIN PKCS7----- or -----BEGIN CMS-----)
 	if bytes.HasPrefix(trimmed, []byte("-----BEGIN ")) {
 		block, _ := pem.Decode(trimmed)
 		if block == nil {
 			return nil, refuse(ReasonMalformed, "invalid PEM block")
 		}
 		return block.Bytes, nil
-	}
-	// 2. Raw DER / BER SEQUENCE (0x30)
-	if trimmed[0] == 0x30 {
-		return trimmed, nil
 	}
 	// 3. Bare Base64 DER (SAP ABAP SSF_KRN_SIGN output without PEM headers)
 	compact := make([]byte, 0, len(trimmed))
@@ -446,10 +460,21 @@ func verifySignerInfo(
 		return nil, err
 	}
 
-	// Enforce minimum RSA key size before verification.
-	if rsaPub, ok := signerCert.PublicKey.(*rsa.PublicKey); ok {
-		if rsaPub.N.BitLen() < minRSABits {
-			return nil, refuse(ReasonUnsupportedAlg, "signer RSA key is %d bits (min %d)", rsaPub.N.BitLen(), minRSABits)
+	// Enforce minimum signer key strengths before verification.
+	switch pub := signerCert.PublicKey.(type) {
+	case *rsa.PublicKey:
+		if pub.N.BitLen() < minRSABits {
+			return nil, refuse(ReasonUnsupportedAlg, "signer RSA key is %d bits (min %d)", pub.N.BitLen(), minRSABits)
+		}
+	case *ecdsa.PublicKey:
+		switch pub.Curve {
+		case elliptic.P256(), elliptic.P384(), elliptic.P521():
+		default:
+			bits := 0
+			if pub.Curve != nil {
+				bits = pub.Curve.Params().BitSize
+			}
+			return nil, refuse(ReasonUnsupportedAlg, "signer ECDSA curve is %d bits (min %d)", bits, minECDSABits)
 		}
 	}
 
@@ -529,8 +554,11 @@ func matchSignerCert(sid asn1.RawValue, candidates []*x509.Certificate) (*x509.C
 	}
 	// Version 1: IssuerAndSerialNumber (SEQUENCE)
 	var ias issuerAndSerial
-	if _, err := asn1.Unmarshal(sid.FullBytes, &ias); err != nil {
+	if rest, err := asn1.Unmarshal(sid.FullBytes, &ias); err != nil || len(rest) != 0 {
 		return nil, refuse(ReasonMalformed, "parse IssuerAndSerialNumber: %v", err)
+	}
+	if ias.SerialNumber == nil {
+		return nil, refuse(ReasonMalformed, "IssuerAndSerialNumber missing serial number")
 	}
 	for _, c := range candidates {
 		if c.SerialNumber.Cmp(ias.SerialNumber) == 0 && bytes.Equal(c.RawIssuer, ias.Issuer.FullBytes) {
@@ -635,6 +663,9 @@ func verifyCertTrust(signer *x509.Certificate, embedded []*x509.Certificate, ver
 		}
 		return refuse(ReasonUntrustedSigner, "certificate chain verification failed: %v", err)
 	}
+	if signer.KeyUsage != 0 && signer.KeyUsage&(x509.KeyUsageDigitalSignature|x509.KeyUsageContentCommitment) == 0 {
+		return refuse(ReasonUntrustedSigner, "signer certificate %q keyUsage does not permit digital signature or content commitment", signer.Subject.String())
+	}
 	return nil
 }
 
@@ -664,7 +695,7 @@ func verifyCryptoSignature(pub any, sigAlg pkix.AlgorithmIdentifier, hashAlg cry
 			saltLen := rsa.PSSSaltLengthAuto
 			if len(sigAlg.Parameters.FullBytes) > 0 {
 				var params pssParameters
-				if _, err := asn1.Unmarshal(sigAlg.Parameters.FullBytes, &params); err != nil {
+				if rest, err := asn1.Unmarshal(sigAlg.Parameters.FullBytes, &params); err != nil || len(rest) != 0 {
 					return "", refuse(ReasonMalformed, "parse RSA-PSS params: %v", err)
 				}
 				if len(params.HashAlgorithm.Algorithm) > 0 {
@@ -675,6 +706,31 @@ func verifyCryptoSignature(pub any, sigAlg pkix.AlgorithmIdentifier, hashAlg cry
 					if pssHash != hashAlg {
 						return "", refuse(ReasonUnsupportedAlg, "RSA-PSS hash mismatch with SignerInfo digestAlgorithm")
 					}
+				}
+				if len(params.MaskGenAlgorithm.Algorithm) > 0 {
+					if !params.MaskGenAlgorithm.Algorithm.Equal(oidMGF1) {
+						return "", refuse(ReasonUnsupportedAlg, "unsupported RSA-PSS maskGenAlgorithm OID %s", params.MaskGenAlgorithm.Algorithm)
+					}
+					if len(params.MaskGenAlgorithm.Parameters.FullBytes) == 0 {
+						return "", refuse(ReasonMalformed, "RSA-PSS MGF1 missing hash algorithm parameter")
+					}
+					var mgfHash pkix.AlgorithmIdentifier
+					if rest, err := asn1.Unmarshal(params.MaskGenAlgorithm.Parameters.FullBytes, &mgfHash); err != nil || len(rest) != 0 {
+						return "", refuse(ReasonMalformed, "parse RSA-PSS MGF1 hash params: %v", err)
+					}
+					mgfHashAlg, _, err := digestAlgFromOID(mgfHash.Algorithm, allowSHA1)
+					if err != nil {
+						return "", err
+					}
+					if mgfHashAlg != hashAlg {
+						return "", refuse(ReasonUnsupportedAlg, "RSA-PSS MGF1 hash mismatch with SignerInfo digestAlgorithm")
+					}
+				}
+				if params.TrailerField != 0 && params.TrailerField != 1 {
+					return "", refuse(ReasonUnsupportedAlg, "unsupported RSA-PSS trailerField %d", params.TrailerField)
+				}
+				if params.SaltLength < 0 {
+					return "", refuse(ReasonMalformed, "negative RSA-PSS saltLength %d", params.SaltLength)
 				}
 				if params.SaltLength > 0 {
 					saltLen = params.SaltLength

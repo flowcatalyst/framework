@@ -56,6 +56,9 @@ func ParseManifestHeader(val string) ([]byte, error) {
 	if val == "" {
 		return nil, refuse(ReasonMalformed, "empty %s header", HeaderSignatureManifest)
 	}
+	if len(val) > base64.RawURLEncoding.EncodedLen(MaxEnvelopeBytes) {
+		return nil, refuse(ReasonEnvelopeTooLarge, "manifest header exceeds limit")
+	}
 	raw, err := decodeB64(val)
 	if err != nil || len(raw) == 0 {
 		return nil, refuse(ReasonMalformed, "invalid %s header encoding", HeaderSignatureManifest)

@@ -1,12 +1,38 @@
 package filesign
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
+	"strings"
+	"time"
+
+	"github.com/flowcatalyst/framework/go/fw"
+)
+
+const maxPayloadJSONDepth = 32
+
+var (
+	payloadCanonicalKeys = map[string]struct{}{
+		"version":  {},
+		"issuer":   {},
+		"issuedAt": {},
+		"clientId": {},
+		"purpose":  {},
+		"files":    {},
+		"metadata": {},
+	}
+	fileDigestCanonicalKeys = map[string]struct{}{
+		"path":        {},
+		"sha256":      {},
+		"sha512":      {},
+		"sizeBytes":   {},
+		"contentType": {},
+	}
 )
 
 // ParseEnvelope parses and structurally validates an fc-file-sig/v1 JSON envelope without
@@ -27,6 +53,9 @@ func ParseEnvelope(data []byte) (*Envelope, []byte, error) {
 	}
 	if env.PayloadCanonical == "" || len(env.Signatures) == 0 {
 		return nil, nil, refuse(ReasonMalformed, "missing payloadCanonical or signatures")
+	}
+	if len(env.Signatures) > MaxSignatures {
+		return nil, nil, refuse(ReasonMalformed, "envelope has %d signatures (max %d)", len(env.Signatures), MaxSignatures)
 	}
 	payloadBytes, err := decodeB64(env.PayloadCanonical)
 	if err != nil || len(payloadBytes) == 0 {
@@ -61,6 +90,7 @@ func VerifyEnvelope(ctx context.Context, keys KeySource, envelopeBytes []byte, o
 	copy(signingInput[len(domainPrefix):], payloadBytes)
 
 	verified := make([]VerifiedSignature, 0, len(env.Signatures))
+	seenKIDs := make(map[string]struct{}, len(env.Signatures))
 	hasClassical := false
 	hasPQ := false
 
@@ -71,6 +101,10 @@ func VerifyEnvelope(ctx context.Context, keys KeySource, envelopeBytes []byte, o
 		if err := ValidateKID(entry.KID); err != nil {
 			return nil, refuse(ReasonMalformed, "invalid kid %q", entry.KID)
 		}
+		if _, dup := seenKIDs[entry.KID]; dup {
+			return nil, refuse(ReasonMalformed, "duplicate signature kid %q", entry.KID)
+		}
+		seenKIDs[entry.KID] = struct{}{}
 		sigBytes, err := decodeB64(entry.Sig)
 		if err != nil || len(sigBytes) == 0 {
 			return nil, refuse(ReasonMalformed, "invalid signature encoding for kid %q", entry.KID)
@@ -124,14 +158,25 @@ func VerifyEnvelope(ctx context.Context, keys KeySource, envelopeBytes []byte, o
 	}
 
 	var payload Payload
-	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
-		return nil, refuse(ReasonMalformed, "invalid payload JSON: %v", err)
+	if err := unmarshalPayloadStrict(payloadBytes, &payload); err != nil {
+		return nil, err
 	}
 	if payload.Version != Version {
 		return nil, refuse(ReasonUnsupportedVersion, "payload version %q != %q", payload.Version, Version)
 	}
 	if payload.Issuer == "" || payload.IssuedAt.IsZero() || len(payload.Files) == 0 {
 		return nil, refuse(ReasonMalformed, "payload missing required issuer, issuedAt, or files")
+	}
+	if opts.MaxAge > 0 {
+		now := opts.Now
+		if now.IsZero() {
+			now = fw.SystemClock().Now().UTC()
+		} else {
+			now = now.UTC()
+		}
+		if now.Sub(payload.IssuedAt) > opts.MaxAge {
+			return nil, refuse(ReasonManifestExpired, "manifest issuedAt %s exceeds max age %s", payload.IssuedAt.UTC().Format(time.RFC3339), opts.MaxAge)
+		}
 	}
 
 	seen := make(map[string]struct{}, len(payload.Files))
@@ -242,4 +287,128 @@ func verifyStreamAgainstDigest(r io.Reader, want FileDigest) error {
 		return refuse(ReasonDigestMismatch, "%s: content digest does not match signed manifest", want.Path)
 	}
 	return nil
+}
+
+func unmarshalPayloadStrict(data []byte, dst *Payload) error {
+	if err := validatePayloadJSON(data); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, dst); err != nil {
+		return refuse(ReasonMalformed, "invalid payload JSON: %v", err)
+	}
+	return nil
+}
+
+func validatePayloadJSON(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	tok, err := dec.Token()
+	if err != nil {
+		return refuse(ReasonMalformed, "invalid payload JSON: %v", err)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return refuse(ReasonMalformed, "payload JSON must be an object")
+	}
+	if err := validateJSONObject(dec, 0, payloadCanonicalKeys, true); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return refuse(ReasonMalformed, "trailing data in payload JSON")
+	}
+	return nil
+}
+
+func validateJSONObject(dec *json.Decoder, depth int, canonicalKeys map[string]struct{}, isRoot bool) error {
+	if depth > maxPayloadJSONDepth {
+		return refuse(ReasonMalformed, "payload JSON nesting depth exceeded")
+	}
+	seen := make(map[string]struct{})
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return refuse(ReasonMalformed, "invalid payload JSON: %v", err)
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return refuse(ReasonMalformed, "expected string key in payload JSON")
+		}
+		if _, dup := seen[key]; dup {
+			return refuse(ReasonMalformed, "duplicate JSON key %q in payload", key)
+		}
+		seen[key] = struct{}{}
+
+		if canonicalKeys != nil {
+			if _, exact := canonicalKeys[key]; !exact {
+				for canon := range canonicalKeys {
+					if strings.EqualFold(key, canon) {
+						return refuse(ReasonMalformed, "non-canonical key casing %q in payload (expected %q)", key, canon)
+					}
+				}
+			}
+		}
+
+		var childKeys map[string]struct{}
+		if isRoot && key == "files" {
+			childKeys = fileDigestCanonicalKeys
+		}
+		if err := validateJSONValue(dec, depth+1, childKeys); err != nil {
+			return err
+		}
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return refuse(ReasonMalformed, "invalid payload JSON: %v", err)
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '}' {
+		return refuse(ReasonMalformed, "expected closing brace in payload JSON")
+	}
+	return nil
+}
+
+func validateJSONValue(dec *json.Decoder, depth int, arrayElemKeys map[string]struct{}) error {
+	if depth > maxPayloadJSONDepth {
+		return refuse(ReasonMalformed, "payload JSON nesting depth exceeded")
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return refuse(ReasonMalformed, "invalid payload JSON: %v", err)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		return validateJSONObject(dec, depth, nil, false)
+	case '[':
+		for dec.More() {
+			if arrayElemKeys != nil {
+				etok, err := dec.Token()
+				if err != nil {
+					return refuse(ReasonMalformed, "invalid payload JSON: %v", err)
+				}
+				edelim, ok := etok.(json.Delim)
+				if !ok || edelim != '{' {
+					return refuse(ReasonMalformed, "expected object element in payload files array")
+				}
+				if err := validateJSONObject(dec, depth+1, arrayElemKeys, false); err != nil {
+					return err
+				}
+			} else {
+				if err := validateJSONValue(dec, depth+1, nil); err != nil {
+					return err
+				}
+			}
+		}
+		ctok, err := dec.Token()
+		if err != nil {
+			return refuse(ReasonMalformed, "invalid payload JSON: %v", err)
+		}
+		if cdelim, ok := ctok.(json.Delim); !ok || cdelim != ']' {
+			return refuse(ReasonMalformed, "expected closing bracket in payload JSON")
+		}
+		return nil
+	default:
+		return refuse(ReasonMalformed, "unexpected JSON delimiter %q in payload", delim)
+	}
 }

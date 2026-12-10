@@ -54,6 +54,9 @@ public final class FileSigner {
   public static final int MAX_ENVELOPE_BYTES = 256 * 1024;
   public static final int MAX_HEADER_MANIFEST_BYTES = 12 * 1024;
   public static final int MAX_PATH_LEN = 512;
+  public static final int MAX_SIGNATURES = 16;
+  private static final int MAX_ENCODED_MANIFEST_HEADER_LEN =
+      (int) (((long) MAX_ENVELOPE_BYTES * 4 + 2) / 3);
 
   private FileSigner() {}
 
@@ -189,6 +192,15 @@ public final class FileSigner {
       List<SigningKey> signers, List<FileDigest> digests, SignOptions opts) {
     if (signers.isEmpty()) {
       throw new IllegalArgumentException("at least one signing key is required");
+    }
+    if (signers.size() > MAX_SIGNATURES) {
+      throw new IllegalArgumentException("too many signing keys (max " + MAX_SIGNATURES + ")");
+    }
+    Set<String> seenSignerKids = new HashSet<>();
+    for (SigningKey k : signers) {
+      if (!seenSignerKids.add(k.kid())) {
+        throw new IllegalArgumentException("duplicate signing key kid: " + k.kid());
+      }
     }
     if (digests.isEmpty()) {
       throw new IllegalArgumentException("at least one file digest is required");
@@ -335,12 +347,18 @@ public final class FileSigner {
       throw new FileSignException(
           FileSignException.REASON_MALFORMED, "missing payloadCanonical or signatures");
     }
+    if (sigsNode.size() > MAX_SIGNATURES) {
+      throw new FileSignException(
+          FileSignException.REASON_MALFORMED,
+          "envelope has " + sigsNode.size() + " signatures (max " + MAX_SIGNATURES + ")");
+    }
     byte[] payloadBytes = decodeB64(payloadCanonical);
     byte[] signingInput = new byte[DOMAIN_PREFIX.length + payloadBytes.length];
     System.arraycopy(DOMAIN_PREFIX, 0, signingInput, 0, DOMAIN_PREFIX.length);
     System.arraycopy(payloadBytes, 0, signingInput, DOMAIN_PREFIX.length, payloadBytes.length);
 
     List<VerifiedSignature> verified = new ArrayList<>();
+    Set<String> seenKids = new HashSet<>();
     boolean hasClassical = false;
     boolean hasPQ = false;
 
@@ -354,6 +372,10 @@ public final class FileSigner {
       }
       if (!isValidKid(kid)) {
         throw new FileSignException(FileSignException.REASON_MALFORMED, "invalid kid: " + kid);
+      }
+      if (!seenKids.add(kid)) {
+        throw new FileSignException(
+            FileSignException.REASON_MALFORMED, "duplicate kid in signatures: " + kid);
       }
       byte[] sigBytes = decodeB64(sigStr);
       if (ALG_ML_DSA_65.equals(alg) && sigBytes.length != ML_DSA_65_SIG_BYTES) {
@@ -585,8 +607,16 @@ public final class FileSigner {
     return encodeB64(envelopeBytes);
   }
 
-  public static byte[] parseManifestHeader(String headerValue) {
-    byte[] raw = decodeB64(headerValue.trim());
+  public static byte[] parseManifestHeader(@Nullable String headerValue) {
+    if (headerValue == null) {
+      throw new FileSignException(FileSignException.REASON_MALFORMED, "missing manifest header");
+    }
+    String trimmed = headerValue.trim();
+    if (trimmed.length() > MAX_ENCODED_MANIFEST_HEADER_LEN) {
+      throw new FileSignException(
+          FileSignException.REASON_ENVELOPE_TOO_LARGE, "manifest exceeds limit");
+    }
+    byte[] raw = decodeB64(trimmed);
     if (raw.length > MAX_ENVELOPE_BYTES) {
       throw new FileSignException(
           FileSignException.REASON_ENVELOPE_TOO_LARGE, "manifest exceeds limit");

@@ -52,6 +52,7 @@ public final class CmsVerifier {
   public static final int MAX_DETACHED_BYTES = 512 * 1024;
   public static final int DEFAULT_MAX_ATTACHED_BYTES = 64 * 1024 * 1024;
   private static final int MIN_RSA_BITS = 2048;
+  private static final int MIN_EC_BITS = 256;
   private static final int MAX_ASN1_DEPTH = 64;
 
   private static final String OID_SIGNED_DATA = "1.2.840.113549.1.7.2";
@@ -64,6 +65,7 @@ public final class CmsVerifier {
   private static final String OID_SHA512 = "2.16.840.1.101.3.4.2.3";
   private static final String OID_RSA_ENCRYPTION = "1.2.840.113549.1.1.1";
   private static final String OID_SHA1_WITH_RSA = "1.2.840.113549.1.1.5";
+  private static final String OID_MGF1 = "1.2.840.113549.1.1.8";
   private static final String OID_RSASSA_PSS = "1.2.840.113549.1.1.10";
   private static final String OID_SHA256_WITH_RSA = "1.2.840.113549.1.1.11";
   private static final String OID_SHA384_WITH_RSA = "1.2.840.113549.1.1.12";
@@ -230,6 +232,18 @@ public final class CmsVerifier {
     return new ParsedSignedData(eContentType, eContent, embeddedCerts, signerInfos);
   }
 
+  private record PreparedSignature(Signature sig, String algName) {}
+
+  private record PreparedSigner(
+      DerNode sidNode,
+      String jcaHash,
+      @Nullable DerNode signedAttrsNode,
+      DerNode sigAlgNode,
+      byte[] signatureBytes,
+      @Nullable X509Certificate signerCert,
+      @Nullable Signature directSignature,
+      @Nullable String directSigAlgName) {}
+
   private static Verified verifySignedData(
       ParsedSignedData sd, InputStream payload, boolean attached, VerifyOptions opts)
       throws IOException {
@@ -239,16 +253,66 @@ public final class CmsVerifier {
           "caller must configure pinnedCerts and/or explicit roots");
     }
 
-    // Collect distinct digest algorithms across SignerInfos for single-pass streaming hash.
+    List<X509Certificate> candidates = new ArrayList<>(sd.embeddedCerts());
+    candidates.addAll(opts.pinnedCerts());
+
+    // Collect distinct digest algorithms (for SignerInfos with signedAttrs) and direct streaming
+    // Signature instances (for SignerInfos without signedAttrs) for a single-pass payload read.
     Map<String, MessageDigest> hashers = new HashMap<>();
+    List<Signature> directSignatures = new ArrayList<>();
+    List<PreparedSigner> prepared = new ArrayList<>(sd.signerInfos().size());
     for (DerNode si : sd.signerInfos()) {
+      if (si.tag != 0x30) {
+        throw new FileSignException(FileSignException.REASON_MALFORMED, "SignerInfo not SEQUENCE");
+      }
       List<DerNode> kids = si.children();
       if (kids.size() < 5) {
         throw new FileSignException(FileSignException.REASON_MALFORMED, "truncated SignerInfo");
       }
+      DerNode sidNode = kids.get(1);
       String digestOid = readAlgOid(kids.get(2));
       String jcaHash = jcaHashFromOid(digestOid, opts.allowLegacySha1());
-      hashers.computeIfAbsent(jcaHash, CmsVerifier::newMessageDigest);
+
+      int idx = 3;
+      DerNode signedAttrsNode = null;
+      if (idx < kids.size() && kids.get(idx).tag == 0xA0) {
+        signedAttrsNode = kids.get(idx);
+        idx++;
+      }
+      if (idx + 1 >= kids.size()) {
+        throw new FileSignException(
+            FileSignException.REASON_MALFORMED, "SignerInfo missing sigAlg or signature");
+      }
+      DerNode sigAlgNode = kids.get(idx);
+      DerNode sigValueNode = kids.get(idx + 1);
+      if (sigValueNode.tag != 0x04) {
+        throw new FileSignException(FileSignException.REASON_MALFORMED, "signature not OCTET STRING");
+      }
+      byte[] signatureBytes = sigValueNode.content();
+
+      if (signedAttrsNode != null) {
+        hashers.computeIfAbsent(jcaHash, CmsVerifier::newMessageDigest);
+        prepared.add(
+            new PreparedSigner(
+                sidNode, jcaHash, signedAttrsNode, sigAlgNode, signatureBytes, null, null, null));
+      } else {
+        X509Certificate signerCert = matchSignerCert(sidNode, candidates);
+        checkSignerKeyStrength(signerCert.getPublicKey());
+        PreparedSignature ps =
+            initSignatureVerifier(
+                signerCert.getPublicKey(), sigAlgNode, jcaHash, opts.allowLegacySha1());
+        directSignatures.add(ps.sig());
+        prepared.add(
+            new PreparedSigner(
+                sidNode,
+                jcaHash,
+                null,
+                sigAlgNode,
+                signatureBytes,
+                signerCert,
+                ps.sig(),
+                ps.algName()));
+      }
     }
 
     byte[] buf = new byte[32 * 1024];
@@ -257,18 +321,23 @@ public final class CmsVerifier {
       for (MessageDigest md : hashers.values()) {
         md.update(buf, 0, n);
       }
+      for (Signature sig : directSignatures) {
+        try {
+          sig.update(buf, 0, n);
+        } catch (GeneralSecurityException e) {
+          throw new FileSignException(
+              FileSignException.REASON_INVALID_SIGNATURE, "signature update error", e);
+        }
+      }
     }
     Map<String, byte[]> digests = new HashMap<>();
     for (Map.Entry<String, MessageDigest> e : hashers.entrySet()) {
       digests.put(e.getKey(), e.getValue().digest());
     }
 
-    List<X509Certificate> candidates = new ArrayList<>(sd.embeddedCerts());
-    candidates.addAll(opts.pinnedCerts());
-
     Verified first = null;
-    for (DerNode si : sd.signerInfos()) {
-      Verified v = verifySignerInfo(sd, si, digests, candidates, attached, opts);
+    for (PreparedSigner p : prepared) {
+      Verified v = verifySignerInfo(sd, p, digests, candidates, attached, opts);
       if (first == null) {
         first = v;
       }
@@ -281,68 +350,53 @@ public final class CmsVerifier {
 
   private static Verified verifySignerInfo(
       ParsedSignedData sd,
-      DerNode si,
+      PreparedSigner p,
       Map<String, byte[]> digests,
       List<X509Certificate> candidates,
       boolean attached,
       VerifyOptions opts) {
-    List<DerNode> kids = si.children();
-    DerNode sidNode = kids.get(1);
-    String digestOid = readAlgOid(kids.get(2));
-    String jcaHash = jcaHashFromOid(digestOid, opts.allowLegacySha1());
-    byte[] payloadDigest = digests.get(jcaHash);
-    if (payloadDigest == null) {
-      throw new FileSignException(FileSignException.REASON_MALFORMED, "missing computed digest");
-    }
-
-    int idx = 3;
-    DerNode signedAttrsNode = null;
-    if (idx < kids.size() && kids.get(idx).tag == 0xA0) {
-      signedAttrsNode = kids.get(idx);
-      idx++;
-    }
-    if (idx + 1 >= kids.size()) {
-      throw new FileSignException(
-          FileSignException.REASON_MALFORMED, "SignerInfo missing sigAlg or signature");
-    }
-    DerNode sigAlgNode = kids.get(idx);
-    DerNode sigValueNode = kids.get(idx + 1);
-    if (sigValueNode.tag != 0x04) {
-      throw new FileSignException(FileSignException.REASON_MALFORMED, "signature not OCTET STRING");
-    }
-    byte[] signatureBytes = sigValueNode.content();
-
-    X509Certificate signerCert = matchSignerCert(sidNode, candidates);
-    if (signerCert.getPublicKey() instanceof RSAPublicKey rsa
-        && rsa.getModulus().bitLength() < MIN_RSA_BITS) {
-      throw new FileSignException(
-          FileSignException.REASON_UNSUPPORTED_ALG,
-          "RSA key under " + MIN_RSA_BITS + " bits");
-    }
-
+    X509Certificate signerCert;
     Instant signingTime = null;
-    byte[] dataToVerify;
-    boolean hashAlreadyComputed;
-    if (signedAttrsNode != null) {
-      signingTime = verifySignedAttrs(signedAttrsNode, sd.eContentType(), payloadDigest);
-      byte[] setBytes = signedAttrsNode.fullBytes();
-      setBytes[0] = 0x31; // RFC 5652 §5.4: [0] IMPLICIT -> EXPLICIT SET OF
-      dataToVerify = setBytes;
-      hashAlreadyComputed = false;
-    } else {
-      dataToVerify = payloadDigest;
-      hashAlreadyComputed = true;
-    }
+    String sigAlgName;
 
-    String sigAlgName =
-        verifyCryptoSignature(
-            signerCert.getPublicKey(),
-            sigAlgNode,
-            jcaHash,
-            dataToVerify,
-            hashAlreadyComputed,
-            signatureBytes,
-            opts.allowLegacySha1());
+    if (p.signedAttrsNode() != null) {
+      byte[] payloadDigest = digests.get(p.jcaHash());
+      if (payloadDigest == null) {
+        throw new FileSignException(FileSignException.REASON_MALFORMED, "missing computed digest");
+      }
+      signerCert = matchSignerCert(p.sidNode(), candidates);
+      checkSignerKeyStrength(signerCert.getPublicKey());
+      signingTime = verifySignedAttrs(p.signedAttrsNode(), sd.eContentType(), payloadDigest);
+      byte[] setBytes = p.signedAttrsNode().fullBytes();
+      setBytes[0] = 0x31; // RFC 5652 §5.4: [0] IMPLICIT -> EXPLICIT SET OF
+      sigAlgName =
+          verifyCryptoSignature(
+              signerCert.getPublicKey(),
+              p.sigAlgNode(),
+              p.jcaHash(),
+              setBytes,
+              p.signatureBytes(),
+              opts.allowLegacySha1());
+    } else {
+      X509Certificate directCert = p.signerCert();
+      Signature directSig = p.directSignature();
+      String directAlg = p.directSigAlgName();
+      if (directCert == null || directSig == null || directAlg == null) {
+        throw new FileSignException(
+            FileSignException.REASON_MALFORMED, "missing direct signature verifier");
+      }
+      signerCert = directCert;
+      sigAlgName = directAlg;
+      try {
+        if (!directSig.verify(p.signatureBytes())) {
+          throw new FileSignException(
+              FileSignException.REASON_INVALID_SIGNATURE, sigAlgName + " verification failed");
+        }
+      } catch (GeneralSecurityException e) {
+        throw new FileSignException(
+            FileSignException.REASON_INVALID_SIGNATURE, "signature verification error", e);
+      }
+    }
 
     Instant verifyTime = opts.verifyTime();
     if (verifyTime == null) {
@@ -373,7 +427,29 @@ public final class CmsVerifier {
     }
 
     return new Verified(
-        signerCert, certHex, jcaHash, sigAlgName, signingTime, sd.eContentType(), attached);
+        signerCert, certHex, p.jcaHash(), sigAlgName, signingTime, sd.eContentType(), attached);
+  }
+
+  private static void checkSignerKeyStrength(PublicKey pub) {
+    if (pub instanceof RSAPublicKey rsa) {
+      if (rsa.getModulus().bitLength() < MIN_RSA_BITS) {
+        throw new FileSignException(
+            FileSignException.REASON_UNSUPPORTED_ALG,
+            "RSA key under " + MIN_RSA_BITS + " bits");
+      }
+      BigInteger e = rsa.getPublicExponent();
+      if (e.compareTo(BigInteger.valueOf(3)) < 0 || !e.testBit(0)) {
+        throw new FileSignException(
+            FileSignException.REASON_UNSUPPORTED_ALG, "invalid RSA public exponent");
+      }
+    } else if (pub instanceof ECPublicKey ec) {
+      if (ec.getParams() == null
+          || ec.getParams().getCurve().getField().getFieldSize() < MIN_EC_BITS) {
+        throw new FileSignException(
+            FileSignException.REASON_UNSUPPORTED_ALG,
+            "ECDSA curve under " + MIN_EC_BITS + " bits");
+      }
+    }
   }
 
   private static @Nullable Instant verifySignedAttrs(
@@ -382,6 +458,9 @@ public final class CmsVerifier {
     boolean seenMd = false;
     Instant signingTime = null;
     for (DerNode attr : signedAttrs.children()) {
+      if (attr.tag != 0x30) {
+        throw new FileSignException(FileSignException.REASON_MALFORMED, "signedAttr not SEQUENCE");
+      }
       List<DerNode> ak = attr.children();
       if (ak.size() != 2 || ak.get(1).tag != 0x31 || ak.get(1).children().isEmpty()) {
         throw new FileSignException(FileSignException.REASON_MALFORMED, "malformed signedAttr");
@@ -423,66 +502,28 @@ public final class CmsVerifier {
     return signingTime;
   }
 
-  private static String verifyCryptoSignature(
-      PublicKey pub,
-      DerNode sigAlgNode,
-      String jcaHash,
-      byte[] data,
-      boolean hashAlreadyComputed,
-      byte[] sigBytes,
-      boolean allowSha1) {
+  private static PreparedSignature initSignatureVerifier(
+      PublicKey pub, DerNode sigAlgNode, String jcaHash, boolean allowSha1) {
     String oid = readAlgOid(sigAlgNode);
     try {
       if (pub instanceof RSAPublicKey) {
         if (OID_RSASSA_PSS.equals(oid)) {
-          if (hashAlreadyComputed) {
-            throw new FileSignException(
-                FileSignException.REASON_UNSUPPORTED_ALG,
-                "RSA-PSS requires signedAttrs in CMS verification");
-          }
+          PSSParameterSpec pssSpec = parseRsaPssParams(sigAlgNode, jcaHash, allowSha1);
           Signature sig = Signature.getInstance("RSASSA-PSS");
-          MGF1ParameterSpec mgf = mgf1For(jcaHash);
-          int saltLen = newMessageDigest(jcaHash).getDigestLength();
-          sig.setParameter(new PSSParameterSpec(jcaHash, "MGF1", mgf, saltLen, 1));
+          sig.setParameter(pssSpec);
           sig.initVerify(pub);
-          sig.update(data);
-          if (!sig.verify(sigBytes)) {
-            throw new FileSignException(
-                FileSignException.REASON_INVALID_SIGNATURE, "RSA-PSS verification failed");
-          }
-          return "RSASSA-PSS";
+          return new PreparedSignature(sig, "RSASSA-PSS");
         }
         checkRsaSigOid(oid, jcaHash, allowSha1);
-        if (hashAlreadyComputed) {
-          // Verify over pre-hashed DigestInfo not needed for signedAttrs; fallback unsupported without signedAttrs
-          throw new FileSignException(
-              FileSignException.REASON_UNSUPPORTED_ALG,
-              "CMS without signedAttrs requires streaming verification");
-        }
         Signature sig = Signature.getInstance(rsaSigAlgName(jcaHash));
         sig.initVerify(pub);
-        sig.update(data);
-        if (!sig.verify(sigBytes)) {
-          throw new FileSignException(
-              FileSignException.REASON_INVALID_SIGNATURE, "RSA verification failed");
-        }
-        return "RSA-PKCS1v15";
+        return new PreparedSignature(sig, "RSA-PKCS1v15");
       }
       if (pub instanceof ECPublicKey) {
         checkEcdsaSigOid(oid, jcaHash, allowSha1);
-        if (hashAlreadyComputed) {
-          throw new FileSignException(
-              FileSignException.REASON_UNSUPPORTED_ALG,
-              "CMS without signedAttrs requires streaming verification");
-        }
         Signature sig = Signature.getInstance(ecdsaSigAlgName(jcaHash));
         sig.initVerify(pub);
-        sig.update(data);
-        if (!sig.verify(sigBytes)) {
-          throw new FileSignException(
-              FileSignException.REASON_INVALID_SIGNATURE, "ECDSA verification failed");
-        }
-        return "ECDSA";
+        return new PreparedSignature(sig, "ECDSA");
       }
       throw new FileSignException(
           FileSignException.REASON_UNSUPPORTED_ALG,
@@ -491,6 +532,136 @@ public final class CmsVerifier {
       throw new FileSignException(
           FileSignException.REASON_INVALID_SIGNATURE, "signature verification error", e);
     }
+  }
+
+  private static String verifyCryptoSignature(
+      PublicKey pub,
+      DerNode sigAlgNode,
+      String jcaHash,
+      byte[] data,
+      byte[] sigBytes,
+      boolean allowSha1) {
+    PreparedSignature ps = initSignatureVerifier(pub, sigAlgNode, jcaHash, allowSha1);
+    try {
+      ps.sig().update(data);
+      if (!ps.sig().verify(sigBytes)) {
+        throw new FileSignException(
+            FileSignException.REASON_INVALID_SIGNATURE, ps.algName() + " verification failed");
+      }
+      return ps.algName();
+    } catch (GeneralSecurityException e) {
+      throw new FileSignException(
+          FileSignException.REASON_INVALID_SIGNATURE, "signature verification error", e);
+    }
+  }
+
+  private static PSSParameterSpec parseRsaPssParams(
+      DerNode sigAlgNode, String jcaHash, boolean allowSha1) {
+    // RFC 4055 §3.1 defaults when fields or the entire RSASSA-PSS-params SEQUENCE are omitted.
+    String hashAlg = "SHA-1";
+    String mgfHash = "SHA-1";
+    int saltLen = 20;
+    int trailerField = 1;
+
+    List<DerNode> algKids = sigAlgNode.children();
+    if (algKids.size() > 2) {
+      throw new FileSignException(
+          FileSignException.REASON_MALFORMED, "malformed RSASSA-PSS AlgorithmIdentifier");
+    }
+    if (algKids.size() == 2) {
+      DerNode paramsNode = algKids.get(1);
+      if (paramsNode.tag != 0x30) {
+        throw new FileSignException(
+            FileSignException.REASON_MALFORMED, "RSASSA-PSS parameters not SEQUENCE");
+      }
+      int lastTag = -1;
+      for (DerNode field : paramsNode.children()) {
+        if (field.tag <= lastTag) {
+          throw new FileSignException(
+              FileSignException.REASON_MALFORMED, "out-of-order or duplicate RSASSA-PSS param");
+        }
+        lastTag = field.tag;
+        List<DerNode> fk = field.children();
+        if (fk.size() != 1) {
+          throw new FileSignException(
+              FileSignException.REASON_MALFORMED, "malformed RSASSA-PSS param wrapper");
+        }
+        DerNode inner = fk.get(0);
+        switch (field.tag) {
+          case 0xA0 -> hashAlg = jcaHashFromOid(readAlgOid(inner), allowSha1);
+          case 0xA1 -> {
+            if (inner.tag != 0x30) {
+              throw new FileSignException(
+                  FileSignException.REASON_MALFORMED, "RSASSA-PSS maskGenAlgorithm not SEQUENCE");
+            }
+            List<DerNode> mgfKids = inner.children();
+            if (mgfKids.size() != 2) {
+              throw new FileSignException(
+                  FileSignException.REASON_MALFORMED, "malformed RSASSA-PSS maskGenAlgorithm");
+            }
+            String mgfOid = readOid(mgfKids.get(0));
+            if (!OID_MGF1.equals(mgfOid)) {
+              throw new FileSignException(
+                  FileSignException.REASON_UNSUPPORTED_ALG,
+                  "unsupported RSASSA-PSS maskGenAlgorithm OID: " + mgfOid);
+            }
+            mgfHash = jcaHashFromOid(readAlgOid(mgfKids.get(1)), allowSha1);
+          }
+          case 0xA2 -> {
+            if (inner.tag != 0x02) {
+              throw new FileSignException(
+                  FileSignException.REASON_MALFORMED, "RSASSA-PSS saltLength not INTEGER");
+            }
+            byte[] sb = inner.content();
+            if (sb.length == 0) {
+              throw new FileSignException(
+                  FileSignException.REASON_MALFORMED, "empty RSASSA-PSS saltLength");
+            }
+            BigInteger saltBig = new BigInteger(sb);
+            if (saltBig.signum() < 0
+                || saltBig.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) > 0) {
+              throw new FileSignException(
+                  FileSignException.REASON_MALFORMED, "invalid RSASSA-PSS saltLength: " + saltBig);
+            }
+            saltLen = saltBig.intValueExact();
+          }
+          case 0xA3 -> {
+            if (inner.tag != 0x02) {
+              throw new FileSignException(
+                  FileSignException.REASON_MALFORMED, "RSASSA-PSS trailerField not INTEGER");
+            }
+            byte[] tb = inner.content();
+            if (tb.length == 0) {
+              throw new FileSignException(
+                  FileSignException.REASON_MALFORMED, "empty RSASSA-PSS trailerField");
+            }
+            BigInteger trailerBig = new BigInteger(tb);
+            if (!BigInteger.ONE.equals(trailerBig)) {
+              throw new FileSignException(
+                  FileSignException.REASON_UNSUPPORTED_ALG,
+                  "unsupported RSASSA-PSS trailerField: " + trailerBig);
+            }
+            trailerField = 1;
+          }
+          default ->
+              throw new FileSignException(
+                  FileSignException.REASON_MALFORMED,
+                  "unexpected tag in RSASSA-PSS-params: 0x" + Integer.toHexString(field.tag));
+        }
+      }
+    }
+
+    if (!hashAlg.equals(jcaHash)) {
+      throw new FileSignException(
+          FileSignException.REASON_UNSUPPORTED_ALG,
+          "RSASSA-PSS hashAlgorithm " + hashAlg + " does not match digestAlgorithm " + jcaHash);
+    }
+    if (!mgfHash.equals(jcaHash)) {
+      throw new FileSignException(
+          FileSignException.REASON_UNSUPPORTED_ALG,
+          "RSASSA-PSS MGF1 hash " + mgfHash + " does not match digestAlgorithm " + jcaHash);
+    }
+    return new PSSParameterSpec(hashAlg, "MGF1", mgf1For(mgfHash), saltLen, trailerField);
   }
 
   private static void verifyCertTrust(
@@ -536,12 +707,23 @@ public final class CmsVerifier {
       throw new FileSignException(
           FileSignException.REASON_UNTRUSTED_SIGNER, "certificate chain validation failed", e);
     }
+    boolean[] keyUsage = signer.getKeyUsage();
+    if (keyUsage != null) {
+      boolean canSign = (keyUsage.length > 0 && keyUsage[0]) || (keyUsage.length > 1 && keyUsage[1]);
+      if (!canSign) {
+        throw new FileSignException(
+            FileSignException.REASON_UNTRUSTED_SIGNER,
+            "signer certificate KeyUsage does not allow digitalSignature or nonRepudiation");
+      }
+    }
   }
 
   private static List<X509Certificate> buildChain(
       X509Certificate leaf, List<X509Certificate> embedded, List<X509Certificate> roots) {
     List<X509Certificate> chain = new ArrayList<>();
+    Set<X509Certificate> visited = new HashSet<>();
     chain.add(leaf);
+    visited.add(leaf);
     X509Certificate cur = leaf;
     for (int depth = 0; depth < 8; depth++) {
       if (cur.getIssuerX500Principal().equals(cur.getSubjectX500Principal())) {
@@ -559,7 +741,8 @@ public final class CmsVerifier {
       }
       X509Certificate next = null;
       for (X509Certificate c : embedded) {
-        if (!c.equals(cur) && c.getSubjectX500Principal().equals(cur.getIssuerX500Principal())) {
+        if (!visited.contains(c)
+            && c.getSubjectX500Principal().equals(cur.getIssuerX500Principal())) {
           next = c;
           break;
         }
@@ -567,6 +750,7 @@ public final class CmsVerifier {
       if (next == null) {
         break;
       }
+      visited.add(next);
       chain.add(next);
       cur = next;
     }
@@ -577,21 +761,41 @@ public final class CmsVerifier {
       DerNode sidNode, List<X509Certificate> candidates) {
     if (sidNode.tag == 0x80) {
       byte[] ski = sidNode.content();
+      if (ski.length == 0) {
+        throw new FileSignException(
+            FileSignException.REASON_MALFORMED, "empty SubjectKeyIdentifier");
+      }
       for (X509Certificate c : candidates) {
-        byte[] ext = c.getExtensionValue("2.5.29.14");
-        if (ext != null && endsWith(ext, ski)) {
+        byte[] certSki = extractSubjectKeyId(c);
+        if (certSki != null && Arrays.equals(certSki, ski)) {
           return c;
         }
       }
       throw new FileSignException(
           FileSignException.REASON_SIGNER_NOT_FOUND, "no certificate matches SKI");
     }
-    if (sidNode.tag != 0x30 || sidNode.children().size() != 2) {
+    if (sidNode.tag != 0x30) {
       throw new FileSignException(
           FileSignException.REASON_MALFORMED, "invalid SignerIdentifier");
     }
-    byte[] issuerDer = sidNode.children().get(0).fullBytes();
-    BigInteger serial = new BigInteger(sidNode.children().get(1).content());
+    List<DerNode> sidKids = sidNode.children();
+    if (sidKids.size() != 2) {
+      throw new FileSignException(
+          FileSignException.REASON_MALFORMED, "invalid IssuerAndSerialNumber");
+    }
+    DerNode issuerNode = sidKids.get(0);
+    DerNode serialNode = sidKids.get(1);
+    if (issuerNode.tag != 0x30 || serialNode.tag != 0x02) {
+      throw new FileSignException(
+          FileSignException.REASON_MALFORMED, "malformed IssuerAndSerialNumber fields");
+    }
+    byte[] serialBytes = serialNode.content();
+    if (serialBytes.length == 0) {
+      throw new FileSignException(
+          FileSignException.REASON_MALFORMED, "empty serialNumber in IssuerAndSerialNumber");
+    }
+    byte[] issuerDer = issuerNode.fullBytes();
+    BigInteger serial = new BigInteger(serialBytes);
     for (X509Certificate c : candidates) {
       if (c.getSerialNumber().equals(serial)
           && Arrays.equals(c.getIssuerX500Principal().getEncoded(), issuerDer)) {
@@ -602,16 +806,25 @@ public final class CmsVerifier {
         FileSignException.REASON_SIGNER_NOT_FOUND, "no certificate matches IssuerAndSerialNumber");
   }
 
-  private static boolean endsWith(byte[] haystack, byte[] suffix) {
-    if (suffix.length == 0 || haystack.length < suffix.length) {
-      return false;
+  private static byte @Nullable [] extractSubjectKeyId(X509Certificate cert) {
+    byte[] ext = cert.getExtensionValue("2.5.29.14");
+    if (ext == null) {
+      return null;
     }
-    for (int i = 0; i < suffix.length; i++) {
-      if (haystack[haystack.length - suffix.length + i] != suffix[i]) {
-        return false;
+    try {
+      DerNode outer = parseDer(ext);
+      if (outer.tag != 0x04) {
+        return null;
       }
+      DerNode inner = parseDer(outer.content());
+      if (inner.tag != 0x04) {
+        return null;
+      }
+      byte[] certSki = inner.content();
+      return certSki.length > 0 ? certSki : null;
+    } catch (FileSignException ignored) {
+      return null;
     }
-    return true;
   }
 
   private static List<X509Certificate> parseEmbeddedCerts(DerNode bag) {
@@ -695,20 +908,30 @@ public final class CmsVerifier {
   // ---- Minimal BER-to-DER normalizer & DER TLV reader -----------------------------------------
 
   private static byte[] normalizeBerToDer(byte[] in) {
-    BerResult r = normalizeBerElem(in, 0, 0);
+    BerResult r = normalizeBerElem(in, 0, in.length, 0);
     if (r.nextOffset != in.length) {
       throw new FileSignException(FileSignException.REASON_MALFORMED, "trailing ASN.1 bytes");
     }
-    return r.bytes;
+    return r.rewritten != null ? r.rewritten : in;
   }
 
-  private record BerResult(byte[] bytes, int nextOffset) {}
+  private record BerResult(int nextOffset, byte @Nullable [] rewritten) {}
 
-  private static BerResult normalizeBerElem(byte[] in, int off, int depth) {
+  private static boolean isMinimalDerLength(int nBytes, int len) {
+    return switch (nBytes) {
+      case 1 -> len >= 128;
+      case 2 -> len >= (1 << 8);
+      case 3 -> len >= (1 << 16);
+      case 4 -> len >= (1 << 24);
+      default -> false;
+    };
+  }
+
+  private static BerResult normalizeBerElem(byte[] in, int off, int limit, int depth) {
     if (depth > MAX_ASN1_DEPTH) {
       throw new FileSignException(FileSignException.REASON_MALFORMED, "ASN.1 nesting too deep");
     }
-    if (off + 2 > in.length) {
+    if (limit - off < 2) {
       throw new FileSignException(FileSignException.REASON_MALFORMED, "truncated ASN.1");
     }
     int tagStart = off;
@@ -717,7 +940,7 @@ public final class CmsVerifier {
     if ((first & 0x1f) == 0x1f) {
       int count = 0;
       while (true) {
-        if (off >= in.length || ++count > 5) {
+        if (off >= limit || ++count > 5) {
           throw new FileSignException(FileSignException.REASON_MALFORMED, "malformed high tag");
         }
         if ((in[off++] & 0x80) == 0) {
@@ -725,8 +948,8 @@ public final class CmsVerifier {
         }
       }
     }
-    byte[] tagBytes = Arrays.copyOfRange(in, tagStart, off);
-    if (off >= in.length) {
+    int tagEnd = off;
+    if (off >= limit) {
       throw new FileSignException(FileSignException.REASON_MALFORMED, "truncated ASN.1 length");
     }
     int lenByte = in[off++] & 0xff;
@@ -737,7 +960,7 @@ public final class CmsVerifier {
       }
       ByteArrayOutputStream body = new ByteArrayOutputStream();
       while (true) {
-        if (off + 2 > in.length) {
+        if (limit - off < 2) {
           throw new FileSignException(
               FileSignException.REASON_MALFORMED, "unterminated indefinite-length BER");
         }
@@ -745,45 +968,72 @@ public final class CmsVerifier {
           off += 2;
           break;
         }
-        BerResult child = normalizeBerElem(in, off, depth + 1);
-        body.writeBytes(child.bytes);
+        int childStart = off;
+        BerResult child = normalizeBerElem(in, off, limit, depth + 1);
+        if (child.rewritten != null) {
+          body.writeBytes(child.rewritten);
+        } else {
+          body.write(in, childStart, child.nextOffset - childStart);
+        }
         off = child.nextOffset;
       }
-      return new BerResult(encodeTagLenBody(tagBytes, body.toByteArray()), off);
+      byte[] tagBytes = Arrays.copyOfRange(in, tagStart, tagEnd);
+      return new BerResult(off, encodeTagLenBody(tagBytes, body.toByteArray()));
     }
 
     int len;
+    boolean minimalLen;
     if ((lenByte & 0x80) == 0) {
       len = lenByte;
+      minimalLen = true;
     } else {
       int nBytes = lenByte & 0x7f;
-      if (nBytes == 0 || nBytes > 4 || off + nBytes > in.length) {
+      if (nBytes == 0 || nBytes > 4 || nBytes > limit - off) {
         throw new FileSignException(FileSignException.REASON_MALFORMED, "invalid ASN.1 length");
       }
       len = 0;
       for (int i = 0; i < nBytes; i++) {
         len = (len << 8) | (in[off++] & 0xff);
       }
+      minimalLen = isMinimalDerLength(nBytes, len);
     }
-    if (len < 0 || off + len > in.length) {
+    if (len < 0 || len > limit - off) {
       throw new FileSignException(FileSignException.REASON_MALFORMED, "ASN.1 length out of bounds");
     }
     int contentEnd = off + len;
     if (!constructed) {
+      if (minimalLen) {
+        return new BerResult(contentEnd, null);
+      }
+      byte[] tagBytes = Arrays.copyOfRange(in, tagStart, tagEnd);
       byte[] body = Arrays.copyOfRange(in, off, contentEnd);
-      return new BerResult(encodeTagLenBody(tagBytes, body), contentEnd);
+      return new BerResult(contentEnd, encodeTagLenBody(tagBytes, body));
     }
-    ByteArrayOutputStream body = new ByteArrayOutputStream();
+    ByteArrayOutputStream body = minimalLen ? null : new ByteArrayOutputStream();
     int cur = off;
     while (cur < contentEnd) {
-      BerResult child = normalizeBerElem(in, cur, depth + 1);
-      body.writeBytes(child.bytes);
+      BerResult child = normalizeBerElem(in, cur, contentEnd, depth + 1);
+      if (body == null && child.rewritten != null) {
+        body = new ByteArrayOutputStream();
+        body.write(in, off, cur - off);
+      }
+      if (body != null) {
+        if (child.rewritten != null) {
+          body.writeBytes(child.rewritten);
+        } else {
+          body.write(in, cur, child.nextOffset - cur);
+        }
+      }
       cur = child.nextOffset;
     }
     if (cur != contentEnd) {
       throw new FileSignException(FileSignException.REASON_MALFORMED, "child overflowed parent");
     }
-    return new BerResult(encodeTagLenBody(tagBytes, body.toByteArray()), contentEnd);
+    if (body == null) {
+      return new BerResult(contentEnd, null);
+    }
+    byte[] tagBytes = Arrays.copyOfRange(in, tagStart, tagEnd);
+    return new BerResult(contentEnd, encodeTagLenBody(tagBytes, body.toByteArray()));
   }
 
   private static byte[] encodeTagLenBody(byte[] tag, byte[] body) {
@@ -854,18 +1104,32 @@ public final class CmsVerifier {
   }
 
   private static DerNode parseDerAt(byte[] buf, int pos, int limit) {
-    if (pos + 2 > limit) {
+    if (limit - pos < 2) {
       throw new FileSignException(FileSignException.REASON_MALFORMED, "truncated DER");
     }
     int start = pos;
     int tag = buf[pos++] & 0xff;
+    if ((tag & 0x1f) == 0x1f) {
+      int count = 0;
+      while (true) {
+        if (pos >= limit || ++count > 5) {
+          throw new FileSignException(FileSignException.REASON_MALFORMED, "malformed high tag");
+        }
+        if ((buf[pos++] & 0x80) == 0) {
+          break;
+        }
+      }
+    }
+    if (pos >= limit) {
+      throw new FileSignException(FileSignException.REASON_MALFORMED, "truncated DER length");
+    }
     int lb = buf[pos++] & 0xff;
     int len;
     if ((lb & 0x80) == 0) {
       len = lb;
     } else {
       int nBytes = lb & 0x7f;
-      if (nBytes == 0 || nBytes > 4 || pos + nBytes > limit) {
+      if (nBytes == 0 || nBytes > 4 || nBytes > limit - pos) {
         throw new FileSignException(FileSignException.REASON_MALFORMED, "bad DER length");
       }
       len = 0;
@@ -873,7 +1137,7 @@ public final class CmsVerifier {
         len = (len << 8) | (buf[pos++] & 0xff);
       }
     }
-    if (len < 0 || pos + len > limit) {
+    if (len < 0 || len > limit - pos) {
       throw new FileSignException(FileSignException.REASON_MALFORMED, "DER element truncated");
     }
     return new DerNode(tag, buf, start, pos, pos + len);

@@ -16,6 +16,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -68,6 +69,9 @@ func NewRSASigningKey(kid string, priv *rsa.PrivateKey) (*SigningKey, error) {
 	}
 	if priv == nil || priv.N == nil || priv.N.BitLen() < minRSAModulusBits {
 		return nil, fmt.Errorf("filesign: RSA key must be at least %d bits", minRSAModulusBits)
+	}
+	if priv.E < 3 || priv.E%2 == 0 {
+		return nil, fmt.Errorf("filesign: RSA key has invalid public exponent %d", priv.E)
 	}
 	return &SigningKey{KID: kid, Alg: AlgRS256, rsa: priv}, nil
 }
@@ -288,10 +292,14 @@ func ParseJWK(jwk map[string]any) (*PublicKey, error) {
 		}
 		n := new(big.Int).SetBytes(nb)
 		e := new(big.Int).SetBytes(eb)
-		if n.BitLen() < minRSAModulusBits || e.Sign() <= 0 || !e.IsInt64() || e.Int64() > 1<<31-1 {
+		if n.BitLen() < minRSAModulusBits || !e.IsInt64() {
 			return nil, fmt.Errorf("filesign: RSA JWK %q modulus under %d bits or bad exponent", kid, minRSAModulusBits)
 		}
-		return &PublicKey{KID: kid, Alg: AlgRS256, rsa: &rsa.PublicKey{N: n, E: int(e.Int64())}}, nil
+		eVal := e.Int64()
+		if eVal < 3 || eVal > 1<<31-1 || eVal%2 == 0 {
+			return nil, fmt.Errorf("filesign: RSA JWK %q invalid public exponent %d (must be odd and >= 3)", kid, eVal)
+		}
+		return &PublicKey{KID: kid, Alg: AlgRS256, rsa: &rsa.PublicKey{N: n, E: int(eVal)}}, nil
 
 	case "AKP":
 		alg, _ := jwk["alg"].(string)
@@ -405,11 +413,12 @@ func ParseJWKS(data []byte) (*KeySet, error) {
 
 // JWKSFetcher is a caching HTTP KeySource for /.well-known/file-signing-keys.json.
 type JWKSFetcher struct {
-	url            string
-	client         *http.Client
-	ttl            time.Duration
-	refetchMinWait time.Duration
-	now            func() time.Time
+	url               string
+	client            *http.Client
+	allowInsecureHTTP bool
+	ttl               time.Duration
+	refetchMinWait    time.Duration
+	now               func() time.Time
 
 	fetchMu sync.Mutex
 	mu      sync.RWMutex
@@ -418,16 +427,26 @@ type JWKSFetcher struct {
 }
 
 // NewJWKSFetcher creates a caching JWKS KeySource for url.
+// When client is nil, a default HTTP client is used that refuses HTTP redirects and requires
+// jwksURL to use the https:// scheme. Supplying a custom client allows http:// URLs (e.g.
+// httptest.NewServer in tests) and caller-controlled transport/redirect policy.
 func NewJWKSFetcher(jwksURL string, client *http.Client) *JWKSFetcher {
+	allowInsecureHTTP := client != nil
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return errors.New("filesign: HTTP redirects are not permitted for JWKS fetch")
+			},
+		}
 	}
 	return &JWKSFetcher{
-		url:            jwksURL,
-		client:         client,
-		ttl:            time.Hour,
-		refetchMinWait: time.Minute,
-		now:            fw.SystemClock().Now,
+		url:               jwksURL,
+		client:            client,
+		allowInsecureHTTP: allowInsecureHTTP,
+		ttl:               time.Hour,
+		refetchMinWait:    time.Minute,
+		now:               func() time.Time { return fw.SystemClock().Now().UTC() },
 	}
 }
 
@@ -467,6 +486,14 @@ func (f *JWKSFetcher) Key(ctx context.Context, kid string) (*PublicKey, error) {
 func (f *JWKSFetcher) refresh(ctx context.Context) error {
 	f.fetchMu.Lock()
 	defer f.fetchMu.Unlock()
+
+	u, err := url.Parse(f.url)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid JWKS URL %q", f.url)
+	}
+	if u.Scheme != "https" && (!f.allowInsecureHTTP || u.Scheme != "http") {
+		return fmt.Errorf("JWKS URL %q must use https scheme", f.url)
+	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url, http.NoBody)
 	if err != nil {

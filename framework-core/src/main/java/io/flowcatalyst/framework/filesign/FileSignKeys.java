@@ -284,7 +284,9 @@ public final class FileSignKeys {
           }
           BigInteger n = new BigInteger(1, nb);
           BigInteger e = new BigInteger(1, eb);
-          if (n.bitLength() < MIN_RSA_BITS || e.signum() <= 0) {
+          if (n.bitLength() < MIN_RSA_BITS
+              || e.compareTo(BigInteger.valueOf(3)) < 0
+              || !e.testBit(0)) {
             throw new FileSignException(
                 FileSignException.REASON_MALFORMED, "weak RSA key for " + kid);
           }

@@ -219,8 +219,10 @@ public final class PgpVerifier {
       byte[] signedBytes, int maxBytes, VerifyOptions opts) throws IOException {
     try (InputStream decoder = PGPUtil.getDecoderStream(new ByteArrayInputStream(signedBytes))) {
       JcaPGPObjectFactory factory = new JcaPGPObjectFactory(decoder);
+      JcaPGPObjectFactory outerFactory = null;
       Object obj = factory.nextObject();
       if (obj instanceof PGPCompressedData comp) {
+        outerFactory = factory;
         factory = new JcaPGPObjectFactory(comp.getDataStream());
         obj = factory.nextObject();
       }
@@ -260,9 +262,17 @@ public final class PgpVerifier {
         throw new FileSignException(
             FileSignException.REASON_MALFORMED, "missing trailing signature packet");
       }
-      if (!ops.verify(sigList.get(0))) {
+      PGPSignature sig = sigList.get(0);
+      checkHash(sig.getHashAlgorithm(), opts.allowLegacySha1());
+      if (!ops.verify(sig)) {
         throw new FileSignException(
             FileSignException.REASON_INVALID_SIGNATURE, "inline PGP signature invalid");
+      }
+      if (factory.nextObject() != null
+          || (outerFactory != null && outerFactory.nextObject() != null)) {
+        throw new FileSignException(
+            FileSignException.REASON_MALFORMED,
+            "unexpected trailing packet after inline PGP signature");
       }
       Verified v = buildVerified(opts.keyRing().getPublicKeyRing(ops.getKeyID()), true, opts);
       return new InlineResult(v, out.toByteArray());

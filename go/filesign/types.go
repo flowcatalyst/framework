@@ -33,6 +33,9 @@ const (
 	// MaxHeaderManifestBytes bounds X-FC-Signature-Manifest header size (12 KiB).
 	MaxHeaderManifestBytes = 12 * 1024
 
+	// MaxSignatures bounds the number of signature entries allowed in a single envelope.
+	MaxSignatures = 16
+
 	// MaxPathLen is the maximum length of a manifest file path.
 	MaxPathLen = 512
 
@@ -76,6 +79,7 @@ const (
 	ReasonUnexpectedFile     = "unexpected_file"
 	ReasonInvalidPath        = "invalid_path"
 	ReasonKeyUnavailable     = "key_unavailable"
+	ReasonManifestExpired    = "manifest_expired"
 )
 
 // VerificationError describes why a file or manifest failed verification.
@@ -159,6 +163,11 @@ type VerifyOptions struct {
 	// StrictAllSignatures fails if any signature entry names an unknown key,
 	// even if Policy is already satisfied by other verified signatures.
 	StrictAllSignatures bool
+	// MaxAge, when positive, rejects manifests whose issuedAt is older than MaxAge
+	// relative to Now (or fw.SystemClock().Now().UTC() when Now is zero).
+	MaxAge time.Duration
+	// Now overrides the current time used for MaxAge checks (defaults to fw.SystemClock().Now().UTC()).
+	Now time.Time
 }
 
 // VerifiedSignature describes one signature entry that cryptographically verified.
