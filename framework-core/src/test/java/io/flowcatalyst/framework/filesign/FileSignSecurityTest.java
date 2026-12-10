@@ -503,6 +503,32 @@ class FileSignSecurityTest {
     assertArrayEquals(small, FileSigner.parseManifestHeader(encoded));
   }
 
+  // ---- Binary DER whose last byte is ASCII whitespace -------------------------------------------
+
+  @Test
+  void derInputEndingInWhitespaceByteIsNotTrimmed() throws Exception {
+    KeyPair kp = generateRsa2048();
+    X509Certificate cert =
+        buildCert(kp.getPublic(), "CN=Trailing", BigInteger.valueOf(7), "CN=Trailing", kp.getPrivate(),
+            "SHA256withRSA", null, null, false);
+    CmsVerifier.VerifyOptions opts =
+        new CmsVerifier.VerifyOptions(List.of(cert), List.of(), List.of(), NOW, false, false, 0);
+
+    // The CMS ends with the signature's last byte; vary the payload until that byte is whitespace.
+    for (int i = 0; i < 5000; i++) {
+      byte[] payload = ("payload " + i).getBytes(StandardCharsets.UTF_8);
+      byte[] cms = buildDetachedCms(cert, kp.getPrivate(), payload, false, null, false, null, null, List.of());
+      byte last = cms[cms.length - 1];
+      if (last == ' ' || last == '\t' || last == '\r' || last == '\n') {
+        CmsVerifier.Verified v =
+            CmsVerifier.verifyDetached(cms, new ByteArrayInputStream(payload), opts);
+        assertEquals(cert, v.signer());
+        return;
+      }
+    }
+    throw new AssertionError("no signature ending in a whitespace byte in 5000 payloads");
+  }
+
   // ---- Minimal DER / X.509 / CMS test builders -------------------------------------------------
 
   private static KeyPair generateRsa2048() throws Exception {

@@ -858,6 +858,12 @@ public final class CmsVerifier {
   }
 
   private static byte[] decodeEnvelopeBytes(byte[] in) {
+    // Raw DER / BER SEQUENCE: checked before trimming, as Go's decodeEnvelopeBytes does, because
+    // binary DER (a trailing signature byte) can legitimately end in a byte that is ASCII
+    // whitespace (0x09, 0x0a, 0x0d, 0x20).
+    if (in.length > 0 && in[0] == 0x30) {
+      return in;
+    }
     int start = 0;
     int end = in.length;
     while (start < end && isAsciiSpace(in[start])) {
