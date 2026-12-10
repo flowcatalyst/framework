@@ -12,14 +12,14 @@ publish = false
 # an upgrade moves them together, with the `cargo-fw` install in README.md and the CI workflow.
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-fw-admin = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.0" }
-fw-auth = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.0", features = ["postgres"] }
-fw-core = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.0", features = ["sqlx"] }
-fw-db = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.0" }
-fw-flowcatalyst = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.0", features = ["postgres"] }
-fw-http = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.0" }
-fw-ui = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.0" }
-fw-usecase = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.0" }
+fw-admin = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.1" }
+fw-auth = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.1", features = ["postgres"] }
+fw-core = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.1", features = ["sqlx"] }
+fw-db = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.1" }
+fw-flowcatalyst = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.1", features = ["postgres"] }
+fw-http = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.1" }
+fw-ui = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.1" }
+fw-usecase = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.1" }
 http = "1"
 jiff = { version = "1.0.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -30,7 +30,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 
 [dev-dependencies]
-fw-test = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.0" }
+fw-test = { git = "https://github.com/flowcatalyst/framework", tag = "rust-v0.3.1" }
 
 [lints.rust]
 unsafe_code = "deny"
