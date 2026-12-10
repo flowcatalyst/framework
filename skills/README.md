@@ -62,3 +62,4 @@ does not have, refers to a skill that does not exist, or links a docs page that 
 | `flowcatalyst-admin-pages` | the admin area of a server-rendered service: the framework's pages and the application's own section | written |
 | `flowcatalyst-client-lifecycle` | clients that arrive, are held and leave; the export and the purge | written |
 | `flowcatalyst-application-layout` | where a change goes in a service made by `fw new`; a second aggregate | written |
+| `flowcatalyst-ingestion` | data ingestions, standalone Apache Camel Kamelets, Java extensions, per-env config and secrets | written |

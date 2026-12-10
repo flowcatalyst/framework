@@ -48,8 +48,7 @@ framework, made by `fw new --lang rust`. Where code lives:
   with `fw_db::PgTimestamptz` for `TIMESTAMPTZ` columns).
 - Database tests run against real PostgreSQL via `fw-test`; do not mock the database or repository.
 - A no-op returns `Plan::no_change`, never a business-rule error.
-- Keep `unsafe` forbidden (`unsafe_code = "deny"`) and avoid `unwrap`/`expect`/`panic` in non-test
-  code.
+- Keep `unsafe` forbidden (`unsafe_code = "deny"`) and avoid `unwrap`/`expect`/`panic` in non-test code.
 
 ## Skills
 
@@ -73,6 +72,7 @@ one the task needs:
 - `flowcatalyst-mail`: mail through the platform, and its outcomes.
 - `flowcatalyst-document-link`: a link in a mail that gives a document without a sign-in.
 - `flowcatalyst-client-lifecycle`: clients that arrive, are held and leave.
+- `flowcatalyst-ingestion`: data ingestions, standalone Apache Camel Kamelets, Java extensions, per-environment config and secrets.
 
 The `flowcatalyst-*` folders are replaced by `fw skills update`; never edit them. Keep `CLAUDE.md`
 identical to `AGENTS.md`. A rule of this application goes below.

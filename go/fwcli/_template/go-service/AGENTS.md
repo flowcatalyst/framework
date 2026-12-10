@@ -61,6 +61,7 @@ Load the one the task needs:
 - `flowcatalyst-mail`: mail through the platform, and its outcomes.
 - `flowcatalyst-document-link`: a link in a mail that gives a document without a sign-in.
 - `flowcatalyst-client-lifecycle`: clients that arrive, are held and leave.
+- `flowcatalyst-ingestion`: data ingestions, standalone Apache Camel Kamelets, Java extensions, per-environment config and secrets.
 
 The `flowcatalyst-*` folders are replaced by `fw skills update` when the framework version changes;
 never edit them. A rule of this application goes below, or in a skill with another prefix.
