@@ -137,7 +137,8 @@ type EventInfo struct {
 	ID, Type, Source, Subject, Time, Application, MessageGroup, CorrelationID, ClientID string
 }
 
-// ContextEntry is one key and value of an event's context data.
+// ContextEntry is one key and value of an event's context data: on an event read from the platform
+// ([EventDetail]) and on a dispatch delivery ([DeliveryMeta.ContextData]).
 type ContextEntry struct{ Key, Value string }
 
 // EventDetail is an event with its payload.

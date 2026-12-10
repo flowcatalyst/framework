@@ -210,6 +210,12 @@ type wantDelivery struct {
 		Code string `json:"code"`
 	} `json:"client"`
 	RawBody string `json:"rawBody"`
+	// ContextData is the handler's context data in order ([] for none); nil only in a vector written
+	// before 2026-12-10, which does not record it.
+	ContextData *[]struct {
+		Key   string `json:"key"`
+		Value string `json:"value"`
+	} `json:"contextData"`
 }
 
 func (w *wantDelivery) check(t *testing.T, d flowcatalyst.Delivery[jsontext.Value]) {
@@ -245,6 +251,17 @@ func (w *wantDelivery) check(t *testing.T, d flowcatalyst.Delivery[jsontext.Valu
 		gotData = "null"
 	}
 	conformance.EqualJSON(t, "delivery data", []byte(wantData), []byte(gotData))
+	if w.ContextData != nil {
+		want := *w.ContextData
+		if len(m.ContextData) != len(want) {
+			t.Fatalf("context data %+v, want %+v", m.ContextData, want)
+		}
+		for i, e := range want {
+			if m.ContextData[i] != (flowcatalyst.ContextEntry{Key: e.Key, Value: e.Value}) {
+				t.Errorf("context data [%d] %+v, want %+v", i, m.ContextData[i], e)
+			}
+		}
+	}
 }
 
 func httpfwEmpty(t *testing.T) *httpfw.Routes {

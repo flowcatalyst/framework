@@ -2,6 +2,8 @@ package flowcatalyst_test
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -79,6 +81,86 @@ func TestADeliveredJobRunsItsHandlerForItsClient(t *testing.T) {
 	}
 	if len(got.get()) != 3 {
 		t.Fatal("a refused delivery ran its handler")
+	}
+}
+
+func TestTheContextDataOfAJobReachesItsHandlerInOrder(t *testing.T) {
+	var got recorderOf[flowcatalyst.DeliveryMeta]
+	r := startRig(t, rigOptions{register: func(fc *flowcatalyst.Platform) error {
+		return fc.Receivers().OnDispatchRaw("orders:things:notify",
+			func(_ context.Context, _ fw.Context, d flowcatalyst.Delivery[jsontext.Value]) (flowcatalyst.DispatchResult, error) {
+				got.add(d.Meta)
+				return flowcatalyst.Ack{}, nil
+			})
+	}})
+	tags := []fakeplatform.ContextEntry{{Key: "sourceEventId", Value: "01JEVT"}, {Key: "channel", Value: "web"}, {Key: "sourceEventId", Value: "second"}}
+	for _, j := range []fakeplatform.Job{
+		{ID: "dj_1", Code: "orders:things:notify", Client: "acme", Data: `{"id":"thg_1"}`, ContextData: tags},
+		{ID: "dj_2", Code: "orders:things:notify", Client: "acme", Data: `{"id":"thg_2"}`},
+		// a data-only body is the payload alone: it has no context data to carry
+		{ID: "dj_3", Code: "orders:things:notify", Client: "acme", Data: `{"id":"thg_3"}`, DataOnly: true, ContextData: tags},
+	} {
+		req, err := fakeplatform.Deliver(t.Context(), receivers, signing, j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := r.postRequest(req); res.status != 200 {
+			t.Fatalf("%s: %d %s", j.ID, res.status, res.body)
+		}
+	}
+	all := got.get()
+	if len(all) != 3 {
+		t.Fatalf("handled %d deliveries, want 3", len(all))
+	}
+	want := []flowcatalyst.ContextEntry{{Key: "sourceEventId", Value: "01JEVT"}, {Key: "channel", Value: "web"}, {Key: "sourceEventId", Value: "second"}}
+	if !slices.Equal(all[0].ContextData, want) {
+		t.Errorf("context data %+v, want %+v", all[0].ContextData, want)
+	}
+	if v, ok := all[0].ContextValue("sourceEventId"); !ok || v != "01JEVT" {
+		t.Errorf("ContextValue(sourceEventId) = %q, %v: want the first entry's value", v, ok)
+	}
+	if v, ok := all[0].ContextValue("missing"); ok || v != "" {
+		t.Errorf("ContextValue(missing) = %q, %v", v, ok)
+	}
+	for _, m := range all[1:] {
+		if len(m.ContextData) != 0 {
+			t.Errorf("%s: context data %+v, want none", m.JobID, m.ContextData)
+		}
+		if _, ok := m.ContextValue("sourceEventId"); ok {
+			t.Errorf("%s: ContextValue found a key in no context data", m.JobID)
+		}
+	}
+}
+
+func TestTheJobsOfOutboxRowsCarryTheirContextData(t *testing.T) {
+	t.Parallel()
+	ev, err := fakeplatform.JobFromEvent("dj_1", `{"type":"orders:sales:order:placed","data":"{}","contextData":[{"key":"principalId","value":"prn_1"},{"key":"executionId","value":"exe_1"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []fakeplatform.ContextEntry{{Key: "principalId", Value: "prn_1"}, {Key: "executionId", Value: "exe_1"}}; !slices.Equal(ev.ContextData, want) {
+		t.Errorf("an event's job: context data %+v, want %+v", ev.ContextData, want)
+	}
+	body, err := ev.Body(testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, `"contextData":[{"key":"principalId","value":"prn_1"},{"key":"executionId","value":"exe_1"}]`) {
+		t.Errorf("the envelope does not carry the context data in order: %s", body)
+	}
+	job, err := fakeplatform.JobFromOutbox(`{"id":"dj_2","code":"orders:x","payload":"{}","metadata":[{"key":"k","value":"v"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []fakeplatform.ContextEntry{{Key: "k", Value: "v"}}; !slices.Equal(job.ContextData, want) {
+		t.Errorf("a job made directly: context data %+v, want its metadata %+v", job.ContextData, want)
+	}
+	bare, err := fakeplatform.JobFromOutbox(`{"id":"dj_3","code":"orders:x","payload":"{}"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, err := bare.Body(testNow); err != nil || strings.Contains(body, "contextData") {
+		t.Errorf("a job with no context data sends the member: %s %v", body, err)
 	}
 }
 

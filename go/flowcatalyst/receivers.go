@@ -109,10 +109,25 @@ type DeliveryMeta struct {
 	CorrelationID fw.CorrelationID
 	// Client is the X-FlowCatalyst-Client header; the zero value when absent.
 	Client DeliveryClient
+	// ContextData is the envelope's contextData, in its order: the context data of the event the job
+	// was made from, or the metadata given to a job made directly. Keys may repeat. Empty when the
+	// envelope has none, for a data-only body, and from a platform that does not send it.
+	ContextData []ContextEntry
 	// DataOnly says the body is the raw payload, not the platform's envelope.
 	DataOnly bool
 	// Raw is the body as received (the bytes that were verified).
 	Raw []byte
+}
+
+// ContextValue is the value of the first entry of the context data with the key, and false when
+// no entry has it (as for a data-only delivery, or one from a platform that sends no context data).
+func (m DeliveryMeta) ContextValue(key string) (string, bool) {
+	for _, e := range m.ContextData {
+		if e.Key == key {
+			return e.Value, true
+		}
+	}
+	return "", false
 }
 
 // Delivery is a dispatch job delivered to a handler: its metadata and its data as a T.

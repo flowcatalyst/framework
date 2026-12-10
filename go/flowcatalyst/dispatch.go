@@ -383,6 +383,9 @@ func parseDelivery(jobID, eventType string, client DeliveryClient, body []byte) 
 	if err != "" {
 		return meta, nil, false, "", err
 	}
+	if meta.ContextData, err = contextData(root); err != "" {
+		return meta, nil, false, "", err
+	}
 	meta.CorrelationID = correlationOf(correlation)
 	data, hasData := root["data"]
 	return meta, data, hasData, clientCode, ""
@@ -419,6 +422,35 @@ func positiveInt(v jsontext.Value) (int, bool) {
 		return 0, false
 	}
 	return int(n), true
+}
+
+// contextData reads the envelope's optional contextData (flowcatalyst contract section 4a, "Context
+// data"): absent or null is none; otherwise an array of objects, each with a string key and a string
+// value (other members of an entry are ignored, so the platform may add some). Anything else is the
+// error, which refuses the delivery as a bad source or subject does.
+func contextData(root map[string]jsontext.Value) ([]ContextEntry, string) {
+	const malformed = "contextData must be an array of objects with a string key and a string value"
+	v, present := root["contextData"]
+	if !present || v.Kind() == 'n' {
+		return nil, ""
+	}
+	var items []jsontext.Value
+	if v.Kind() != '[' || json.Unmarshal(v, &items) != nil {
+		return nil, malformed
+	}
+	var out []ContextEntry
+	for _, item := range items {
+		var entry map[string]jsontext.Value
+		if item.Kind() != '{' || json.Unmarshal(item, &entry) != nil {
+			return nil, malformed
+		}
+		key, value := entry["key"], entry["value"]
+		if key.Kind() != '"' || value.Kind() != '"' {
+			return nil, malformed
+		}
+		out = append(out, ContextEntry{Key: textOf(key), Value: textOf(value)})
+	}
+	return out, ""
 }
 
 // optionalString reads an optional string member: absent or null is "", anything else not a string

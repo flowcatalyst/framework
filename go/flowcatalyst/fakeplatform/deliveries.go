@@ -62,7 +62,15 @@ type Job struct {
 	ContentType string
 	// DataOnly sends Data as the whole body, without the envelope.
 	DataOnly bool
+	// ContextData is the job's context data, sent in the envelope as contextData in this order (the
+	// platform copies an event's context data onto the job it makes for a subscription, and a job
+	// made directly carries its metadata); none leaves the member out. A data-only body carries none.
+	ContextData []ContextEntry
 }
+
+// ContextEntry is one key and value of a job's context data (flowcatalyst.ContextEntry on the
+// receiving side).
+type ContextEntry struct{ Key, Value string }
 
 // Body is what the platform posts for the job at a time: the envelope (its members sorted, as the
 // platform writes them), or the raw data for a data-only job.
@@ -88,6 +96,13 @@ func (j Job) Body(at time.Time) (string, error) {
 	}
 	if j.Client != "" {
 		env["clientId"], env["clientCode"] = j.clientID(), j.Client
+	}
+	if len(j.ContextData) > 0 {
+		entries := make([]map[string]string, 0, len(j.ContextData))
+		for _, e := range j.ContextData {
+			entries = append(entries, map[string]string{"key": e.Key, "value": e.Value})
+		}
+		env["contextData"] = entries
 	}
 	if j.Data != "" {
 		if v := jsontext.Value(j.Data); v.IsValid() {
@@ -155,23 +170,25 @@ func DeliverTo(ctx context.Context, receivers, endpoint string, s Signing, j Job
 
 // JobFromOutbox is the job the platform delivers for a DISPATCH_JOB row of the application's outbox
 // (its payload, the platform's batch item): the item's id, code, source, subject, correlation id,
-// message group, payload, content type and dataOnly, and its client. The client is the item's
+// message group, payload, content type and dataOnly, its metadata as the context data, and its
+// client. The client is the item's
 // clientCode (the platform resolves it; here its id is "clt_" + the code); an item that names its
 // client only by clientId gets that ClientID and no Client: set Client to the code the platform
 // would resolve.
 func JobFromOutbox(payload string) (Job, error) {
 	var item struct {
-		ID                 string `json:"id"`
-		Code               string `json:"code"`
-		Source             string `json:"source"`
-		Subject            string `json:"subject"`
-		Payload            string `json:"payload"`
-		PayloadContentType string `json:"payloadContentType"`
-		DataOnly           bool   `json:"dataOnly"`
-		CorrelationID      string `json:"correlationId"`
-		ClientID           string `json:"clientId"`
-		ClientCode         string `json:"clientCode"`
-		MessageGroup       string `json:"messageGroup"`
+		ID                 string  `json:"id"`
+		Code               string  `json:"code"`
+		Source             string  `json:"source"`
+		Subject            string  `json:"subject"`
+		Payload            string  `json:"payload"`
+		PayloadContentType string  `json:"payloadContentType"`
+		DataOnly           bool    `json:"dataOnly"`
+		CorrelationID      string  `json:"correlationId"`
+		ClientID           string  `json:"clientId"`
+		ClientCode         string  `json:"clientCode"`
+		MessageGroup       string  `json:"messageGroup"`
+		Metadata           []entry `json:"metadata"`
 	}
 	if err := json.Unmarshal([]byte(payload), &item, json.RejectUnknownMembers(false)); err != nil {
 		return Job{}, fmt.Errorf("fakeplatform.JobFromOutbox: not a dispatch-job item: %w", err)
@@ -183,23 +200,40 @@ func JobFromOutbox(payload string) (Job, error) {
 		ID: item.ID, Code: item.Code, Client: item.ClientCode, ClientID: item.ClientID,
 		Source: item.Source, Subject: item.Subject, CorrelationID: item.CorrelationID, MessageGroup: item.MessageGroup,
 		Data: item.Payload, ContentType: item.PayloadContentType, DataOnly: item.DataOnly,
+		ContextData: entries(item.Metadata),
 	}, nil
+}
+
+// entry is a {key, value} pair as the outbox writes it (an item's metadata, an event's contextData).
+type entry struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+func entries(es []entry) []ContextEntry {
+	var out []ContextEntry
+	for _, e := range es {
+		out = append(out, ContextEntry(e))
+	}
+	return out
 }
 
 // JobFromEvent is the job the platform delivers to a subscription for an EVENT row of the
 // application's outbox (its payload): the job id is the platform's (pick one), the code the event
 // type, the client the event's clientCode (none when the event has none, as an event of the
 // platform client's context has none, or when it is _platform, as such an event's was before
-// 2026-11-18), and the data the event's data.
+// 2026-11-18), the data the event's data, and the context data the event's contextData (which the
+// platform copies onto the job).
 func JobFromEvent(jobID, payload string) (Job, error) {
 	var ev struct {
-		Type          string `json:"type"`
-		Source        string `json:"source"`
-		Subject       string `json:"subject"`
-		Data          string `json:"data"`
-		CorrelationID string `json:"correlationId"`
-		MessageGroup  string `json:"messageGroup"`
-		ClientCode    string `json:"clientCode"`
+		Type          string  `json:"type"`
+		Source        string  `json:"source"`
+		Subject       string  `json:"subject"`
+		Data          string  `json:"data"`
+		CorrelationID string  `json:"correlationId"`
+		MessageGroup  string  `json:"messageGroup"`
+		ClientCode    string  `json:"clientCode"`
+		ContextData   []entry `json:"contextData"`
 	}
 	if err := json.Unmarshal([]byte(payload), &ev, json.RejectUnknownMembers(false)); err != nil {
 		return Job{}, fmt.Errorf("fakeplatform.JobFromEvent: not an event: %w", err)
@@ -214,6 +248,7 @@ func JobFromEvent(jobID, payload string) (Job, error) {
 	return Job{
 		ID: jobID, Code: ev.Type, Client: client, Source: ev.Source, Subject: ev.Subject,
 		CorrelationID: ev.CorrelationID, MessageGroup: ev.MessageGroup, Data: ev.Data, ContentType: "application/json",
+		ContextData: entries(ev.ContextData),
 	}, nil
 }
 
