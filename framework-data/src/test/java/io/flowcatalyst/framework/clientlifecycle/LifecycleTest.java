@@ -469,10 +469,11 @@ class LifecycleTest {
 
   @Test
   void adoptExistingWritesTheFirstListingActive() throws Exception {
-    try (Rig r = Rig.start(Rig.Options.defaults().adopting(), dir)) {
-      r.platform().serve(ACME);
+    // ACME exists on the platform before the application starts: the module's first listing (its
+    // fill loop, which the rig waits for) holds it, and adopts it
+    try (Rig r = Rig.start(Rig.Options.defaults().adopting().serving(ACME), dir)) {
       r.platform().dropAnnouncements();
-      r.registry.reconcile();
+      assertThat(r.registry.reconcile().differences()).as("the first listing already wrote it").isZero();
       assertThat(refusalOf(r.registry, user(ACME), false)).as("an adopted client is served at once").isEmpty();
       r.run();
       Client row = r.wantState(ACME, ClientState.ACTIVE);

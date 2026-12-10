@@ -19,6 +19,7 @@ import io.flowcatalyst.framework.http.ratelimit.RateLimitPolicy;
 import io.flowcatalyst.framework.locks.LockStore;
 import io.flowcatalyst.framework.locks.Locks;
 import io.flowcatalyst.framework.longrun.LongRuns;
+import io.flowcatalyst.framework.metrics.MetricsSnapshot;
 import io.flowcatalyst.framework.objectstore.ListOptions;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
 import io.flowcatalyst.framework.objectstore.ObjectStoreCapabilities;
@@ -81,32 +82,38 @@ final class Rig implements AutoCloseable {
       boolean adopt,
       boolean noHooks,
       boolean noExport,
-      @Nullable Function<ClientId, String> prefix) {
+      @Nullable Function<ClientId, String> prefix,
+      List<ClientId> serving) {
 
     static Options defaults() {
-      return new Options(Map.of(), null, false, false, false, null);
+      return new Options(Map.of(), null, false, false, false, null, List.of());
     }
 
     Options env(String key, String value) {
       Map<String, String> m = new LinkedHashMap<>(env);
       m.put(key, value);
-      return new Options(m, statics, adopt, noHooks, noExport, prefix);
+      return new Options(m, statics, adopt, noHooks, noExport, prefix, serving);
     }
 
     Options statics(ClientId... clients) {
-      return new Options(env, List.of(clients), adopt, noHooks, noExport, prefix);
+      return new Options(env, List.of(clients), adopt, noHooks, noExport, prefix, serving);
     }
 
     Options adopting() {
-      return new Options(env, statics, true, noHooks, noExport, prefix);
+      return new Options(env, statics, true, noHooks, noExport, prefix, serving);
     }
 
     Options withoutHooks() {
-      return new Options(env, statics, adopt, true, noExport, prefix);
+      return new Options(env, statics, adopt, true, noExport, prefix, serving);
     }
 
     Options prefix(Function<ClientId, String> value) {
-      return new Options(env, statics, adopt, noHooks, noExport, value);
+      return new Options(env, statics, adopt, noHooks, noExport, value, serving);
+    }
+
+    /** Clients the platform serves before the module starts: its first listing holds them. */
+    Options serving(ClientId... clients) {
+      return new Options(env, statics, adopt, noHooks, noExport, prefix, List.of(clients));
     }
   }
 
@@ -236,9 +243,13 @@ final class Rig implements AutoCloseable {
               }
               if (statics == null) {
                 runs.deliverTo("orders", URI.create("https://orders.test/fc/dispatch/long-runs"));
-                connected.set(
+                ClientLifecycleTestPlatform p =
                     ClientLifecycleTestPlatform.of(
-                        registry, runs, db.dataSource(), clock, "orders"));
+                        registry, runs, db.dataSource(), clock, "orders");
+                for (ClientId c : o.serving()) {
+                  p.serve(c);
+                }
+                connected.set(p);
               }
               return new Services(db, partitions, stores, prot, runs, registry);
             });
@@ -249,6 +260,43 @@ final class Rig implements AutoCloseable {
     this.protector = s.protector();
     this.dataSource = s.db().dataSource();
     this.platform = connected.get();
+    if (this.platform != null) {
+      awaitFirstFill();
+    }
+  }
+
+  /**
+   * Waits for the module's fill loop to finish its first pass, which it starts at once. A test then
+   * begins with the registry filled from the platform as it was at start (empty, or the clients of
+   * {@link Options#serving}), and the loop does nothing more. Without the wait the loop raced the
+   * test: it listed a client the test had just served, or filled the registry before the test's own
+   * first listing. The pass has ended when the reconcile counter has a done or partial outcome; the
+   * registry is marked filled a little before that.
+   */
+  private void awaitFirstFill() throws InterruptedException {
+    long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+    while (!registry.filled() || reconcilePasses() < 1) {
+      if (System.nanoTime() > deadline) {
+        throw new IllegalStateException("the client lifecycle's fill loop did not list the platform within 30s");
+      }
+      Thread.sleep(5);
+    }
+  }
+
+  /** Reconcile passes that ended (outcome done or partial), from the application's metrics. */
+  private double reconcilePasses() {
+    double n = 0;
+    for (MetricsSnapshot.Family f : app.metrics().snapshot().families()) {
+      if (!f.name().startsWith("fw_client_lifecycle_reconcile")) {
+        continue;
+      }
+      for (MetricsSnapshot.Sample s : f.samples()) {
+        if (s.labelValues().equals(List.of("done")) || s.labelValues().equals(List.of("partial"))) {
+          n += s.value();
+        }
+      }
+    }
+    return n;
   }
 
   static Rig start(Options o, Path dir) throws Exception {
