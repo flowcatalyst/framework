@@ -482,6 +482,16 @@ async fn receiver_dispatch_conformance() {
                     if let Some(v) = exp_d.get("hasData").and_then(Value::as_bool) {
                         assert_eq!(delivery.data.is_some(), v, "{name}: hasData");
                     }
+                    // the context data in order ([] for none; absent in a vector from before 2026-12-10)
+                    if let Some(want) = exp_d.get("contextData").and_then(Value::as_array) {
+                        let got: Vec<Value> = delivery
+                            .meta
+                            .context_data
+                            .iter()
+                            .map(|e| serde_json::json!({"key": e.key, "value": e.value}))
+                            .collect();
+                        assert_eq!(&got, want, "{name}: contextData");
+                    }
                 }
             }
         }

@@ -117,6 +117,31 @@ pub struct DeliveryMeta {
     pub data_only: bool,
     /// Raw request body bytes.
     pub raw: Vec<u8>,
+    /// The envelope's `contextData`, in its order: the context data of the event the job was made
+    /// from, or the metadata given to a job made directly. Keys may repeat. Empty when the envelope
+    /// has none, for a data-only body, and from a platform that does not send it.
+    pub context_data: Vec<ContextEntry>,
+}
+
+impl DeliveryMeta {
+    /// The value of the first entry of the context data with `key`, or `None` when no entry has it
+    /// (as for a data-only delivery, or one from a platform that sends no context data).
+    #[must_use]
+    pub fn context_value(&self, key: &str) -> Option<&str> {
+        self.context_data
+            .iter()
+            .find(|e| e.key == key)
+            .map(|e| e.value.as_str())
+    }
+}
+
+/// One key and value of a delivery's context data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextEntry {
+    /// The key.
+    pub key: String,
+    /// The value.
+    pub value: String,
 }
 
 /// Dispatch delivery passed to handlers.
@@ -361,7 +386,8 @@ pub struct TestDelivery {
 }
 
 impl TestDelivery {
-    /// Builds a delivery from a `DISPATCH_JOB` outbox row's payload JSON (batch item).
+    /// Builds a delivery from a `DISPATCH_JOB` outbox row's payload JSON (batch item). The item's
+    /// `metadata` is sent as the envelope's `contextData`, as the platform sends a job's metadata.
     ///
     /// Resolves `clientCode` to `clt_{code}:{code}` just like Java `ReceiverTesting.Delivery.ofJob`
     /// and Go `fakeplatform.JobFromOutbox`; platform-scoped jobs (no `clientCode`) carry no
@@ -441,6 +467,9 @@ impl TestDelivery {
         if let Some(cc) = client_code {
             env.insert("clientCode", Value::String(cc));
         }
+        if let Some(cd) = context_member(obj.get("metadata")) {
+            env.insert("contextData", cd);
+        }
         let data_val = serde_json::from_str::<Value>(payload)
             .unwrap_or_else(|_| Value::String(payload.to_owned()));
         env.insert("data", data_val);
@@ -453,7 +482,8 @@ impl TestDelivery {
         })
     }
 
-    /// Builds a delivery from an `EVENT` outbox row's payload JSON, under `job_id`.
+    /// Builds a delivery from an `EVENT` outbox row's payload JSON, under `job_id`. The event's
+    /// `contextData` is sent as the envelope's, as the platform copies it onto the job.
     ///
     /// # Errors
     ///
@@ -507,6 +537,9 @@ impl TestDelivery {
         if let Some(cc) = client_code {
             env.insert("clientCode", Value::String(cc));
         }
+        if let Some(cd) = context_member(obj.get("contextData")) {
+            env.insert("contextData", cd);
+        }
         let data_raw = obj.get("data").and_then(Value::as_str).unwrap_or("{}");
         let data_val = serde_json::from_str::<Value>(data_raw)
             .unwrap_or_else(|_| Value::String(data_raw.to_owned()));
@@ -518,6 +551,41 @@ impl TestDelivery {
             client_header,
             body,
         })
+    }
+
+    /// This delivery with the job's context data replaced, as the platform sends it in the
+    /// envelope's `contextData` (Java `ReceiverTesting.Delivery.withContextData`, Go
+    /// `fakeplatform.Job.ContextData`): for a job made from an event of another application that
+    /// carries context data, say. No entries removes the member.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a data-only delivery, whose body is the payload alone and carries no
+    /// context data.
+    pub fn with_context_data(mut self, entries: &[ContextEntry]) -> Result<Self, String> {
+        let mut env = match serde_json::from_str::<Value>(&self.body) {
+            Ok(Value::Object(m))
+                if m.get("id").and_then(Value::as_str) == Some(self.job_id.as_str())
+                    && m.get("type").and_then(Value::as_str) == Some(self.event_type.as_str()) =>
+            {
+                m
+            }
+            Ok(_) | Err(_) => return Err("a data-only delivery carries no context data".to_owned()),
+        };
+        env.remove("contextData");
+        if !entries.is_empty() {
+            env.insert(
+                "contextData".to_owned(),
+                Value::Array(
+                    entries
+                        .iter()
+                        .map(|e| serde_json::json!({"key": e.key, "value": e.value}))
+                        .collect(),
+                ),
+            );
+        }
+        self.body = serde_json::to_string(&env).map_err(|e| format!("marshal envelope: {e}"))?;
+        Ok(self)
     }
 
     /// Builds a signed `POST` [`Request`] targeting `path`.
@@ -1317,6 +1385,7 @@ fn parse_delivery(
             correlation_id: CorrelationId::generate(),
             data_only: true,
             raw: body.to_vec(),
+            context_data: Vec::new(),
         };
         return Ok((meta, data, None));
     }
@@ -1335,6 +1404,7 @@ fn parse_delivery(
     let correlation_raw = optional_string(&root, "correlationId")?;
     let _ = optional_string(&root, "clientId")?;
     let client_code = optional_string(&root, "clientCode")?;
+    let context_data = context_data(&root)?;
     let correlation_id = parse_correlation(&correlation_raw);
     let data = root.get("data").cloned();
 
@@ -1349,6 +1419,7 @@ fn parse_delivery(
         correlation_id,
         data_only: false,
         raw: body.to_vec(),
+        context_data,
     };
     Ok((meta, data, (!client_code.is_empty()).then_some(client_code)))
 }
@@ -1449,6 +1520,53 @@ fn required_string(
         )));
     }
     Ok(s.to_owned())
+}
+
+/// The envelope's optional `contextData` (flowcatalyst contract section 4a, "Context data"): absent
+/// or null is none; otherwise an array of objects, each with a string `key` and a string `value`
+/// (other members of an entry are ignored, so the platform may add some). Anything else refuses the
+/// delivery, as a bad `source` or `subject` does.
+fn context_data(root: &Map<String, Value>) -> Result<Vec<ContextEntry>, HttpError> {
+    let malformed = || {
+        HttpError::validation(
+            "the dispatch envelope is malformed: contextData must be an array of objects with a string key and a string value",
+        )
+    };
+    let items = match root.get("contextData") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(items)) => items,
+        Some(Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_)) => {
+            return Err(malformed());
+        }
+    };
+    items
+        .iter()
+        .map(|item| {
+            let entry = item.as_object().ok_or_else(malformed)?;
+            match (entry.get("key"), entry.get("value")) {
+                (Some(Value::String(key)), Some(Value::String(value))) => Ok(ContextEntry {
+                    key: key.clone(),
+                    value: value.clone(),
+                }),
+                _ => Err(malformed()),
+            }
+        })
+        .collect()
+}
+
+/// A `[{key, value}]` list of an outbox row (an item's `metadata`, an event's `contextData`) as the
+/// envelope's `contextData`: only its well-formed entries, and `None` when there are none.
+fn context_member(list: Option<&Value>) -> Option<Value> {
+    let entries: Vec<Value> = list
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(|e| {
+            let key = e.get("key")?.as_str()?;
+            let value = e.get("value")?.as_str()?;
+            Some(serde_json::json!({"key": key, "value": value}))
+        })
+        .collect();
+    (!entries.is_empty()).then_some(Value::Array(entries))
 }
 
 fn optional_string(root: &Map<String, Value>, field: &str) -> Result<String, HttpError> {
@@ -1871,6 +1989,185 @@ mod tests {
                     "acme".to_owned()
                 ),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn context_data_reaches_the_handler_in_order_and_a_malformed_one_is_refused() {
+        let recv = make_receivers(Some("https://orders.example.com"), "/fc");
+        let evt = "orders:sales:order:placed";
+        let seen: Arc<Mutex<Vec<DeliveryMeta>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_ref = Arc::clone(&seen);
+        recv.on_dispatch(
+            evt,
+            Arc::new(move |_ctx, d| {
+                let seen = Arc::clone(&seen_ref);
+                Box::pin(async move {
+                    seen.lock().unwrap().push(d.meta);
+                    Ok(DispatchResult::Ack)
+                })
+            }),
+        )
+        .unwrap();
+        let mut router = Router::new();
+        recv.mount(&mut router);
+        let client = TestClient::new(router.build(DispatcherConfig::default()).unwrap());
+
+        // an event's context data is copied onto the job and sent in the envelope, in order
+        let event_row = serde_json::json!({
+            "type": evt,
+            "data": r#"{"orderId":"ord_1"}"#,
+            "clientCode": "acme",
+            "contextData": [
+                {"key": "sourceEventId", "value": "01JEVT"},
+                {"key": "channel", "value": "web"},
+                {"key": "sourceEventId", "value": "second"}
+            ]
+        })
+        .to_string();
+        let d = TestDelivery::of_event(&event_row, "dj_1").unwrap();
+        assert!(
+            d.body.contains(r#""contextData":[{"key":"sourceEventId","value":"01JEVT"},{"key":"channel","value":"web"},{"key":"sourceEventId","value":"second"}]"#),
+            "{}",
+            d.body
+        );
+        assert_eq!(
+            deliver(&client, SECRET, test_now(), &d)
+                .await
+                .unwrap()
+                .status,
+            200
+        );
+
+        // a job made directly sends its metadata; one without sends no member
+        let item = serde_json::json!({
+            "id": "dj_2", "code": evt, "payload": "{}", "clientCode": "acme",
+            "metadata": [{"key": "k", "value": "v"}]
+        })
+        .to_string();
+        let job = TestDelivery::of_job(&item).unwrap();
+        assert_eq!(
+            deliver(&client, SECRET, test_now(), &job)
+                .await
+                .unwrap()
+                .status,
+            200
+        );
+        let bare = TestDelivery::of_job(
+            &serde_json::json!({"id": "dj_3", "code": evt, "payload": "{}"}).to_string(),
+        )
+        .unwrap();
+        assert!(!bare.body.contains("contextData"), "{}", bare.body);
+        assert_eq!(
+            deliver(&client, SECRET, test_now(), &bare)
+                .await
+                .unwrap()
+                .status,
+            200
+        );
+
+        // a test gives a delivery its context data; a data-only one has none to give
+        let given = TestDelivery::of_job(
+            &serde_json::json!({"id": "dj_6", "code": evt, "payload": "{}"}).to_string(),
+        )
+        .unwrap()
+        .with_context_data(&[ContextEntry {
+            key: "sourceEventId".to_owned(),
+            value: "01JGIVEN".to_owned(),
+        }])
+        .unwrap();
+        assert!(
+            !given
+                .clone()
+                .with_context_data(&[])
+                .unwrap()
+                .body
+                .contains("contextData")
+        );
+        assert_eq!(
+            deliver(&client, SECRET, test_now(), &given)
+                .await
+                .unwrap()
+                .status,
+            200
+        );
+        assert_eq!(
+            seen.lock()
+                .unwrap()
+                .pop()
+                .unwrap()
+                .context_value("sourceEventId"),
+            Some("01JGIVEN")
+        );
+
+        // a data-only body is the payload alone: no context data
+        let data_only = TestDelivery {
+            job_id: "dj_4".to_owned(),
+            event_type: evt.to_owned(),
+            client_header: Some("clt_acme:acme".to_owned()),
+            body: r#"{"contextData":[{"key":"k","value":"v"}]}"#.to_owned(),
+        };
+        assert!(data_only.clone().with_context_data(&[]).is_err());
+        assert_eq!(
+            deliver(&client, SECRET, test_now(), &data_only)
+                .await
+                .unwrap()
+                .status,
+            200
+        );
+
+        let metas = seen.lock().unwrap().clone();
+        assert_eq!(metas.len(), 4);
+        let entry = |k: &str, v: &str| ContextEntry {
+            key: k.to_owned(),
+            value: v.to_owned(),
+        };
+        assert_eq!(
+            metas[0].context_data,
+            vec![
+                entry("sourceEventId", "01JEVT"),
+                entry("channel", "web"),
+                entry("sourceEventId", "second")
+            ]
+        );
+        assert_eq!(metas[0].context_value("sourceEventId"), Some("01JEVT"));
+        assert_eq!(metas[0].context_value("missing"), None);
+        assert_eq!(metas[1].context_data, vec![entry("k", "v")]);
+        for m in &metas[2..] {
+            assert!(
+                m.context_data.is_empty(),
+                "{}: {:?}",
+                m.job_id,
+                m.context_data
+            );
+            assert_eq!(m.context_value("k"), None);
+        }
+
+        // anything but an array of {key, value} strings is malformed: 400 and no handler
+        for bad in [
+            r#""k=v""#,
+            r#"{"key":"k","value":"v"}"#,
+            r#"["k"]"#,
+            r#"[null]"#,
+            r#"[{"key":"k"}]"#,
+            r#"[{"key":"k","value":null}]"#,
+            r#"[{"key":1,"value":"v"}]"#,
+        ] {
+            let body =
+                format!(r#"{{"id":"dj_5","type":"{evt}","attemptNumber":1,"contextData":{bad}}}"#);
+            let req = TestDelivery {
+                job_id: "dj_5".to_owned(),
+                event_type: evt.to_owned(),
+                client_header: None,
+                body,
+            };
+            let resp = deliver(&client, SECRET, test_now(), &req).await.unwrap();
+            assert_eq!(resp.status, 400, "{bad}");
+        }
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            4,
+            "a refused delivery ran its handler"
         );
     }
 
