@@ -2,13 +2,16 @@ package clientlifecycle_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/flowcatalyst/framework/go/clientlifecycle"
+	"github.com/flowcatalyst/framework/go/clientlifecycle/clientlifecycletest"
 	"github.com/flowcatalyst/framework/go/fw"
 	"github.com/flowcatalyst/framework/go/longrun"
 	"github.com/flowcatalyst/framework/go/protect"
@@ -555,5 +558,170 @@ func TestStartUpRefusesAPrefixWithoutTheClientSegment(t *testing.T) {
 	_, err := tryRig(t, rigOptions{hooks: func(r *rig) error { return nil }, prefix: func(c fw.ClientID) string { return "all/" }})
 	if err == nil || !strings.Contains(err.Error(), "whole segment") {
 		t.Fatalf("start-up: %v", err)
+	}
+}
+
+type wrappedSource struct {
+	base clientlifecycle.Source
+	list func(ctx context.Context, base clientlifecycle.Source) ([]clientlifecycle.PlatformState, error)
+	one  func(ctx context.Context, base clientlifecycle.Source, platformID string) (clientlifecycle.PlatformState, bool, error)
+}
+
+func (w *wrappedSource) List(ctx context.Context) ([]clientlifecycle.PlatformState, error) {
+	if w.list != nil {
+		return w.list(ctx, w.base)
+	}
+	return w.base.List(ctx)
+}
+
+func (w *wrappedSource) One(ctx context.Context, platformID string) (clientlifecycle.PlatformState, bool, error) {
+	if w.one != nil {
+		return w.one(ctx, w.base, platformID)
+	}
+	return w.base.One(ctx, platformID)
+}
+
+func (w *wrappedSource) Claim(ctx context.Context, offboardingID string) (clientlifecycle.ClaimAnswer, error) {
+	return w.base.Claim(ctx, offboardingID)
+}
+
+func (w *wrappedSource) Report(ctx context.Context, offboardingID string, proof clientlifecycle.Proof) (time.Time, error) {
+	return w.base.Report(ctx, offboardingID, proof)
+}
+
+func TestReconcileDoesNotMarkAClientArrivingDuringListingGone(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.run()
+	r.wantState(acme, clientlifecycle.Active)
+
+	base := r.registry.Source()
+	var oneCalls atomic.Int32
+	ws := &wrappedSource{
+		base: base,
+		list: func(ctx context.Context, inner clientlifecycle.Source) ([]clientlifecycle.PlatformState, error) {
+			// Snapshot taken before beta exists on the platform.
+			snapshot, err := inner.List(ctx)
+			if err != nil {
+				return nil, err
+			}
+			// While List is in flight, beta is enabled and announced into fw_clients.
+			r.platform.Serve(beta)
+			if _, err := r.platform.Announce(ctx); err != nil {
+				return nil, err
+			}
+			return snapshot, nil
+		},
+		one: func(ctx context.Context, inner clientlifecycle.Source, platformID string) (clientlifecycle.PlatformState, bool, error) {
+			oneCalls.Add(1)
+			return inner.One(ctx, platformID)
+		},
+	}
+	if err := r.registry.ConnectPlatform(ws, "orders", clientlifecycletest.Target("orders")); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.registry.ConnectPlatform(base, "orders", clientlifecycletest.Target("orders")) }()
+
+	if _, err := r.registry.Reconcile(ctx); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	// One was called once for beta's announcement, never as a missing-from-list confirmation.
+	if got := oneCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 One call (announcement only), got %d", got)
+	}
+	row := r.wantState(beta, clientlifecycle.Onboarding)
+	if row.PlatformStatus != clientlifecycle.PlatformActive || row.FailureCode != "" {
+		t.Fatalf("beta was altered by reconcile: %+v", row)
+	}
+	r.run()
+	row = r.wantState(beta, clientlifecycle.Active)
+	if row.PlatformStatus != clientlifecycle.PlatformActive || row.FailureCode != "" {
+		t.Fatalf("beta after onboarding: %+v", row)
+	}
+}
+
+func TestReconcileConfirmsWithOneBeforeMarkingAClientGone(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ctx := t.Context()
+	r.platform.Serve(acme)
+	r.run()
+	r.wantState(acme, clientlifecycle.Active)
+
+	base := r.registry.Source()
+	var failOne atomic.Bool
+	ws := &wrappedSource{
+		base: base,
+		list: func(ctx context.Context, inner clientlifecycle.Source) ([]clientlifecycle.PlatformState, error) {
+			// Simulate a listing that omits acme transiently.
+			return nil, nil
+		},
+		one: func(ctx context.Context, inner clientlifecycle.Source, platformID string) (clientlifecycle.PlatformState, bool, error) {
+			if failOne.Load() {
+				return clientlifecycle.PlatformState{}, false, errors.New("temporary platform error")
+			}
+			return inner.One(ctx, platformID)
+		},
+	}
+	if err := r.registry.ConnectPlatform(ws, "orders", clientlifecycletest.Target("orders")); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.registry.ConnectPlatform(base, "orders", clientlifecycletest.Target("orders")) }()
+
+	// 1. Omitted from List, but One confirms acme is still ACTIVE at the same revision.
+	out, err := r.registry.Reconcile(ctx)
+	if err != nil {
+		t.Fatalf("reconcile when One confirms active: %v", err)
+	}
+	if out.Differences != 0 {
+		t.Fatalf("expected 0 differences, got %+v", out)
+	}
+	row := r.wantState(acme, clientlifecycle.Active)
+	if row.PlatformStatus != clientlifecycle.PlatformActive || row.FailureCode != "" {
+		t.Fatalf("acme after confirmed-active reconcile: %+v", row)
+	}
+
+	// 2. Omitted from List, and One errors: partial reconcile, acme stays ACTIVE (not GONE).
+	failOne.Store(true)
+	if _, err := r.registry.Reconcile(ctx); err == nil {
+		t.Fatal("expected partial error when One fails")
+	}
+	row = r.wantState(acme, clientlifecycle.Active)
+	if row.PlatformStatus != clientlifecycle.PlatformActive || row.FailureCode != "" {
+		t.Fatalf("acme after One error: %+v", row)
+	}
+	failOne.Store(false)
+
+	// 3. Omitted from List, and One returns a newer state (SUSPENDED): applied cleanly.
+	r.platform.Suspend(acme)
+	r.platform.DropAnnouncements()
+	out, err = r.registry.Reconcile(ctx)
+	if err != nil {
+		t.Fatalf("reconcile when One returns suspended: %v", err)
+	}
+	if out.Differences != 1 {
+		t.Fatalf("expected 1 difference, got %+v", out)
+	}
+	row = r.wantState(acme, clientlifecycle.Suspended)
+	if row.PlatformStatus != clientlifecycle.PlatformSuspended || row.FailureCode != "" {
+		t.Fatalf("acme after confirmed-suspended reconcile: %+v", row)
+	}
+
+	// 4. Actually deleted on the platform: One returns found=false -> marked GONE.
+	r.platform.Serve(acme)
+	r.run()
+	r.wantState(acme, clientlifecycle.Active)
+	r.platform.Delete(acme)
+	r.platform.DropAnnouncements()
+	out, err = r.registry.Reconcile(ctx)
+	if err != nil {
+		t.Fatalf("reconcile after delete: %v", err)
+	}
+	if out.Differences != 1 {
+		t.Fatalf("expected 1 difference after delete, got %+v", out)
+	}
+	row = r.wantState(acme, clientlifecycle.Suspended)
+	if row.PlatformStatus != clientlifecycle.PlatformGone || row.FailureCode != clientlifecycle.FailureGoneWithoutOffboarding {
+		t.Fatalf("acme after confirmed delete: %+v", row)
 	}
 }

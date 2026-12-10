@@ -27,16 +27,18 @@ use fw_client_lifecycle::testing::ClientLifecycleTestPlatform;
 use fw_client_lifecycle::{
     ANNOUNCEMENT_TYPE, Admission, CODE_CLOSED, CODE_NOT_READY, CODE_NOT_SERVED, CODE_SUSPENDED,
     ClaimAnswer, ClientDetail, ClientLifecycleModule, ClientList, ClientRegistry, ClientState,
-    ENDPOINT_NAME, ExportView, FAILURE_DATE_TOO_NEAR, FAILURE_EXPORT_NOT_DONE, HookOutcome, Kept,
-    PlatformLifecycleSource, PlatformSource, PurgeProof, SourceError, check_prefix,
-    dispatch_verdict, each, http_verdict, lifecycle_definitions, serve_client_lifecycle,
+    ENDPOINT_NAME, ExportView, FAILURE_DATE_TOO_NEAR, FAILURE_EXPORT_NOT_DONE,
+    FAILURE_GONE_WITHOUT_OFFBOARDING, HookOutcome, Kept, PLATFORM_ACTIVE, PLATFORM_GONE,
+    PLATFORM_SUSPENDED, PlatformLifecycleSource, PlatformSource, PlatformState, PurgeProof,
+    SourceError, check_prefix, dispatch_verdict, each, http_verdict, lifecycle_definitions,
+    serve_client_lifecycle,
 };
 use fw_core::config::Environment;
 use fw_core::health::Health;
 use fw_core::{
-    AppBuilder, AppName, ApplicationCode, Boot, ClientId, Clock, Context, Declarations, FixedClock,
-    ManualClock, Module, ModuleId, Permission, PrincipalId, PrincipalKind, Secret, StartupError,
-    parse_instant,
+    AppBuilder, AppName, ApplicationCode, Boot, BoxFuture, ClientId, Clock, Context, Declarations,
+    FixedClock, ManualClock, Module, ModuleId, Permission, PrincipalId, PrincipalKind, Secret,
+    StartupError, parse_instant,
 };
 use fw_db::{DatabaseModule, Databases, Db};
 use fw_flowcatalyst::{
@@ -1955,4 +1957,207 @@ async fn migration_schema_sanity_check() {
     .unwrap();
     let cnt: i64 = row.get("cnt");
     assert_eq!(cnt, 2);
+}
+
+#[tokio::test]
+async fn reconcile_does_not_mark_client_arriving_during_listing_gone() {
+    struct ArrivalDuringListSource {
+        inner: Arc<dyn PlatformSource>,
+        registry: ClientRegistry,
+        arriving_code: ClientId,
+        arriving_platform_id: String,
+        one_calls: Arc<AtomicUsize>,
+    }
+
+    impl PlatformSource for ArrivalDuringListSource {
+        fn list(&self) -> BoxFuture<'_, Result<Vec<PlatformState>, SourceError>> {
+            Box::pin(async move {
+                // Return a snapshot that predates `arriving_code`.
+                let mut snapshot = self.inner.list().await?;
+                snapshot.retain(|s| s.client.as_ref() != Some(&self.arriving_code));
+                // While `list()` is in flight, an announcement inserts `arriving_code` into fw_clients.
+                let base = Context::new(ClientId::platform());
+                self.registry
+                    .announced(&base, &self.arriving_platform_id)
+                    .await
+                    .map_err(|e| SourceError::protocol(e.to_string()))?;
+                Ok(snapshot)
+            })
+        }
+
+        fn one<'a>(
+            &'a self,
+            platform_id: &'a str,
+        ) -> BoxFuture<'a, Result<Option<PlatformState>, SourceError>> {
+            Box::pin(async move {
+                self.one_calls.fetch_add(1, Ordering::SeqCst);
+                self.inner.one(platform_id).await
+            })
+        }
+
+        fn claim<'a>(
+            &'a self,
+            offboarding_id: &'a str,
+        ) -> BoxFuture<'a, Result<ClaimAnswer, SourceError>> {
+            self.inner.claim(offboarding_id)
+        }
+
+        fn report<'a>(
+            &'a self,
+            offboarding_id: &'a str,
+            proof: &'a PurgeProof,
+        ) -> BoxFuture<'a, Result<Timestamp, SourceError>> {
+            self.inner.report(offboarding_id, proof)
+        }
+    }
+
+    let mut rig = start_rig(RigOptions::default()).await;
+    let acme = cid("acme");
+    let beta = cid("beta");
+    rig.platform.serve(&acme);
+    rig.platform.run().await.unwrap();
+    assert_eq!(
+        rig.registry.state(&acme).await.unwrap().unwrap().state,
+        ClientState::Active
+    );
+
+    let beta_pid = rig.platform.serve(&beta);
+    rig.platform.drop_announcements();
+
+    let base_source = rig.platform.source();
+    let one_calls = Arc::new(AtomicUsize::new(0));
+    let wrapped: Arc<dyn PlatformSource> = Arc::new(ArrivalDuringListSource {
+        inner: Arc::clone(&base_source),
+        registry: rig.registry.clone(),
+        arriving_code: beta.clone(),
+        arriving_platform_id: beta_pid,
+        one_calls: Arc::clone(&one_calls),
+    });
+    rig.registry
+        .connect_platform(wrapped, APP, &ClientLifecycleTestPlatform::target(APP))
+        .unwrap();
+
+    rig.registry.reconcile().await.unwrap();
+    // `one()` was called once for beta's announcement, never as a missing-from-list confirmation.
+    assert_eq!(one_calls.load(Ordering::SeqCst), 1);
+
+    let row = rig.registry.state(&beta).await.unwrap().unwrap();
+    assert_eq!(row.state, ClientState::Active);
+    assert_eq!(row.platform_status, PLATFORM_ACTIVE);
+    assert_eq!(row.failure_code, None);
+
+    rig.registry
+        .connect_platform(base_source, APP, &ClientLifecycleTestPlatform::target(APP))
+        .unwrap();
+    rig.platform.run().await.unwrap();
+    let row = rig.registry.state(&beta).await.unwrap().unwrap();
+    assert_eq!(row.state, ClientState::Active);
+    assert_eq!(row.platform_status, PLATFORM_ACTIVE);
+    assert_eq!(row.failure_code, None);
+}
+
+#[tokio::test]
+async fn reconcile_confirms_with_one_before_marking_client_gone() {
+    struct EmptyListSource {
+        inner: Arc<dyn PlatformSource>,
+        fail_one: Arc<AtomicBool>,
+    }
+
+    impl PlatformSource for EmptyListSource {
+        fn list(&self) -> BoxFuture<'_, Result<Vec<PlatformState>, SourceError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn one<'a>(
+            &'a self,
+            platform_id: &'a str,
+        ) -> BoxFuture<'a, Result<Option<PlatformState>, SourceError>> {
+            Box::pin(async move {
+                if self.fail_one.load(Ordering::SeqCst) {
+                    return Err(SourceError::unavailable("temporary platform error"));
+                }
+                self.inner.one(platform_id).await
+            })
+        }
+
+        fn claim<'a>(
+            &'a self,
+            offboarding_id: &'a str,
+        ) -> BoxFuture<'a, Result<ClaimAnswer, SourceError>> {
+            self.inner.claim(offboarding_id)
+        }
+
+        fn report<'a>(
+            &'a self,
+            offboarding_id: &'a str,
+            proof: &'a PurgeProof,
+        ) -> BoxFuture<'a, Result<Timestamp, SourceError>> {
+            self.inner.report(offboarding_id, proof)
+        }
+    }
+
+    let mut rig = start_rig(RigOptions::default()).await;
+    let acme = cid("acme");
+    rig.platform.serve(&acme);
+    rig.platform.run().await.unwrap();
+    assert_eq!(
+        rig.registry.state(&acme).await.unwrap().unwrap().state,
+        ClientState::Active
+    );
+
+    let base_source = rig.platform.source();
+    let fail_one = Arc::new(AtomicBool::new(false));
+    let wrapped: Arc<dyn PlatformSource> = Arc::new(EmptyListSource {
+        inner: Arc::clone(&base_source),
+        fail_one: Arc::clone(&fail_one),
+    });
+    rig.registry
+        .connect_platform(wrapped, APP, &ClientLifecycleTestPlatform::target(APP))
+        .unwrap();
+
+    // 1. Omitted from list(), but one() confirms acme is still ACTIVE at the same revision.
+    let out = rig.registry.reconcile().await.unwrap();
+    assert_eq!(out.differences, 0);
+    let row = rig.registry.state(&acme).await.unwrap().unwrap();
+    assert_eq!(row.state, ClientState::Active);
+    assert_eq!(row.platform_status, PLATFORM_ACTIVE);
+    assert_eq!(row.failure_code, None);
+
+    // 2. Omitted from list(), and one() errors: partial reconcile, acme stays ACTIVE (not GONE).
+    fail_one.store(true, Ordering::SeqCst);
+    assert!(rig.registry.reconcile().await.is_err());
+    let row = rig.registry.state(&acme).await.unwrap().unwrap();
+    assert_eq!(row.state, ClientState::Active);
+    assert_eq!(row.platform_status, PLATFORM_ACTIVE);
+    assert_eq!(row.failure_code, None);
+    fail_one.store(false, Ordering::SeqCst);
+
+    // 3. Omitted from list(), and one() returns a newer state (SUSPENDED): applied cleanly.
+    rig.platform.suspend(&acme);
+    rig.platform.drop_announcements();
+    let out = rig.registry.reconcile().await.unwrap();
+    assert_eq!(out.differences, 1);
+    let row = rig.registry.state(&acme).await.unwrap().unwrap();
+    assert_eq!(row.state, ClientState::Suspended);
+    assert_eq!(row.platform_status, PLATFORM_SUSPENDED);
+    assert_eq!(row.failure_code, None);
+
+    // 4. Actually deleted on the platform: one() returns None -> marked GONE.
+    rig.platform.serve(&acme);
+    rig.platform.run().await.unwrap();
+    assert_eq!(
+        rig.registry.state(&acme).await.unwrap().unwrap().state,
+        ClientState::Active
+    );
+    rig.platform.delete(&acme);
+    rig.platform.drop_announcements();
+    let out = rig.registry.reconcile().await.unwrap();
+    assert_eq!(out.differences, 1);
+    let row = rig.registry.state(&acme).await.unwrap().unwrap();
+    assert_eq!(row.state, ClientState::Suspended);
+    assert_eq!(row.platform_status, PLATFORM_GONE);
+    assert_eq!(
+        row.failure_code.as_deref(),
+        Some(FAILURE_GONE_WITHOUT_OFFBOARDING)
+    );
 }

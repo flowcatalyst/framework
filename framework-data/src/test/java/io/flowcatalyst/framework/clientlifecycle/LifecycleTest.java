@@ -24,6 +24,7 @@ import io.flowcatalyst.framework.longrun.State;
 import io.flowcatalyst.framework.objectstore.ObjectStore;
 import io.flowcatalyst.framework.protect.ProtectedValue;
 import io.flowcatalyst.framework.usecase.UseCaseResult;
+import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -34,6 +35,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -509,5 +512,140 @@ class LifecycleTest {
     assertThatThrownBy(() -> Rig.start(Rig.Options.defaults().withoutHooks().prefix(c -> "all/"), dir).close())
         .isInstanceOf(StartupException.class)
         .hasMessageContaining("whole segment");
+  }
+
+  @Test
+  void reconcileDoesNotMarkAClientArrivingDuringListingGone() throws Exception {
+    try (Rig r = rig()) {
+      r.platform().serve(ACME);
+      r.run();
+      r.wantState(ACME, ClientState.ACTIVE);
+
+      PlatformSource base = r.registry.source();
+      assertThat(base).isNotNull();
+      AtomicInteger oneCalls = new AtomicInteger();
+      PlatformSource wrapped =
+          new PlatformSource() {
+            @Override
+            public List<PlatformState> list() throws Exception {
+              // Snapshot taken before BETA exists on the platform.
+              List<PlatformState> snapshot = base.list();
+              // While list() is in flight, BETA is enabled and announced into fw_clients.
+              r.platform().serve(BETA);
+              r.platform().announce();
+              return snapshot;
+            }
+
+            @Override
+            public Optional<PlatformState> one(String platformId) throws Exception {
+              oneCalls.incrementAndGet();
+              return base.one(platformId);
+            }
+
+            @Override
+            public ClaimAnswer claim(String offboardingId) throws Exception {
+              return base.claim(offboardingId);
+            }
+
+            @Override
+            public Instant report(String offboardingId, Proof proof) throws Exception {
+              return base.report(offboardingId, proof);
+            }
+          };
+      r.registry.connectPlatform(wrapped, "orders", ClientLifecycleTestPlatform.target("orders"));
+      try {
+        r.registry.reconcile();
+        // one() was called once for BETA's announcement, never as a missing-from-list confirmation.
+        assertThat(oneCalls.get()).isEqualTo(1);
+        Client row = r.wantState(BETA, ClientState.ONBOARDING);
+        assertThat(row.platformStatus()).isEqualTo(PlatformState.ACTIVE);
+        assertThat(row.failureCode()).isNull();
+        r.run();
+        row = r.wantState(BETA, ClientState.ACTIVE);
+        assertThat(row.platformStatus()).isEqualTo(PlatformState.ACTIVE);
+        assertThat(row.failureCode()).isNull();
+      } finally {
+        r.registry.connectPlatform(base, "orders", ClientLifecycleTestPlatform.target("orders"));
+      }
+    }
+  }
+
+  @Test
+  void reconcileConfirmsWithOneBeforeMarkingAClientGone() throws Exception {
+    try (Rig r = rig()) {
+      r.platform().serve(ACME);
+      r.run();
+      r.wantState(ACME, ClientState.ACTIVE);
+
+      PlatformSource base = r.registry.source();
+      assertThat(base).isNotNull();
+      AtomicBoolean failOne = new AtomicBoolean();
+      PlatformSource wrapped =
+          new PlatformSource() {
+            @Override
+            public List<PlatformState> list() {
+              // Simulate a listing that omits ACME transiently.
+              return List.of();
+            }
+
+            @Override
+            public Optional<PlatformState> one(String platformId) throws Exception {
+              if (failOne.get()) {
+                throw new IOException("temporary platform error");
+              }
+              return base.one(platformId);
+            }
+
+            @Override
+            public ClaimAnswer claim(String offboardingId) throws Exception {
+              return base.claim(offboardingId);
+            }
+
+            @Override
+            public Instant report(String offboardingId, Proof proof) throws Exception {
+              return base.report(offboardingId, proof);
+            }
+          };
+      r.registry.connectPlatform(wrapped, "orders", ClientLifecycleTestPlatform.target("orders"));
+      try {
+        // 1. Omitted from list(), but one() confirms ACME is still ACTIVE at the same revision.
+        Reconciled out = r.registry.reconcile();
+        assertThat(out.differences()).isZero();
+        Client row = r.wantState(ACME, ClientState.ACTIVE);
+        assertThat(row.platformStatus()).isEqualTo(PlatformState.ACTIVE);
+        assertThat(row.failureCode()).isNull();
+
+        // 2. Omitted from list(), and one() fails: partial reconcile, ACME stays ACTIVE (not GONE).
+        failOne.set(true);
+        assertThatThrownBy(() -> r.registry.reconcile()).isInstanceOf(IOException.class);
+        row = r.wantState(ACME, ClientState.ACTIVE);
+        assertThat(row.platformStatus()).isEqualTo(PlatformState.ACTIVE);
+        assertThat(row.failureCode()).isNull();
+        failOne.set(false);
+
+        // 3. Omitted from list(), and one() returns a newer state (SUSPENDED): applied cleanly.
+        r.platform().suspend(ACME);
+        r.platform().dropAnnouncements();
+        out = r.registry.reconcile();
+        assertThat(out.differences()).isEqualTo(1);
+        row = r.wantState(ACME, ClientState.SUSPENDED);
+        assertThat(row.platformStatus()).isEqualTo(PlatformState.SUSPENDED);
+        assertThat(row.failureCode()).isNull();
+
+        // 4. Actually deleted on the platform: one() returns empty -> marked GONE.
+        r.platform().serve(ACME);
+        r.run();
+        r.wantState(ACME, ClientState.ACTIVE);
+        r.platform().delete(ACME);
+        r.platform().dropAnnouncements();
+        out = r.registry.reconcile();
+        assertThat(out.differences()).isEqualTo(1);
+        row = r.wantState(ACME, ClientState.SUSPENDED);
+        assertThat(row.platformStatus()).isEqualTo(PlatformState.GONE);
+        assertThat(row.failureCode()).isEqualTo(ClientRegistry.FAILURE_GONE_WITHOUT_OFFBOARDING);
+      } finally {
+        r.registry.connectPlatform(base, "orders", ClientLifecycleTestPlatform.target("orders"));
+      }
+    }
   }
 }

@@ -70,6 +70,16 @@ impl ClientRegistry {
             ));
         };
 
+        // Read stored rows before listing the platform so a client inserted concurrently while
+        // `list()` is in flight is not in `rows` and cannot be mistaken for gone.
+        let rows = match read_all(self.inner.db.pool()).await {
+            Ok(r) => r,
+            Err(err) => {
+                self.inner.inc_reconcile("failed");
+                return Err(LifecycleError::Database(err));
+            }
+        };
+
         let list = match source.list().await {
             Ok(items) => items,
             Err(err) => {
@@ -78,14 +88,6 @@ impl ClientRegistry {
             }
         };
         out.listed = i32::try_from(list.len()).unwrap_or(i32::MAX);
-
-        let rows = match read_all(self.inner.db.pool()).await {
-            Ok(r) => r,
-            Err(err) => {
-                self.inner.inc_reconcile("failed");
-                return Err(LifecycleError::Database(err));
-            }
-        };
 
         let by_code: HashMap<ClientId, Client> =
             rows.iter().cloned().map(|c| (c.code.clone(), c)).collect();
@@ -121,6 +123,34 @@ impl ClientRegistry {
                 || row.platform_status == PLATFORM_GONE
                 || row.platform_id.is_empty()
             {
+                continue;
+            }
+            // Confirm absence with a direct lookup before marking a client gone: a listing may
+            // omit a client transiently (pagination or concurrent changes).
+            let confirmed = match source.one(&row.platform_id).await {
+                Ok(ans) => ans,
+                Err(err) => {
+                    errors.push(err.to_string());
+                    continue;
+                }
+            };
+            if let Some(answer) = confirmed {
+                let Some(ref code) = answer.client else {
+                    continue;
+                };
+                if row.platform_id == answer.platform_id && answer.revision <= row.platform_revision
+                {
+                    continue;
+                }
+                match self.apply(&base, code, &answer, true, "reconcile").await {
+                    Ok(changed) => {
+                        if changed {
+                            out.differences += 1;
+                            self.inner.inc_differences();
+                        }
+                    }
+                    Err(err) => errors.push(err.to_string()),
+                }
                 continue;
             }
             let gone = PlatformState::gone(&row.platform_id, Some(row.code.clone()));

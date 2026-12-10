@@ -43,17 +43,19 @@ func (r *Registry) Reconcile(ctx context.Context) (Reconciled, error) {
 	if source == nil {
 		return out, errors.New("clientlifecycle: the module is not connected to the platform (flowcatalyst.ServeClientLifecycle)")
 	}
+	// Read stored rows before listing the platform so a client inserted concurrently while List
+	// is in flight is not in rows and cannot be mistaken for gone.
+	rows, err := readAll(ctx, r.db)
+	if err != nil {
+		r.reconciled.With("failed").Inc()
+		return out, err
+	}
 	list, err := source.List(ctx)
 	if err != nil {
 		r.reconciled.With("unavailable").Inc()
 		return out, err
 	}
 	out.Listed = len(list)
-	rows, err := readAll(ctx, r.db)
-	if err != nil {
-		r.reconciled.With("failed").Inc()
-		return out, err
-	}
 	byCode := map[fw.ClientID]Client{}
 	for _, c := range rows {
 		byCode[c.Code] = c
@@ -81,6 +83,31 @@ func (r *Registry) Reconcile(ctx context.Context) (Reconciled, error) {
 	}
 	for _, c := range rows {
 		if seen[c.Code] || c.PlatformStatus == PlatformGone || c.PlatformID == "" {
+			continue
+		}
+		// Confirm absence with a direct lookup before marking a client gone: a listing may omit
+		// a client transiently (pagination or concurrent changes).
+		a, found, err := source.One(ctx, c.PlatformID)
+		if err != nil {
+			failed = errors.Join(failed, err)
+			continue
+		}
+		if found {
+			if a.Client.IsZero() {
+				continue
+			}
+			if c.PlatformID == a.PlatformID && a.Revision <= c.PlatformRevision {
+				continue
+			}
+			changed, err := r.apply(ctx, base(), a.Client, a, true, "reconcile")
+			if err != nil {
+				failed = errors.Join(failed, err)
+				continue
+			}
+			if changed {
+				out.Differences++
+				r.differences.Inc()
+			}
 			continue
 		}
 		if _, err := r.apply(ctx, base(), c.Code, PlatformState{PlatformID: c.PlatformID, Client: c.Code}, false, "reconcile"); err != nil {

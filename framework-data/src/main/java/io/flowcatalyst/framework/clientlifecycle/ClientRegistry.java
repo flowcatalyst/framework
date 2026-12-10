@@ -295,6 +295,10 @@ public final class ClientRegistry {
     return filled.get();
   }
 
+  @Nullable PlatformSource source() {
+    return platform.source();
+  }
+
   void markFilled() {
     filled.set(true);
   }
@@ -1212,18 +1216,20 @@ public final class ClientRegistry {
     if (source == null) {
       throw new IllegalStateException("clientlifecycle: the module is not connected to the platform (ClientLifecycleReceiverModule)");
     }
-    List<PlatformState> list;
-    try {
-      list = source.list();
-    } catch (Exception e) {
-      reconciled.labels("unavailable").inc();
-      throw e;
-    }
+    // Read stored rows before listing the platform so a client inserted concurrently while list()
+    // is in flight is not in rows and cannot be mistaken for gone.
     List<Client> rows;
     try {
       rows = readAll();
     } catch (SQLException e) {
       reconciled.labels("failed").inc();
+      throw e;
+    }
+    List<PlatformState> list;
+    try {
+      list = source.list();
+    } catch (Exception e) {
+      reconciled.labels("unavailable").inc();
       throw e;
     }
     Map<ClientId, Client> byCode = new HashMap<>();
@@ -1249,6 +1255,31 @@ public final class ClientRegistry {
     }
     for (Client c : rows) {
       if (seen.contains(c.code()) || PlatformState.GONE.equals(c.platformStatus()) || c.platformId().isEmpty()) {
+        continue;
+      }
+      // Confirm absence with a direct lookup before marking a client gone: a listing may omit
+      // a client transiently (pagination or concurrent changes).
+      Optional<PlatformState> confirmed;
+      try {
+        confirmed = source.one(c.platformId());
+      } catch (Exception e) {
+        failed.add(e);
+        continue;
+      }
+      if (confirmed.isPresent()) {
+        PlatformState a = confirmed.get();
+        if (c.platformId().equals(a.platformId()) && a.revision() <= c.platformRevision()) {
+          continue;
+        }
+        try {
+          boolean changed = apply(base(), a.client(), a, true, "reconcile");
+          if (changed) {
+            diffs++;
+            differences.inc();
+          }
+        } catch (Exception e) {
+          failed.add(e);
+        }
         continue;
       }
       try {
