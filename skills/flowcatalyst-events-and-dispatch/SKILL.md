@@ -83,6 +83,11 @@ res, err := flowcatalyst.Once(t.Context(), deliveryMeta("dj_1"), r.db, "mark-pai
 In Java use `d.once(db, name, work)` with `useCases.run(useCase, context, command, Tx.of(connection))`.
 In Rust use `fw_flowcatalyst::claim_once(&mut tx, job_id, name)` and `use_cases.run_joined(&uc, &ctx, cmd, &mut tx)` in one `db.begin_read_committed()` transaction.
 
+A delivery carries the job's **context data**, the `{key, value}` strings of its event (or a direct
+job's metadata) in order: Go `DeliveryMeta.ContextValue(key)`, Java `DispatchDelivery.contextValue(key)`,
+Rust `DeliveryMeta::context_value(key)` give the first value of a key. It is empty for a data-only
+subscription and from a platform older than 2026-12-10: reject only a job useless without the key.
+
 ## Durable timers
 
 A deadline, a reminder or a process manager's timeout is a dispatch job to your own named endpoint
@@ -144,7 +149,8 @@ In Java: `DispatchJob.builder(...).scheduledFor(due).expiresAt(due.plus(Duration
 - A test delivers the job the use case wrote, twice, and asserts one effect: Go `fakeplatform`
   (`JobFromOutbox`, `JobFromEvent`, `Deliver`, `DeliverTo`), Java `ReceiverTesting.deliver` with
   `ReceiverTesting.Delivery.ofJob` / `ofEvent`, Rust `fw_flowcatalyst::{TestDelivery, deliver, deliver_to}`
-  (`TestDelivery::of_job` / `of_event`).
+  (`TestDelivery::of_job` / `of_event`). A handler that reads context data gets it in the test
+  (Go `Job.ContextData`, Java `Delivery.withContextData`, Rust `TestDelivery::with_context_data`).
 - A test covers the handler's reject for data it can never process.
 - The event type, the subscription and its pool are in the application's definitions, and
   `app sync --dry-run` lists them.
