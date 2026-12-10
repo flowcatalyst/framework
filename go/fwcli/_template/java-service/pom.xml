@@ -6,7 +6,7 @@
   <parent>
     <groupId>io.flowcatalyst.framework</groupId>
     <artifactId>framework-app-parent</artifactId>
-    <version>0.7.0</version>
+    <version>0.9.0</version>
     <relativePath/>
   </parent>
 
