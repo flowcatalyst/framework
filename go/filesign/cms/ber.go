@@ -22,7 +22,7 @@ func berToDER(in []byte) ([]byte, error) {
 		return in, nil
 	}
 
-	var sizes []int
+	sizes := make([]int, 0)
 	totalLen, rest, err := measureBER(in, 0, &sizes)
 	if err != nil {
 		return nil, err

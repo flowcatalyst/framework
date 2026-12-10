@@ -438,6 +438,9 @@ func verifySignedData(sd *signedData, payload io.Reader, attached bool, opts Ver
 			firstVerified = v
 		}
 	}
+	if firstVerified == nil {
+		return nil, refuse(ReasonMalformed, "SignedData has no verified SignerInfo")
+	}
 	return firstVerified, nil
 }
 
