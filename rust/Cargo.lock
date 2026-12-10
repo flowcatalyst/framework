@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-fw"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fw-core",
  "fw-db",
@@ -1428,7 +1428,7 @@ dependencies = [
 
 [[package]]
 name = "fw-admin"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "fw-core",
@@ -1445,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "fw-auth"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1481,7 +1481,7 @@ dependencies = [
 
 [[package]]
 name = "fw-client-lifecycle"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "bytes",
@@ -1521,7 +1521,7 @@ dependencies = [
 
 [[package]]
 name = "fw-client-settings"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fw-core",
  "fw-db",
@@ -1535,7 +1535,7 @@ dependencies = [
 
 [[package]]
 name = "fw-conformance"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "bytes",
@@ -1582,7 +1582,7 @@ dependencies = [
 
 [[package]]
 name = "fw-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures",
  "indexmap 2.14.2",
@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "fw-db"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fw-core",
  "fw-test",
@@ -1620,7 +1620,7 @@ dependencies = [
 
 [[package]]
 name = "fw-doclinks"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1654,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "fw-flags"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fw-core",
  "fw-db",
@@ -1671,7 +1671,7 @@ dependencies = [
 
 [[package]]
 name = "fw-flowcatalyst"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "fw-http"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1743,7 +1743,7 @@ dependencies = [
 
 [[package]]
 name = "fw-httpclient"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -1764,7 +1764,7 @@ dependencies = [
 
 [[package]]
 name = "fw-i18n"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "http",
  "serde",
@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "fw-locks"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures",
  "fw-core",
@@ -1795,7 +1795,7 @@ dependencies = [
 
 [[package]]
 name = "fw-longrun"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "futures",
@@ -1826,7 +1826,7 @@ dependencies = [
 
 [[package]]
 name = "fw-mail"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fw-core",
  "fw-db",
@@ -1847,7 +1847,7 @@ dependencies = [
 
 [[package]]
 name = "fw-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1870,7 +1870,7 @@ dependencies = [
 
 [[package]]
 name = "fw-measure"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fw-core",
  "jiff 1.0.1",
@@ -1883,7 +1883,7 @@ dependencies = [
 
 [[package]]
 name = "fw-metering"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "fw-core",
@@ -1908,7 +1908,7 @@ dependencies = [
 
 [[package]]
 name = "fw-objectstore"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aws-config",
  "aws-sdk-s3",
@@ -1940,7 +1940,7 @@ dependencies = [
 
 [[package]]
 name = "fw-openapi-derive"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "fw-partitions"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fw-core",
  "fw-db",
@@ -1963,7 +1963,7 @@ dependencies = [
 
 [[package]]
 name = "fw-protect"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "fw-core",
@@ -1985,7 +1985,7 @@ dependencies = [
 
 [[package]]
 name = "fw-push"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2015,7 +2015,7 @@ dependencies = [
 
 [[package]]
 name = "fw-ratelimit"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fw-core",
  "fw-http",
@@ -2031,7 +2031,7 @@ dependencies = [
 
 [[package]]
 name = "fw-redis"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fw-core",
  "fw-test",
@@ -2043,7 +2043,7 @@ dependencies = [
 
 [[package]]
 name = "fw-secrets"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fw-core",
  "jiff 1.0.1",
@@ -2058,7 +2058,7 @@ dependencies = [
 
 [[package]]
 name = "fw-test"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rand 0.9.5",
  "redis",
@@ -2070,7 +2070,7 @@ dependencies = [
 
 [[package]]
 name = "fw-trace"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "fw-core",
@@ -2090,7 +2090,7 @@ dependencies = [
 
 [[package]]
 name = "fw-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2119,7 +2119,7 @@ dependencies = [
 
 [[package]]
 name = "fw-usecase"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures",
  "fw-core",
@@ -2817,7 +2817,7 @@ dependencies = [
 
 [[package]]
 name = "locks-demo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fw-core",
  "fw-db",
@@ -3064,7 +3064,7 @@ checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
 
 [[package]]
 name = "orders-demo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fw-auth",
  "fw-core",
