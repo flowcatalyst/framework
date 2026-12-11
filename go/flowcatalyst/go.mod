@@ -3,7 +3,7 @@ module github.com/flowcatalyst/framework/go/flowcatalyst
 go 1.27
 
 require (
-	github.com/flowcatalyst/framework/go v0.11.0
+	github.com/flowcatalyst/framework/go v0.12.0
 	github.com/flowcatalyst/go-sdk v0.13.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
