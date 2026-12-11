@@ -58,6 +58,7 @@ type DispatchJob struct {
 	subscriptionID     string
 	serviceAccountID   string
 	dispatchPoolID     string
+	dispatchPoolCode   string
 	messageGroup       string
 	mode               JobMode
 	sequence           *int
@@ -67,6 +68,7 @@ type DispatchJob struct {
 	queue              JobQueue
 	descriptor         string
 	connectionID       string
+	connectionCode     string
 	idempotencyKey     string
 	scheduledFor       *time.Time
 	expiresAt          *time.Time
@@ -131,6 +133,12 @@ func ServiceAccountID(s string) JobOption { return func(j *DispatchJob) { j.serv
 // DispatchPoolID sets the dispatch pool id.
 func DispatchPoolID(s string) JobOption { return func(j *DispatchJob) { j.dispatchPoolID = s } }
 
+// DispatchPoolCode names the dispatch pool by code (when [DispatchPoolID] is not set): the job's
+// client's pool of that code, else the platform-wide one. Cannot be combined with [DispatchPoolID].
+func DispatchPoolCode(code string) JobOption {
+	return func(j *DispatchJob) { j.dispatchPoolCode = code }
+}
+
 // MessageGroup sets the message group (also the row's message_group).
 func MessageGroup(s string) JobOption { return func(j *DispatchJob) { j.messageGroup = s } }
 
@@ -177,6 +185,11 @@ func IdempotencyKey(key string) JobOption { return func(j *DispatchJob) { j.idem
 // job with no subscription is signed by the oldest active service account of the application its
 // code names (the code's first segment).
 func ConnectionID(id string) JobOption { return func(j *DispatchJob) { j.connectionID = id } }
+
+// ConnectionCode names the connection by code (when [ConnectionID] is not set): the job's
+// application's connection of that code (its client's, else global), else a shared one. Cannot be
+// combined with [ConnectionID].
+func ConnectionCode(code string) JobOption { return func(j *DispatchJob) { j.connectionCode = code } }
 
 // ScheduledFor delays the job: the platform does not deliver it before t. This is the framework's
 // durable timer: a deadline, a reminder or a process manager's timeout is a job to the
@@ -276,6 +289,22 @@ func (j *DispatchJob) check() error {
 	}
 	if j.idempotencyKey != "" && (isBlank(j.idempotencyKey) || len(j.idempotencyKey) > idempotencyKeyMax) {
 		return fmt.Errorf("idempotencyKey must not be blank and at most %d bytes (UTF-8)", idempotencyKeyMax)
+	}
+	if j.dispatchPoolCode != "" {
+		if j.dispatchPoolID != "" {
+			return errors.New("dispatchPoolId and dispatchPoolCode cannot both be set")
+		}
+		if isBlank(j.dispatchPoolCode) || javaLen(j.dispatchPoolCode) > 100 {
+			return errors.New("dispatchPoolCode must be 1 to 100 characters")
+		}
+	}
+	if j.connectionCode != "" {
+		if j.connectionID != "" {
+			return errors.New("connectionId and connectionCode cannot both be set")
+		}
+		if isBlank(j.connectionCode) || javaLen(j.connectionCode) > 100 {
+			return errors.New("connectionCode must be 1 to 100 characters")
+		}
 	}
 	for _, f := range []struct {
 		name string

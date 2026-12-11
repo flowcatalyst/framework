@@ -1,0 +1,144 @@
+package kit
+
+import (
+	"context"
+	"strings"
+
+	"github.com/flowcatalyst/framework/go/ui/i18n"
+)
+
+// WorkflowState is a durable workflow run's lifecycle state (docs/contracts/workflows.md section 3.1).
+type WorkflowState string
+
+const (
+	WorkflowQueued    WorkflowState = "QUEUED"
+	WorkflowRunning   WorkflowState = "RUNNING"
+	WorkflowSleeping  WorkflowState = "SLEEPING"
+	WorkflowWaiting   WorkflowState = "WAITING"
+	WorkflowRetrying  WorkflowState = "RETRYING"
+	WorkflowCompleted WorkflowState = "COMPLETED"
+	WorkflowFailed    WorkflowState = "FAILED"
+	WorkflowCancelled WorkflowState = "CANCELLED"
+)
+
+var workflowStateKeys = map[WorkflowState]string{
+	WorkflowQueued:    "kit.workflow.state.queued",
+	WorkflowRunning:   "kit.workflow.state.running",
+	WorkflowSleeping:  "kit.workflow.state.sleeping",
+	WorkflowWaiting:   "kit.workflow.state.waiting",
+	WorkflowRetrying:  "kit.workflow.state.retrying",
+	WorkflowCompleted: "kit.workflow.state.completed",
+	WorkflowFailed:    "kit.workflow.state.failed",
+	WorkflowCancelled: "kit.workflow.state.cancelled",
+}
+
+var workflowSeverity = map[WorkflowState]TagSeverity{
+	WorkflowQueued:    TagSecondary,
+	WorkflowRunning:   TagInfo,
+	WorkflowSleeping:  TagSecondary,
+	WorkflowWaiting:   TagWarn,
+	WorkflowRetrying:  TagWarn,
+	WorkflowCompleted: TagSuccess,
+	WorkflowFailed:    TagDanger,
+	WorkflowCancelled: TagSecondary,
+}
+
+// WorkflowStageProps is one business-facing milestone in [WorkflowProgress].
+type WorkflowStageProps struct {
+	Key    string
+	Label  string
+	Status string // "done", "current", "failed", "pending"
+}
+
+// WorkflowProgressProps configures [WorkflowProgress].
+type WorkflowProgressProps struct {
+	ID           string
+	Title        string
+	State        WorkflowState
+	Stages       []WorkflowStageProps
+	WaitLabel    string
+	ErrorMessage string
+	Live         string
+	Class        string
+}
+
+func (p WorkflowProgressProps) state() WorkflowState {
+	if _, ok := workflowSeverity[p.State]; !ok {
+		return WorkflowQueued
+	}
+	return p.State
+}
+
+func (p WorkflowProgressProps) active() bool {
+	s := p.state()
+	return s != WorkflowCompleted && s != WorkflowFailed && s != WorkflowCancelled
+}
+
+func (p WorkflowProgressProps) title(ctx context.Context) string {
+	if p.Title != "" {
+		return p.Title
+	}
+	return i18n.T(ctx, "kit.workflow.title")
+}
+
+func (p WorkflowProgressProps) titleID() string { return ID(p.ID) + "-title" }
+
+func (p WorkflowProgressProps) live() string {
+	if p.Live == "" || !p.active() {
+		return ""
+	}
+	return Path(p.Live)
+}
+
+func stageVariant(status string) BadgeVariant {
+	switch status {
+	case "done":
+		return BadgeSuccess
+	case "current":
+		return BadgeInfo
+	case "failed":
+		return BadgeDestructive
+	default:
+		return BadgeOutline
+	}
+}
+
+// WorkflowProgress renders a business-facing milestone stepper for a durable workflow run,
+// patched live over Datastar SSE while the run is active.
+templ WorkflowProgress(p WorkflowProgressProps) {
+	<div
+		class={ cx("fc-long-run", p.Class) }
+		id={ ID(p.ID) }
+		data-state={ strings.ToLower(string(p.state())) }
+		role="group"
+		aria-labelledby={ p.titleID() }
+		if p.live() != "" {
+			data-live-url={ p.live() }
+			data-init="@get(el.dataset.liveUrl, {retry: 'always'})"
+		}
+	>
+		<div class="fc-long-run-head">
+			<span class="fc-long-run-title" id={ p.titleID() }>{ p.title(ctx) }</span>
+			<span role="status">
+				@Tag(TagProps{Severity: workflowSeverity[p.state()], Label: i18n.T(ctx, workflowStateKeys[p.state()])})
+			</span>
+		</div>
+		if len(p.Stages) > 0 {
+			<ol class="flex flex-wrap gap-2">
+				for _, st := range p.Stages {
+					<li>
+						@Badge(BadgeProps{Variant: stageVariant(st.Status)}) {
+							{ st.Label }
+						}
+					</li>
+				}
+			</ol>
+		}
+		if p.WaitLabel != "" && p.state() == WorkflowWaiting {
+			<p class="fc-long-run-note">{ p.WaitLabel }</p>
+		}
+		if p.state() == WorkflowFailed {
+			@Alert(AlertProps{Variant: AlertDestructive, Icon: "circle-x", Title: i18n.T(ctx, "kit.workflow.failed"), Description: p.ErrorMessage})
+		}
+	</div>
+}

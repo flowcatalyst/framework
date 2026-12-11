@@ -1,0 +1,262 @@
+package adminui
+
+import (
+	"net/url"
+	"strconv"
+
+	"github.com/flowcatalyst/framework/go/ui/kit"
+)
+
+func wfStateVariant(state string) kit.BadgeVariant {
+	switch state {
+	case "COMPLETED":
+		return kit.BadgeSuccess
+	case "FAILED":
+		return kit.BadgeDestructive
+	case "RUNNING":
+		return kit.BadgeInfo
+	case "WAITING", "RETRYING":
+		return kit.BadgeWarn
+	default:
+		return kit.BadgeSecondary
+	}
+}
+
+templ wfFilters(q listQuery) {
+	<div class="flex flex-col gap-3">
+		@textFilter("workflow", t(ctx, "admin.workflows.workflow"), q.get("workflow"), "")
+		@textFilter("state", t(ctx, "admin.workflows.state"), q.get("state"), "FAILED")
+		@textFilter("attr", t(ctx, "admin.workflows.attr"), q.get("attr"), t(ctx, "admin.workflows.attr.placeholder"))
+		@applyButton()
+	</div>
+}
+
+templ workflowsPage(q listQuery, page pageOf[wfRunView], f *failure) {
+	<div data-signals:admin-sel="''">
+		@kit.PageHeader(kit.PageHeaderProps{Title: t(ctx, "admin.section.workflows.title"), Subtitle: t(ctx, "admin.workflows.subtitle")})
+		<div id={ listRegionID } class="flex flex-col gap-4">
+			@kit.TableToolbar(toolbar(q, "", wfFilters(q)))
+			if f != nil {
+				@failureAlert(f)
+			} else {
+				@kit.DataTable(kit.DataTableProps{
+					ID: "admin-workflows", BodyID: "admin-rows",
+					Columns: []kit.DataColumn{
+						{Label: t(ctx, "admin.workflows.workflow")},
+						{Label: t(ctx, "admin.workflows.state")},
+						{Label: t(ctx, "admin.workflows.current_state")},
+						{Label: t(ctx, "admin.workflows.transitions"), Class: "text-right"},
+						{Label: t(ctx, "admin.workflows.updated")},
+					},
+					Empty: emptyIf(len(page.Items) == 0, t(ctx, "admin.workflows.empty")),
+				}) {
+					for _, r := range page.Items {
+						@kit.TR(kit.TRProps{ID: "row-" + rowID(r.ID)}) {
+							@kit.TD(kit.TDProps{Class: "fc-code"}) {
+								@recordLink(recordHref(q.path, r.ID), r.ID, r.Workflow+" ("+r.ID+")")
+							}
+							@kit.TD(kit.TDProps{}) {
+								@badge(wfStateVariant(r.State), r.State)
+							}
+							@kit.TD(kit.TDProps{Class: "fc-code"}) {
+								{ r.CurrentState }
+							}
+							@kit.TD(kit.TDProps{Class: "text-right"}) {
+								{ strconv.Itoa(int(r.Transitions)) }
+							}
+							@kit.TD(kit.TDProps{}) {
+								@kit.LocalTime(kit.LocalTimeProps{At: at(r.UpdatedAt)})
+							}
+						}
+					}
+				}
+				@kit.CursorPager(withSummary(ctx, q.pager(page.NextCursor), len(page.Items)))
+			}
+		</div>
+		@drawerFrame(t(ctx, "admin.workflows.run"))
+	</div>
+}
+
+templ workflowDrawer(d wfDetailView, act wfActions, mermaidBundle string) {
+	<div class="flex flex-col gap-4">
+		<div class="flex items-center justify-between gap-2 border-b border-border p-4">
+			<div>
+				<h2 class="text-base font-semibold text-foreground">{ d.Run.Workflow }</h2>
+				<p class="fc-code text-xs text-muted-foreground">{ d.Run.ID }</p>
+			</div>
+			@closeButton()
+		</div>
+		<div class="flex flex-col gap-4">
+			@workflowDetailBody(d, act, mermaidBundle)
+		</div>
+	</div>
+}
+
+templ workflowDetailPage(d wfDetailView, act wfActions, mermaidBundle string, payload *wfPayloadView) {
+	<div class="flex flex-col gap-4">
+		@kit.PageHeader(kit.PageHeaderProps{Title: d.Run.Workflow, Subtitle: d.Run.ID})
+		@workflowDetailBody(d, act, mermaidBundle)
+		if payload != nil {
+			@workflowPayloadDialog(*payload)
+		}
+	</div>
+}
+
+templ workflowDetailBody(d wfDetailView, act wfActions, mermaidBundle string) {
+	<div class="flex flex-wrap items-center gap-2">
+		@badge(wfStateVariant(d.Run.State), d.Run.State)
+		<span class="fc-code text-xs text-muted-foreground">{ d.Run.CurrentState }</span>
+		if act.HasActLink && d.Run.CorrelationID != "" {
+			@kit.Button(kit.ButtonProps{Variant: kit.ButtonOutline, Size: kit.ButtonSm, Href: sectionPath(Activity) + "?correlationId=" + url.QueryEscape(d.Run.CorrelationID)}) {
+				{ t(ctx, "admin.workflows.view_activity") }
+			}
+		}
+	</div>
+	if d.Run.ErrorMessage != "" {
+		@kit.Alert(kit.AlertProps{Variant: kit.AlertDestructive, Icon: "circle-x", Title: d.Run.ErrorCode, Description: d.Run.ErrorMessage})
+	}
+	<div class="flex flex-wrap gap-2">
+		if act.CanRetry && d.Run.State == "FAILED" && !d.Run.Purged {
+			<form method="post" action={ kit.SafeURL(recordHref(sectionPath(Workflows), d.Run.ID) + "/retry") } data-on:submit__prevent="@post(el.action, {contentType: 'form', retryMaxCount: 0})">
+				@kit.Button(kit.ButtonProps{Type: "submit", Variant: kit.ButtonPrimary, Size: kit.ButtonSm}) {
+					{ t(ctx, "admin.workflows.retry") }
+				}
+			</form>
+		}
+		if act.CanRetry && d.Run.State != "COMPLETED" && d.Run.State != "FAILED" && d.Run.State != "CANCELLED" {
+			<form method="post" action={ kit.SafeURL(recordHref(sectionPath(Workflows), d.Run.ID) + "/wake") } data-on:submit__prevent="@post(el.action, {contentType: 'form', retryMaxCount: 0})">
+				@kit.Button(kit.ButtonProps{Type: "submit", Variant: kit.ButtonOutline, Size: kit.ButtonSm}) {
+					{ t(ctx, "admin.workflows.wake") }
+				}
+			</form>
+		}
+		if act.CanCancel && d.Run.State != "COMPLETED" && d.Run.State != "FAILED" && d.Run.State != "CANCELLED" && !d.Run.CancelRequested {
+			<form method="post" action={ kit.SafeURL(recordHref(sectionPath(Workflows), d.Run.ID) + "/cancel") } data-on:submit__prevent="@post(el.action, {contentType: 'form', retryMaxCount: 0})">
+				@kit.Button(kit.ButtonProps{Type: "submit", Variant: kit.ButtonOutline, Size: kit.ButtonSm}) {
+					{ t(ctx, "admin.workflows.cancel") }
+				}
+			</form>
+		}
+		if act.CanInspect {
+			<form method="post" action={ kit.SafeURL(recordHref(sectionPath(Workflows), d.Run.ID) + "/payload") } data-on:submit__prevent="@post(el.action, {contentType: 'form', retryMaxCount: 0})">
+				@kit.Button(kit.ButtonProps{Type: "submit", Variant: kit.ButtonOutline, Size: kit.ButtonSm}) {
+					{ t(ctx, "admin.workflows.payload.reveal") }
+				}
+			</form>
+		}
+	</div>
+	if d.Mermaid != "" {
+		<section class="flex flex-col gap-2">
+			<h3 class="text-sm font-semibold text-foreground">{ t(ctx, "admin.workflows.diagram") }</h3>
+			@kit.Diagram(kit.DiagramProps{Label: d.Run.Workflow, Bundle: mermaidBundle}) {
+				{ d.Mermaid }
+			}
+		</section>
+	}
+	if len(d.Run.ActiveWaits) > 0 {
+		<section class="flex flex-col gap-2">
+			<h3 class="text-sm font-semibold text-foreground">{ t(ctx, "admin.workflows.waits") }</h3>
+			@kit.DataTable(kit.DataTableProps{
+				ID: "admin-wf-waits",
+				Columns: []kit.DataColumn{
+					{Label: t(ctx, "admin.workflows.token")},
+					{Label: t(ctx, "admin.workflows.assignee")},
+					{Label: t(ctx, "admin.workflows.timeout")},
+				},
+			}) {
+				for _, w := range d.Run.ActiveWaits {
+					@kit.TR(kit.TRProps{}) {
+						@kit.TD(kit.TDProps{Class: "fc-code"}) {
+							{ w.Token }
+						}
+						@kit.TD(kit.TDProps{}) {
+							if w.AssigneePrincipal != "" {
+								{ w.AssigneePrincipal }
+							} else {
+								{ w.AssigneeRole }
+							}
+						}
+						@kit.TD(kit.TDProps{}) {
+							if w.TimeoutAt != "" {
+								@kit.LocalTime(kit.LocalTimeProps{At: at(w.TimeoutAt)})
+							}
+						}
+					}
+				}
+			}
+		</section>
+	}
+	<section class="flex flex-col gap-2">
+		<h3 class="text-sm font-semibold text-foreground">{ t(ctx, "admin.workflows.waterfall") }</h3>
+		@kit.DataTable(kit.DataTableProps{
+			ID: "admin-wf-transitions",
+			Columns: []kit.DataColumn{
+				{Label: t(ctx, "admin.workflows.seq")},
+				{Label: t(ctx, "admin.workflows.current_state")},
+				{Label: t(ctx, "admin.workflows.outcome")},
+				{Label: t(ctx, "admin.workflows.next")},
+				{Label: t(ctx, "admin.workflows.attempts"), Class: "text-right"},
+				{Label: t(ctx, "admin.workflows.duration"), Class: "text-right"},
+			},
+			Empty: emptyIf(len(d.Transitions) == 0, t(ctx, "admin.workflows.no_transitions")),
+		}) {
+			for _, tr := range d.Transitions {
+				@kit.TR(kit.TRProps{}) {
+					@kit.TD(kit.TDProps{}) {
+						{ strconv.Itoa(int(tr.Seq)) }
+					}
+					@kit.TD(kit.TDProps{Class: "fc-code"}) {
+						{ tr.StateName }
+					}
+					@kit.TD(kit.TDProps{}) {
+						{ tr.Outcome }
+					}
+					@kit.TD(kit.TDProps{Class: "fc-code"}) {
+						{ tr.NextState }
+					}
+					@kit.TD(kit.TDProps{Class: "text-right"}) {
+						{ strconv.Itoa(int(tr.Attempts)) }
+					}
+					@kit.TD(kit.TDProps{Class: "text-right"}) {
+						{ strconv.FormatInt(tr.DurationMs, 10) + "ms" }
+					}
+				}
+			}
+		}
+	</section>
+}
+
+templ workflowPayloadDialog(p wfPayloadView) {
+	<div id={ wfPayloadDialogID } class="flex flex-col gap-3 rounded-md border border-border bg-card p-4">
+		<h3 class="text-sm font-semibold text-foreground">{ t(ctx, "admin.workflows.payload.title") }</h3>
+		<p class="text-sm text-muted-foreground">{ t(ctx, "admin.workflows.payload.description") }</p>
+		if p.Purged {
+			<p class="text-sm text-muted-foreground">{ t(ctx, "admin.workflows.payload.purged") }</p>
+		} else {
+			if s := prettyAny(p.Input); s != "" {
+				<div>
+					<h4 class="text-xs font-medium text-muted-foreground">{ t(ctx, "admin.workflows.payload.input") }</h4>
+					<pre class="fc-code-block mt-1"><code>{ s }</code></pre>
+				</div>
+			}
+			if s := prettyAny(p.Data); s != "" {
+				<div>
+					<h4 class="text-xs font-medium text-muted-foreground">{ t(ctx, "admin.workflows.payload.data") }</h4>
+					<pre class="fc-code-block mt-1"><code>{ s }</code></pre>
+				</div>
+			}
+			if s := prettyAny(p.PinnedFlags); s != "" {
+				<div>
+					<h4 class="text-xs font-medium text-muted-foreground">{ t(ctx, "admin.workflows.payload.flags") }</h4>
+					<pre class="fc-code-block mt-1"><code>{ s }</code></pre>
+				</div>
+			}
+			if s := prettyAny(p.Output); s != "" {
+				<div>
+					<h4 class="text-xs font-medium text-muted-foreground">{ t(ctx, "admin.workflows.payload.output") }</h4>
+					<pre class="fc-code-block mt-1"><code>{ s }</code></pre>
+				</div>
+			}
+		}
+	</div>
+}

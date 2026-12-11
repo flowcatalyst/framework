@@ -1,0 +1,51 @@
+{
+  "description": "Deterministic Mermaid stateDiagram-v2 generation for durable workflows (docs/contracts/workflows.md section 5). Every language implementation produces the exact lines below for the same declared state machine graph.",
+  "cases": [
+    {
+      "name": "expense approval with wait, escalation, external payout, and compensation",
+      "workflow": "approve-expense",
+      "initial": "notify-manager",
+      "states": [
+        {
+          "name": "notify-manager",
+          "label": "Notify manager",
+          "kind": "TX",
+          "transitions": ["await-approval"]
+        },
+        {
+          "name": "await-approval",
+          "label": "Awaiting manager decision",
+          "kind": "WAIT",
+          "transitions": ["mark-rejected", "payout"],
+          "timeoutTarget": "escalate"
+        },
+        {
+          "name": "escalate",
+          "label": "Escalate to director",
+          "kind": "TX",
+          "transitions": ["await-approval"]
+        },
+        {
+          "name": "mark-rejected",
+          "label": "Record rejection",
+          "kind": "TX",
+          "terminal": true
+        },
+        {
+          "name": "payout",
+          "label": "Transfer payout",
+          "kind": "EXTERNAL",
+          "terminal": true,
+          "errorTarget": "compensate"
+        },
+        {
+          "name": "compensate",
+          "label": "Mark payout failed",
+          "kind": "TX",
+          "terminal": true
+        }
+      ],
+      "expected": "stateDiagram-v2\n    [*] --> notify-manager\n    state \"Notify manager\" as notify-manager\n    state \"Awaiting manager decision\" as await-approval\n    state \"Escalate to director\" as escalate\n    state \"Record rejection\" as mark-rejected\n    state \"Transfer payout\" as payout\n    state \"Mark payout failed\" as compensate\n    notify-manager --> await-approval\n    await-approval --> mark-rejected\n    await-approval --> payout\n    await-approval --> escalate : timeout\n    escalate --> await-approval\n    mark-rejected --> [*]\n    payout --> [*]\n    payout --> compensate : on error\n    compensate --> [*]\n"
+    }
+  ]
+}

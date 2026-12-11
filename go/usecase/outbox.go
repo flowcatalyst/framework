@@ -389,6 +389,8 @@ func DispatchJobPayload(cx fw.Context, id string, j DispatchJob) string {
 	if j.expiresAt != nil {
 		o.str("expiresAt", javafmt.Instant(*j.expiresAt))
 	}
+	optional(&o, "dispatchPoolCode", j.dispatchPoolCode)
+	optional(&o, "connectionCode", j.connectionCode)
 	return o.done()
 }
 

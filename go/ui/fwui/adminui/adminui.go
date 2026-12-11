@@ -45,6 +45,7 @@ const (
 	Roles      = "roles"
 	Users      = "users"
 	Activity   = "activity"
+	Workflows  = "workflows"
 )
 
 // Base is the admin area's path; every section's path is it or under it (admin contract section 2).
@@ -57,11 +58,11 @@ const DefaultPageSize = 25
 // stays far below it).
 const maxResponse = 8 << 20
 
-var standardIDs = []string{About, Config, EventTypes, Roles, Users, Activity}
+var standardIDs = []string{About, Config, EventTypes, Roles, Users, Activity, Workflows}
 
 // standardIcons are the sprite's icons of the standard sections.
 var standardIcons = map[string]string{
-	About: "info", Config: "settings", EventTypes: "zap", Roles: "key-round", Users: "users", Activity: "history",
+	About: "info", Config: "settings", EventTypes: "zap", Roles: "key-round", Users: "users", Activity: "history", Workflows: "git-branch",
 }
 
 // required are the operations a standard section must serve for its page.
@@ -72,6 +73,7 @@ var required = map[string][]string{
 	Roles:      {"listAdminRoles", "getAdminRole"},
 	Users:      {"listAdminUsers", "getAdminUser", "listAdminInvitations"},
 	Activity:   {"listAdminEvents", "getAdminEvent", "listAdminDispatchJobs", "getAdminDispatchJob"},
+	Workflows:  {"listAdminWorkflows", "getAdminWorkflow"},
 }
 
 // Option changes how [New] builds the pages.
@@ -196,6 +198,12 @@ func (p *Pages) register() {
 	page(Activity, "GET /admin/activity", p.activity)
 	page(Activity, "GET /admin/activity/events/{id}", p.event)
 	page(Activity, "GET /admin/activity/jobs/{id}", p.job)
+	page(Workflows, "GET /admin/workflows", p.workflows)
+	page(Workflows, "GET /admin/workflows/{id}", p.workflow)
+	page(Workflows, "POST /admin/workflows/{id}/retry", p.workflowRetry, form)
+	page(Workflows, "POST /admin/workflows/{id}/wake", p.workflowWake, form)
+	page(Workflows, "POST /admin/workflows/{id}/cancel", p.workflowCancel, form)
+	page(Workflows, "POST /admin/workflows/{id}/payload", p.workflowPayload, form)
 }
 
 // pageHandler serves one route of a section, for a viewer the gate let through.

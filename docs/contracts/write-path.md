@@ -569,9 +569,10 @@ flowcatalyst-go `054aeaaf`, read in `internal/platform/shared/sdk/dispatch_jobs_
 - **A timer cannot be taken back.** The framework has no cancel. The handler decides from the state
   it finds and answers `Ack` when there is nothing left to do (a no-change use case, section 3); an
   `idempotencyKey` keeps a use case that runs twice from setting the timer twice.
-- Not written, although the batch item now has them: `dispatchPoolCode`, `connectionCode` (a pool
-  or connection named by code instead of by id). Open: they would let a job name what the
-  definitions declare, where today it needs the platform's generated id.
+- **`dispatchPoolCode` and `connectionCode`** *(amended 2026-12-11, Go `usecase.DispatchPoolCode` and `usecase.ConnectionCode`)*:
+  name a dispatch pool or connection by code instead of by platform id, written after `expiresAt` in the
+  platform's `BatchItem` order (`... scheduledFor, expiresAt, dispatchPoolCode, connectionCode`). Each must
+  be 1 to 100 non-blank characters and cannot be set together with its corresponding id option.
 - Vectors: the scheduled and bounded jobs and the two refusals are in their own file,
   `conformance/outbox/outbox-timers.json` (same layout as `outbox.json`), written by Java's
   `OutboxConformanceTest` and compared by Go's `TestOutboxTimersVector`. Not in `outbox.json`, as

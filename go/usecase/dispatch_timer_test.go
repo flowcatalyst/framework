@@ -76,3 +76,31 @@ func TestTheTimerFieldsAreChecked(t *testing.T) {
 		t.Errorf("an expiry alone was refused: %v", err)
 	}
 }
+
+func TestDispatchPoolAndConnectionCodes(t *testing.T) {
+	t.Parallel()
+	cx := fw.ContextFor(fw.MustClientID("acme"))
+	due := time.Date(2026, 12, 6, 9, 30, 0, 0, time.UTC)
+	j, err := usecase.NewDispatchJob("test:things:remind", "https://hooks.example.com/n",
+		usecase.ScheduledFor(due),
+		usecase.DispatchPoolCode("workflows"),
+		usecase.ConnectionCode("app-conn"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := usecase.DispatchJobPayload(cx, "job-1", j)
+	want := `"scheduledFor":"2026-12-06T09:30:00Z","dispatchPoolCode":"workflows","connectionCode":"app-conn"}`
+	if !strings.HasSuffix(got, want) {
+		t.Errorf("payload\n got %s\nwant suffix %s", got, want)
+	}
+	for name, opts := range map[string][]usecase.JobOption{
+		"both pool id and code": {usecase.DispatchPoolID("pool1"), usecase.DispatchPoolCode("workflows")},
+		"blank pool code":       {usecase.DispatchPoolCode("   ")},
+		"both conn id and code": {usecase.ConnectionID("conn1"), usecase.ConnectionCode("app-conn")},
+		"blank conn code":       {usecase.ConnectionCode("   ")},
+	} {
+		if _, err := usecase.NewDispatchJob("test:things:remind", "https://hooks.example.com/n", opts...); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}

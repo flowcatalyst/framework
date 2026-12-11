@@ -14,6 +14,7 @@
 //   - writeboundary: HTTP handlers and usecase Execute methods do not write directly to PostgreSQL.
 //   - opparams: typed HTTP parameters read with Value(in.Params) are declared on the bound Operation.
 //   - gorecover: application goroutines (go / errgroup.Group.Go) install defer recover().
+//   - workflowdet: workflow state handlers use s.Now() instead of time.Now() and avoid global math/rand.
 package main
 
 import (
@@ -24,6 +25,7 @@ import (
 	"github.com/flowcatalyst/framework/go/cmd/fwvet/mustliteral"
 	"github.com/flowcatalyst/framework/go/cmd/fwvet/nosink"
 	"github.com/flowcatalyst/framework/go/cmd/fwvet/opparams"
+	"github.com/flowcatalyst/framework/go/cmd/fwvet/workflowdet"
 	"github.com/flowcatalyst/framework/go/cmd/fwvet/writeboundary"
 )
 
@@ -35,5 +37,6 @@ func main() {
 		writeboundary.Analyzer,
 		opparams.Analyzer,
 		gorecover.Analyzer,
+		workflowdet.Analyzer,
 	)
 }
