@@ -4712,4 +4712,165 @@ public final class Props {
       return new Button("outline", "sm", null, null, false, "ban", null, attrs);
     }
   }
+
+  /**
+   * One business-facing milestone in {@link WorkflowProgress}.
+   *
+   * @param key stable stage key
+   * @param label human-readable milestone label
+   * @param status {@code done}, {@code current}, {@code failed}, or {@code pending}
+   */
+  public record WorkflowStage(String key, String label, String status) {
+    /**
+     * Badge variant for this stage's status.
+     *
+     * @return badge variant
+     */
+    public String badgeVariant() {
+      return switch (status) {
+        case "done" -> "success";
+        case "current" -> "info";
+        case "failed" -> "destructive";
+        default -> "outline";
+      };
+    }
+  }
+
+  /**
+   * Business-facing milestone progress component for a durable workflow run.
+   *
+   * @param id root element id
+   * @param title optional title (falls back to {@code kit.workflow.title})
+   * @param state workflow run state ({@code QUEUED}, {@code RUNNING}, {@code SLEEPING},
+   *     {@code WAITING}, {@code RETRYING}, {@code COMPLETED}, {@code FAILED}, or {@code CANCELLED})
+   * @param stages ordered business milestones
+   * @param waitLabel optional human-readable wait description shown while {@code WAITING}
+   * @param errorMessage optional error summary shown when {@code FAILED}
+   * @param live optional local SSE path that patches the component while active
+   * @param cls optional extra CSS classes
+   */
+  public record WorkflowProgress(
+      String id,
+      @Nullable String title,
+      String state,
+      @Nullable List<WorkflowStage> stages,
+      @Nullable String waitLabel,
+      @Nullable String errorMessage,
+      @Nullable String live,
+      @Nullable String cls) {
+
+    private static final java.util.List<String> STATES =
+        java.util.List.of(
+            "QUEUED", "RUNNING", "SLEEPING", "WAITING", "RETRYING", "COMPLETED", "FAILED", "CANCELLED");
+
+    /**
+     * Validated workflow state.
+     *
+     * @return the state
+     */
+    public String checkedState() {
+      if (!STATES.contains(state)) {
+        throw new IllegalArgumentException("unknown workflow state: " + state);
+      }
+      return state;
+    }
+
+    /**
+     * Whether the workflow run is still active (non-terminal).
+     *
+     * @return true when not COMPLETED, FAILED, or CANCELLED
+     */
+    public boolean active() {
+      String s = checkedState();
+      return !s.equals("COMPLETED") && !s.equals("FAILED") && !s.equals("CANCELLED");
+    }
+
+    /**
+     * Lowercase {@code data-state} attribute value.
+     *
+     * @return state in lower case
+     */
+    public String stateAttr() {
+      return checkedState().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * Tag severity for the workflow state.
+     *
+     * @return tag severity
+     */
+    public String severity() {
+      return switch (checkedState()) {
+        case "RUNNING" -> "info";
+        case "WAITING", "RETRYING" -> "warn";
+        case "COMPLETED" -> "success";
+        case "FAILED" -> "danger";
+        default -> "secondary";
+      };
+    }
+
+    /**
+     * Localised state label.
+     *
+     * @return state text
+     */
+    public String stateText() {
+      return switch (checkedState()) {
+        case "QUEUED" -> Kit.t("kit.workflow.state.queued");
+        case "RUNNING" -> Kit.t("kit.workflow.state.running");
+        case "SLEEPING" -> Kit.t("kit.workflow.state.sleeping");
+        case "WAITING" -> Kit.t("kit.workflow.state.waiting");
+        case "RETRYING" -> Kit.t("kit.workflow.state.retrying");
+        case "COMPLETED" -> Kit.t("kit.workflow.state.completed");
+        case "FAILED" -> Kit.t("kit.workflow.state.failed");
+        default -> Kit.t("kit.workflow.state.cancelled");
+      };
+    }
+
+    /**
+     * Element id for the title span.
+     *
+     * @return root id + {@code -title}
+     */
+    public String titleId() {
+      return Markup.id(id) + "-title";
+    }
+
+    /**
+     * Title text, falling back to {@code kit.workflow.title}.
+     *
+     * @return title text
+     */
+    public String titleText() {
+      String t = Markup.nz(title);
+      return t == null ? Kit.t("kit.workflow.title") : t;
+    }
+
+    /**
+     * Local SSE path while active.
+     *
+     * @return path or null
+     */
+    public @Nullable String livePath() {
+      return Markup.nz(live) == null || !active() ? null : Markup.path(live);
+    }
+
+    /**
+     * Datastar live init expression when {@link #livePath()} is present.
+     *
+     * @return expression or null
+     */
+    public @Nullable String liveInit() {
+      return livePath() == null ? null : "@get(el.dataset.liveUrl, {retry: 'always'})";
+    }
+
+    /**
+     * Non-null list of stages.
+     *
+     * @return stages list
+     */
+    public java.util.List<WorkflowStage> stageList() {
+      return stages == null ? java.util.List.of() : stages;
+    }
+  }
 }

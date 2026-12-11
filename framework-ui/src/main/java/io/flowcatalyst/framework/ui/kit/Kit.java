@@ -1482,4 +1482,15 @@ public final class Kit {
   public static Content longRun(Props.LongRun p) {
     return component("long_run", params(p));
   }
+
+  /**
+   * Business-facing milestone stepper for a durable workflow run, patched over Datastar SSE while
+   * active.
+   *
+   * @param p props
+   * @return the component
+   */
+  public static Content workflowProgress(Props.WorkflowProgress p) {
+    return component("workflow_progress", params(p));
+  }
 }
