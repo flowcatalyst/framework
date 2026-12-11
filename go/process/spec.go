@@ -244,24 +244,42 @@ func Define[S any](code string) *Builder[S] {
 	}
 }
 
-func (b *Builder[S]) Name(name string) *Builder[S]               { b.spec.name = name; return b }
-func (b *Builder[S]) Description(desc string) *Builder[S]        { b.spec.description = desc; return b }
-func (b *Builder[S]) Scenario(scenarioCode string) *Builder[S]   { b.spec.scenarioCode = scenarioCode; return b }
-func (b *Builder[S]) InitialState(state string) *Builder[S]      { b.spec.initialState = state; return b }
-func (b *Builder[S]) Stage(key, label string) *Builder[S]        { b.spec.stages = append(b.spec.stages, Stage{Key: key, Label: label}); return b }
-func (b *Builder[S]) ClientScoped(codes ...string) *Builder[S]   { b.spec.availability = "CLIENT_SCOPED"; b.spec.clientCodes = append(b.spec.clientCodes, codes...); return b }
+func (b *Builder[S]) Name(name string) *Builder[S]        { b.spec.name = name; return b }
+func (b *Builder[S]) Description(desc string) *Builder[S] { b.spec.description = desc; return b }
+
+func (b *Builder[S]) Scenario(scenarioCode string) *Builder[S] {
+	b.spec.scenarioCode = scenarioCode
+	return b
+}
+
+func (b *Builder[S]) InitialState(state string) *Builder[S] { b.spec.initialState = state; return b }
+
+func (b *Builder[S]) Stage(key, label string) *Builder[S] {
+	b.spec.stages = append(b.spec.stages, Stage{Key: key, Label: label})
+	return b
+}
+
+func (b *Builder[S]) ClientScoped(codes ...string) *Builder[S] {
+	b.spec.availability = "CLIENT_SCOPED"
+	b.spec.clientCodes = append(b.spec.clientCodes, codes...)
+	return b
+}
+
 func (b *Builder[S]) DispatchTarget(code, conn string) *Builder[S] {
 	b.spec.dispatchTargets = append(b.spec.dispatchTargets, DispatchTarget{Code: code, Connection: conn})
 	return b
 }
+
 func (b *Builder[S]) State(name string, stage string, timeout *StateTimeout) *Builder[S] {
 	b.spec.states[name] = StateDef{Name: name, Stage: stage, Timeout: timeout}
 	return b
 }
+
 func (b *Builder[S]) Terminal(name string, outcome TerminalOutcome) *Builder[S] {
 	b.spec.states[name] = StateDef{Name: name, Terminal: true, Outcome: outcome}
 	return b
 }
+
 func (b *Builder[S]) Barrier(state string, requireAll []string, to, label string) *Builder[S] {
 	b.spec.barriers = append(b.spec.barriers, BarrierDef{State: state, RequireAll: slices.Clone(requireAll), To: to, Label: label})
 	return b
