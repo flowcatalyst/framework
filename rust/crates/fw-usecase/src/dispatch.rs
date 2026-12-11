@@ -108,6 +108,8 @@ pub struct DispatchJob {
     idempotency_key: Option<String>,
     scheduled_for: Option<Timestamp>,
     expires_at: Option<Timestamp>,
+    dispatch_pool_code: Option<String>,
+    connection_code: Option<String>,
 }
 
 /// Builds a [`DispatchJob`]; [`DispatchJobBuilder::build`] validates.
@@ -211,6 +213,8 @@ impl DispatchJob {
                 idempotency_key: None,
                 scheduled_for: None,
                 expires_at: None,
+                dispatch_pool_code: None,
+                connection_code: None,
             },
             source_set: false,
             payload_error: None,
@@ -239,6 +243,18 @@ impl DispatchJob {
     #[must_use]
     pub fn expires_at(&self) -> Option<Timestamp> {
         self.expires_at
+    }
+
+    /// The portable dispatch pool code, when one was given.
+    #[must_use]
+    pub fn dispatch_pool_code(&self) -> Option<&str> {
+        self.dispatch_pool_code.as_deref()
+    }
+
+    /// The portable connection code, when one was given.
+    #[must_use]
+    pub fn connection_code(&self) -> Option<&str> {
+        self.connection_code.as_deref()
     }
 
     fn validate(&self) -> Result<(), DispatchJobError> {
@@ -301,6 +317,22 @@ impl DispatchJob {
             && expires_at <= scheduled_for
         {
             return e("expiresAt must be after scheduledFor".to_owned());
+        }
+        for (field, v) in [
+            ("dispatchPoolCode", &self.dispatch_pool_code),
+            ("connectionCode", &self.connection_code),
+        ] {
+            if v.as_deref()
+                .is_some_and(|code| code.trim().is_empty() || len(code) > 100)
+            {
+                return e(format!("{field} must be 1 to 100 non-blank characters"));
+            }
+        }
+        if self.dispatch_pool_id.is_some() && self.dispatch_pool_code.is_some() {
+            return e("dispatchPoolId and dispatchPoolCode are mutually exclusive".to_owned());
+        }
+        if self.connection_id.is_some() && self.connection_code.is_some() {
+            return e("connectionId and connectionCode are mutually exclusive".to_owned());
         }
         for (field, v) in [
             ("sequence", self.sequence),
@@ -390,6 +422,10 @@ impl DispatchJob {
             scheduled_for: Option<String>,
             #[serde(skip_serializing_if = "Option::is_none")]
             expires_at: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            dispatch_pool_code: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            connection_code: Option<&'a str>,
         }
         serde_json::to_string(&Item {
             id,
@@ -427,6 +463,8 @@ impl DispatchJob {
             idempotency_key: self.idempotency_key.as_deref(),
             scheduled_for: self.scheduled_for.map(instant_text),
             expires_at: self.expires_at.map(instant_text),
+            dispatch_pool_code: self.dispatch_pool_code.as_deref(),
+            connection_code: self.connection_code.as_deref(),
         })
     }
 }
@@ -630,6 +668,22 @@ impl DispatchJobBuilder {
     #[must_use]
     pub fn expires_at(mut self, at: Timestamp) -> Self {
         self.job.expires_at = Some(at);
+        self
+    }
+
+    /// Names the dispatch pool by its portable code instead of a platform id (write-path contract
+    /// section 7a). Mutually exclusive with [`Self::dispatch_pool_id`].
+    #[must_use]
+    pub fn dispatch_pool_code(mut self, code: &str) -> Self {
+        self.job.dispatch_pool_code = Some(code.to_owned());
+        self
+    }
+
+    /// Names the connection by its portable code instead of a platform id (write-path contract
+    /// section 7a). Mutually exclusive with [`Self::connection_id`].
+    #[must_use]
+    pub fn connection_code(mut self, code: &str) -> Self {
+        self.job.connection_code = Some(code.to_owned());
         self
     }
 

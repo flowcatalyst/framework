@@ -1,0 +1,36 @@
+//! Explicit state-machine durable workflows (`docs/contracts/workflows.md`).
+//!
+//! A workflow is declared as an explicit finite state machine ([`WorkflowKind`] + [`WorkflowSpec`])
+//! with three state kinds:
+//!
+//! - [`StateKind::Tx`]: executes inside the engine's PostgreSQL transaction so domain writes
+//!   commit atomically with the transition.
+//! - [`StateKind::External`]: executes outside any database transaction (for HTTP calls and
+//!   external side effects) with configurable retries, `RetryAfter`, `Fatal`, and
+//!   `on_permanent_failure` compensation transitions.
+//! - [`StateKind::Wait`]: parks the run waiting for one or more typed signals ([`Token`] /
+//!   [`TokenRef`]) and/or an optional timeout transition.
+//!
+//! Graphs are validated at registration (reachability, undeclared targets, stage keys, retry and
+//! timeout bounds) and produce deterministic Mermaid `stateDiagram-v2` diagrams matching
+//! `conformance/workflows/mermaid.json` byte for byte.
+
+mod engine;
+mod kind;
+pub mod testing;
+
+pub use engine::{
+    CODE_ALREADY_ACTIVE, CODE_CANCELLED, CODE_INVALID_TRANSITION, CODE_LIMIT,
+    CODE_PAYLOAD_TOO_LARGE, CODE_STEP_FAILED, CODE_TIMED_OUT, CODE_TOKEN_IN_USE,
+    CODE_UNKNOWN_STATE, CODE_WAIT_NOT_FOUND, DefinitionSummary, ENDPOINT_NAME, ID_PREFIX,
+    ListFilter, MODULE_ID, PayloadView, PendingWait, ResumeOptions, Resumed, RunDetail, RunPage,
+    RunView, StartOptions, Started, TransitionView, WaitView, WorkflowConfig, WorkflowDefinitions,
+    WorkflowDelivery, WorkflowDisposition, WorkflowEnded, WorkflowError, WorkflowEventTypeDef,
+    WorkflowProcessDef, Workflows, ended_event_type, job_code_pattern, migration_set, process_code,
+    serve_workflows, tables, topic_pattern, workflow_definitions,
+};
+pub use kind::{
+    DEFAULT_STEP_TIMEOUT, ExternalContext, LastError, MAX_STEP_RETRIES, MAX_STEP_TIMEOUT, RunMeta,
+    RunState, SignalContext, Stage, StateError, StateKind, StateName, StateOptions, Token,
+    TokenRef, Transition, TxContext, WaitMeta, WaitSpec, WorkflowKind, WorkflowSpec,
+};

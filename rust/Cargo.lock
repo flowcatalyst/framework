@@ -2136,6 +2136,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "fw-workflow"
+version = "0.3.1"
+dependencies = [
+ "fw-core",
+ "fw-db",
+ "fw-flowcatalyst",
+ "fw-partitions",
+ "fw-test",
+ "fw-trace",
+ "fw-usecase",
+ "jiff 1.0.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
