@@ -146,4 +146,5 @@ fw-metering = { path = "crates/fw-metering" }
 fw-mcp = { path = "crates/fw-mcp" }
 fw-longrun = { path = "crates/fw-longrun" }
 fw-workflow = { path = "crates/fw-workflow" }
+fw-process = { path = "crates/fw-process" }
 fw-client-lifecycle = { path = "crates/fw-client-lifecycle" }
