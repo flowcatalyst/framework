@@ -53,6 +53,8 @@ import org.jspecify.annotations.Nullable;
  * @param scheduledFor the platform does not deliver the job before this instant, or null to deliver
  *     it at once (a durable timer)
  * @param expiresAt the platform does not deliver the job after this instant, or null for no bound
+ * @param dispatchPoolCode portable dispatch pool code (mutually exclusive with dispatchPoolId), or null
+ * @param connectionCode portable connection code (mutually exclusive with connectionId), or null
  */
 public record DispatchJob(
     @Nullable String id,
@@ -81,7 +83,9 @@ public record DispatchJob(
     @Nullable String connectionId,
     @Nullable String idempotencyKey,
     @Nullable Instant scheduledFor,
-    @Nullable Instant expiresAt) {
+    @Nullable Instant expiresAt,
+    @Nullable String dispatchPoolCode,
+    @Nullable String connectionCode) {
 
   /** The platform's job kinds. */
   public enum Kind {
@@ -156,6 +160,15 @@ public record DispatchJob(
     if (scheduledFor != null && expiresAt != null && !expiresAt.isAfter(scheduledFor)) {
       throw new IllegalArgumentException("expiresAt must be after scheduledFor");
     }
+    optionalCode("dispatchPoolCode", dispatchPoolCode);
+    optionalCode("connectionCode", connectionCode);
+    if (dispatchPoolId != null && dispatchPoolCode != null) {
+      throw new IllegalArgumentException(
+          "dispatchPoolId and dispatchPoolCode are mutually exclusive");
+    }
+    if (connectionId != null && connectionCode != null) {
+      throw new IllegalArgumentException("connectionId and connectionCode are mutually exclusive");
+    }
     positive("sequence", sequence);
     positive("timeoutSeconds", timeoutSeconds);
     positive("maxRetries", maxRetries);
@@ -206,6 +219,12 @@ public record DispatchJob(
     }
   }
 
+  private static void optionalCode(String field, @Nullable String value) {
+    if (value != null && (value.isBlank() || value.length() > 100)) {
+      throw new IllegalArgumentException(field + " must be 1 to 100 non-blank characters");
+    }
+  }
+
   private static void platformId(String field, @Nullable String value) {
     if (value != null && !PLATFORM_ID.matcher(value).matches()) {
       throw new IllegalArgumentException(field + " must match [0-9A-Za-z_-]{1,17}");
@@ -250,6 +269,8 @@ public record DispatchJob(
     private @Nullable String idempotencyKey;
     private @Nullable Instant scheduledFor;
     private @Nullable Instant expiresAt;
+    private @Nullable String dispatchPoolCode;
+    private @Nullable String connectionCode;
 
     private Builder(String code, URI targetUrl) {
       this.code = code;
@@ -558,6 +579,30 @@ public record DispatchJob(
       return this;
     }
 
+    /**
+     * Names the dispatch pool by its portable code instead of a platform id (write-path contract
+     * section 7a). Mutually exclusive with {@link #dispatchPoolId}.
+     *
+     * @param value non-blank code, 1 to 100 characters
+     * @return this builder
+     */
+    public Builder dispatchPoolCode(String value) {
+      this.dispatchPoolCode = value;
+      return this;
+    }
+
+    /**
+     * Names the connection by its portable code instead of a platform id (write-path contract
+     * section 7a). Mutually exclusive with {@link #connectionId}.
+     *
+     * @param value non-blank code, 1 to 100 characters
+     * @return this builder
+     */
+    public Builder connectionCode(String value) {
+      this.connectionCode = value;
+      return this;
+    }
+
     private static Instant instant(String field, @Nullable Instant value) {
       if (value == null) {
         throw new IllegalArgumentException(field + " must be an instant, not null");
@@ -604,7 +649,9 @@ public record DispatchJob(
           connectionId,
           idempotencyKey,
           scheduledFor,
-          expiresAt);
+          expiresAt,
+          dispatchPoolCode,
+          connectionCode);
     }
   }
 }

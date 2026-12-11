@@ -249,6 +249,8 @@ public final class OutboxWriter implements Sink {
     if (job.expiresAt() != null) {
       payload.put("expiresAt", job.expiresAt().toString());
     }
+    putIfSet(payload, "dispatchPoolCode", job.dispatchPoolCode());
+    putIfSet(payload, "connectionCode", job.connectionCode());
     return payload;
   }
 
