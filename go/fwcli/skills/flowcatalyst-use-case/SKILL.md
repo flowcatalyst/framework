@@ -80,7 +80,13 @@ fail where it should be acknowledged.
   filter on `client_id`. The runner refuses a plan that crosses clients, but a query that forgets
   the filter leaks data.
 - **Every `UPDATE` and `DELETE` of an aggregate matches `id`, `client_id` and `version`.** Without
-  the version guard, concurrent edits overwrite each other silently.
+  the version guard, concurrent edits overwrite each other silently. In Go, `fwvet`'s
+  `versioncheck` analyzer flags `Repository.Update` and `Repository.Delete` implementations that
+  touch `pgx.Tx` while discarding `usecase.VersionCheck`.
+- **Model domain commands, not CRUD `PATCH` updates.** The framework intentionally omits a
+  three-state `Patch<T>` (`Absent` / `Null` / `Value`) type: express state changes as explicit
+  task-based commands (`ClearDeliveryNote`, `AssignDriver`, `CancelOrder`) or full master-data
+  saves with `expectedVersion`.
 - **Check client-supplied expected versions on human edit forms.** Reloading in `Execute` guards
   in-flight DB races, not two people submitting from the same stale screen. Pass the version the
   caller read and check it with `loaded.RequireVersion(expected)` / `usecase.RequireVersion` (Go),

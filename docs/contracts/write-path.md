@@ -55,6 +55,18 @@ against the loaded aggregate using the framework's helper:
 A mismatch returns `CONFLICT` with code `STALE_AGGREGATE` (HTTP 409) and `expected` / `current` in
 the error details.
 
+### 2b. Why three-state `Patch<T>` is intentionally omitted
+
+The framework deliberately does **not** provide a three-state `Patch<T>` (`Absent` / `Null` / `Value`)
+type for partial resource updates. FlowCatalyst targets business-domain-centric, event-driven
+applications rather than CRUD APIs:
+
+- State changes are modelled as explicit, task-based domain commands (`CancelOrder`,
+  `ClearDeliveryNote`, `AssignDriver`, `ApproveQuote`) where intent is unambiguous and produces a
+  meaningful domain event.
+- Master-data or configuration saves (`SaveSite`, `SaveCarrier`) submit the complete representation
+  together with an optional expected version (section 2a), avoiding partial-merge ambiguity.
+
 ## 3. Use cases
 
 A use case is defined once, with:
