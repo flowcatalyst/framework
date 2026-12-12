@@ -3,9 +3,6 @@
 use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
 
 use ring::digest::{SHA256, digest};
-use serde::de::Error as DeError;
-use serde::ser::Error as SerError;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
@@ -15,7 +12,30 @@ pub const REDACTED: &str = "[protected]";
 /// Plaintext of a protected field while held in memory (`docs/contracts/data-protection.md` §5).
 ///
 /// - [`Display`] and [`Debug`] always redact as `[protected]`.
-/// - [`Serialize`] and [`Deserialize`] always fail without exposing the plaintext.
+/// - Deliberately implements **neither** `serde::Serialize` nor `serde::Deserialize`, so embedding
+///   a `ProtectedValue` in a serialized response DTO or event fails at compile time instead of at
+///   runtime:
+///
+/// ```compile_fail
+/// use fw_protect::ProtectedValue;
+/// use serde::Serialize;
+///
+/// #[derive(Serialize)]
+/// struct BadResponse {
+///     identity_number: ProtectedValue,
+/// }
+/// ```
+///
+/// ```compile_fail
+/// use fw_protect::ProtectedValue;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize)]
+/// struct BadRequest {
+///     identity_number: ProtectedValue,
+/// }
+/// ```
+///
 /// - [`PartialEq`] compares in constant time over SHA-256 digests so neither content nor length
 ///   leaks via timing.
 /// - Underlying bytes are zeroized on drop via `zeroize`.
@@ -73,19 +93,3 @@ impl PartialEq for ProtectedValue {
 }
 
 impl Eq for ProtectedValue {}
-
-impl Serialize for ProtectedValue {
-    fn serialize<S: Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
-        Err(S::Error::custom(
-            "ProtectedValue cannot be serialized; call reveal() where plaintext is required after a permission check",
-        ))
-    }
-}
-
-impl<'de> Deserialize<'de> for ProtectedValue {
-    fn deserialize<D: Deserializer<'de>>(_deserializer: D) -> Result<Self, D::Error> {
-        Err(D::Error::custom(
-            "ProtectedValue cannot be deserialized directly; construct via ProtectedValue::new",
-        ))
-    }
-}

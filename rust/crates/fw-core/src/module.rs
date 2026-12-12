@@ -71,6 +71,11 @@ pub(crate) const fn is_lower_code(text: &str) -> bool {
 }
 
 /// A part of an application: declares what it needs and hands back typed handles.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a framework `Module`",
+    label = "implement `fw_core::Module` with `id()` and `declare(...)`",
+    note = "register modules on `AppBuilder::module(...)` during declaration so settings, migrations, and commands are checked at startup"
+)]
 pub trait Module {
     /// The handles this module returns: proof of what it declared, read after configuration.
     type Declared;

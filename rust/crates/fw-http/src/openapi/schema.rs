@@ -222,6 +222,11 @@ impl Schema {
 
 /// Trait implemented by wire types (usually via `#[derive(ApiSchema)]`) so the OpenAPI 3.1
 /// emitter can produce deterministic schemas without reflection.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be described in the OpenAPI 3.1 document",
+    label = "derive `fw_http::openapi::ApiSchema` on `{Self}`",
+    note = "use dedicated wire DTOs (never domain aggregates or `ProtectedValue`) and derive `ApiSchema` alongside `Serialize`/`Deserialize`"
+)]
 pub trait ApiSchema: 'static {
     /// True only for `Option<T>`.
     const IS_OPTIONAL: bool = false;

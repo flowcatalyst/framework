@@ -103,7 +103,7 @@ fn metric_value(metrics: &Metrics, op: &str, outcome: &str) -> f64 {
 }
 
 #[test]
-fn protected_value_redacts_everywhere_and_refuses_serde() {
+fn protected_value_redacts_everywhere_and_compares_constant_time() {
     let secret_text = "8001015009087-SENSITIVE";
     let val = ProtectedValue::new(secret_text);
 
@@ -117,6 +117,7 @@ fn protected_value_redacts_everywhere_and_refuses_serde() {
     #[derive(Debug, Serialize)]
     struct Customer {
         id: &'static str,
+        #[serde(skip)]
         identity_number: ProtectedValue,
     }
 
@@ -131,14 +132,11 @@ fn protected_value_redacts_everywhere_and_refuses_serde() {
         "Debug missing redaction: {dbg}"
     );
 
-    let ser_err = serde_json::to_string(&val).unwrap_err();
-    assert!(!ser_err.to_string().contains(secret_text));
-
-    let struct_ser_err = serde_json::to_string(&c).unwrap_err();
-    assert!(!struct_ser_err.to_string().contains(secret_text));
-
-    let de_err = serde_json::from_str::<ProtectedValue>(&format!("\"{secret_text}\"")).unwrap_err();
-    assert!(!de_err.to_string().contains(secret_text));
+    // With #[serde(skip)] the struct serializes without the protected field.
+    assert_eq!(c.identity_number.reveal(), secret_text);
+    let json = serde_json::to_string(&c).unwrap();
+    assert!(!json.contains(secret_text));
+    assert!(!json.contains("identity_number"));
 
     // Constant-time equality.
     assert_eq!(val, ProtectedValue::new(secret_text));

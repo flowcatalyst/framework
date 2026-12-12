@@ -15,6 +15,11 @@ use crate::aggregate::{Aggregate, Loaded, VersionCheck};
 ///   the row count.
 ///
 /// Implementations write `async fn`; the futures must be `Send`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a `Repository<{A}>`",
+    label = "implement `fw_usecase::Repository<{A}>` with checked SQL",
+    note = "repositories filter every read/write by `client_id` and guard `update`/`delete` with `WHERE ... AND version = v.expected`"
+)]
 pub trait Repository<A: Aggregate>: Send + Sync {
     /// Loads an aggregate of the client, or none.
     fn find(

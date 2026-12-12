@@ -245,6 +245,11 @@ impl<E> Committed<E> {
 
 /// A use case: one business operation. `authorize` has no default, so a use case without an
 /// authorisation step does not compile.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a `UseCase`",
+    label = "implement `fw_usecase::UseCase` (with `validate`, `authorize`, and `execute`)",
+    note = "business data is written only through a `UseCase` or `LoadedUseCase` run by `UseCases`"
+)]
 pub trait UseCase: Send + Sync {
     /// The name.
     const NAME: UseCaseName;
@@ -293,6 +298,11 @@ pub trait UseCase: Send + Sync {
 ///
 /// Both `authorize` and `authorize_loaded` have no default so neither can be forgotten; return
 /// [`Grant::no_record_check()`] when a use case genuinely needs no record-level check.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a `LoadedUseCase`",
+    label = "implement `fw_usecase::LoadedUseCase` (with `validate`, `authorize`, `load`, `authorize_loaded`, and `execute`)",
+    note = "use `LoadedUseCase` when an operation acts on an existing record and needs record-level authorization or optimistic-locking version checks"
+)]
 pub trait LoadedUseCase: Send + Sync {
     /// The name.
     const NAME: UseCaseName;

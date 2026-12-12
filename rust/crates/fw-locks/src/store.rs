@@ -46,6 +46,11 @@ impl LockStoreError {
 /// expiry on the store's clock, increasing fencing tokens per key, owner-checked refresh and release
 /// that refuse an expired lease, no reentrance, acquire after expiry or release at once, immediate
 /// release.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a `LockStore`",
+    label = "use `DatabaseLockStore`, `RedisLockStore`, or `MemoryLockStore` (tests/local only)",
+    note = "multi-replica services must share a database or Redis lock store"
+)]
 pub trait LockStore: Send + Sync {
     /// Takes the key for `lease_ms` milliseconds if it is free or expired: the new fencing token,
     /// or `None` when it is held.

@@ -248,6 +248,11 @@ impl EventMetadata {
 ///     fn metadata(&self) -> &EventMetadata { &self.meta }
 /// }
 /// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a `DomainEvent`",
+    label = "implement `fw_usecase::DomainEvent` (and `serde::Serialize`) for `{Self}`",
+    note = "every committed use-case plan emits at least one domain event carrying `EventMetadata` and its business payload"
+)]
 pub trait DomainEvent: Serialize + Send + Sync {
     /// The event's type.
     const TYPE: EventType;
