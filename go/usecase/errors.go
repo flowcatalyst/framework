@@ -153,8 +153,26 @@ func Authorization(code ErrorCode, message string) *Error {
 // NotFound returns a NOT_FOUND error (404).
 func NotFound(code ErrorCode, message string) *Error { return newError(KindNotFound, code, message) }
 
+// StaleAggregateCode is the error code returned on an optimistic-locking conflict (HTTP 409).
+var StaleAggregateCode = MustErrorCode("STALE_AGGREGATE")
+
 // Conflict returns a CONFLICT error (409).
 func Conflict(code ErrorCode, message string) *Error { return newError(KindConflict, code, message) }
+
+// StaleAggregate returns a CONFLICT / STALE_AGGREGATE error (409) when a caller's expected version
+// does not match the aggregate's stored version (current == 0 when the record does not exist yet).
+func StaleAggregate(expected, current int64) *Error {
+	msg := fmt.Sprintf("The record changed since version %d (current version is %d); reload and try again.", expected, current)
+	if current == 0 {
+		msg = fmt.Sprintf("The record does not exist yet (expected version %d).", expected)
+	}
+	e := newError(KindConflict, StaleAggregateCode, msg)
+	e.details = map[string]string{
+		"expected": fmt.Sprintf("%d", expected),
+		"current":  fmt.Sprintf("%d", current),
+	}
+	return e
+}
 
 // BusinessRule returns a BUSINESS_RULE error (409).
 func BusinessRule(code ErrorCode, message string) *Error {

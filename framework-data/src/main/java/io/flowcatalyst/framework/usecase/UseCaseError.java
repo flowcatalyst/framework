@@ -39,6 +39,9 @@ public record UseCaseError(
     @JsonIgnore boolean reported)
     implements ServiceError, ErrorFields {
 
+  /** Standard conflict code returned on optimistic-locking version mismatches (HTTP 409). */
+  public static final String STALE_AGGREGATE = "STALE_AGGREGATE";
+
   private static final Pattern CODE = Pattern.compile("[A-Z][A-Z0-9_]*");
 
   /** Validates the code and copies the details. */
@@ -211,6 +214,31 @@ public record UseCaseError(
    */
   public static UseCaseError conflict(String code, String message) {
     return new UseCaseError(ErrorKind.CONFLICT, code, message, Map.of());
+  }
+
+  /**
+   * A {@link ErrorKind#CONFLICT} error with code {@link #STALE_AGGREGATE} when a caller's expected
+   * version does not match the aggregate's current version ({@code 0} when the record does not
+   * exist yet).
+   *
+   * @param expected the version the caller expected
+   * @param current the stored version, or {@code 0} when absent
+   * @return the conflict error
+   */
+  public static UseCaseError staleAggregate(long expected, long current) {
+    String message =
+        current == 0
+            ? "The record does not exist yet (expected version " + expected + ")."
+            : "The record changed since version "
+                + expected
+                + " (current version is "
+                + current
+                + "); reload and try again.";
+    return new UseCaseError(
+        ErrorKind.CONFLICT,
+        STALE_AGGREGATE,
+        message,
+        Map.of("expected", Long.toString(expected), "current", Long.toString(current)));
   }
 
   /**

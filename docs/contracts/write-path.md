@@ -37,6 +37,24 @@ loaded. A count above `1` is a bug and fails the attempt as `INTERNAL`.
 A unique-constraint violation (SQLSTATE `23505`) from any write fails the use case as `CONFLICT`
 with code `UNIQUE_VIOLATION` and the constraint name in the details. It is not retried.
 
+### 2a. Client-supplied expected version
+
+The repository version check guards against concurrent in-flight writes inside one attempt, but
+reloading an aggregate in `execute` does not by itself detect a lost update across two separate
+HTTP requests (two people open the same form at version 3; the first saves version 4; the second
+submits from version 3). When a command carries the version the caller read, `execute` checks it
+against the loaded aggregate using the framework's helper:
+
+- Go: `loaded.RequireVersion(expected)`, `loaded.RequireOptionalVersion(expected)`, or
+  `usecase.RequireVersion(expected, found, loaded.Version())` (create-or-update where absent = `0`).
+- Java: `aggregate.requireVersion(expected)`, `aggregate.requireOptionalVersion(expected)`, or
+  `Aggregate.requireVersion(expected, aggregate)`.
+- Rust: `loaded.require_version(expected)`, `loaded.require_optional_version(expected)`, or
+  `fw_usecase::require_version(expected, loaded.map(|l| l.version()))`.
+
+A mismatch returns `CONFLICT` with code `STALE_AGGREGATE` (HTTP 409) and `expected` / `current` in
+the error details.
+
 ## 3. Use cases
 
 A use case is defined once, with:

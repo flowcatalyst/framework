@@ -69,6 +69,41 @@ func (l Loaded[A]) Client() fw.ClientID { return l.client }
 // Version returns the row's version.
 func (l Loaded[A]) Version() int64 { return l.version }
 
+// RequireVersion fails with a CONFLICT / STALE_AGGREGATE error when the loaded aggregate is not at
+// the version the caller read. Use this in human-driven edit commands to prevent lost updates across
+// separate read and write requests.
+func (l Loaded[A]) RequireVersion(expected int64) error {
+	if l.version == expected {
+		return nil
+	}
+	return StaleAggregate(expected, l.version)
+}
+
+// RequireOptionalVersion checks expected against the loaded aggregate's version when expected is
+// non-nil, and does nothing when expected is nil.
+func (l Loaded[A]) RequireOptionalVersion(expected *int64) error {
+	if expected == nil {
+		return nil
+	}
+	return l.RequireVersion(*expected)
+}
+
+// RequireVersion checks an optional caller-supplied version against an aggregate lookup result, for
+// create-or-update commands where a missing record has effective version 0. A nil expected pointer
+// performs no check; a mismatch returns a CONFLICT / STALE_AGGREGATE error.
+func RequireVersion(expected *int64, found bool, current int64) error {
+	if expected == nil {
+		return nil
+	}
+	if !found {
+		current = 0
+	}
+	if *expected == current {
+		return nil
+	}
+	return StaleAggregate(*expected, current)
+}
+
 // VersionCheck is what an update or delete matches and writes: WHERE version = Expected, SET
 // version = Next. The runner computes it.
 type VersionCheck struct {

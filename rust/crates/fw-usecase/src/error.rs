@@ -52,6 +52,9 @@ impl ErrorKind {
     }
 }
 
+/// Standard conflict code returned on optimistic-locking version mismatches (HTTP 409).
+pub const STALE_AGGREGATE: ErrorCode = ErrorCode::of("STALE_AGGREGATE");
+
 /// An error code, `UPPER_SNAKE` (`[A-Z][A-Z0-9_]*`); [`ErrorCode::of`] checks a literal during
 /// constant evaluation.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -194,6 +197,23 @@ impl UseCaseError {
     #[must_use]
     pub fn conflict(code: ErrorCode, message: impl Into<Cow<'static, str>>) -> Self {
         Self::new(ErrorKind::Conflict, code, message)
+    }
+
+    /// A `CONFLICT` / `STALE_AGGREGATE` error (HTTP 409) when a caller's expected version does not
+    /// match the aggregate's stored version (`current == 0` when the record does not exist yet).
+    #[must_use]
+    pub fn stale_aggregate(expected: i64, current: i64) -> Self {
+        let message = if current == 0 {
+            format!("The record does not exist yet (expected version {expected}).")
+        } else {
+            format!(
+                "The record changed since version {expected} (current version is {current}); reload and try again."
+            )
+        };
+        let mut details = BTreeMap::new();
+        details.insert("expected".to_owned(), expected.to_string());
+        details.insert("current".to_owned(), current.to_string());
+        Self::conflict(STALE_AGGREGATE, message).with_details(details)
     }
 
     /// A `BUSINESS_RULE` error.

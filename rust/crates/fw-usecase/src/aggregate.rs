@@ -5,7 +5,14 @@ use std::any;
 
 use fw_core::{ClientId, Context};
 
+use crate::error::UseCaseError;
+
 /// An aggregate: a domain value with an id.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a domain `Aggregate`",
+    label = "implement `fw_usecase::Aggregate` for `{Self}`",
+    note = "every aggregate root defines `type Id` and `fn id(&self) -> &Self::Id`; persistence state (`Fresh`/`Loaded`) and optimistic-locking `Version` travel outside the domain struct"
+)]
 pub trait Aggregate: Send + Sync {
     /// Its id type (usually `fw_core::Id<Self>`).
     type Id: AsRef<str> + Send + Sync;
@@ -127,6 +134,39 @@ impl<A> Loaded<A> {
         self.version
     }
 
+    /// Checks that the loaded aggregate is still at the version the caller read.
+    ///
+    /// # Errors
+    ///
+    /// Returns `CONFLICT` / `STALE_AGGREGATE` (HTTP 409) when the stored version differs from
+    /// `expected`.
+    pub fn require_version(&self, expected: Version) -> Result<(), UseCaseError> {
+        if self.version == expected {
+            Ok(())
+        } else {
+            Err(UseCaseError::stale_aggregate(
+                expected.get(),
+                self.version.get(),
+            ))
+        }
+    }
+
+    /// Checks an optional caller-supplied version against the loaded aggregate.
+    ///
+    /// Returns `Ok(())` when `expected` is `None` or matches the stored version.
+    ///
+    /// # Errors
+    ///
+    /// Returns `CONFLICT` / `STALE_AGGREGATE` (HTTP 409) when `expected` is `Some(v)` and differs
+    /// from the stored version.
+    pub fn require_optional_version(&self, expected: Option<i64>) -> Result<(), UseCaseError> {
+        match expected {
+            None => Ok(()),
+            Some(v) if v == self.version.get() => Ok(()),
+            Some(v) => Err(UseCaseError::stale_aggregate(v, self.version.get())),
+        }
+    }
+
     /// The aggregate changed, keeping client and version (so the runner updates it).
     #[must_use]
     pub fn map(self, f: impl FnOnce(A) -> A) -> Self {
@@ -156,6 +196,30 @@ impl<A> Loaded<A> {
             },
             t,
         ))
+    }
+}
+
+/// Checks an optional caller-supplied expected version against an aggregate lookup result, for
+/// create-or-update commands where an absent record has effective version `0`.
+///
+/// Returns `Ok(())` when `expected` is `None` or matches the current version (`0` when `current`
+/// is `None`).
+///
+/// # Errors
+///
+/// Returns `CONFLICT` / `STALE_AGGREGATE` (HTTP 409) on mismatch.
+pub fn require_version(
+    expected: Option<i64>,
+    current: Option<Version>,
+) -> Result<(), UseCaseError> {
+    let Some(asked) = expected else {
+        return Ok(());
+    };
+    let actual = current.map_or(0, Version::get);
+    if asked == actual {
+        Ok(())
+    } else {
+        Err(UseCaseError::stale_aggregate(asked, actual))
     }
 }
 
@@ -197,5 +261,45 @@ mod tests {
     fn entity_type_is_the_simple_name() {
         assert_eq!(Order::entity_type(), "Order");
         assert!(Version::stored(0).is_err());
+    }
+
+    #[test]
+    fn require_version_checks_loaded_and_upsert_versions() {
+        use crate::error::{ErrorKind, STALE_AGGREGATE};
+        use fw_core::ServiceError;
+
+        let client = ClientId::new("acme").unwrap();
+        let v3 = Version::stored(3).unwrap();
+        let v2 = Version::stored(2).unwrap();
+        let loaded = Loaded::new(client, v3, Order("ord-1".to_owned()));
+
+        assert!(loaded.require_version(v3).is_ok());
+        assert!(loaded.require_optional_version(None).is_ok());
+        assert!(loaded.require_optional_version(Some(3)).is_ok());
+
+        let err = loaded.require_version(v2).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Conflict);
+        assert_eq!(err.error_code(), &STALE_AGGREGATE);
+        assert_eq!(err.http_status(), 409);
+        assert_eq!(err.details().get("expected").map(String::as_str), Some("2"));
+        assert_eq!(err.details().get("current").map(String::as_str), Some("3"));
+
+        assert!(require_version(None, None).is_ok());
+        assert!(require_version(Some(0), None).is_ok());
+        assert!(require_version(Some(3), Some(v3)).is_ok());
+
+        let absent = require_version(Some(1), None).unwrap_err();
+        assert_eq!(absent.error_code(), &STALE_AGGREGATE);
+        assert_eq!(
+            absent.details().get("current").map(String::as_str),
+            Some("0")
+        );
+
+        let stale = require_version(Some(1), Some(v3)).unwrap_err();
+        assert_eq!(stale.error_code(), &STALE_AGGREGATE);
+        assert_eq!(
+            stale.details().get("expected").map(String::as_str),
+            Some("1")
+        );
     }
 }
