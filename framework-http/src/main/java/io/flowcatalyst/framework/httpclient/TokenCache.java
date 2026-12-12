@@ -25,14 +25,14 @@ final class TokenCache {
   private static final Duration MAX_SKEW = Duration.ofSeconds(30);
 
   private final ClientCredentials credentials;
-  private final Transport transport;
+  private final Exchange transport;
   private final ServiceOptions service;
   private final LongSupplier nanos;
   private final ReentrantLock lock = new ReentrantLock();
   private @Nullable String token;
   private long expiresAt;
 
-  TokenCache(ClientCredentials credentials, Transport transport, ServiceOptions service, LongSupplier nanos) {
+  TokenCache(ClientCredentials credentials, Exchange transport, ServiceOptions service, LongSupplier nanos) {
     this.credentials = credentials;
     this.transport = transport;
     this.service = service;

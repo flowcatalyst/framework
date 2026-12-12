@@ -1,5 +1,7 @@
 //! Outbound HTTP client with path/header safety, streaming size cap, retries, auth, and circuit breaker.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,6 +26,28 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Default request timeout (`30s`).
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Resolved outbound HTTP attempt passed to a custom [`Transport`] (e.g. [`crate::testing::FakeHttp`]).
+#[derive(Debug, Clone)]
+pub struct TransportRequest {
+    /// HTTP method.
+    pub method: Method,
+    /// Fully resolved URL (including query parameters).
+    pub url: Url,
+    /// Outgoing headers (including auth headers).
+    pub headers: HeaderMap,
+    /// Optional request body bytes.
+    pub body: Option<Bytes>,
+}
+
+/// Pluggable async transport seam for [`HttpClient`] (used by [`crate::testing::FakeHttp`]).
+pub trait Transport: Send + Sync {
+    /// Executes one outbound HTTP attempt.
+    fn send(
+        &self,
+        req: TransportRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<HttpResponse, ClientError>> + Send + '_>>;
+}
+
 /// Configuration for building an [`HttpClient`].
 #[derive(Clone)]
 pub struct HttpClientConfig {
@@ -45,6 +69,8 @@ pub struct HttpClientConfig {
     pub circuit_breaker: CircuitBreakerPolicy,
     /// Optional circuit breaker observer.
     pub observer: Option<Arc<dyn CircuitObserver>>,
+    /// Optional custom transport (tests, such as [`crate::testing::FakeHttp`]).
+    pub transport: Option<Arc<dyn Transport>>,
 }
 
 impl HttpClientConfig {
@@ -60,6 +86,7 @@ impl HttpClientConfig {
             retry: RetryPolicy::default(),
             circuit_breaker: CircuitBreakerPolicy::disabled(),
             observer: None,
+            transport: None,
         }
     }
 }
@@ -176,6 +203,7 @@ pub struct HttpClient {
     auth: AuthStrategy,
     retry: RetryPolicy,
     breaker: CircuitBreaker,
+    transport: Option<Arc<dyn Transport>>,
 }
 
 impl HttpClient {
@@ -203,6 +231,7 @@ impl HttpClient {
             auth: config.auth,
             retry: config.retry,
             breaker,
+            transport: config.transport,
         })
     }
 
@@ -257,6 +286,70 @@ impl HttpClient {
                 .auth
                 .header_for_request(&self.name, refreshed_auth)
                 .await?;
+            if let Some(transport) = &self.transport {
+                let mut headers = req.headers.clone();
+                if let Some((k, v)) = auth_hdr {
+                    headers.insert(k, v);
+                }
+                let treq = TransportRequest {
+                    method: req.method.clone(),
+                    url: url.clone(),
+                    headers,
+                    body: req.body.clone(),
+                };
+                match transport.send(treq).await {
+                    Ok(resp) => {
+                        let status = resp.status;
+                        if status == 401 && !refreshed_auth && self.auth.supports_refresh() {
+                            refreshed_auth = true;
+                            let outcome = self.breaker.policy().classify(Some(status), None);
+                            self.breaker.record(permit, outcome);
+                            attempt = attempt.saturating_sub(1);
+                            continue;
+                        }
+                        if resp.body.len() > self.max_response_bytes {
+                            let err = ClientError::new(
+                                ClientErrorKind::ResponseTooLarge,
+                                &self.name,
+                                "response body exceeded max_response_bytes",
+                            )
+                            .with_status(status);
+                            let outcome = self.breaker.policy().classify(None, Some(err.kind()));
+                            self.breaker.record(permit, outcome);
+                            return Err(err);
+                        }
+                        let outcome = self.breaker.policy().classify(Some(status), None);
+                        self.breaker.record(permit, outcome);
+                        if attempt < max_attempts && self.retry.retry_statuses.contains(&status) {
+                            let delay = self
+                                .retry
+                                .delay_for(attempt, parse_retry_after(&resp.headers));
+                            time::sleep(delay).await;
+                            continue;
+                        }
+                        return Ok(resp);
+                    }
+                    Err(err) => {
+                        let kind = err.kind();
+                        let outcome = self.breaker.policy().classify(None, Some(kind));
+                        self.breaker.record(permit, outcome);
+                        if attempt < max_attempts
+                            && matches!(
+                                kind,
+                                ClientErrorKind::Connect
+                                    | ClientErrorKind::Timeout
+                                    | ClientErrorKind::Io
+                            )
+                        {
+                            let delay = self.retry.delay_for(attempt, None);
+                            time::sleep(delay).await;
+                            continue;
+                        }
+                        return Err(err);
+                    }
+                }
+            }
+
             let mut builder = self.client.request(req.method.clone(), url.clone());
             for (k, v) in &req.headers {
                 builder = builder.header(k, v);

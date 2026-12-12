@@ -32,7 +32,7 @@ public final class ServiceClient {
   private static final Logger LOG = LoggerFactory.getLogger(ServiceClient.class);
 
   private final ServiceOptions options;
-  private final Transport transport;
+  private final Exchange transport;
   private final LongSupplier nanos;
   private final InstantSource wallClock;
   private final @Nullable TokenCache tokens;
@@ -42,7 +42,7 @@ public final class ServiceClient {
 
   ServiceClient(
       ServiceOptions options,
-      Transport transport,
+      Exchange transport,
       LongSupplier nanos,
       InstantSource wallClock,
       @Nullable TokenCache tokens,

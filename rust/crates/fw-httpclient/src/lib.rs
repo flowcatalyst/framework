@@ -8,6 +8,7 @@ pub mod error;
 #[cfg(feature = "module")]
 pub mod module;
 pub mod retry;
+pub mod testing;
 
 pub use auth::{AuthStrategy, ClientCredentialsManager};
 pub use breaker::{
@@ -16,8 +17,8 @@ pub use breaker::{
 };
 pub use client::{
     DEFAULT_CONNECT_TIMEOUT, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_REQUEST_TIMEOUT, HttpClient,
-    HttpClientConfig, HttpResponse, OutboundRequest, check_header_value, check_path_segment,
-    header_name,
+    HttpClientConfig, HttpResponse, OutboundRequest, Transport, TransportRequest,
+    check_header_value, check_path_segment, header_name,
 };
 pub use error::{ClientError, ClientErrorKind};
 #[cfg(feature = "module")]

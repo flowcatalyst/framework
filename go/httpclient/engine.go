@@ -44,12 +44,13 @@ type Engine struct {
 type EngineOption func(*engineConfig)
 
 type engineConfig struct {
-	maxConns int
-	clock    Clock
-	sleep    func(ctx context.Context, d time.Duration) error
-	jitter   func(bound int64) int64
-	log      *slog.Logger
-	tls      *tls.Config
+	maxConns  int
+	clock     Clock
+	sleep     func(ctx context.Context, d time.Duration) error
+	jitter    func(bound int64) int64
+	log       *slog.Logger
+	tls       *tls.Config
+	transport http.RoundTripper
 }
 
 // MaxConnectionsPerHost sets the pooled connections per host, 1 to 1000 (default 50): the
@@ -80,6 +81,13 @@ func WithLogger(l *slog.Logger) EngineOption { return func(c *engineConfig) { c.
 // with host verification).
 func WithTLSConfig(t *tls.Config) EngineOption { return func(c *engineConfig) { c.tls = t } }
 
+// WithTransport replaces the underlying [http.RoundTripper] (tests, such as package
+// httpclienttest). When set, the engine sends requests through rt instead of opening TCP
+// connections while keeping retries, auth, circuit breaker, path checks, and tracing intact.
+func WithTransport(rt http.RoundTripper) EngineOption {
+	return func(c *engineConfig) { c.transport = rt }
+}
+
 type connectKey struct{}
 
 // NewEngine builds the engine. It returns an error for a setting out of range.
@@ -102,6 +110,15 @@ func NewEngine(opts ...EngineOption) (*Engine, error) {
 	}
 	if cfg.jitter == nil {
 		cfg.jitter = fullJitter
+	}
+	if cfg.transport != nil {
+		return &Engine{
+			clock: cfg.clock, sleep: cfg.sleep, jitter: cfg.jitter, log: cfg.log,
+			client: &http.Client{
+				Transport:     cfg.transport,
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			},
+		}, nil
 	}
 	tr := &http.Transport{
 		// the connect timeout is per service: it travels in the request's context
@@ -134,7 +151,9 @@ func NewEngine(opts ...EngineOption) (*Engine, error) {
 // Close closes idle connections and refuses further requests (KindClosed).
 func (e *Engine) Close() {
 	e.closed.Store(true)
-	e.transport.CloseIdleConnections()
+	if e.transport != nil {
+		e.transport.CloseIdleConnections()
+	}
 }
 
 func sleepFor(ctx context.Context, d time.Duration) error {

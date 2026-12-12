@@ -30,7 +30,7 @@ import org.jspecify.annotations.Nullable;
  * One exchange over Vert.x, blocking the calling (virtual) thread until it ends. The only class
  * that imports Vert.x. Redirects are never followed; the response body is bounded while it arrives.
  */
-final class Transport implements AutoCloseable {
+final class Transport implements Exchange {
 
   /** What to send. {@code target} is absolute and already encoded. */
   record Outgoing(
@@ -73,7 +73,8 @@ final class Transport implements AutoCloseable {
             new PoolOptions().setHttp1MaxSize(maxConnectionsPerHost).setHttp2MaxSize(maxConnectionsPerHost));
   }
 
-  Incoming exchange(Outgoing out) throws Failure, InterruptedException {
+  @Override
+  public Incoming exchange(Outgoing out) throws Failure, InterruptedException {
     if (closed) {
       throw new IllegalStateException("the HTTP client engine is closed");
     }

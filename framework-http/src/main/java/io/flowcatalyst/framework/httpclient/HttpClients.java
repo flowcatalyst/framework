@@ -48,12 +48,20 @@ public final class HttpClients implements AutoCloseable {
     }
   }
 
-  private final Transport transport;
+  private final Exchange transport;
   private final Settings settings;
 
-  private HttpClients(Settings settings) {
+  private HttpClients(Settings settings, Exchange transport) {
     this.settings = settings;
-    this.transport = new Transport(settings.eventLoops(), settings.maxConnectionsPerHost());
+    this.transport = transport;
+  }
+
+  private HttpClients(Settings settings) {
+    this(settings, new Transport(settings.eventLoops(), settings.maxConnectionsPerHost()));
+  }
+
+  static HttpClients withExchange(Settings settings, Exchange transport) {
+    return new HttpClients(settings, transport);
   }
 
   /**
