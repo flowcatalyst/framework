@@ -76,6 +76,7 @@ void aRejectedCommandWritesNothing() {
 | Movable clock | `fwtest.NewClock(start)`: `Set`, `Advance` | `AppOptions.builder().instantSource(...)` | `fw_core::ManualClock` / `FixedClock` |
 | Wired app | `fw.WithEnvironment`, `WithConfigDir`, `WithClock` | `AppOptions.builder().environment(...)` | `AppBuilder::{environment, config_dir, clock}` |
 | HTTP without a port | `fwtest.NewClient(handler)` (`As`, `WithBearer`) | `TestClient`, `TestResponse` | `fw_http::TestClient`, `TestResponse` |
+| Outbound HTTP fake | `httpclienttest.New()` (`OnJSON`, `OnSequence`, `PreventStrayRequests`) | `FakeHttpClients.create()` (`onJson`, `onSequence`, `preventStrayRequests`) | `fw_httpclient::testing::FakeHttp::new()` (`on_json`, `on_sequence`, `prevent_stray_requests`) |
 | Outbox and audit | `usecasetest.AssertEmitted`, `OutboxEvents`, `AuditLogs` | `OutboxTesting.assertEmitted`, `eventsOf`, `auditLogs` | `fw-usecase` (`outbox_messages` rows on `Db`) |
 | Signed-in caller | `authtest.Start(clock)`; `Testing().Cookie(...)` | `AuthTesting.of(auth).cookie(...)`; `TestOidcProvider` | `fw-auth` (`testing::TestFieldDevice`, test resolver) |
 | Platform deliveries | `fakeplatform`: `JobFromOutbox`, `Deliver`, `DeliverTo` | `FakePlatform`, `ReceiverTesting` | `fw_flowcatalyst`: `TestDelivery::{of_job, of_event}`, `deliver`, `deliver_to` |
@@ -89,7 +90,9 @@ Application code that takes a lock uses the memory lock store in its tests.
 ## Rules
 
 - **Never mock the database or the repository.** The mock hides the version check, the client
-  filter and the rollback, which are what the test is for.
+  filter and the rollback, which are what the test is for. Run `usecasetest.Repository` (Go) or a
+  real stale-version update/delete test for every aggregate repository so `WHERE ... AND version =`
+  is proved against PostgreSQL.
 - **Time comes from the injected clock.** Give the test's clock to the application and move it.
   Code that reads the system clock writes event times and audit rows a test cannot predict.
 - **Never sleep to wait for time to pass.** Advance the clock and deliver what is due yourself: a

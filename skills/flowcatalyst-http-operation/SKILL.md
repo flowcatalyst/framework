@@ -107,6 +107,10 @@ A request is checked in a fixed order before the handler runs: the context (`401
 - **An idempotency key belongs on a route that requires a context**, because it is scoped to the
   caller. It guards a client's retry only: the version check still guards concurrent edits. Use the
   PostgreSQL store in a deployed service: the memory store is one process.
+- **Carry `version` on read views and check it on human edit operations.** Expose the aggregate's
+  `version` in view DTOs and pass the caller's expected version into edit use cases (checked with
+  `RequireVersion` / `requireVersion` / `require_version`), declaring `409 STALE_AGGREGATE` on the
+  operation so concurrent screen edits cannot silently overwrite each other.
 - **Key a limit by client or principal only on the route.** Global middleware runs before the
   context is resolved, and every request then shares one bucket.
 - **Use the Redis limiter where the number matters** (sign-in, a promised limit, more than one

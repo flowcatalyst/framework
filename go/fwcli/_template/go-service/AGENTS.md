@@ -38,6 +38,7 @@ framework version it requires is in `go.mod` and `.fw/template.json`. Where code
   do not mock the database or the repository.
 - A deadline or a reminder is a dispatch job with `usecase.ScheduledFor`, never a timer in memory.
 - A no-op is `usecase.NoChange`, never a business-rule error.
+- Every mutable aggregate root uses optimistic locking: a `version` column (`1` on insert), `UPDATE` and `DELETE` matching `id`, `client_id` and `version` (`usecase.VersionCheck`), a retry conflict policy (`usecase.WithConflictPolicy`) on receivers and timers, and `RequireVersion` when a caller submits an expected version.
 
 ## Skills
 

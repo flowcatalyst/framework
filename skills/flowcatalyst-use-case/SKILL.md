@@ -81,6 +81,12 @@ fail where it should be acknowledged.
   the filter leaks data.
 - **Every `UPDATE` and `DELETE` of an aggregate matches `id`, `client_id` and `version`.** Without
   the version guard, concurrent edits overwrite each other silently.
+- **Check client-supplied expected versions on human edit forms.** Reloading in `Execute` guards
+  in-flight DB races, not two people submitting from the same stale screen. Pass the version the
+  caller read and check it with `loaded.RequireVersion(expected)` / `usecase.RequireVersion` (Go),
+  `aggregate.requireVersion(expected)` / `Aggregate.requireVersion` (Java), or
+  `loaded.require_version(expected)` / `fw_usecase::require_version` (Rust), returning `CONFLICT` /
+  `STALE_AGGREGATE` (HTTP 409) on mismatch.
 - **Something later is a durable timer**, never `time.AfterFunc`, a sleeping goroutine, a scheduled
   executor, `tokio::time::sleep`, or a loop over a due-date table: a dispatch job with a scheduled
   time (Go `usecase.ScheduledFor`, Java `scheduledFor` on `DispatchJob.Builder`, Rust
