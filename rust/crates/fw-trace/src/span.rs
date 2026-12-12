@@ -1,8 +1,11 @@
 //! Spans, attributes, events, links, task-local propagation, and recording data types
 //! (`docs/contracts/tracing.md` §1, §4, §6).
 
+use std::any;
+use std::error::Error as StdError;
 use std::fmt;
 use std::future::Future;
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -512,6 +515,15 @@ impl Span {
             .fail(inner.seq, message.as_ref(), Some(error_type.into()));
     }
 
+    /// Marks the span as failed from a typed Rust error, scrubbing messages of known data-leaking
+    /// error types (`serde_json::Error`, `std::io::Error`, URL/SQL/network errors) before
+    /// recording on the span while preserving `error.type`.
+    pub fn fail_error<E: StdError + 'static>(&self, err: &E) {
+        let type_name = any::type_name::<E>();
+        let safe = safe_error_message(err, type_name);
+        self.fail_with_type(safe, type_name);
+    }
+
     /// Ends the span (and any descendant spans still open beneath it).
     ///
     /// Ending a root span finalizes the local part and runs the keep rule. Calling `end()` more
@@ -668,4 +680,55 @@ where
     let guard = start_guarded(name, kind, attrs);
     let span = guard.span().clone();
     scope(span.clone(), f(span)).await
+}
+
+fn safe_error_message(err: &(dyn StdError + 'static), type_name: &str) -> String {
+    if contains_data_leaking_type(err, type_name) {
+        return scrubbed_description(err, type_name).to_owned();
+    }
+    err.to_string()
+}
+
+fn contains_data_leaking_type(err: &(dyn StdError + 'static), top_type: &str) -> bool {
+    if is_leaking_type_name(top_type) {
+        return true;
+    }
+    let mut current: Option<&(dyn StdError + 'static)> = Some(err);
+    while let Some(e) = current {
+        if e.downcast_ref::<serde_json::Error>().is_some()
+            || e.downcast_ref::<io::Error>().is_some()
+        {
+            return true;
+        }
+        current = e.source();
+    }
+    false
+}
+
+fn is_leaking_type_name(name: &str) -> bool {
+    name.contains("serde_json")
+        || name.contains("std::io::error::Error")
+        || name.contains("url::parser::ParseError")
+        || name.contains("sqlx")
+        || name.contains("reqwest")
+        || name.contains("hyper")
+}
+
+fn scrubbed_description(err: &(dyn StdError + 'static), top_type: &str) -> &'static str {
+    if top_type.contains("serde_json") || err.downcast_ref::<serde_json::Error>().is_some() {
+        return "JSON error";
+    }
+    if top_type.contains("sqlx") {
+        return "database error";
+    }
+    if top_type.contains("url::") {
+        return "URL error";
+    }
+    if top_type.contains("reqwest") || top_type.contains("hyper") {
+        return "HTTP client error";
+    }
+    if top_type.contains("std::io::error::Error") || err.downcast_ref::<io::Error>().is_some() {
+        return "I/O error";
+    }
+    "internal error"
 }

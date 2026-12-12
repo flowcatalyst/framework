@@ -1,0 +1,15 @@
+{
+  "description": "Planted canary values pushed through tracing, SQL scrubbing, error scrubbing, secret redaction, and protected-value formatting. None of these strings may ever appear in exported spans, OTLP JSON, or scrubbed error messages.",
+  "canaries": {
+    "email": "canary-person@example.test",
+    "identityNumber": "8001015009087-CANARY",
+    "secretToken": "fc_canary_secret_9x7k2m4p",
+    "sqlStringLiteral": "CANARY_SQL_STR_VALUE",
+    "sqlDollarLiteral": "CANARY_DOLLAR_QUOTED_VALUE",
+    "sqlNumberLiteral": "987654321012",
+    "queryParamSecret": "canary_api_key_88412",
+    "jsonBodyFragment": "CANARY_JSON_BODY_SECRET",
+    "filePathSecret": "/var/secrets/canary-client-key.pem",
+    "dnsHostSecret": "internal-canary-db.corp.local"
+  }
+}

@@ -150,7 +150,7 @@ final class SqlScrubber {
     }
     if (i < n && (isAlpha(sql.charAt(i)) || sql.charAt(i) == '_')) {
       i++;
-      while (i < n && isIdentChar(sql.charAt(i))) {
+      while (i < n && (isAlpha(sql.charAt(i)) || isDigit(sql.charAt(i)) || sql.charAt(i) == '_')) {
         i++;
       }
       if (i < n && sql.charAt(i) == '$') {

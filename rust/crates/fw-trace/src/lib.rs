@@ -31,7 +31,7 @@ pub use span::{
     SpanEvent, SpanGuard, SpanKind, SpanLink, SpanStatus, attr_bool, attr_f64, attr_i64, attr_str,
     current, current_span, scope, start, start_guarded, traced, traced_with,
 };
-pub use sql::{sql_query_name, sql_span_name};
+pub use sql::{scrub_sql, sql_query_name, sql_span_name};
 pub use tracer::{
     CapturePredicate, DEFAULT_MAX_PART_AGE, DEFAULT_MAX_SPANS, DEFAULT_SAMPLE_RATIO,
     DEFAULT_SLOW_THRESHOLD, DecisionHook, RootOptions, SpanSink, TraceError, Tracer, TracerOptions,
