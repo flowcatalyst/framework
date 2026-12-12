@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -253,12 +254,11 @@ func (f *Fake) Recorded() []RecordedRequest {
 // AssertSent fails the test unless at least one recorded request satisfies pred.
 func (f *Fake) AssertSent(t testing.TB, pred func(RecordedRequest) bool) {
 	t.Helper()
-	for _, r := range f.Recorded() {
-		if pred(r) {
-			return
-		}
+	rec := f.Recorded()
+	if slices.ContainsFunc(rec, pred) {
+		return
 	}
-	t.Fatalf("httpclienttest: no recorded request matched predicate (recorded %d)", len(f.Recorded()))
+	t.Fatalf("httpclienttest: no recorded request matched predicate (recorded %d)", len(rec))
 }
 
 // AssertNotSent fails the test if any recorded request satisfies pred.

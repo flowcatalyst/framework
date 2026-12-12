@@ -15,6 +15,7 @@
 //   - opparams: typed HTTP parameters read with Value(in.Params) are declared on the bound Operation.
 //   - gorecover: application goroutines (go / errgroup.Group.Go) install defer recover().
 //   - workflowdet: workflow state handlers use s.Now() instead of time.Now() and avoid global math/rand.
+//   - versioncheck: Repository Update and Delete methods honor their usecase.VersionCheck parameter.
 package main
 
 import (
@@ -25,6 +26,7 @@ import (
 	"github.com/flowcatalyst/framework/go/cmd/fwvet/mustliteral"
 	"github.com/flowcatalyst/framework/go/cmd/fwvet/nosink"
 	"github.com/flowcatalyst/framework/go/cmd/fwvet/opparams"
+	"github.com/flowcatalyst/framework/go/cmd/fwvet/versioncheck"
 	"github.com/flowcatalyst/framework/go/cmd/fwvet/workflowdet"
 	"github.com/flowcatalyst/framework/go/cmd/fwvet/writeboundary"
 )
@@ -38,5 +40,6 @@ func main() {
 		opparams.Analyzer,
 		gorecover.Analyzer,
 		workflowdet.Analyzer,
+		versioncheck.Analyzer,
 	)
 }
